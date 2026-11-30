@@ -1,0 +1,13 @@
+# O-RADS ultrasound simple ovarian cysts and exam changes
+
+Calculator ID `orads`. The scope covers the US simple ovarian cyst decision and the eligibility of a peritoneal answer after a finding or modality change. The other US lesion types and overall MRI scoring have separate review needs.
+
+## Source and behavior
+
+- Page 1 of the ACR v2022 assessment table provides the inclusive and exclusive simple-cyst boundaries. The premenopausal physiologic row applies to a confirmed ovarian follicle at or below 3 cm. The simple ovarian cyst option identifies the smooth, anechoic and unilocular morphology from the lexicon. Fixtures cover 3, 5 and 10 cm and adjacent values, including both menopausal groups. [Assessment table](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf) · [ACR lexicon resources](https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/O-RADS/Ultrasound)
+- FAQ-218 distinguishes risk classification from routine management guidance, which assumes average risk without acute symptoms. The verified simple-cyst results include that context for display, copy and print. The US 3 result retains the table's conditional imaging wording. [ACR applicability and management](https://radssupport.acr.org/support/solutions/articles/11000124649-applicability-criteria-and-management)
+- On US, the table's category 5 footnote and the update's Figure 18 distinguish qualifying peritoneal findings from another cause. For a simple ovarian cyst with a baseline US 1 or 2 assessment, a present or unresolved peritoneal finding prompts further review and suppresses a routine follow-up schedule. A qualifying positive can still upgrade a baseline US 3 simple cyst. The MRI control asks about qualifying nodules or irregular thickening with or without ascites, per the MRI assessment table. [US update, Figure 18](https://pubs.rsna.org/doi/10.1148/radiol.230685#fig18) · [MRI assessment table](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-MRI-Risk-Score-Assessment.pdf)
+
+## Release checks
+
+The compute fixtures and Playwright cases cover invalid and missing inputs, exact thresholds, an explicitly incomplete exam, and switching a previously positive peritoneal answer to an exam branch where it is hidden. Before closing the release, repeat the blank, 8 cm, 10 cm, and exam-switch cases on the deployed version. Record the deployment revision, clipboard and rendered PDF evidence on the release PR.

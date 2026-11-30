@@ -7,7 +7,7 @@ import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js
  *
  * O-RADS US Categories:
  * - 0: Incomplete evaluation
- * - 1: Normal premenopausal ovary (0% malignancy)
+ * - 1: Normal ovary or premenopausal physiologic finding
  * - 2: Almost certainly benign (<1% malignancy)
  * - 3: Low risk (1-10% malignancy)
  * - 4: Intermediate risk (10-50% malignancy)
@@ -60,6 +60,9 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(
         page.getByText("ULTRASOUND (O-RADS US v2022)"),
       ).toBeVisible();
+      await expect(page.getByTestId("calculator-info-text")).toContainText(
+        "Category 1: Normal ovary or premenopausal physiologic finding",
+      );
       await expect(page.getByText("MRI (O-RADS MRI):")).toBeVisible();
     });
   });
@@ -92,13 +95,13 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(
         page.locator("text=O-RADS US 1 - Normal/Physiologic"),
       ).toBeVisible();
-      await expect(page.getByText("Malignancy Risk: 0%")).toBeVisible();
+      await expect(page.getByText("Malignancy Risk: N/A")).toBeVisible();
       await expect(page.locator("text=No follow-up needed")).toBeVisible();
     });
   });
 
   test.describe("O-RADS US Category 2 - Almost Certainly Benign", () => {
-    test("should return Category 2 for simple cyst <=10cm", async ({
+    test("should return Category 2 with no routine imaging for a 5 cm premenopausal simple cyst", async ({
       page,
     }) => {
       await page.locator('label[for="modality-us"]').click();
@@ -114,6 +117,30 @@ test.describe("ACR O-RADS Calculator", () => {
         page.locator("text=O-RADS US 2 - Almost Certainly Benign"),
       ).toBeVisible();
       await expect(page.getByText("Malignancy Risk: <1%")).toBeVisible();
+      await expect(page.getByText(/No routine imaging follow-up/)).toBeVisible();
+    });
+
+    test("shows 12-month follow-up at 8 cm and clears it when size is removed", async ({ page }) => {
+      await page.locator('label[for="modality-us"]').click();
+      await page.locator('label[for="study_complete-yes"]').click();
+      await page.locator('label[for="us_menopausal-premenopausal"]').click();
+      await page.locator('label[for="us_finding-simple_cyst"]').click();
+      await page.locator('label[for="peritoneal-none"]').click();
+      const size = page.getByRole("spinbutton", { name: "Lesion Size (cm)" });
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+
+      await size.fill("8");
+      await calculate.click();
+      await expect(page.getByText("O-RADS US 2 - Almost Certainly Benign")).toBeVisible();
+      await expect(page.getByText(/Follow-up ultrasound in 12 months/)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Copy Results" })).toBeVisible();
+
+      await size.clear();
+      await expect(page.getByRole("button", { name: "Copy Results" })).toHaveCount(0);
+      await calculate.click();
+      await expect(page.getByText(/Enter a positive lesion size/)).toBeVisible();
+      await expect(page.getByText(/Follow-up ultrasound in 12 months/)).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Print Results" })).toHaveCount(0);
     });
 
     test("should return Category 2 for classic benign lesion <10cm", async ({
@@ -155,21 +182,21 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("O-RADS US Category 3 - Low Risk", () => {
-    test("should return Category 3 for large simple cyst >10cm", async ({
+    test("should return Category 3 at the exact 10 cm simple cyst boundary", async ({
       page,
     }) => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
       await page.locator('label[for="us_finding-simple_cyst"]').click();
-      await page.fill('input[id="us_size"]', "12");
+      await page.fill('input[id="us_size"]', "10");
       await page.locator('label[for="peritoneal-none"]').click();
 
       await page.click('button:has-text("Calculate")');
 
       await expect(page.locator("text=O-RADS US 3 - Low Risk")).toBeVisible();
-      await expect(page.getByText("Malignancy Risk: 1-10%")).toBeVisible();
-      await expect(page.locator("text=Gynecologist evaluation")).toBeVisible();
+      await expect(page.getByText(/Malignancy Risk:.*1% to <10%/)).toBeVisible();
+      await expect(page.getByText(/consider follow-up ultrasound within 6 months/)).toBeVisible();
     });
 
     test("should return Category 3 for classic benign >=10cm", async ({
@@ -682,7 +709,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
       await page.locator('label[for="us_finding-simple_cyst"]').click();
-      await page.fill('input[id="us_size"]', "5");
+      await page.fill('input[id="us_size"]', "12");
       await page.locator('label[for="peritoneal-present"]').click();
 
       await page.click('button:has-text("Calculate")');
@@ -690,6 +717,32 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.locator("text=O-RADS US 5 - High Risk")).toBeVisible();
       await expect(page.getByText(/Malignancy Risk:.*50%/)).toBeVisible();
       await expect(page.locator("text=Peritoneal disease")).toBeVisible();
+    });
+
+    test("drops hidden peritoneal answers when the finding or modality changes", async ({ page }) => {
+      await page.locator('label[for="modality-us"]').click();
+      await page.locator('label[for="study_complete-yes"]').click();
+      await page.locator('label[for="us_menopausal-premenopausal"]').click();
+      await page.locator('label[for="us_finding-simple_cyst"]').click();
+      await page.locator('label[for="peritoneal-present"]').click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      await page.getByRole("spinbutton", { name: "Lesion Size (cm)" }).fill("12");
+      await calculate.click();
+      await expect(page.getByText("O-RADS US 5 - High Risk")).toBeVisible();
+
+      await page.locator('label[for="us_finding-normal"]').click();
+      await expect(page.locator('label[for="peritoneal-present"]')).toHaveCount(0);
+      await calculate.click();
+      await expect(page.getByText("O-RADS US 1 - Normal/Physiologic")).toBeVisible();
+
+      await page.locator('label[for="us_finding-simple_cyst"]').click();
+      await expect(page.locator("#peritoneal-present")).not.toBeChecked();
+      await page.locator('label[for="peritoneal-present"]').click();
+      await page.locator('label[for="modality-mri"]').click();
+      await page.locator('label[for="study_complete-yes"]').click();
+      await calculate.click();
+      await expect(page.getByText(/select the primary MRI finding/)).toBeVisible();
+      await expect(page.getByText("O-RADS MRI 5 - High Risk")).toHaveCount(0);
     });
 
     test("should return MRI Category 5 when peritoneal disease present", async ({

@@ -15,7 +15,7 @@ export const ORADS = {
   category: "Women's Imaging",
   name: "ACR O-RADS",
   desc: "Ovarian-Adnexal Reporting and Data System for US and MRI",
-  guidelineVersion: "ACR O-RADS 2020",
+  guidelineVersion: "ACR O-RADS US / MRI",
   keywords: ["ovarian", "ovary", "adnexal", "ovarian mass", "cyst"],
   tags: ["Women's Imaging", "Radiology", "Oncology"],
   metaDesc:
@@ -26,9 +26,9 @@ export const ORADS = {
 
 ULTRASOUND (O-RADS US v2022):
 • Category 0: Incomplete evaluation
-• Category 1: Normal premenopausal ovary
+• Category 1: Normal ovary or premenopausal physiologic finding
 • Category 2: Almost certainly benign (<1% malignancy)
-• Category 3: Low risk (1-10% malignancy)
+• Category 3: Low risk (1% to <10% malignancy)
 • Category 4: Intermediate risk (10-50% malignancy)
 • Category 5: High risk (≥50% malignancy)
 
@@ -44,7 +44,7 @@ Key concepts:
 • US uses color score (1-4) for vascularity assessment
 • MRI uses time-intensity curves (TIC) for solid tissue
 • Solid tissue must be enhancing (not clot, fat, or debris)
-• Peritoneal findings upgrade to category 5`,
+• Qualifying peritoneal findings can indicate category 5`,
     link: {
       label: "View ACR O-RADS Resources",
       url: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS",
@@ -57,6 +57,7 @@ Key concepts:
       id: "modality",
       label: "Imaging Modality",
       type: "radio",
+      clearOnChange: ["us_finding", "us_size", "mri_finding", "peritoneal"],
       opts: [
         { value: "us", label: "Ultrasound (O-RADS US)" },
         { value: "mri", label: "MRI (O-RADS MRI)" },
@@ -68,6 +69,7 @@ Key concepts:
       id: "study_complete",
       label: "Study Complete/Diagnostic",
       type: "radio",
+      clearOnChange: ["peritoneal"],
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
         { value: "no", label: "No - Incomplete (Category 0)" },
@@ -92,15 +94,16 @@ Key concepts:
       id: "us_finding",
       label: "Primary US Finding",
       type: "radio",
+      clearOnChange: ["us_size", "peritoneal"],
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
       opts: [
         {
           value: "normal",
-          label: "Normal ovary / physiologic follicle or corpus luteum ≤3cm",
+          label: "Normal ovary, or physiologic follicle or corpus luteum before menopause",
         },
         {
           value: "simple_cyst",
-          label: "Simple cyst (anechoic, smooth thin wall)",
+          label: "Simple ovarian cyst (unilocular, anechoic, smooth thin wall)",
         },
         {
           value: "classic_benign",
@@ -118,8 +121,10 @@ Key concepts:
       id: "us_size",
       label: "Lesion Size (cm)",
       type: "number",
+      helpText: "Enter the largest lesion diameter.",
       showIf: (vals) =>
         vals.modality === "us" &&
+        vals.study_complete === "yes" &&
         vals.us_finding &&
         vals.us_finding !== "normal",
     },
@@ -207,6 +212,7 @@ Key concepts:
       id: "mri_finding",
       label: "Primary MRI Finding",
       type: "radio",
+      clearOnChange: ["peritoneal"],
       showIf: (vals) =>
         vals.modality === "mri" && vals.study_complete === "yes",
       opts: [
@@ -300,6 +306,7 @@ Key concepts:
       id: "peritoneal",
       label: "Peritoneal/Omental Findings",
       type: "radio",
+      helpText: "For US, consider other malignant and nonmalignant causes of ascites or peritoneal nodules.",
       showIf: (vals) =>
         vals.study_complete === "yes" &&
         vals.modality &&
@@ -311,7 +318,17 @@ Key concepts:
             vals.mri_finding !== "normal")),
       opts: [
         { value: "none", label: "None" },
-        { value: "present", label: "Ascites and/or peritoneal nodularity" },
+        {
+          value: "present",
+          label: "Ascites or peritoneal nodules with no other identified cause",
+          showIf: ({ modality }) => modality === "us",
+        },
+        {
+          value: "present",
+          label: "Peritoneal, mesenteric, or omental nodules or irregular thickening, with or without ascites",
+          showIf: ({ modality }) => modality === "mri",
+        },
+        { value: "uncertain", label: "Uncertain or another cause is possible" },
       ],
     },
   ],
@@ -319,7 +336,7 @@ Key concepts:
   compute: (vals) => {
     const { modality = "", study_complete = "", peritoneal = "" } = vals;
 
-    if (!modality) {
+    if (modality !== "us" && modality !== "mri") {
       return { Error: "Please select imaging modality (US or MRI)." };
     }
 
@@ -332,29 +349,29 @@ Key concepts:
       };
     }
 
-    // Peritoneal disease -> Category 5
-    if (peritoneal === "present") {
-      return {
-        "O-RADS Category": `O-RADS ${modality.toUpperCase()} 5 - High Risk`,
-        "Malignancy Risk": modality === "us" ? "≥50%" : "~90%",
-        Management: "Referral to gynecologic oncologist",
-        "Critical Finding":
-          "Peritoneal disease (ascites/nodularity) indicates high malignancy risk",
-        _severity: "danger",
-      };
+    if (study_complete !== "yes") {
+      return { Error: "Please select exam completeness." };
     }
 
-    // ========== ULTRASOUND SCORING ==========
-    if (modality === "us") {
-      return computeORADSUS(vals);
+    const findingId = `${modality}_finding`;
+    const finding = vals[findingId];
+    const { opts } = ORADS.fields.find(({ id }) => id === findingId);
+    if (!opts.some(({ value }) => value === finding)) {
+      return { Error: `Please select the primary ${modality.toUpperCase()} finding.` };
     }
 
-    // ========== MRI SCORING ==========
-    if (modality === "mri") {
-      return computeORADSMRI(vals);
+    if (modality === "us" && finding === "simple_cyst") {
+      return computeUSSimpleCyst(vals);
     }
 
-    return { Error: "Unable to compute O-RADS category." };
+    if (finding !== "normal") {
+      if (peritoneal === "uncertain") {
+        return { Error: "Clarify the peritoneal findings before assigning a category." };
+      }
+      if (peritoneal === "present") return peritonealHighRisk(modality);
+    }
+
+    return modality === "us" ? computeORADSUS(vals) : computeORADSMRI(vals);
   },
 
   refs: [
@@ -381,9 +398,74 @@ Key concepts:
   ],
 };
 
+function peritonealHighRisk(modality) {
+  return {
+    "O-RADS Category": `O-RADS ${modality.toUpperCase()} 5 - High Risk`,
+    "Malignancy Risk": modality === "us" ? "≥50%" : "~90%",
+    Management: "Referral to gynecologic oncologist",
+    "Critical Finding": "Peritoneal disease indicates high malignancy risk",
+    _severity: "danger",
+  };
+}
+
+function computeUSSimpleCyst({ us_size, us_menopausal, peritoneal }) {
+  const rawSize = typeof us_size === "string" ? us_size.trim() : us_size;
+  const validDecimal = typeof rawSize === "number" ||
+    (typeof rawSize === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(rawSize));
+  const size = validDecimal ? Number(rawSize) : NaN;
+  if (!Number.isFinite(size) || size <= 0) {
+    return { Error: "Enter a positive lesion size in cm." };
+  }
+  const isPremenopausal = us_menopausal === "premenopausal";
+  if (!isPremenopausal && us_menopausal !== "postmenopausal") {
+    return { Error: "Please select menopausal status." };
+  }
+
+  const details = {
+    Lesion: `Simple ovarian cyst ${size} cm`,
+    Guideline: "ACR O-RADS US v2022",
+    "Management context": "Initial management guidance is for average-risk patients without acute symptoms.",
+  };
+  if (peritoneal === "present" && size >= 10) {
+    return { ...peritonealHighRisk("us"), ...details };
+  }
+  if (peritoneal !== "none") {
+    return { Error: "Clarify the peritoneal findings and consider other causes before assigning a category or follow-up." };
+  }
+
+  if (isPremenopausal && size <= 3) {
+    return {
+      "O-RADS Category": "O-RADS US 1 - Normal/Physiologic",
+      "Malignancy Risk": "N/A",
+      Management: "No routine imaging follow-up",
+      ...details,
+      Lesion: `Physiologic follicle ${size} cm`,
+      _severity: "success",
+    };
+  }
+  if (size < 10) {
+    const needsFollowUp = size > (isPremenopausal ? 5 : 3);
+    return {
+      "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
+      "Malignancy Risk": "<1%",
+      Management: needsFollowUp
+        ? "Follow-up ultrasound in 12 months"
+        : "No routine imaging follow-up",
+      ...details,
+      _severity: "success",
+    };
+  }
+  return {
+    "O-RADS Category": "O-RADS US 3 - Low Risk",
+    "Malignancy Risk": "1% to <10%",
+    Management: "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.",
+    ...details,
+    _severity: "warning",
+  };
+}
+
 function computeORADSUS(vals) {
   const {
-    us_menopausal = "",
     us_finding = "",
     us_size = "",
     us_inner_wall = "",
@@ -393,10 +475,6 @@ function computeORADSUS(vals) {
     us_shadowing = "",
   } = vals;
 
-  if (!us_finding) {
-    return { Error: "Please select the primary US finding." };
-  }
-
   const size = parseFloat(us_size) || 0;
   const cs = parseInt(us_color_score) || 1;
 
@@ -404,34 +482,10 @@ function computeORADSUS(vals) {
   if (us_finding === "normal") {
     return {
       "O-RADS Category": "O-RADS US 1 - Normal/Physiologic",
-      "Malignancy Risk": "0%",
+      "Malignancy Risk": "N/A",
       Management: "No follow-up needed",
       _severity: "success",
     };
-  }
-
-  // Simple cyst
-  if (us_finding === "simple_cyst") {
-    if (size <= 10) {
-      return {
-        "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
-        "Malignancy Risk": "<1%",
-        Management:
-          us_menopausal === "premenopausal"
-            ? "No follow-up needed"
-            : "Consider 1-year follow-up",
-        Lesion: `Simple cyst ${size}cm`,
-        _severity: "success",
-      };
-    } else {
-      return {
-        "O-RADS Category": "O-RADS US 3 - Low Risk",
-        "Malignancy Risk": "1-10%",
-        Management: "Gynecologist evaluation",
-        Lesion: `Large simple cyst ${size}cm`,
-        _severity: "warning",
-      };
-    }
   }
 
   // Classic benign

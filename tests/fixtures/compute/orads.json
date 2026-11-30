@@ -1,0 +1,142 @@
+{
+  "calculatorId": "orads",
+  "calculatorName": "ACR O-RADS",
+  "version": "us-v2022-simple-cyst-and-active-exam",
+  "cases": [
+    {
+      "id": "blank-size-withholds-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "positive lesion size"}]}
+    },
+    {
+      "id": "zero-size-withholds-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "0", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "positive lesion size"}]}
+    },
+    {
+      "id": "negative-size-withholds-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "-2", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "positive lesion size"}]}
+    },
+    {
+      "id": "nonfinite-size-withholds-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "Infinity", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "positive lesion size"}]}
+    },
+    {
+      "id": "malformed-size-withholds-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "8 cm", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "positive lesion size"}]}
+    },
+    {
+      "id": "hexadecimal-size-withholds-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "0x8", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "positive lesion size"}]}
+    },
+    {
+      "id": "unknown-menopause-withholds-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "", "us_size": "8", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "menopausal status"}]}
+    },
+    {
+      "id": "unknown-exam-completeness-withholds-assessment",
+      "inputs": {"modality": "us", "study_complete": "", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "8", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "exam completeness"}]}
+    },
+    {
+      "id": "unanswered-peritoneal-withholds-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "8", "peritoneal": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "peritoneal findings"}]}
+    },
+    {
+      "id": "uncertain-peritoneal-withholds-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "8", "peritoneal": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "peritoneal findings"}]}
+    },
+    {
+      "id": "premenopausal-3-cm-ovarian-follicle",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "3", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 1 - Normal/Physiologic"}, {"key": "Malignancy Risk", "equals": "N/A"}, {"key": "Lesion", "equals": "Physiologic follicle 3 cm"}]}
+    },
+    {
+      "id": "explicit-physiologic-finding",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal", "us_menopausal": "premenopausal", "us_size": "3", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 1 - Normal/Physiologic"}]}
+    },
+    {
+      "id": "premenopausal-3.01-cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "3.01", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Malignancy Risk", "equals": "<1%"}, {"key": "Management", "equals": "No routine imaging follow-up"}]}
+    },
+    {
+      "id": "premenopausal-5.00-cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "5.00", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Malignancy Risk", "equals": "<1%"}, {"key": "Management", "equals": "No routine imaging follow-up"}]}
+    },
+    {
+      "id": "premenopausal-5.01-cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "5.01", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Malignancy Risk", "equals": "<1%"}, {"key": "Management", "equals": "Follow-up ultrasound in 12 months"}]}
+    },
+    {
+      "id": "premenopausal-8-cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "8", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Malignancy Risk", "equals": "<1%"}, {"key": "Management", "equals": "Follow-up ultrasound in 12 months"}]}
+    },
+    {
+      "id": "premenopausal-9.99-cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "9.99", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Malignancy Risk", "equals": "<1%"}, {"key": "Management", "equals": "Follow-up ultrasound in 12 months"}]}
+    },
+    {
+      "id": "postmenopausal-3.00-cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "postmenopausal", "us_size": "3.00", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Malignancy Risk", "equals": "<1%"}, {"key": "Management", "equals": "No routine imaging follow-up"}]}
+    },
+    {
+      "id": "postmenopausal-3.01-cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "postmenopausal", "us_size": "3.01", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Malignancy Risk", "equals": "<1%"}, {"key": "Management", "equals": "Follow-up ultrasound in 12 months"}]}
+    },
+    {
+      "id": "smooth-simple-cyst-10.00-cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "10.00", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk"}, {"key": "Malignancy Risk", "equals": "1% to <10%"}, {"key": "Management", "equals": "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months."}]}
+    },
+    {
+      "id": "smooth-simple-cyst-10.01-cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "10.01", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk"}, {"key": "Malignancy Risk", "equals": "1% to <10%"}, {"key": "Management", "equals": "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months."}]}
+    },
+    {
+      "id": "smooth-simple-cyst-12-cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "12", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk"}, {"key": "Malignancy Risk", "equals": "1% to <10%"}, {"key": "Management", "equals": "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months."}]}
+    },
+    {
+      "id": "normal-us-ignores-hidden-peritoneal",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal", "us_menopausal": "premenopausal", "us_size": "8", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 1 - Normal/Physiologic"}]}
+    },
+    {
+      "id": "unfinished-mri-ignores-hidden-peritoneal",
+      "inputs": {"modality": "mri", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "8", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "primary MRI finding"}]}
+    },
+    {
+      "id": "explicit-incomplete-exam",
+      "inputs": {"modality": "us", "study_complete": "no", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "8", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 0 - Incomplete"}]}
+    },
+    {
+      "id": "qualifying-peritoneal-finding-on-active-us-branch",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "12", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Lesion", "equals": "Simple ovarian cyst 12 cm"}, {"key": "Guideline", "equals": "ACR O-RADS US v2022"}, {"key": "Management context", "includes": "average-risk patients without acute symptoms"}]}
+    },
+    {
+      "id": "peritoneal-finding-with-low-risk-cyst-requires-clinical-review",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "5", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the peritoneal findings"}]}
+    }
+  ]
+}
