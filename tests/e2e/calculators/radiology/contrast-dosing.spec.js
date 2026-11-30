@@ -444,6 +444,35 @@ test.describe("IV Contrast Dosing Calculator", () => {
       await expect(results).toContainText("Heart failure or hypervolemia");
     });
 
+    test("keeps the dialysis fluid decision individualized in the result and copied report", async ({ page, browserName }) => {
+      await page.getByText("Kilograms (kg)").click();
+      await page.locator("#weight").fill("70");
+      await page.getByText("Centimeters (cm)").click();
+      await page.locator("#height").fill("175");
+      await page.getByRole("radio", { name: /^Male$/ }).check();
+      await page.getByRole("radio", { name: /Maintenance dialysis with residual kidney function/ }).check();
+      await page.getByRole("radio", { name: "No known heart failure or hypervolemic condition" }).check();
+      await page.locator("#contrast_agent").selectOption("300");
+      await page.locator("#study_type").selectOption("routine");
+      await page.locator("#iv_access").selectOption("20g");
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("If residual kidney function is present, prophylaxis is recommended");
+      await expect(results).toContainText("agree with the treating team on whether fluid is appropriate");
+      await expect(results).not.toContainText("apply the institutional isotonic-fluid protocol");
+
+      if (browserName === "chromium") {
+        await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+        await page.getByRole("button", { name: "Copy results", exact: true }).click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copied).toContain("If residual kidney function is present, prophylaxis is recommended");
+        expect(copied).toContain("Volume Expansion Safety: Confirm residual kidney function");
+        expect(copied).toContain("agree with the treating team on whether fluid is appropriate");
+        expect(copied).not.toContain("apply the institutional isotonic-fluid protocol");
+      }
+    });
+
     test("should not recommend CI-AKI prophylaxis for anuric maintenance dialysis", async ({ page }) => {
       await page.getByText("Kilograms (kg)").click();
       await page.fill('input[id="weight"]', "70");

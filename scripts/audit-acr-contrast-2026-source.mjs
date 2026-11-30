@@ -514,6 +514,12 @@ assert.equal(
   "Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors.",
   "the conditional recommendation stops above 45",
 );
+// Removing a fluid-tolerance warning does not establish residual function or a fluid prescription.
+const residualDialysis = casesById.get("dialysis-residual-function-higher-risk");
+const noVolumeRisk = ContrastDosing.compute({ ...residualDialysis.inputs, volume_expansion_risk: "none_known" });
+assert.match(noVolumeRisk["Volume Expansion Safety"], /confirm residual kidney function/i);
+assert.match(noVolumeRisk["Volume Expansion Safety"], /with the treating team/i);
+assert.doesNotMatch(noVolumeRisk["Volume Expansion Safety"], /apply the institutional isotonic-fluid protocol/i);
 const registryRecord = guidelineRegistry.records.find(
   (record) => record.calculator_id === fixture.calculatorId,
 );
