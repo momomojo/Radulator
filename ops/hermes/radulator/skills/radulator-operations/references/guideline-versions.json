@@ -779,7 +779,7 @@
       "implemented_version": "Local dosing model with ACR Manual on Contrast Media 2026 renal-safety and warming context",
       "basis_type": "clinical-guideline",
       "verification_status": "verified",
-      "last_verified": "2026-08-29",
+      "last_verified": "2026-11-30",
       "justification": "The exact ACR 2026 manual and official adult/pediatric reaction-card PDFs are byte-pinned and bound to executable renal-safety and warming vectors. Verification is deliberately limited to those claims and the official card links; the study-type iodine targets, volume cap, access-flow ranges, and saline-flush default remain locally encoded planning defaults rather than ACR-verified universal protocols.",
       "sources": [
         {
@@ -787,21 +787,21 @@
           "title": "ACR Manual on Contrast Media 2026",
           "role": "official-authority",
           "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/ACR-Manual-on-Contrast-Media.pdf",
-          "artifact_sha256": "24bfacd3344310d1546636f50aabba11d6458f432b3c8b1205d9c63efe751be2"
+          "artifact_sha256": "d75c37ac3783c708452bf96d480ba197d75c78412da30526c80f8991c38302dc"
         },
         {
           "authority": "American College of Radiology",
           "title": "ACR Adult Contrast Reaction Card",
           "role": "official-authority",
           "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/Contrast-Reaction-Card-Adult.pdf",
-          "artifact_sha256": "6c3d1225c05038659d83e001b49c3b04e6460bb99dace6823f6ca95c9b4cbc99"
+          "artifact_sha256": "ed7a2331e076e38f89576b6e46a0773a06c8c8cf1af4d2dde02556e4e735f639"
         },
         {
           "authority": "American College of Radiology",
           "title": "ACR Pediatric Contrast Reaction Card",
           "role": "official-authority",
           "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/Contrast-Reaction-Card-Pediatric.pdf",
-          "artifact_sha256": "3980e786cc9ae9f3d5edc8008b2ab48fb8ab0b7861d52fb7cd51cd43f5033b84"
+          "artifact_sha256": "ae2ed3447fcb0856235239b719785d2b2580768295aed551dcdebb11dbf17101"
         }
       ],
       "implementation_evidence": {
@@ -824,7 +824,8 @@
           ],
           "vector_ids": [
             "egfr-without-stability-status-fails-closed",
-            "stable-egfr-45-no-prophylaxis",
+            "stable-egfr-45-individual-high-risk-only",
+            "stable-egfr-above-45-no-prophylaxis",
             "stable-egfr-30-no-routine-prophylaxis",
             "stable-egfr-44-individual-high-risk-only",
             "stable-egfr-29-isotonic-prophylaxis",
@@ -840,9 +841,9 @@
           {
             "id": "acr-2026-stable-egfr-prophylaxis",
             "source_url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/ACR-Manual-on-Contrast-Media.pdf",
-            "source_sha256": "24bfacd3344310d1546636f50aabba11d6458f432b3c8b1205d9c63efe751be2",
-            "source_locator": "Manual PDF pp. 43-44 and 47 (printed pp. 40-41 and 44): stable eGFR risk evidence and prophylaxis indications",
-            "fact": "Stable eGFR 45 or greater is not an independent nephrotoxic risk factor; routine prophylaxis is not indicated for stable eGFR 30 or greater, while eGFR 30-44 may be considered individually only in high-risk circumstances.",
+            "source_sha256": "d75c37ac3783c708452bf96d480ba197d75c78412da30526c80f8991c38302dc",
+            "source_locator": "Manual PDF pp. 41 and 46 (printed pp. 39 and 44): recommendation 5.1, stable eGFR risk and conditional prophylaxis through 45",
+            "fact": "There is no evidence of elevated CI-AKI risk with IV iodinated contrast at stable eGFR of at least 45. At stable eGFR of at least 30 without major risk factors, prophylaxis is not indicated. In high-risk circumstances it may be considered from 30 through 45 inclusive.",
             "dimensions": [
               "scope",
               "threshold",
@@ -851,7 +852,8 @@
               "output"
             ],
             "vector_ids": [
-              "stable-egfr-45-no-prophylaxis",
+              "stable-egfr-45-individual-high-risk-only",
+              "stable-egfr-above-45-no-prophylaxis",
               "stable-egfr-30-no-routine-prophylaxis",
               "stable-egfr-44-individual-high-risk-only"
             ]
@@ -859,9 +861,9 @@
           {
             "id": "acr-2026-aki-and-egfr-under-30",
             "source_url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/ACR-Manual-on-Contrast-Media.pdf",
-            "source_sha256": "24bfacd3344310d1546636f50aabba11d6458f432b3c8b1205d9c63efe751be2",
-            "source_locator": "Manual PDF pp. 44-46 (printed pp. 41-43): AKI threshold unreliability, caution, standard diagnostic dose, volume expansion, and prophylaxis",
-            "fact": "For AKI, no serum creatinine or eGFR threshold adequately stratifies risk because serum creatinine is unreliable. AKI or stable eGFR below 30 enters the higher-risk pathway; use isotonic volume expansion when appropriate, prefer normal saline, recognize the ideal regimen is unknown, assess volume tolerance, and do not underdose diagnostic IV contrast solely to mitigate CI-AKI risk.",
+            "source_sha256": "d75c37ac3783c708452bf96d480ba197d75c78412da30526c80f8991c38302dc",
+            "source_locator": "Manual PDF pp. 41 and 43 (printed pp. 39 and 41): recommendations 5.1, 5.4, 7.1 and 10.1 on AKI, severe CKD, saline and diagnostic dose",
+            "fact": "Pre-existing AKI or stable eGFR below 30 in patients off chronic dialysis warrants prophylaxis. Normal saline is preferred when volume expansion is appropriate. The ideal regimen is uncertain. Weigh diagnostic benefit against risk in severe CKD and avoid dose reduction solely to prevent CI-AKI.",
             "dimensions": [
               "scope",
               "threshold",
@@ -878,9 +880,9 @@
           {
             "id": "acr-2026-dialysis-renal-function",
             "source_url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/ACR-Manual-on-Contrast-Media.pdf",
-            "source_sha256": "24bfacd3344310d1546636f50aabba11d6458f432b3c8b1205d9c63efe751be2",
-            "source_locator": "Manual PDF p. 47 (printed p. 44): anuric dialysis and residual renal function",
-            "fact": "Anuric end-stage kidney disease without a functioning transplant has no further renal injury to prevent, while dialysis patients with residual urine output should be treated as higher risk for loss of residual function.",
+            "source_sha256": "d75c37ac3783c708452bf96d480ba197d75c78412da30526c80f8991c38302dc",
+            "source_locator": "Manual PDF pp. 41 and 48 (printed pp. 39 and 46): recommendation 5.1 and maintenance dialysis with residual kidney function",
+            "fact": "Prophylaxis is not recommended in maintenance dialysis without residual renal function. With residual function it is recommended, with the amount of fluid, if any, individualized with the treating team because of volume sensitivity.",
             "dimensions": [
               "scope",
               "management",
@@ -895,8 +897,8 @@
           {
             "id": "acr-2026-contrast-warming",
             "source_url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/ACR-Manual-on-Contrast-Media.pdf",
-            "source_sha256": "24bfacd3344310d1546636f50aabba11d6458f432b3c8b1205d9c63efe751be2",
-            "source_locator": "Manual PDF p. 35 (printed p. 32): warming recommendations and limited evidence grades",
+            "source_sha256": "d75c37ac3783c708452bf96d480ba197d75c78412da30526c80f8991c38302dc",
+            "source_locator": "Manual PDF p. 32 (printed p. 30): warming question 1, viscosity, injection pressure and limited evidence",
             "fact": "Routine warming is not recommended for lower-viscosity iodinated agents; higher-viscosity warming may be considered selectively to reduce viscosity or injection pressure but is not a routine requirement.",
             "dimensions": [
               "management",
@@ -911,7 +913,7 @@
           {
             "id": "acr-adult-reaction-card-link",
             "source_url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/Contrast-Reaction-Card-Adult.pdf",
-            "source_sha256": "6c3d1225c05038659d83e001b49c3b04e6460bb99dace6823f6ca95c9b4cbc99",
+            "source_sha256": "ed7a2331e076e38f89576b6e46a0773a06c8c8cf1af4d2dde02556e4e735f639",
             "source_locator": "Official ACR Adult Contrast Reaction Card PDF",
             "fact": "The result directs suspected acute reactions to the linked official adult or pediatric reaction card and explicitly does not present the dosing calculator as a treatment algorithm.",
             "dimensions": [
@@ -926,7 +928,7 @@
           {
             "id": "acr-pediatric-reaction-card-link",
             "source_url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/Contrast-Reaction-Card-Pediatric.pdf",
-            "source_sha256": "3980e786cc9ae9f3d5edc8008b2ab48fb8ab0b7861d52fb7cd51cd43f5033b84",
+            "source_sha256": "ae2ed3447fcb0856235239b719785d2b2580768295aed551dcdebb11dbf17101",
             "source_locator": "Official ACR Pediatric Contrast Reaction Card PDF",
             "fact": "The result directs suspected acute reactions to the linked official adult or pediatric reaction card and explicitly does not present the dosing calculator as a treatment algorithm.",
             "dimensions": [
