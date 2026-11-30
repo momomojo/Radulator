@@ -90,6 +90,7 @@ const RELEASE_CONTROL_PREFIXES = [
   "scripts/promotion-chain",
   "scripts/reconcile-deployment",
   "scripts/release-policy",
+  "scripts/release-recovery-composition",
   "scripts/report-source-audit-drift",
   "scripts/rollback-request",
   "scripts/run-source-audits",
