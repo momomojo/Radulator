@@ -378,6 +378,11 @@ test.describe("IV Contrast Dosing Calculator", () => {
       const results = page.getByRole("status", { name: "Calculator results" });
       await expect(results).not.toContainText("ensure adequate hydration");
       await expect(results).not.toContainText("strongly recommended");
+
+      await page.locator("#egfr").fill("45.1");
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText("Stable eGFR 45.1");
+      await expect(results).not.toContainText("individual high-risk circumstances");
     });
 
     test("should indicate individualized isotonic prophylaxis for stable eGFR < 30", async ({ page }) => {

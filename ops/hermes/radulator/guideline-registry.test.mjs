@@ -1147,7 +1147,6 @@ async function assertExecutableImplementationEvidence(record, calculator) {
       [
         "egfr-without-stability-status-fails-closed",
         "stable-egfr-45-individual-high-risk-only",
-        "stable-egfr-above-45-no-prophylaxis",
         "stable-egfr-30-no-routine-prophylaxis",
         "stable-egfr-44-individual-high-risk-only",
         "stable-egfr-29-isotonic-prophylaxis",

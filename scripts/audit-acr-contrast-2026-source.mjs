@@ -44,7 +44,6 @@ const SOURCES = Object.freeze([
 const BOUND_VECTOR_IDS = Object.freeze([
   "egfr-without-stability-status-fails-closed",
   "stable-egfr-45-individual-high-risk-only",
-  "stable-egfr-above-45-no-prophylaxis",
   "stable-egfr-30-no-routine-prophylaxis",
   "stable-egfr-44-individual-high-risk-only",
   "stable-egfr-29-isotonic-prophylaxis",
@@ -507,6 +506,14 @@ for (const vectorId of BOUND_VECTOR_IDS) {
     vectorId,
   );
 }
+// Keep the same patient and change only the eGFR across the inclusive upper boundary.
+const at45 = casesById.get("stable-egfr-45-individual-high-risk-only");
+const above45 = ContrastDosing.compute({ ...at45.inputs, egfr: "45.1" });
+assert.equal(
+  above45["Renal Recommendation"],
+  "Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors.",
+  "the conditional recommendation stops above 45",
+);
 const registryRecord = guidelineRegistry.records.find(
   (record) => record.calculator_id === fixture.calculatorId,
 );
@@ -544,6 +551,7 @@ const audit = {
   source_resource_bindings: SOURCE_RESOURCE_BINDINGS.map((binding) => ({ ...binding })),
   registry_claim_locators: registryClaimLocators,
   bound_vector_ids: [...BOUND_VECTOR_IDS],
+  upper_neighbor_egfr: 45.1,
   runtime_vector_match:
     SOURCE_RUNTIME_BINDINGS.length === sourceTextVerification.verified_claim_ids.length,
   fixture_vector_match: BOUND_VECTOR_IDS.every((vectorId) => casesById.has(vectorId)),
@@ -554,6 +562,6 @@ if (process.argv.includes("--json")) {
   process.stdout.write(`${JSON.stringify(audit)}\n`);
 } else {
   console.log(
-    "ACR Contrast 2026 source audit passed: exact manual/cards, 13 page-extracted source statements, 14 explicit source bindings, and 11 executable vectors.",
+    "ACR Contrast 2026 source audit passed: exact manual/cards, 13 page-extracted source statements, 14 explicit source bindings, and 10 fixture vectors plus the upper-neighbor case.",
   );
 }
