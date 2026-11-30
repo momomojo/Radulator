@@ -393,8 +393,9 @@ Acute reactions require an emergency response protocol; use the official ACR adu
       diagnosticDoseNote =
         "Do not reduce the diagnostic contrast dose solely to mitigate CI-AKI risk. If IV contrast is clinically necessary, use a standard diagnostic dose after individualized risk-benefit assessment.";
       if (volume_expansion_risk === "none_known") {
-        volumeExpansionSafety =
-          "No known heart failure or hypervolemic condition was selected; apply the institutional isotonic-fluid protocol and monitor volume tolerance.";
+        volumeExpansionSafety = renal_status === "dialysis_residual"
+          ? "Confirm residual kidney function and agree with the treating team on whether fluid is appropriate and how much to give."
+          : "No known heart failure or hypervolemic condition was selected; apply the institutional isotonic-fluid protocol and monitor volume tolerance.";
       } else if (volume_expansion_risk === "heart_failure_or_hypervolemia") {
         volumeExpansionSafety =
           "Heart failure or hypervolemia may make volume expansion harmful; individualize or defer prophylaxis with the responsible clinical team before initiation.";
