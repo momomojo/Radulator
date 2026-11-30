@@ -327,7 +327,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
       await expect(results).not.toContainText("IV isotonic volume expansion is indicated");
     });
 
-    test("should not recommend prophylaxis for stable eGFR >= 45", async ({ page }) => {
+    test("should omit the high-risk exception for stable eGFR above 45", async ({ page }) => {
       await page.getByText("Kilograms (kg)").click();
       await page.fill('input[id="weight"]', "70");
       await page.getByText("Centimeters (cm)").click();
@@ -348,17 +348,17 @@ test.describe("IV Contrast Dosing Calculator", () => {
         page.locator("text=Prophylaxis is not indicated").first(),
       ).toBeVisible();
       await expect(
-        page.locator("text=not an independent nephrotoxic risk factor").first(),
+        page.locator("text=no evidence of elevated CI-AKI risk").first(),
       ).toBeVisible();
     });
 
-    test("should reserve prophylaxis at stable eGFR 30-44 for individual high-risk circumstances", async ({ page }) => {
+    test("should show the high-risk prophylaxis exception at stable eGFR exactly 45", async ({ page }) => {
       await page.getByText("Kilograms (kg)").click();
       await page.fill('input[id="weight"]', "70");
       await page.getByText("Centimeters (cm)").click();
       await page.fill('input[id="height"]', "175");
       await page.getByRole("radio", { name: /^Male$/ }).check();
-      await page.fill('input[id="egfr"]', "38");
+      await page.fill('input[id="egfr"]', "45");
       await page
         .getByRole("radio", { name: "Stable renal function / no known AKI" })
         .check();
@@ -370,7 +370,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       await expect(
-        page.locator("text=not indicated for the general population").first(),
+        page.locator("text=without major risk factors").first(),
       ).toBeVisible();
       await expect(
         page.locator("text=individual high-risk circumstances").first(),
@@ -378,6 +378,11 @@ test.describe("IV Contrast Dosing Calculator", () => {
       const results = page.getByRole("status", { name: "Calculator results" });
       await expect(results).not.toContainText("ensure adequate hydration");
       await expect(results).not.toContainText("strongly recommended");
+
+      await page.locator("#egfr").fill("45.1");
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText("Stable eGFR 45.1");
+      await expect(results).not.toContainText("individual high-risk circumstances");
     });
 
     test("should indicate individualized isotonic prophylaxis for stable eGFR < 30", async ({ page }) => {
@@ -434,9 +439,38 @@ test.describe("IV Contrast Dosing Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       const results = page.getByRole("status", { name: "Calculator results" });
-      await expect(results).toContainText("eGFR is unreliable for AKI risk stratification");
+      await expect(results).toContainText("AKI takes priority over a single eGFR");
       await expect(results).toContainText("IV isotonic volume expansion is indicated");
       await expect(results).toContainText("Heart failure or hypervolemia");
+    });
+
+    test("keeps the dialysis fluid decision individualized in the result and copied report", async ({ page, browserName }) => {
+      await page.getByText("Kilograms (kg)").click();
+      await page.locator("#weight").fill("70");
+      await page.getByText("Centimeters (cm)").click();
+      await page.locator("#height").fill("175");
+      await page.getByRole("radio", { name: /^Male$/ }).check();
+      await page.getByRole("radio", { name: /Maintenance dialysis with residual kidney function/ }).check();
+      await page.getByRole("radio", { name: "No known heart failure or hypervolemic condition" }).check();
+      await page.locator("#contrast_agent").selectOption("300");
+      await page.locator("#study_type").selectOption("routine");
+      await page.locator("#iv_access").selectOption("20g");
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("If residual kidney function is present, prophylaxis is recommended");
+      await expect(results).toContainText("agree with the treating team on whether fluid is appropriate");
+      await expect(results).not.toContainText("apply the institutional isotonic-fluid protocol");
+
+      if (browserName === "chromium") {
+        await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+        await page.getByRole("button", { name: "Copy results", exact: true }).click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copied).toContain("If residual kidney function is present, prophylaxis is recommended");
+        expect(copied).toContain("Volume Expansion Safety: Confirm residual kidney function");
+        expect(copied).toContain("agree with the treating team on whether fluid is appropriate");
+        expect(copied).not.toContain("apply the institutional isotonic-fluid protocol");
+      }
     });
 
     test("should not recommend CI-AKI prophylaxis for anuric maintenance dialysis", async ({ page }) => {
@@ -457,7 +491,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       const results = page.getByRole("status", { name: "Calculator results" });
-      await expect(results).toContainText("not at risk for further renal injury from iodinated contrast");
+      await expect(results).toContainText("Confirm absence of residual kidney function");
       await expect(results).toContainText(
         "Prophylaxis is not indicated for contrast-induced acute kidney injury (CI-AKI) prevention",
       );
