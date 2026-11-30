@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
 
 import {
   atomicWrite,
@@ -64,6 +67,23 @@ function candidateFixture(overrides = {}) {
 
 const temp = await mkdtemp(path.join(os.tmpdir(), "radulator-key-test-"));
 try {
+  const signCommand = fileURLToPath(new URL("./judge-attest.mjs", import.meta.url));
+  for (const [flag, present] of [
+    ["--model", ["--provider", "openai-codex"]],
+    ["--provider", ["--model", "gpt-6.2-sol"]],
+    ["--model", ["--model", "--provider", "openai-codex"]],
+    ["--model", ["--model", "   ", "--provider", "openai-codex"]],
+  ]) {
+    const result = spawnSync(process.execPath, [
+      signCommand, "sign", "--key-id", "synthetic-judge", "--role", "primary",
+      "--profile", "radulator", "--candidate", path.join(temp, "missing-candidate.json"),
+      "--decision", path.join(temp, "missing-decision.json"),
+      "--private-key", path.join(temp, "missing-key.pem"), ...present,
+    ], { encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(`${flag} is required.`), result.stderr);
+  }
+
   const nestedOutput = path.join(temp, "fresh-profile", "state", "attestation.json");
   await atomicWrite(nestedOutput, '{"ok":true}\n', 0o600);
   assert.equal(await readFile(nestedOutput, "utf8"), '{"ok":true}\n');
