@@ -61,7 +61,7 @@ sudo -u _radrelease /usr/bin/env -i PATH=/usr/bin:/bin "$dir/bin/node" \
   --recovery-file "$config/recovery.json"
 ```
 
-The recovery file applies only to the named mixed-change PR. Omit it for a conventional hotfix. Production promotions from `develop` continue to require a working protected release path for the full batch. Restore the previously recorded producer if the replacement fails commissioning, and verify branch protection after the restoration.
+The recovery file applies only to the named mixed-change PR. Omit it for a conventional hotfix. Before leaving the App installed as the required producer for ordinary releases, verify that an unattended `develop` promotion receives its signed full-batch status and deploys. If the App has only been commissioned for attended hotfixes, restore the original Actions producer after the recovery window and read back the strict CI requirements. The pinned standby controller remains available for future coupled failures.
 
 ## Prevent the same outage
 
