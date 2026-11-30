@@ -13,9 +13,9 @@ The composition report establishes what would ship. Release authorization additi
 
 ## Provision and verify the trusted recovery path
 
-The recovery path is for a direct production hotfix against the exact current `main` commit. It keeps integration promotions single-domain. A repository maintainer must first provision the independently reviewed gate, merge controller, and both Hermes judge consumers. Review and pin that revision separately from the clinical and tooling candidates. Confirm its authority on a test repository with the same branch protection and both judge roles before enabling it for Radulator.
+The recovery path is for a direct production hotfix against the exact current `main` commit. It keeps integration promotions single-domain. A repository maintainer must first provision the independently reviewed gate, merge controller, and both Hermes judge consumers. Review and pin that revision separately from the clinical and tooling candidates. Exercise the refusal cases using synthetic credentials, then rehearse the real candidate read-only with its exact repository, installation, CI and judge identities.
 
-Set `RADULATOR_RELEASE_RECOVERY_JSON` in the trusted workflows and both judge profiles. The owner supplies one JSON object with these exact keys.
+Provide the same authorization record to the trusted evaluator and both judge profiles. The Mac mini App reads the record from its root-owned configuration. The judges pass it to their collector and attestation commands as `RADULATOR_RELEASE_RECOVERY_JSON`. The owner supplies one JSON object with these exact keys.
 
 | Fields | Required value |
 | --- | --- |
@@ -26,7 +26,7 @@ Set `RADULATOR_RELEASE_RECOVERY_JSON` in the trusted workflows and both judge pr
 | `expiresAt` | UTC timestamp in JavaScript ISO form, including milliseconds |
 | `approvalCommentId` | Numeric ID of the repository owner's live approval comment |
 
-The owner posts the marker returned by `recoveryApprovalMarker(record)` as the whole PR comment. The marker hashes all fields except `approvalCommentId`, which GitHub allocates after posting. The evaluator requires the trusted configuration and an unedited comment authenticated to the repository owner's account. Keep write access to the workflow variable under maintainer control, separate from the judge jobs. Editing or deleting the comment revokes authority. The merger checks the comment and its edit history again immediately before submitting the merge. A later authorization requires a new comment ID.
+The owner posts the marker returned by `recoveryApprovalMarker(record)` as the whole PR comment. The marker hashes all fields except `approvalCommentId`, which GitHub allocates after posting. The evaluator requires the trusted configuration and an unedited comment authenticated to the repository owner's account. Only a maintainer may change the authorization configuration. Editing or deleting the comment revokes authority. The merger checks the comment and its edit history again immediately before submitting the merge. A later authorization requires a new comment ID.
 
 From the reviewed controller checkout, print the marker for the prepared JSON record before adding the comment ID.
 
@@ -41,6 +41,27 @@ The evaluator fetches the exact Git objects into an isolated bare repository and
 Exercise refusal on a stale base, expired maintainer authorization, an altered workflow or composition, a failed source audit, a missing or stale signature, and a changed merge head. A test with both fresh signatures and green full CI must make precisely the approved head eligible for the existing protected merge and deployment.
 
 An advance to `main` requires a new composition, a new approval, full CI, and both fresh signatures. Validate the served SHA and the changed calculator on radulator.com before closing the source-drift issue and the recovery record.
+
+## Mac mini release App
+
+The private `radulator-clinical-release` App is installed on `momomojo/Radulator`. The controller pins App ID `5999291`, installation `187642669`, the bot identity, the repository ID, the E2E workflow, and the registered public keys for both clinical reviewers. The judges continue signing with their own Hermes profiles. Jev supplies advisory evidence.
+
+1. A Mac mini administrator runs `provision-release-host.sh REVIEWED_COMMIT_SHA [ENCRYPTED_PKCS8_FILE]` from a verified copy of that exact revision. The installer fetches the public commit and checks the Node package digest and publisher. It installs a root-owned revision in `/Library/RadulatorRelease/revisions/`, validates the public judge map, and verifies account isolation. For first enrollment, encrypt the GitHub PEM on the owner’s Mac with `/usr/bin/openssl pkcs8 -topk8 -v2 aes-256-cbc -in <downloaded.pem> -out <encrypted.pem>`. Transfer the encrypted file and enter its passphrase locally at the installer prompt. The App key resides at `/Library/RadulatorRelease/config/app.pem`, owned by the non-login `_radrelease` account with mode 0400.
+2. Install the owner-approved record as `/Library/RadulatorRelease/config/recovery.json`, owned by root and readable by both Hermes profiles. Point the collectors and attestation commands at the reviewed revision and the same record. Use the fixed Node binary from that revision. Keep the current Hermes schedules, provider and signing identities.
+3. Run the read-only rehearsal for the candidate as shown below. Until each role has independently reviewed and signed the current evidence, a missing-signature verdict is expected. Once both signatures exist, repeat the rehearsal, require a successful verdict, and run `publish` with the same arguments. Read back the App’s check and commit status on the exact PR head.
+4. Replace only the release-authorization entry in the strict `main` rule with `Radulator Release App Authorization` scoped to App ID `5999291`. Retain the existing CI requirements and read back the complete ruleset, including its bypass list and strict setting. Use `merge` with the same arguments. The merge receipt verifies both Git parents and the tree. The resulting push to `main` starts the existing deployment and production smoke workflow. Verify the served build and the clinical cases before recording the release.
+
+```sh
+dir=/Library/RadulatorRelease/revisions/REVIEWED_COMMIT_SHA
+config=/Library/RadulatorRelease/config
+sudo -u _radrelease /usr/bin/env -i PATH=/usr/bin:/bin "$dir/bin/node" \
+  "$dir/ops/hermes/radulator/release-app.mjs" rehearse \
+  --pr PR_NUMBER --base FULL_MAIN_SHA --head FULL_PR_SHA \
+  --app-key-file "$config/app.pem" --judge-public-keys-file "$config/judge-public-keys.json" \
+  --recovery-file "$config/recovery.json"
+```
+
+The recovery file applies only to the named mixed-change PR. Omit it for a conventional hotfix. Production promotions from `develop` continue to require a working protected release path for the full batch. Restore the previously recorded producer if the replacement fails commissioning, and verify branch protection after the restoration.
 
 ## Prevent the same outage
 

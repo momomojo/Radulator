@@ -14,6 +14,10 @@ const BASE = "b".repeat(40);
 const FINGERPRINT = "c".repeat(64);
 const ACTIONS_APP_ID = 15368;
 const ACTIONS_BOT_ID = 41898282;
+const RELEASE_APP = {
+  appId: 2001, appSlug: "radulator-release-test", botId: 3001, botLogin: "radulator-release-test[bot]",
+  checkName: "Radulator Release App Gate", statusContext: "Radulator Release App Authorization",
+};
 const ENFORCEMENT_CONTEXT = "Radulator Clinical Release Authorization";
 const MAIN = "d".repeat(40);
 const DEPLOY_WORKFLOW_ID = 7001;
@@ -73,19 +77,26 @@ function statusFixture(overrides = {}) {
 }
 
 function decisionFixture(overrides = {}) {
+  const publisher = overrides.releasePublisher;
+  const appId = publisher?.appId ?? ACTIONS_APP_ID;
   return {
     pr: prFixture(overrides.pr),
     gateResult: gateFixture(overrides.gateResult),
-    checkRuns: overrides.checkRuns || [checkFixture()],
-    commitStatuses: overrides.commitStatuses || [statusFixture()],
+    checkRuns: overrides.checkRuns || [checkFixture(publisher && {
+      name: publisher.checkName, app: { id: appId, slug: publisher.appSlug },
+    })],
+    commitStatuses: overrides.commitStatuses || [statusFixture(publisher && {
+      context: publisher.statusContext, creator: { id: publisher.botId, login: publisher.botLogin },
+    })],
     branchRules: overrides.branchRules || [{
       type: "required_status_checks",
       parameters: {
         strict_required_status_checks_policy: true,
-        required_status_checks: [{ context: ENFORCEMENT_CONTEXT, integration_id: ACTIONS_APP_ID }],
+        required_status_checks: [{ context: publisher?.statusContext ?? ENFORCEMENT_CONTEXT, integration_id: appId }],
       },
     }],
-    expectedGateAppId: ACTIONS_APP_ID,
+    expectedGateAppId: appId,
+    releasePublisher: publisher,
   };
 }
 
@@ -342,6 +353,32 @@ assert.equal(evaluateAutoMerge(decisionFixture({
   assert.equal(evaluateAutoMerge(decisionFixture({ commitStatuses: [newerPending, newestSuccess] })).ok, true);
 }
 
+{
+  const decision = decisionFixture({ pr: { baseRef: "main" }, releasePublisher: RELEASE_APP });
+  const [check] = decision.checkRuns;
+  const [status] = decision.commitStatuses;
+  const laterLegacyCheck = checkFixture({ id: 5002, completed_at: "2026-08-23T20:11:00Z", conclusion: "failure" });
+  const laterLegacyStatus = statusFixture({ id: 6002, created_at: "2026-08-23T20:11:00Z", state: "pending" });
+  assert.equal(evaluateAutoMerge({
+    ...decision, checkRuns: [laterLegacyCheck, check], commitStatuses: [laterLegacyStatus, status],
+  }).reasonCode, "MERGE_AUTHORIZED", "updates to the legacy names cannot supersede the dedicated App's evidence");
+  assert.equal(evaluateAutoMerge({ ...decision, branchRules: decisionFixture().branchRules }).reasonCode, "BASE_UPDATE_NOT_SERVER_ENFORCED");
+  assert.equal(evaluateAutoMerge({ ...decision, checkRuns: [laterLegacyCheck] }).reasonCode, "MISSING_GATE_CHECK");
+  assert.equal(evaluateAutoMerge({ ...decision, commitStatuses: [laterLegacyStatus] }).reasonCode, "MISSING_GATE_AUTHORIZATION_STATUS");
+
+  const laterStatus = { ...laterLegacyStatus, context: RELEASE_APP.statusContext };
+  const laterCheck = checkFixture({
+    name: RELEASE_APP.checkName, id: 5002, status: "in_progress", conclusion: null, completed_at: null, started_at: "2026-08-23T20:11:00Z",
+  });
+  assert.equal(evaluateAutoMerge({ ...decision, commitStatuses: [status, laterStatus] }).reasonCode, "GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH");
+  assert.equal(evaluateAutoMerge({ ...decision, checkRuns: [check, laterCheck] }).reasonCode, "GATE_CHECK_IDENTITY_MISMATCH");
+  assert.equal(evaluateAutoMerge({ ...decision, checkRuns: [{ ...check, app: { ...check.app, slug: "github-actions" } }] }).reasonCode, "GATE_CHECK_IDENTITY_MISMATCH");
+  assert.equal(evaluateAutoMerge({ ...decision, commitStatuses: [{ ...status, creator: { ...status.creator, id: ACTIONS_BOT_ID } }] }).reasonCode, "GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH");
+  assert.equal(evaluateAutoMerge({
+    ...decision, checkRuns: [{ ...check, html_url: null }], commitStatuses: [{ ...status, target_url: null }],
+  }).reasonCode, "GATE_AUTHORIZATION_STATUS_CHECK_LINK_MISMATCH");
+}
+
 console.log("approval-bound automatic merge tests passed");
 
 {
@@ -396,8 +433,11 @@ console.log("approval-bound automatic merge tests passed");
   assert.ok(statusHeadShas.every((headSha) => headSha === HEAD), "every status query must be scoped to the exact current head");
 }
 
-{
+for (const publisher of [undefined, RELEASE_APP]) {
   const mergeSha = "e".repeat(40);
+  const treeSha = "f".repeat(40);
+  const headCommit = { sha: HEAD, tree: { sha: treeSha } };
+  const mergeCommit = { sha: mergeSha, tree: { sha: treeSha }, parents: [{ sha: BASE }, { sha: HEAD }] };
   const state = {
     pr: prFixture({ baseRef: "main" }),
     requiredCi: ["Smoke Tests", "Targeted Calculator Tests", "Full Test Suite"],
@@ -407,18 +447,43 @@ console.log("approval-bound automatic merge tests passed");
     publicKeys: {},
   };
   const deploymentDispatches = [];
-  const result = await runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+  const releaseEvidence = decisionFixture({ releasePublisher: publisher });
+  const dedicatedEnv = publisher && {
+    RADULATOR_RELEASE_APP_ID: String(publisher.appId),
+    RADULATOR_RELEASE_APP_SLUG: publisher.appSlug,
+    RADULATOR_RELEASE_APP_BOT_ID: String(publisher.botId),
+    RADULATOR_RELEASE_TARGET_BASE_SHA: BASE,
+    RADULATOR_RELEASE_TARGET_HEAD_SHA: HEAD,
+    PR_NUMBER: "123",
+  };
+  const livePr = { number: 123, base: { ref: "main", sha: BASE }, head: { sha: HEAD }, mergeable_state: "clean" };
+  const options = {
+    env: {
+      RADULATOR_AUTO_MERGE_ENABLED: "true",
+      RADULATOR_CI_APP_ID: String(ACTIONS_APP_ID),
+      ...dedicatedEnv,
+    },
     api: {
       ...productionLaneApi(),
-      async findPullNumbers() { return [123]; },
+      async findPullNumbers() { assert.equal(publisher, undefined, "the dedicated App has a single pinned PR"); return [123]; },
       async loadGateState() { return structuredClone(state); },
-      async getBranchRules() { return decisionFixture().branchRules; },
-      async listCheckRuns() { return [checkFixture()]; },
-      async listCommitStatuses() { return [statusFixture()]; },
+      async getBranchRules() { return releaseEvidence.branchRules; },
+      async listCheckRuns() { return releaseEvidence.checkRuns; },
+      async listCommitStatuses() { return releaseEvidence.commitStatuses; },
       async merge() { return { merged: true, sha: mergeSha }; },
-      async getMergeability() { return { mergeable: true, mergeable_state: "clean", head: { sha: HEAD } }; },
-      async getPr() { return { merged: true, state: "closed", merge_commit_sha: mergeSha }; },
+      async getMergeability() { return livePr; },
+      async getPr() {
+        return {
+          ...livePr, merged: true, state: "closed", merge_commit_sha: mergeSha,
+          merged_by: publisher && { id: publisher.botId, login: publisher.botLogin },
+        };
+      },
+      async getGitCommit(sha) {
+        assert.ok(publisher, "historical Actions merges use the original receipt");
+        if (sha === HEAD) return headCommit;
+        assert.equal(sha, mergeSha);
+        return mergeCommit;
+      },
       async dispatchDeployment(payload) {
         deploymentDispatches.push(payload);
         return { accepted: true, eventType: "radulator-auto-merge-deploy" };
@@ -426,9 +491,66 @@ console.log("approval-bound automatic merge tests passed");
     },
     evaluateGateImpl: () => gateFixture(),
     fingerprintImpl: () => "stable",
-  });
-  assert.deepEqual(deploymentDispatches, [{ ref: mergeSha, prNumber: 123, sourceHeadSha: HEAD }]);
-  assert.equal(result[0].deploymentDispatched, true);
+  };
+  const result = await runAutoMerge(options);
+  assert.equal(result[0].reasonCode, "MERGED");
+  assert.deepEqual(result[0].mergeReceipt, publisher ? { parents: [BASE, HEAD], treeSha } : undefined);
+  assert.deepEqual(deploymentDispatches, publisher ? [] : [{ ref: mergeSha, prNumber: 123, sourceHeadSha: HEAD }]);
+  assert.equal(result[0].deploymentDispatched, !publisher);
+  if (!publisher) continue;
+
+  const forbidWrite = () => assert.fail("unexpected write");
+  const guarded = { ...options.api, merge: forbidWrite, updateBranch: forbidWrite };
+  for (const changedOnRead of [1, 2, 3]) {
+    let reads = 0;
+    await assert.rejects(runAutoMerge({ ...options, api: {
+      ...guarded,
+      async loadGateState() {
+        return ++reads === changedOnRead ? { ...state, pr: { ...state.pr, headSha: MAIN } } : state;
+      },
+    } }), /target/i);
+  }
+  for (const drift of [{ number: 124 }, { base: { ref: "develop", sha: BASE } }, { base: { ref: "main", sha: MAIN } }, { head: { sha: MAIN } }]) {
+    await assert.rejects(runAutoMerge({ ...options, api: {
+      ...guarded, async getMergeability() { return { ...livePr, ...drift }; },
+    } }), /target/i);
+  }
+  let preflightReads = 0;
+  await assert.rejects(runAutoMerge({ ...options, api: {
+    ...guarded,
+    async getMergeability() {
+      return ++preflightReads === 1 ? livePr : { ...livePr, base: { ref: "main", sha: MAIN } };
+    },
+  } }), /target/i, "a base change after the first mergeability read must hold the merge");
+  for (const refusal of [false, true]) {
+    let refused = false;
+    const behind = await runAutoMerge({ ...options, api: {
+      ...guarded,
+      async getMergeability() { return !refusal || refused ? { ...livePr, mergeable_state: "behind" } : livePr; },
+      async merge() {
+        assert.equal(refusal, true, "a known behind target must be held without a merge attempt");
+        refused = true;
+        throw Object.assign(new Error("protected merge refused"), { status: 405 });
+      },
+    } });
+    assert.equal(behind[0].reasonCode, "RELEASE_TARGET_BEHIND");
+  }
+  await assert.rejects(runAutoMerge({ ...options, api: {
+    ...options.api,
+    async getPr() { return { ...await options.api.getPr(), merged_by: { id: ACTIONS_BOT_ID, login: "github-actions[bot]" } }; },
+  } }), /configured release App as its merger/);
+  for (const [readHead, readMerge] of [
+    [headCommit, { ...mergeCommit, parents: [{ sha: HEAD }, { sha: BASE }] }],
+    [headCommit, { ...mergeCommit, parents: [...mergeCommit.parents, { sha: MAIN }] }],
+    [headCommit, { ...mergeCommit, tree: { sha: MAIN } }],
+    [{ ...headCommit, sha: MAIN }, mergeCommit],
+    [headCommit, { ...mergeCommit, sha: MAIN }],
+    [{ sha: HEAD }, { ...mergeCommit, tree: null }],
+  ]) {
+    await assert.rejects(runAutoMerge({ ...options, api: {
+      ...options.api, async getGitCommit(sha) { return sha === HEAD ? readHead : readMerge; },
+    } }), /parents and tree/, "the result must prove the exact protected merge commit parents and tree");
+  }
 }
 
 {

@@ -39,6 +39,53 @@ const CI_APP_ID = 15368;
 const CHECK_SUITE_ID = 700;
 const E2E_WORKFLOW_NAME = "E2E Tests";
 const REPOSITORY = "momomojo/Radulator";
+const releaseAppEnv = {
+  RADULATOR_RELEASE_APP_ID: "98765",
+  RADULATOR_RELEASE_APP_SLUG: "radulator-release-test",
+  RADULATOR_RELEASE_APP_BOT_ID: "67890",
+};
+const actionsPublisher = independentGate.configuredReleasePublisher({});
+const appPublisher = independentGate.configuredReleasePublisher(releaseAppEnv);
+const releaseTargetEnv = {
+  ...releaseAppEnv, PR_NUMBER: "99", RADULATOR_RELEASE_TARGET_BASE_SHA: BASE, RADULATOR_RELEASE_TARGET_HEAD_SHA: HEAD,
+};
+const releaseTarget = independentGate.configuredReleaseTarget(releaseTargetEnv, appPublisher);
+assert.deepEqual(releaseTarget, { prNumber: 99, baseRef: "main", baseSha: BASE, headSha: HEAD });
+assert.equal(independentGate.configuredReleaseTarget({}, actionsPublisher), null);
+for (const field of ["PR_NUMBER", "RADULATOR_RELEASE_TARGET_BASE_SHA", "RADULATOR_RELEASE_TARGET_HEAD_SHA"]) {
+  const missing = { ...releaseTargetEnv };
+  delete missing[field];
+  assert.throws(() => independentGate.configuredReleaseTarget(missing, appPublisher), /release target/i);
+}
+for (const invalid of [
+  { PR_NUMBER: "99.0" }, { RADULATOR_RELEASE_TARGET_BASE_SHA: "main" }, { RADULATOR_RELEASE_TARGET_HEAD_SHA: HEAD.slice(0, 7) },
+]) assert.throws(() => independentGate.configuredReleaseTarget({ ...releaseTargetEnv, ...invalid }, appPublisher), /release target/i);
+assert.deepEqual(actionsPublisher, {
+  appId: 15368, appSlug: "github-actions", botId: 41898282, botLogin: "github-actions[bot]",
+  checkName: REQUIRED_CONTEXT, statusContext: "Radulator Clinical Release Authorization",
+});
+assert.deepEqual(appPublisher, {
+  appId: 98765, appSlug: "radulator-release-test", botId: 67890, botLogin: "radulator-release-test[bot]",
+  checkName: "Radulator Release App Gate", statusContext: "Radulator Release App Authorization",
+});
+assert.deepEqual(independentGate.configuredReleasePublisher({
+  RADULATOR_RELEASE_APP_ID: "15368", RADULATOR_RELEASE_APP_SLUG: "github-actions", RADULATOR_RELEASE_APP_BOT_ID: "41898282",
+}), actionsPublisher);
+for (const variable of Object.keys(releaseAppEnv)) {
+  const incomplete = { ...releaseAppEnv };
+  delete incomplete[variable];
+  assert.throws(() => independentGate.configuredReleasePublisher(incomplete), /release publisher/i);
+  assert.throws(() => independentGate.configuredReleasePublisher({ [variable]: "" }), /release publisher/i);
+}
+for (const override of [
+  { RADULATOR_RELEASE_APP_ID: "0" }, { RADULATOR_RELEASE_APP_ID: "1e3" },
+  { RADULATOR_RELEASE_APP_BOT_ID: "9007199254740992" }, { RADULATOR_RELEASE_APP_BOT_ID: " 67890" },
+  { RADULATOR_RELEASE_APP_SLUG: "release[bot]" }, { RADULATOR_RELEASE_APP_SLUG: "other/release" },
+  { RADULATOR_RELEASE_APP_ID: "15368" }, { RADULATOR_RELEASE_APP_SLUG: "github-actions" },
+  { RADULATOR_RELEASE_APP_BOT_ID: "41898282" },
+]) {
+  assert.throws(() => independentGate.configuredReleasePublisher({ ...releaseAppEnv, ...override }), /release publisher/i);
+}
 
 assert.deepEqual(
   relevantLabelsDigest(["ready-for-gate", "release-remediation", "unrelated"]).labels,
@@ -406,7 +453,7 @@ function expectWaiting(reasonCode, options = {}) {
     reasonCode: "PASS", eligible: true, summary: "Exact-state fixture",
   };
   const completed = {
-    id: checkId, name: REQUIRED_CONTEXT, head_sha: HEAD, app: { id: CI_APP_ID },
+    id: checkId, name: REQUIRED_CONTEXT, head_sha: HEAD, app: { id: CI_APP_ID, slug: "github-actions" },
     status: "completed", conclusion: result.conclusion, external_id: `radulator-clinical-gate/v1/${result.fingerprint}`,
     html_url: `https://github.com/${REPOSITORY}/runs/${checkId}`,
   };
@@ -461,6 +508,111 @@ function expectWaiting(reasonCode, options = {}) {
   const denied = [];
   await assert.rejects(publishWith(() => { throw Object.assign(new Error("forbidden"), { status: 403 }); }, denied), /forbidden/);
   assert.deepEqual(denied, ["PATCH", "GET"]);
+}
+
+{
+  const state = gateFixture({ pr: { baseRef: "main" } });
+  const result = evaluateGate(state);
+  const prUrl = `https://github.com/${REPOSITORY}/pull/${state.pr.number}`;
+  const check = {
+    id: 9700, name: appPublisher.checkName, head_sha: HEAD, status: "completed", conclusion: "success",
+    external_id: `radulator-clinical-gate/v1/${result.fingerprint}`,
+    html_url: `https://github.com/${REPOSITORY}/runs/9700`,
+    app: { id: appPublisher.appId, slug: appPublisher.appSlug },
+  };
+  const creator = { id: appPublisher.botId, login: appPublisher.botLogin };
+  function readCheck(remoteCheck) {
+    return independentGate.completeAndVerifyCheck("token", "momomojo", "Radulator", check.id, result, {
+      publisher: appPublisher,
+      async request(_token, _path, options) {
+        if (options) assert.equal(JSON.parse(options.body).name, appPublisher.checkName);
+        return remoteCheck;
+      },
+    });
+  }
+  function readStatus(payload, remoteCreator) {
+    const status = { ...payload, id: 9800, creator: remoteCreator };
+    return independentGate.publishAuthorizationStatus("token", "momomojo", "Radulator", HEAD, payload, {
+      publisher: appPublisher,
+      request: async () => status,
+      list: async () => [status],
+    });
+  }
+  const published = [];
+  const outcome = await independentGate.runGateForPullRequest({
+    prNumber: state.pr.number, initial: { ...state.pr, url: prUrl }, publisher: appPublisher, target: releaseTarget, dryRun: false,
+    runId: "manual", runUrl: "https://github.com/momomojo/Radulator/actions/runs/manual",
+    api: {
+      loadPr: async () => state.pr,
+      loadState: async () => state,
+      createCheck: async () => check,
+      completeAndVerify: () => readCheck(check),
+      async publishStatus(_head, payload) { published.push(await readStatus(payload, creator)); },
+    },
+  });
+  assert.equal(outcome.error, null);
+  assert.deepEqual(published.map(({ state, target_url, context }) => [state, target_url, context]), [
+    ["pending", prUrl, appPublisher.statusContext], ["success", check.html_url, appPublisher.statusContext],
+  ]);
+  const payload = independentGate.authorizationStatusPayload(result, check, appPublisher);
+  await assert.rejects(readStatus({ ...payload, context: actionsPublisher.statusContext }, creator), /payload is malformed/);
+  await assert.rejects(readStatus(payload, { ...creator, id: actionsPublisher.botId }), /exact readback/);
+  await assert.rejects(readStatus(payload, { ...creator, login: actionsPublisher.botLogin }), /exact readback/);
+  await assert.rejects(readCheck({ ...check, name: actionsPublisher.checkName }), /exact readback/);
+  await assert.rejects(readCheck({ ...check, app: { ...check.app, id: actionsPublisher.appId } }), /exact readback/);
+  await assert.rejects(readCheck({ ...check, app: { ...check.app, slug: actionsPublisher.appSlug } }), /exact readback/);
+}
+
+{
+  const state = gateFixture({ pr: { baseRef: "main" } });
+  const initial = { ...state.pr, url: `https://github.com/${REPOSITORY}/pull/99` };
+  const newBase = { baseSha: "d".repeat(40) };
+  const newHead = { headSha: "e".repeat(40) };
+  const retarget = { baseRef: "develop" };
+  for (const change of [retarget, newBase, newHead, { number: 100 }]) {
+    assert.throws(() => independentGate.assertReleaseTarget({ ...initial, ...change }, releaseTarget), /release target/);
+  }
+
+  async function publication({ prewrite = {}, loaded = {}, evaluationError = false } = {}) {
+    let reads = 0;
+    let stateLoads = 0;
+    const writes = [];
+    const outcome = await independentGate.runGateForPullRequest({
+      initial, prNumber: 99, publisher: appPublisher, target: releaseTarget, dryRun: false,
+      evaluateGateImpl: evaluationError ? () => { throw new Error("evaluation failed"); } : evaluateGate,
+      api: {
+        loadPr: async () => ({ ...initial, ...prewrite[++reads] }),
+        loadState: async () => ({ ...state, pr: { ...initial, ...loaded[++stateLoads] } }),
+        async publishStatus(_head, payload) { writes.push(payload.state); },
+        async createCheck(headSha) { writes.push("create"); return { id: 9700, head_sha: headSha }; },
+        async completeAndVerify(_check, result) { writes.push(`check-${result.conclusion}`); return TARGET; },
+      },
+    });
+    return { outcome, writes };
+  }
+  for (const [prewrite, expected] of [
+    [{ 1: retarget }, []],
+    [{ 2: newBase }, ["pending"]],
+    [{ 3: newHead }, ["pending", "create"]],
+    [{ 4: retarget }, ["pending", "create", "check-success"]],
+  ]) {
+    const { outcome, writes } = await publication({ prewrite });
+    assert.match(outcome.error.message, /release target/);
+    assert.deepEqual(writes, expected, "a changed PR stops publication without following it to another revision");
+  }
+  for (const [loaded, expected] of [
+    [{ 1: { number: 100 } }, ["pending", "create"]],
+    [{ 2: newBase }, ["pending", "create"]],
+    [{ 3: retarget }, ["pending", "create", "check-success", "success"]],
+  ]) {
+    const { outcome, writes } = await publication({ loaded });
+    assert.match(outcome.error.message, /release target/);
+    assert.deepEqual(writes, expected, "a mismatched state cannot trigger a write in the error handler");
+  }
+  const failed = await publication({ evaluationError: true, prewrite: { 3: newBase } });
+  assert.match(failed.outcome.error.message, /evaluation failed/);
+  assert.match(failed.outcome.publicationError.message, /release target/);
+  assert.deepEqual(failed.writes, ["pending", "create"], "error publication also requires a fresh matching PR");
 }
 
 {
@@ -1000,6 +1152,11 @@ expectWaiting("MISSING_JUDGE_ROLE", { reviews: [] });
     });
     assert.equal(result.ok, false, `${label} mismatch must fail closed`);
   }
+  const alternateApp = resolveRequiredCi({
+    ...setup, pr, expectedWorkflowId: WORKFLOW_ID, expectedCiAppId: appPublisher.appId, expectedRepositoryFullName: REPOSITORY,
+    checkRuns: setup.checkRuns.map((check) => ({ ...check, app: { id: appPublisher.appId, slug: "github-actions" } })),
+  });
+  assert.equal(alternateApp.ok, false, "release App configuration cannot change the GitHub Actions E2E identity");
 }
 
 {
