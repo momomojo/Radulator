@@ -34,20 +34,6 @@
       }
     },
     {
-      "id": "stable-egfr-above-45-no-prophylaxis",
-      "description": "At 45.1 the high-risk exception for stable eGFR 30 through 45 no longer applies.",
-      "inputs": {
-        "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
-        "egfr": "45.1", "renal_status": "stable", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
-      },
-      "expect": {
-        "noError": true,
-        "fields": [
-          { "key": "Renal Recommendation", "equals": "Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors." }
-        ]
-      }
-    },
-    {
       "id": "stable-egfr-30-no-routine-prophylaxis",
       "description": "Stable eGFR exactly 30 remains outside routine prophylaxis for the general population.",
       "inputs": {

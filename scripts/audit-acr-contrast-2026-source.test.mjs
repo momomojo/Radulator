@@ -132,11 +132,12 @@ assert.deepEqual(audit.registry_claim_locators, {
   "acr-2026-contrast-warming":
     "Manual PDF p. 32 (printed p. 30): warming question 1, viscosity, injection pressure and limited evidence",
 });
-assert.equal(audit.bound_vector_ids.length, 11);
+assert.equal(audit.bound_vector_ids.length, 10);
+assert.equal(audit.upper_neighbor_egfr, 45.1);
 assert.equal(audit.runtime_vector_match, true);
 assert.equal(audit.fixture_vector_match, true);
 assert.equal(audit.source_bytes_committed, false);
 
 console.log(
-  "ACR Contrast 2026 source audit verified exact manual/card bytes, 13 page-extracted source statements, 14 explicit source bindings, and 11 executable renal/warming vectors.",
+  "ACR Contrast 2026 source audit verified exact manual/card bytes, 13 page-extracted source statements, 14 explicit source bindings, and 10 fixture vectors plus the upper-neighbor case.",
 );
