@@ -218,7 +218,7 @@ function argument(name, fallback = null) {
 
 function requiredArgument(name) {
   const value = argument(name);
-  if (!value) throw new Error(`${name} is required.`);
+  if (!value?.trim() || value.trimStart().startsWith("--")) throw new Error(`${name} is required.`);
   return value;
 }
 
@@ -248,23 +248,19 @@ async function runVerifyKeyPair() {
 }
 
 async function runSign() {
+  const identity = {
+    keyId: requiredArgument("--key-id"),
+    role: requiredArgument("--role"),
+    profile: requiredArgument("--profile"),
+    model: requiredArgument("--model"),
+    provider: requiredArgument("--provider"),
+  };
   const [candidate, decision, privateKey] = await Promise.all([
     readFile(requiredArgument("--candidate"), "utf8").then(JSON.parse),
     readFile(requiredArgument("--decision"), "utf8").then(JSON.parse),
     readFile(requiredArgument("--private-key"), "utf8"),
   ]);
-  const record = signCandidate({
-    candidate,
-    decision,
-    identity: {
-      keyId: requiredArgument("--key-id"),
-      role: requiredArgument("--role"),
-      profile: requiredArgument("--profile"),
-      model: argument("--model", "gpt-5.6-sol"),
-      provider: argument("--provider", "openai-codex"),
-    },
-    privateKey,
-  });
+  const record = signCandidate({ candidate, decision, identity, privateKey });
   const output = requiredArgument("--output");
   await atomicWrite(output, `${JSON.stringify(record, null, 2)}\n`, 0o600);
   console.log(JSON.stringify({ output, pr: record.pr, headSha: record.head_sha, verdict: record.verdict, role: record.judge.role }));

@@ -452,7 +452,7 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((self.radulator_home / "state" / "radulator-release-control.json").exists())
         agent_jobs = [job for job in plan["jobs"] if not job.get("no_agent")]
         for job in agent_jobs:
-            self.assertEqual(job["model"], "gpt-5.6-sol")
+            self.assertEqual(job["model"], "gpt-6.2-sol")
             self.assertEqual(job["provider"], "openai-codex")
             self.assertNotIn("effort", job)
             self.assertNotIn("reasoning_effort", job)
@@ -492,10 +492,11 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("Process at most 2 oldest first", seed_convert["prompt"])
         self.assertIn("authoritative readback", seed_convert["prompt"])
         self.assertIn("NEEDS_FIX is not a terminal hold", seed_convert["prompt"])
-        self.assertEqual(seed_convert["model"], "gpt-5.6-sol")
+        self.assertEqual(seed_convert["model"], "gpt-6.2-sol")
         self.assertEqual(seed_convert["provider"], "openai-codex")
         self.assertFalse(seed_convert["enabled"])
         judge_jobs = [job for job in plan["jobs"] if job["name"].startswith("radulator-clinical-judge-")]
+        self.assertTrue(all("--model gpt-6.2-sol --provider openai-codex" in job["prompt"] for job in judge_jobs))
         self.assertTrue(all("--public-keys-file" in job["prompt"] for job in judge_jobs))
         self.assertTrue(all("--limit 1" in job["prompt"] for job in judge_jobs))
         self.assertTrue(all("Invoke that collector exactly once" in job["prompt"] for job in judge_jobs))
