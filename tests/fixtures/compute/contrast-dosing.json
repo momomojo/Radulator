@@ -19,8 +19,8 @@
       }
     },
     {
-      "id": "stable-egfr-45-no-prophylaxis",
-      "description": "Stable eGFR exactly 45 is outside the ACR prophylaxis population.",
+      "id": "stable-egfr-45-individual-high-risk-only",
+      "description": "Stable eGFR exactly 45 has no evidence of elevated CI-AKI risk; prophylaxis may still be considered if major risk factors are present.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
         "egfr": "45", "renal_status": "stable", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
@@ -28,8 +28,22 @@
       "expect": {
         "noError": true,
         "fields": [
-          { "key": "Renal Safety Context", "includes": "not an independent nephrotoxic risk factor" },
-          { "key": "Renal Recommendation", "includes": "Prophylaxis is not indicated" }
+          { "key": "Renal Safety Context", "includes": "no evidence of elevated CI-AKI risk" },
+          { "key": "Renal Recommendation", "includes": "individual high-risk circumstances" }
+        ]
+      }
+    },
+    {
+      "id": "stable-egfr-above-45-no-prophylaxis",
+      "description": "At 45.1 the high-risk exception for stable eGFR 30 through 45 no longer applies.",
+      "inputs": {
+        "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
+        "egfr": "45.1", "renal_status": "stable", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "Renal Recommendation", "equals": "Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors." }
         ]
       }
     },
@@ -43,7 +57,7 @@
       "expect": {
         "noError": true,
         "fields": [
-          { "key": "Renal Recommendation", "includes": "not indicated for the general population" },
+          { "key": "Renal Recommendation", "includes": "without major risk factors" },
           { "key": "Renal Recommendation", "includes": "individual high-risk circumstances" }
         ]
       }
@@ -58,7 +72,7 @@
       "expect": {
         "noError": true,
         "fields": [
-          { "key": "Renal Safety Context", "includes": "either not nephrotoxic or rarely so" },
+          { "key": "Renal Safety Context", "includes": "CI-AKI risk is low" },
           { "key": "Renal Recommendation", "includes": "individual high-risk circumstances" },
           { "key": "Renal Recommendation", "includes": "recent AKI" }
         ]
@@ -92,8 +106,8 @@
       "expect": {
         "noError": true,
         "fields": [
-          { "key": "Renal Safety Context", "includes": "eGFR is unreliable for AKI risk stratification" },
-          { "key": "Renal Safety Context", "includes": "relative, not absolute, concern" },
+          { "key": "Renal Safety Context", "includes": "AKI takes priority over a single eGFR" },
+          { "key": "Renal Safety Context", "includes": "weigh the expected diagnostic benefit" },
           { "key": "Renal Recommendation", "includes": "IV isotonic volume expansion is indicated" },
           { "key": "Volume Expansion Safety", "includes": "Heart failure or hypervolemia" }
         ]
@@ -109,7 +123,7 @@
       "expect": {
         "noError": true,
         "fields": [
-          { "key": "Renal Safety Context", "includes": "not at risk for further renal injury from iodinated contrast" },
+          { "key": "Renal Safety Context", "includes": "Confirm absence of residual kidney function" },
           { "key": "Renal Recommendation", "includes": "Prophylaxis is not indicated for contrast-induced acute kidney injury (CI-AKI) prevention" }
         ]
       }
@@ -126,6 +140,8 @@
         "fields": [
           { "key": "Renal Safety Context", "includes": "residual kidney function" },
           { "key": "Renal Safety Context", "includes": "higher-risk renal state" },
+          { "key": "Renal Recommendation", "includes": "If residual kidney function is present, prophylaxis is recommended" },
+          { "key": "Renal Recommendation", "includes": "amount of isotonic fluid, if any" },
           { "key": "Volume Expansion Safety", "includes": "Assess volume tolerance" }
         ]
       }

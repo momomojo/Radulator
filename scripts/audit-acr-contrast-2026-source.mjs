@@ -13,37 +13,38 @@ const GUIDELINE_REGISTRY_PATH =
 const SOURCE_HOST = "edge.sitecorecloud.io";
 const EXPECTED_REGISTRY_LOCATORS = Object.freeze({
   "acr-2026-stable-egfr-prophylaxis":
-    "Manual PDF pp. 43-44 and 47 (printed pp. 40-41 and 44): stable eGFR risk evidence and prophylaxis indications",
+    "Manual PDF pp. 41 and 46 (printed pp. 39 and 44): recommendation 5.1, stable eGFR risk and conditional prophylaxis through 45",
   "acr-2026-aki-and-egfr-under-30":
-    "Manual PDF pp. 44-46 (printed pp. 41-43): AKI threshold unreliability, caution, standard diagnostic dose, volume expansion, and prophylaxis",
+    "Manual PDF pp. 41 and 43 (printed pp. 39 and 41): recommendations 5.1, 5.4, 7.1 and 10.1 on AKI, severe CKD, saline and diagnostic dose",
   "acr-2026-dialysis-renal-function":
-    "Manual PDF p. 47 (printed p. 44): anuric dialysis and residual renal function",
+    "Manual PDF pp. 41 and 48 (printed pp. 39 and 46): recommendation 5.1 and maintenance dialysis with residual kidney function",
   "acr-2026-contrast-warming":
-    "Manual PDF p. 35 (printed p. 32): warming recommendations and limited evidence grades",
+    "Manual PDF p. 32 (printed p. 30): warming question 1, viscosity, injection pressure and limited evidence",
 });
 const SOURCES = Object.freeze([
   {
     key: "manual",
     url: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/ACR-Manual-on-Contrast-Media.pdf",
-    bytes: 1765419,
-    sha256: "24bfacd3344310d1546636f50aabba11d6458f432b3c8b1205d9c63efe751be2",
+    bytes: 1515621,
+    sha256: "d75c37ac3783c708452bf96d480ba197d75c78412da30526c80f8991c38302dc",
   },
   {
     key: "adult_card",
     url: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/Contrast-Reaction-Card-Adult.pdf",
-    bytes: 50931,
-    sha256: "6c3d1225c05038659d83e001b49c3b04e6460bb99dace6823f6ca95c9b4cbc99",
+    bytes: 53095,
+    sha256: "ed7a2331e076e38f89576b6e46a0773a06c8c8cf1af4d2dde02556e4e735f639",
   },
   {
     key: "pediatric_card",
     url: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/Contrast-Reaction-Card-Pediatric.pdf",
-    bytes: 55452,
-    sha256: "3980e786cc9ae9f3d5edc8008b2ab48fb8ab0b7861d52fb7cd51cd43f5033b84",
+    bytes: 56883,
+    sha256: "ae2ed3447fcb0856235239b719785d2b2580768295aed551dcdebb11dbf17101",
   },
 ]);
 const BOUND_VECTOR_IDS = Object.freeze([
   "egfr-without-stability-status-fails-closed",
-  "stable-egfr-45-no-prophylaxis",
+  "stable-egfr-45-individual-high-risk-only",
+  "stable-egfr-above-45-no-prophylaxis",
   "stable-egfr-30-no-routine-prophylaxis",
   "stable-egfr-44-individual-high-risk-only",
   "stable-egfr-29-isotonic-prophylaxis",
@@ -53,81 +54,76 @@ const BOUND_VECTOR_IDS = Object.freeze([
   "lower-viscosity-300-no-routine-warming",
   "higher-viscosity-370-selective-warming",
 ]);
-const MANUAL_PDF_PAGES = Object.freeze([35, 43, 44, 45, 46, 47]);
-const MANUAL_PRINTED_PAGES = Object.freeze([32, 40, 41, 42, 43, 44]);
+const MANUAL_PDF_PAGES = Object.freeze([32, 41, 43, 46, 48]);
+const MANUAL_PRINTED_PAGES = Object.freeze([30, 39, 41, 44, 46]);
 const VERIFIED_SOURCE_TEXT_CLAIM_IDS = Object.freeze([
-  "stable-egfr-45-not-independent-risk",
-  "stable-egfr-30-44-not-or-rarely-nephrotoxic",
-  "aki-egfr-threshold-inadequate-serum-creatinine-unreliable",
-  "aki-or-egfr-under-30-relative-not-absolute",
+  "stable-egfr-45-no-elevated-ciaki-risk",
+  "stable-egfr-under-45-low-ciaki-risk",
+  "pre-existing-aki-prophylaxis-regardless-of-egfr",
+  "severe-ckd-relative-not-absolute",
   "standard-diagnostic-dose-not-reduced",
   "isotonic-normal-saline-preferred-regimen-unknown",
-  "aki-or-egfr-under-30-prophylaxis-with-volume-risk-check",
-  "stable-egfr-30-general-prophylaxis-not-indicated",
-  "stable-egfr-30-44-individual-high-risk-only",
-  "anuric-dialysis-no-further-renal-damage",
-  "residual-dialysis-urine-treated-higher-risk",
+  "aki-or-egfr-under-30-prophylaxis",
+  "stable-egfr-30-without-major-risk-no-prophylaxis",
+  "stable-egfr-30-through-45-individual-high-risk-only",
+  "dialysis-without-residual-function-no-prophylaxis",
+  "residual-dialysis-consult-on-fluid-volume",
   "lower-viscosity-routine-warming-unsupported",
   "higher-viscosity-warming-selective-not-routine",
 ]);
 const SOURCE_RUNTIME_BINDINGS = Object.freeze([
   Object.freeze({
-    source_claim_id: "stable-egfr-45-not-independent-risk",
-    manual_pdf_pages: [43],
-    manual_printed_pages: [40],
+    source_claim_id: "stable-egfr-45-no-elevated-ciaki-risk",
+    manual_pdf_pages: [46],
+    manual_printed_pages: [44],
     runtime_assertions: [
       {
-        vector_id: "stable-egfr-45-no-prophylaxis",
+        vector_id: "stable-egfr-45-individual-high-risk-only",
         output_field: "Renal Safety Context",
-        output_includes: ["not an independent nephrotoxic risk factor"],
+        output_includes: ["no evidence of elevated CI-AKI risk"],
       },
     ],
   }),
   Object.freeze({
-    source_claim_id: "stable-egfr-30-44-not-or-rarely-nephrotoxic",
-    manual_pdf_pages: [43, 44],
-    manual_printed_pages: [40, 41],
+    source_claim_id: "stable-egfr-under-45-low-ciaki-risk",
+    manual_pdf_pages: [46],
+    manual_printed_pages: [44],
     runtime_assertions: [
       {
         vector_id: "stable-egfr-44-individual-high-risk-only",
         output_field: "Renal Safety Context",
-        output_includes: ["either not nephrotoxic or rarely so"],
+        output_includes: ["CI-AKI risk is low"],
       },
     ],
   }),
   Object.freeze({
-    source_claim_id: "aki-egfr-threshold-inadequate-serum-creatinine-unreliable",
-    manual_pdf_pages: [44],
-    manual_printed_pages: [41],
+    source_claim_id: "pre-existing-aki-prophylaxis-regardless-of-egfr",
+    manual_pdf_pages: [41],
+    manual_printed_pages: [39],
     runtime_assertions: [
       {
         vector_id: "aki-egfr-is-unreliable",
         output_field: "Renal Safety Context",
-        output_includes: ["eGFR is unreliable for AKI risk stratification"],
+        output_includes: ["AKI takes priority over a single eGFR"],
       },
     ],
   }),
   Object.freeze({
-    source_claim_id: "aki-or-egfr-under-30-relative-not-absolute",
-    manual_pdf_pages: [45],
-    manual_printed_pages: [42],
+    source_claim_id: "severe-ckd-relative-not-absolute",
+    manual_pdf_pages: [43],
+    manual_printed_pages: [41],
     runtime_assertions: [
       {
         vector_id: "stable-egfr-29-isotonic-prophylaxis",
         output_field: "Renal Safety Context",
         output_includes: ["Contrast concern is relative, not absolute"],
       },
-      {
-        vector_id: "aki-egfr-is-unreliable",
-        output_field: "Renal Safety Context",
-        output_includes: ["relative, not absolute, concern"],
-      },
     ],
   }),
   Object.freeze({
     source_claim_id: "standard-diagnostic-dose-not-reduced",
-    manual_pdf_pages: [46],
-    manual_printed_pages: [43],
+    manual_pdf_pages: [43],
+    manual_printed_pages: [41],
     runtime_assertions: [
       {
         vector_id: "stable-egfr-29-isotonic-prophylaxis",
@@ -138,24 +134,20 @@ const SOURCE_RUNTIME_BINDINGS = Object.freeze([
   }),
   Object.freeze({
     source_claim_id: "isotonic-normal-saline-preferred-regimen-unknown",
-    manual_pdf_pages: [46],
-    manual_printed_pages: [43],
+    manual_pdf_pages: [41],
+    manual_printed_pages: [39],
     runtime_assertions: [
       {
         vector_id: "stable-egfr-29-isotonic-prophylaxis",
         output_field: "Renal Recommendation",
-        output_includes: [
-          "IV isotonic volume expansion is indicated",
-          "0.9% normal saline is preferred",
-          "ideal infusion rate and volume are unknown",
-        ],
+        output_includes: ["0.9% normal saline is preferred", "ideal infusion rate and volume are unknown"],
       },
     ],
   }),
   Object.freeze({
-    source_claim_id: "aki-or-egfr-under-30-prophylaxis-with-volume-risk-check",
-    manual_pdf_pages: [46],
-    manual_printed_pages: [43],
+    source_claim_id: "aki-or-egfr-under-30-prophylaxis",
+    manual_pdf_pages: [41],
+    manual_printed_pages: [39],
     runtime_assertions: [
       {
         vector_id: "stable-egfr-29-isotonic-prophylaxis",
@@ -164,63 +156,73 @@ const SOURCE_RUNTIME_BINDINGS = Object.freeze([
       },
       {
         vector_id: "aki-egfr-is-unreliable",
-        output_field: "Volume Expansion Safety",
-        output_includes: ["Heart failure or hypervolemia"],
+        output_field: "Renal Recommendation",
+        output_includes: ["IV isotonic volume expansion is indicated"],
       },
     ],
   }),
   Object.freeze({
-    source_claim_id: "stable-egfr-30-general-prophylaxis-not-indicated",
-    manual_pdf_pages: [47],
-    manual_printed_pages: [44],
+    source_claim_id: "stable-egfr-30-without-major-risk-no-prophylaxis",
+    manual_pdf_pages: [41],
+    manual_printed_pages: [39],
     runtime_assertions: [
       {
         vector_id: "stable-egfr-30-no-routine-prophylaxis",
         output_field: "Renal Recommendation",
-        output_includes: ["not indicated for the general population"],
+        output_includes: ["without major risk factors"],
       },
     ],
   }),
   Object.freeze({
-    source_claim_id: "stable-egfr-30-44-individual-high-risk-only",
-    manual_pdf_pages: [47],
-    manual_printed_pages: [44],
+    source_claim_id: "stable-egfr-30-through-45-individual-high-risk-only",
+    manual_pdf_pages: [41],
+    manual_printed_pages: [39],
     runtime_assertions: [
       {
         vector_id: "stable-egfr-44-individual-high-risk-only",
         output_field: "Renal Recommendation",
         output_includes: ["individual high-risk circumstances"],
       },
-    ],
-  }),
-  Object.freeze({
-    source_claim_id: "anuric-dialysis-no-further-renal-damage",
-    manual_pdf_pages: [47],
-    manual_printed_pages: [44],
-    runtime_assertions: [
       {
-        vector_id: "anuric-dialysis-no-ciaki-prophylaxis",
-        output_field: "Renal Safety Context",
-        output_includes: ["not at risk for further renal injury from iodinated contrast"],
+        vector_id: "stable-egfr-45-individual-high-risk-only",
+        output_field: "Renal Recommendation",
+        output_includes: ["individual high-risk circumstances"],
       },
     ],
   }),
   Object.freeze({
-    source_claim_id: "residual-dialysis-urine-treated-higher-risk",
-    manual_pdf_pages: [47],
-    manual_printed_pages: [44],
+    source_claim_id: "dialysis-without-residual-function-no-prophylaxis",
+    manual_pdf_pages: [41],
+    manual_printed_pages: [39],
+    runtime_assertions: [
+      {
+        vector_id: "anuric-dialysis-no-ciaki-prophylaxis",
+        output_field: "Renal Recommendation",
+        output_includes: ["Prophylaxis is not indicated for contrast-induced acute kidney injury (CI-AKI) prevention"],
+      },
+    ],
+  }),
+  Object.freeze({
+    source_claim_id: "residual-dialysis-consult-on-fluid-volume",
+    manual_pdf_pages: [41, 48],
+    manual_printed_pages: [39, 46],
     runtime_assertions: [
       {
         vector_id: "dialysis-residual-function-higher-risk",
         output_field: "Renal Safety Context",
-        output_includes: ["residual kidney function", "higher-risk renal state"],
+        output_includes: ["higher-risk renal state"],
+      },
+      {
+        vector_id: "dialysis-residual-function-higher-risk",
+        output_field: "Renal Recommendation",
+        output_includes: ["If residual kidney function is present, prophylaxis is recommended", "amount of isotonic fluid, if any"],
       },
     ],
   }),
   Object.freeze({
     source_claim_id: "lower-viscosity-routine-warming-unsupported",
-    manual_pdf_pages: [35],
-    manual_printed_pages: [32],
+    manual_pdf_pages: [32],
+    manual_printed_pages: [30],
     runtime_assertions: [
       {
         vector_id: "lower-viscosity-300-no-routine-warming",
@@ -231,8 +233,8 @@ const SOURCE_RUNTIME_BINDINGS = Object.freeze([
   }),
   Object.freeze({
     source_claim_id: "higher-viscosity-warming-selective-not-routine",
-    manual_pdf_pages: [35],
-    manual_printed_pages: [32],
+    manual_pdf_pages: [32],
+    manual_printed_pages: [30],
     runtime_assertions: [
       {
         vector_id: "higher-viscosity-370-selective-warming",
@@ -296,26 +298,19 @@ async function fetchExactPdf(source) {
   assert.fail(`${source.key}: ACR source retrieval failed after 3 attempts (${lastFailure})`);
 }
 
+// The new two-column PDF splits words and omits spacing between individual text items.
 function normalizeSourceText(value) {
-  return value
-    .normalize("NFKC")
-    .replace(/\s*-\s*/g, "-")
-    .replace(/\s*\/\s*/g, "/")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+  return value.normalize("NFKC").replace(/\u00ad/g, "").replace(/[–−]/g, "-").replace(/\s+/g, "").toLowerCase();
 }
 
-function requireSourceText(pageText, pageNumber, claimId, fragments) {
-  const text = pageText.get(pageNumber);
-  assert.ok(text, `${claimId}: manual PDF page ${pageNumber} was not extracted`);
-  for (const fragment of fragments) {
-    const normalizedFragment = normalizeSourceText(fragment);
-    assert.ok(
-      text.includes(normalizedFragment),
-      `${claimId}: manual PDF page ${pageNumber} lacks ${JSON.stringify(normalizedFragment)}`,
-    );
-  }
+// Hash the entire located statement, including its qualifiers. No publisher text is stored.
+function verifyPassage(text, page, start, end, expectedSha256) {
+  const startText = normalizeSourceText(start);
+  const startIndex = text.indexOf(startText);
+  assert.ok(startIndex >= 0 && startIndex === text.lastIndexOf(startText), `page ${page}: missing or ambiguous ${start}`);
+  const endIndex = text.indexOf(normalizeSourceText(end), startIndex + startText.length);
+  assert.ok(endIndex > startIndex, `page ${page}: missing passage end ${end}`);
+  assert.equal(sha256(text.slice(startIndex, endIndex)), expectedSha256, `page ${page}: ${start} passage changed`);
 }
 
 async function verifyManualSourceText(manualBytes) {
@@ -323,7 +318,7 @@ async function verifyManualSourceText(manualBytes) {
     data: new Uint8Array(manualBytes),
     useSystemFonts: true,
   }).promise;
-  assert.equal(document.numPages, 126, "manual page count drifted");
+  assert.equal(document.numPages, 117, "manual page count drifted");
 
   const pageText = new Map();
   for (const pageNumber of MANUAL_PDF_PAGES) {
@@ -337,59 +332,50 @@ async function verifyManualSourceText(manualBytes) {
     );
   }
   const verifiedClaimPages = new Map();
-  const verifySourceText = (pageNumber, claimId, fragments) => {
-    requireSourceText(pageText, pageNumber, claimId, fragments);
-    const pages = verifiedClaimPages.get(claimId) ?? [];
-    if (!pages.includes(pageNumber)) pages.push(pageNumber);
-    verifiedClaimPages.set(claimId, pages);
+  const verify = (page, start, end, digest, claimIds) => {
+    verifyPassage(pageText.get(page), page, start, end, digest);
+    for (const id of claimIds) {
+      const pages = verifiedClaimPages.get(id) ?? [];
+      pages.push(page);
+      verifiedClaimPages.set(id, pages);
+    }
   };
 
-  verifySourceText(35, "lower-viscosity-routine-warming-unsupported", [
-    "lack of supportive evidence to recommend the practice of routine warming of low-osmolality, lower-viscosity iodinated contrast agents",
-  ]);
-  verifySourceText(35, "higher-viscosity-warming-selective-not-routine", [
-    "some evidence that the warming of low-osmolality, higher-viscosity iodinated contrast agents",
-    "reported data is inconsistent and insufficient to recommend its routine practice",
-    "one may consider iodine-based contrast media warming to reduce viscosity in certain circumstances",
-  ]);
-  verifySourceText(43, "stable-egfr-45-not-independent-risk", [
-    "stable baseline eGFR ≥45 mL/min/1.73m2, IV iodinated contrast media are not an independent nephrotoxic risk factor",
-  ]);
-  verifySourceText(43, "stable-egfr-30-44-not-or-rarely-nephrotoxic", [
-    "stable baseline eGFR 30-44 mL/min/1.73m2, IV iodinated contrast media are either not nephrotoxic or",
-  ]);
-  verifySourceText(44, "stable-egfr-30-44-not-or-rarely-nephrotoxic", ["rarely so"]);
-  verifySourceText(44, "aki-egfr-threshold-inadequate-serum-creatinine-unreliable", [
-    "no serum creatinine or eGFR threshold is adequate to stratify risk for patients with AKI because serum creatinine in this setting is unreliable",
-  ]);
-  verifySourceText(45, "aki-or-egfr-under-30-relative-not-absolute", [
-    "concern for the development of CI-AKI is a relative but not absolute contraindication",
-    "at-risk patients that have AKI or an eGFR less than 30",
-  ]);
-  verifySourceText(46, "standard-diagnostic-dose-not-reduced", [
-    "it is not recommended to reduce doses to attempt to mitigate the risk of CI-AKI",
-    "standard contrast dosing is recommended if the benefits have been deemed to outweigh the risks",
-  ]);
-  verifySourceText(46, "isotonic-normal-saline-preferred-regimen-unknown", [
-    "the ideal infusion rate and volume is unknown, but isotonic fluid such as 0.9% normal saline (NS) is preferred",
-  ]);
-  verifySourceText(46, "aki-or-egfr-under-30-prophylaxis-with-volume-risk-check", [
-    "prophylaxis is indicated for patients who have AKI or severe CKD with an eGFR less than 30",
-    "the risks of volume expansion (i.e., heart failure or other hypervolemic conditions) should be considered before initiation",
-  ]);
-  verifySourceText(47, "stable-egfr-30-general-prophylaxis-not-indicated", [
-    "prophylaxis is not indicated for the general population of patients with stable eGFR greater than or equal to 30",
-  ]);
-  verifySourceText(47, "stable-egfr-30-44-individual-high-risk-only", [
-    "prophylaxis may also be considered on an individual basis for high-risk circumstances",
-    "in patients with an eGFR of 30-44",
-  ]);
-  verifySourceText(47, "anuric-dialysis-no-further-renal-damage", [
-    "patients with anuric end-stage chronic kidney disease who do not have a functioning transplant can receive intravascular iodinated contrast medium without risk of further renal damage",
-  ]);
-  verifySourceText(47, "residual-dialysis-urine-treated-higher-risk", [
-    "patients undergoing dialysis who make more than 1-2 cups of urine/day (236-473 mL) should be considered nonanuric and treated as high-risk patients similar to patients with AKI or eGFR less than 30",
-  ]);
+  verify(32, "Question 1:", "Strength of evidence: Limited",
+    "c43b3fb77169949a576eec6616c3c1c3955ca24dc29908b9a27fa8167bfdc0b7", [
+      "lower-viscosity-routine-warming-unsupported",
+      "higher-viscosity-warming-selective-not-routine",
+    ]);
+  verify(41, "Recommendation 5.1:", "Strength of evidence: Moderate",
+    "f9242d12224a9a57dc374e8bd4bd66420534b85745d1cd72bfb7bb1e9769e061", [
+      "pre-existing-aki-prophylaxis-regardless-of-egfr",
+      "aki-or-egfr-under-30-prophylaxis",
+      "stable-egfr-30-without-major-risk-no-prophylaxis",
+      "stable-egfr-30-through-45-individual-high-risk-only",
+      "dialysis-without-residual-function-no-prophylaxis",
+      "residual-dialysis-consult-on-fluid-volume",
+    ]);
+  verify(41, "Recommendation 5.4:", "Strength of evidence: Limited",
+    "c6fa14d0a9eacfca1d1d7d68e727344076df3372681af7ef7620e170098afc73", [
+      "isotonic-normal-saline-preferred-regimen-unknown",
+    ]);
+  verify(43, "Recommendation 7.1:", "Strength of evidence: Moderate",
+    "54d2a60a18e4fce58569413fc5529201cfd253080b98f534532be40b512ef3bd", [
+      "severe-ckd-relative-not-absolute",
+    ]);
+  verify(43, "Recommendation 10.1:", "Strength of evidence: Moderate",
+    "96c1b6960612d72eedd31d294ea012f436d2d3188aa620c52ead8d0a8b788284", [
+      "standard-diagnostic-dose-not-reduced",
+    ]);
+  verify(46, "There is no evidence of elevated", "Should patients be screened",
+    "adb9b85c999bf98658c96af8f21a107292dc7555384e4b57c25925ef7b636bac", [
+      "stable-egfr-45-no-elevated-ciaki-risk",
+      "stable-egfr-under-45-low-ciaki-risk",
+    ]);
+  verify(48, "Patients undergoing chronic dialysis with residual renal function should", "Additional studies are needed",
+    "138a2f9bf00037bc95783b2090db2c54ff2d15502fac57c8cf550d3700c9da3b", [
+      "residual-dialysis-consult-on-fluid-volume",
+    ]);
 
   await document.destroy();
   return {
@@ -462,7 +448,7 @@ for (const binding of SOURCE_RUNTIME_BINDINGS) {
   );
   assert.deepEqual(
     binding.manual_printed_pages,
-    binding.manual_pdf_pages.map((pageNumber) => pageNumber - 3),
+    binding.manual_pdf_pages.map((pageNumber) => pageNumber - 2),
     `${binding.source_claim_id}: printed page locator drifted from the manual numbering offset`,
   );
   assert.ok(binding.manual_pdf_pages.length > 0, `${binding.source_claim_id}: page locator is required`);
@@ -525,6 +511,13 @@ const registryRecord = guidelineRegistry.records.find(
   (record) => record.calculator_id === fixture.calculatorId,
 );
 assert.ok(registryRecord, "guideline registry omits contrast-dosing");
+for (const source of SOURCES) {
+  const registeredSource = registryRecord.sources.find((entry) => entry.url === source.url);
+  assert.equal(registeredSource?.artifact_sha256, source.sha256, `${source.key}: registry artifact differs from audited PDF`);
+  for (const claim of registryRecord.implementation_evidence.claims.filter((entry) => entry.source_url === source.url)) {
+    assert.equal(claim.source_sha256, source.sha256, `${claim.id}: source digest differs from audited PDF`);
+  }
+}
 const registryClaimsById = new Map(
   registryRecord.implementation_evidence.claims.map((claim) => [claim.id, claim]),
 );
@@ -561,6 +554,6 @@ if (process.argv.includes("--json")) {
   process.stdout.write(`${JSON.stringify(audit)}\n`);
 } else {
   console.log(
-    "ACR Contrast 2026 source audit passed: exact manual/cards, 13 page-extracted source statements, 14 explicit source bindings, and 10 executable vectors.",
+    "ACR Contrast 2026 source audit passed: exact manual/cards, 13 page-extracted source statements, 14 explicit source bindings, and 11 executable vectors.",
   );
 }
