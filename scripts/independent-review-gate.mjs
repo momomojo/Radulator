@@ -17,6 +17,7 @@ import {
   requiredJudgeRoles,
   verifyAttestation,
 } from "./release-policy.mjs";
+import { loadRecoveryProof, recoveryApprovalForPullRequest, recoveryMatchesPullRequest } from "./release-recovery-composition.mjs";
 
 export const REQUIRED_CONTEXT = "Radulator Clinical Release Gate (exact head)";
 export const ENFORCEMENT_CONTEXT = "Radulator Clinical Release Authorization";
@@ -33,6 +34,7 @@ export const PROMOTION_CHAIN_ENFORCEMENT = "report";
 const E2E_WORKFLOW_PATH = ".github/workflows/e2e-tests.yml";
 const E2E_WORKFLOW_FILE = "e2e-tests.yml";
 const E2E_WORKFLOW_NAME = "E2E Tests";
+const RECOVERY_CI = ["Hermes Release Control Tests", "Clinical Source Audits (exact head)"];
 const PUBLISHER_APP_ID = 15368;
 const PUBLISHER_USER_ID = 41898282;
 const ALLOWED_BASE_REFS = new Set(["develop", "main"]);
@@ -136,16 +138,23 @@ export function requiredCiForBase(baseRef) {
   return [];
 }
 
+function mixedTrustChange(risk) {
+  return risk.reasonCodes.includes("RELEASE_CONTROL_CHANGE") &&
+    risk.reasonCodes.some((code) => code.startsWith("CLINICAL_"));
+}
+
 export function requiredCiForPullRequest(pr, files) {
   const required = requiredCiForBase(pr?.baseRef);
-  if (pr?.baseRef !== "develop") return required;
   if (!Array.isArray(files) || files.length === 0) return required;
-  return classifyRisk(files, pr).tier === "high"
+  const risk = classifyRisk(files, pr);
+  if (pr?.baseRef === "main" && mixedTrustChange(risk)) return [...required, ...RECOVERY_CI];
+  if (pr?.baseRef !== "develop") return required;
+  return risk.tier === "high"
     ? [...required, "Full Test Suite"]
     : required;
 }
 
-export function validateCiPolicy({ pr, files, requiredCi, ci }) {
+export function validateCiPolicy({ pr, files, requiredCi, ci, recovery }) {
   let risk;
   let policyRequiredCi;
   try {
@@ -160,10 +169,8 @@ export function validateCiPolicy({ pr, files, requiredCi, ci }) {
       requiredCi: [],
     };
   }
-  if (
-    risk.reasonCodes.includes("RELEASE_CONTROL_CHANGE") &&
-    risk.reasonCodes.some((code) => code.startsWith("CLINICAL_"))
-  ) {
+  const mixed = mixedTrustChange(risk);
+  if (mixed && (isPromotionPr(pr) || !recoveryMatchesPullRequest(recovery, pr, files))) {
     return {
       ok: false,
       reasonCode: "MIXED_TRUST_DOMAIN_CHANGE",
@@ -198,6 +205,17 @@ export function validateCiPolicy({ pr, files, requiredCi, ci }) {
       summary: "Required CI evidence set does not match the trusted risk policy.",
       risk,
       requiredCi: policyRequiredCi,
+    };
+  }
+  if (mixed) {
+    risk = {
+      ...risk,
+      recovery: {
+        authorizationSha256: recovery.authorizationSha256,
+        compositionSha256: recovery.authorization.compositionSha256,
+        ciSha256: digest(ci.evidence),
+        expiresAt: recovery.authorization.expiresAt,
+      },
     };
   }
   return { ok: true, risk, requiredCi: policyRequiredCi };
@@ -452,7 +470,7 @@ function newestRequiredRecords(records, roles, state, publicKeys) {
   return selected;
 }
 
-export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain }) {
+export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain, recovery }) {
   return digest({
     pr: {
       repositoryId: pr.repositoryId,
@@ -472,6 +490,7 @@ export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain })
       labelsDigest: pr.labelsDigest,
     },
     promotionChain: promotionChain?.digest ?? null,
+    recoverySha256: recovery?.authorizationSha256,
     ci,
     files: (files || []).map((file) => ({
       filename: file.filename,
@@ -527,7 +546,7 @@ export function evaluateGate(state, {
   return isPromotionPr(state?.pr) ? withPromotionChain(result, state.promotionChain, promotionChainEnforcement) : result;
 }
 
-function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain }, promotionChainEnforcement, promotionBatchReview) {
+function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain, recovery }, promotionChainEnforcement, promotionBatchReview) {
   if (!pr || !positiveInteger(pr.repositoryId) || !positiveInteger(pr.number) || !sha(pr.headSha) || !sha(pr.baseSha)) {
     return failure(pr?.headSha || "", pr?.baseSha || "", "Malformed PR/repository identity or head/base SHA; refusing PASS.", "MALFORMED_PR");
   }
@@ -552,7 +571,7 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
 
   if (!labels.has("ready-for-gate")) return waiting(pr.headSha, pr.baseSha, "ready-for-gate is absent.", "READY_LABEL_MISSING");
 
-  const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci });
+  const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci, recovery });
   if (!ciPolicy.ok) {
     const blocked = ciPolicy.pending === true ? waiting : failure;
     return blocked(pr.headSha, pr.baseSha, ciPolicy.summary, ciPolicy.reasonCode, ciPolicy.risk ? { risk: ciPolicy.risk } : {});
@@ -585,6 +604,7 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
   const newestEvidenceAt = Math.max(
     Date.parse(pr.stateEpoch.eventCreatedAt),
     ...ci.evidence.map((item) => Date.parse(item.completed_at)),
+    ...(risk.recovery ? [Date.parse(recovery.approvalUpdatedAt)] : []),
   );
   for (const role of roles) {
     const record = selected.get(role);
@@ -619,6 +639,21 @@ export async function githubRequest(token, path, options = {}) {
     throw error;
   }
   return response.status === 204 ? null : response.json();
+}
+
+export async function verifyRecoveryApprovalHistory(token, comment, request = githubRequest) {
+  if (!positiveInteger(comment?.id) || typeof comment.node_id !== "string" || !comment.node_id) return null;
+  const result = await request(token, "/graphql", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      query: "query($comment: ID!) { node(id: $comment) { ... on IssueComment { fullDatabaseId body lastEditedAt } } }",
+      variables: { comment: comment.node_id },
+    }),
+  });
+  const node = result?.data?.node;
+  return node && !result?.errors?.length && String(node.fullDatabaseId) === String(comment.id) && node.body === comment.body &&
+    node.lastEditedAt === null ? { ...comment, recoveryUnedited: true } : null;
 }
 
 export async function paged(token, path, key = null) {
@@ -670,6 +705,7 @@ function normalizePr(data, stateEpoch = null) {
   const labelState = relevantLabelsDigest(data.labels.map((label) => label.name));
   return {
     repositoryId: data.base.repo.id,
+    repositoryOwnerId: data.base.repo.owner?.id ?? null,
     repositoryFullName: data.base.repo.full_name,
     number: data.number,
     changedFiles: data.changed_files,
@@ -762,6 +798,11 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
     reviews: comments.map(normalizeComment),
     publicKeys: config.publicKeys,
   };
+  if (config.recoveryAuthorization && !isPromotionPr(pr)) {
+    const approval = recoveryApprovalForPullRequest(config.recoveryAuthorization, pr, comments);
+    const confirmed = await verifyRecoveryApprovalHistory(token, approval);
+    state.recovery = loadRecoveryProof(config.recoveryAuthorization, pr, { comments: confirmed ? [confirmed] : [] });
+  }
   if (isPromotionPr(pr)) {
     // Memoized per process: the before/after/post loads of one run see the same chain. A loading
     // error becomes a not-ok chain (CHAIN_EVIDENCE_UNAVAILABLE), never an evaluation error.
@@ -850,6 +891,21 @@ export function pendingAuthorizationStatusPayload(targetUrl, prNumber, runId) {
   };
 }
 
+// GitHub can return an older view immediately after a successful write. Retry only the read.
+const waitForReadback = (delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs));
+async function readAfterPublication(read, failureMessage, wait = waitForReadback) {
+  for (const delayMs of [0, 500, 1500, 3000]) {
+    if (delayMs) await wait(delayMs);
+    try {
+      const record = await read();
+      if (record) return record;
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+  }
+  throw new Error(failureMessage);
+}
+
 export async function publishAuthorizationStatus(token, owner, repo, headSha, payload, api = null) {
   if (!owner || !repo || !sha(headSha)) throw new Error("Authorization status repository/head identity is malformed.");
   if (
@@ -871,18 +927,21 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
     body: JSON.stringify(payload),
   });
   if (!positiveInteger(created?.id)) throw new Error("Authorization status creation returned a malformed identity.");
-  const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
-  const readback = statuses.find((status) => status.id === created.id);
-  if (
-    !readback ||
-    readback.state !== payload.state ||
-    readback.context !== payload.context ||
-    readback.description !== payload.description ||
-    readback.target_url !== payload.target_url ||
-    readback.creator?.id !== PUBLISHER_USER_ID ||
-    readback.creator?.login !== "github-actions[bot]"
-  ) throw new Error(`Published authorization status ${created.id} failed exact readback verification.`);
-  return readback;
+  const failureMessage = `Published authorization status ${created.id} failed exact readback verification.`;
+  return readAfterPublication(async () => {
+    const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
+    const readback = statuses.find((status) => status.id === created.id);
+    if (!readback) return null;
+    if (
+      readback.state !== payload.state ||
+      readback.context !== payload.context ||
+      readback.description !== payload.description ||
+      readback.target_url !== payload.target_url ||
+      readback.creator?.id !== PUBLISHER_USER_ID ||
+      readback.creator?.login !== "github-actions[bot]"
+    ) throw new Error(failureMessage);
+    return readback;
+  }, failureMessage, client.wait);
 }
 
 export async function runGateForPullRequest({
@@ -993,24 +1052,32 @@ export async function runGateForPullRequest({
   }
 }
 
-async function completeCheck(token, owner, repo, checkId, result) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`, {
+export async function completeAndVerifyCheck(token, owner, repo, checkId, result, { request = githubRequest, wait } = {}) {
+  const path = `/repos/${owner}/${repo}/check-runs/${checkId}`;
+  await request(token, path, {
     method: "PATCH",
     body: JSON.stringify(checkCompletionPayload(result)),
   });
-}
-
-async function verifyCheck(token, owner, repo, checkId, result) {
-  const check = await githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`);
-  if (
-    check.name !== REQUIRED_CONTEXT ||
-    check.head_sha !== result.headSha ||
-    check.app?.id !== PUBLISHER_APP_ID ||
-    check.status !== "completed" ||
-    check.conclusion !== result.conclusion ||
-    check.external_id !== `radulator-clinical-gate/v1/${result.fingerprint}`
-  ) throw new Error(`Published check ${checkId} failed exact readback verification.`);
-  return check;
+  const failureMessage = `Published check ${checkId} failed exact readback verification.`;
+  return readAfterPublication(async () => {
+    const check = await request(token, path);
+    if (
+      check?.id !== checkId ||
+      check.name !== REQUIRED_CONTEXT ||
+      check.head_sha !== result.headSha ||
+      check.app?.id !== PUBLISHER_APP_ID
+    ) throw new Error(failureMessage);
+    if (
+      check.status === "completed" &&
+      check.conclusion === result.conclusion &&
+      check.external_id === `radulator-clinical-gate/v1/${result.fingerprint}`
+    ) return check;
+    // A conflicting terminal record must never be followed by a retry that authorizes a release.
+    if (result.conclusion === "success" && check.status === "completed" && check.conclusion) {
+      throw new Error(failureMessage);
+    }
+    return null;
+  }, failureMessage, wait);
 }
 
 export async function findPullNumbers(token, owner, repo, env = process.env) {
@@ -1035,6 +1102,7 @@ async function run() {
     expectedWorkflowId: Number(process.env.RADULATOR_E2E_WORKFLOW_ID || 0),
     expectedCiAppId: Number(process.env.RADULATOR_CI_APP_ID || 0),
     publicKeys: configuredPublicKeys(process.env),
+    recoveryAuthorization: process.env.RADULATOR_RELEASE_RECOVERY_JSON,
   };
   const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
   const [owner, repo] = repository.split("/");
@@ -1054,10 +1122,7 @@ async function run() {
         loadState: () => loadGateState(token, owner, repo, prNumber, config),
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
         createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
-        completeAndVerify: async (check, result) => {
-          await completeCheck(token, owner, repo, check.id, result);
-          return verifyCheck(token, owner, repo, check.id, result);
-        },
+        completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result),
       },
     });
     const { result } = outcome;

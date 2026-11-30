@@ -77,6 +77,21 @@ assert.equal(
   "the gate must expose its attempt-scoped workflow-jobs API boundary",
 );
 
+{
+  const comment = { id: 7285904076, node_id: "fixture-comment", body: "fixture approval" };
+  const response = (node) => async (_token, path, options) => {
+    assert.equal(path, "/graphql");
+    assert.equal(JSON.parse(options.body).variables.comment, comment.node_id);
+    return { data: { node } };
+  };
+  const node = { fullDatabaseId: String(comment.id), body: comment.body, lastEditedAt: null };
+  const verify = (result) => independentGate.verifyRecoveryApprovalHistory("", comment, response(result));
+  assert.deepEqual(await verify(node), { ...comment, recoveryUnedited: true });
+  assert.equal(await verify({ ...node, lastEditedAt: "2026-11-30T20:00:00Z" }), null);
+  assert.equal(await verify({ ...node, body: "revoked" }), null);
+  assert.equal(await verify(null), null);
+}
+
 function keyFixture(keyId, role, profile) {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   return {
@@ -327,6 +342,7 @@ function expectWaiting(reasonCode, options = {}) {
     creator: { id: 41898282, login: "github-actions[bot]" },
   };
   const calls = [];
+  let reads = 0;
   const readback = await independentGate.publishAuthorizationStatus(
     "token",
     "momomojo",
@@ -340,8 +356,10 @@ function expectWaiting(reasonCode, options = {}) {
       },
       async list(token, path) {
         calls.push({ token, path });
-        return [created];
+        reads += 1;
+        return reads === 1 ? [{ ...created, id: 7000 }] : [created];
       },
+      wait: async () => {},
     },
   );
   assert.ok(readback, "status readback must be returned");
@@ -349,7 +367,7 @@ function expectWaiting(reasonCode, options = {}) {
   assert.equal(calls[0].path, `/repos/momomojo/Radulator/statuses/${HEAD}`);
   assert.equal(calls[0].options.method, "POST");
   assert.deepEqual(JSON.parse(calls[0].options.body), payload);
-  assert.equal(calls[1].path, `/repos/momomojo/Radulator/commits/${HEAD}/statuses`);
+  assert.deepEqual(calls.slice(1), Array(2).fill({ token: "token", path: `/repos/momomojo/Radulator/commits/${HEAD}/statuses` }));
 }
 
 {
@@ -359,26 +377,90 @@ function expectWaiting(reasonCode, options = {}) {
     description: `PASS ${"f".repeat(64)}`,
     target_url: "https://github.com/momomojo/Radulator/runs/5001",
   };
-  const created = {
-    id: 7002,
-    ...payload,
-    creator: { id: 1, login: "untrusted-bot" },
+  const created = { ...payload, id: 7002, creator: { id: 41898282, login: "github-actions[bot]" } };
+  for (const fields of [
+    { id: 6999 }, { state: "pending" }, { context: "other" }, { description: "wrong fingerprint" },
+    { target_url: "https://github.com/other" }, { creator: { ...created.creator, id: 1 } },
+    { creator: { ...created.creator, login: "untrusted-bot" } },
+  ]) {
+    let writes = 0;
+    let reads = 0;
+    await assert.rejects(
+      independentGate.publishAuthorizationStatus("token", "momomojo", "Radulator", HEAD, payload, {
+        async request() { writes++; return created; },
+        async list() { reads++; return [{ ...created, ...fields }]; },
+        wait: async () => {},
+      }),
+      /failed exact readback verification/,
+    );
+    assert.equal(writes, 1, "rechecking a status must never post a duplicate");
+    if (fields.id) assert.equal(reads, 4, "stop polling when the created status remains absent");
+    else assert.equal(reads, 1, "a mismatched immutable status fails immediately");
+  }
+}
+
+{
+  const checkId = 5001;
+  const result = {
+    headSha: HEAD, baseSha: BASE, conclusion: "success", fingerprint: "f".repeat(64),
+    reasonCode: "PASS", eligible: true, summary: "Exact-state fixture",
   };
-  await assert.rejects(
-    independentGate.publishAuthorizationStatus(
-      "token",
-      "momomojo",
-      "Radulator",
-      HEAD,
-      payload,
-      {
-        async request() { return created; },
-        async list() { return [created]; },
+  const completed = {
+    id: checkId, name: REQUIRED_CONTEXT, head_sha: HEAD, app: { id: CI_APP_ID },
+    status: "completed", conclusion: result.conclusion, external_id: `radulator-clinical-gate/v1/${result.fingerprint}`,
+    html_url: `https://github.com/${REPOSITORY}/runs/${checkId}`,
+  };
+  const path = `/repos/${REPOSITORY}/check-runs/${checkId}`;
+  async function publishWith(read, methods, expected = result, delays = []) {
+    return independentGate.completeAndVerifyCheck("token", "momomojo", "Radulator", checkId, expected, {
+      async request(_token, actualPath, options = {}) {
+        assert.equal(actualPath, path);
+        methods.push(options.method || "GET");
+        if (options.method === "PATCH") {
+          assert.deepEqual(JSON.parse(options.body), checkCompletionPayload(expected));
+          return completed;
+        }
+        return read();
       },
-    ),
-    /failed exact readback verification/,
-    "a status whose readback source is not GitHub Actions must fail closed",
-  );
+      wait: async (delayMs) => { delays.push(delayMs); },
+    });
+  }
+  const waiting = {
+    ...result, conclusion: "neutral", fingerprint: "e".repeat(64), reasonCode: "PR_NOT_OPEN_READY", eligible: false,
+  };
+  const waitingCheck = {
+    ...completed, conclusion: waiting.conclusion, external_id: `radulator-clinical-gate/v1/${waiting.fingerprint}`,
+  };
+  const methods = [];
+  const delays = [];
+  let reads = 0;
+  const readback = await publishWith(() => {
+    reads++;
+    if (reads === 1) throw Object.assign(new Error("not found"), { status: 404 });
+    if (reads === 2) return { ...completed, status: "in_progress", conclusion: null, external_id: "pending" };
+    if (reads === 3) return completed;
+    return waitingCheck;
+  }, methods, waiting, delays);
+  assert.deepEqual(readback, waitingCheck);
+  assert.equal(independentGate.authorizationStatusPayload(waiting, readback).state, "pending");
+  assert.deepEqual(methods, ["PATCH", "GET", "GET", "GET", "GET"]);
+  assert.deepEqual(delays, [500, 1500, 3000]);
+  const successMethods = [];
+  const successReads = [{ ...completed, status: "in_progress", conclusion: null }, completed];
+  assert.deepEqual(await publishWith(() => successReads.shift(), successMethods), completed);
+  assert.deepEqual(successMethods, ["PATCH", "GET", "GET"]);
+  for (const fields of [
+    { id: checkId + 1 }, { name: "Other check" }, { head_sha: BASE }, { app: { id: 1 } },
+    { status: "in_progress" }, { conclusion: "failure" }, { external_id: "other fingerprint" },
+  ]) {
+    const attempts = [];
+    await assert.rejects(publishWith(() => ({ ...completed, ...fields }), attempts), /failed exact readback verification/);
+    const expectedReads = fields.status === "in_progress" ? 4 : 1;
+    assert.deepEqual(attempts, ["PATCH", ...Array(expectedReads).fill("GET")]);
+  }
+  const denied = [];
+  await assert.rejects(publishWith(() => { throw Object.assign(new Error("forbidden"), { status: 403 }); }, denied), /forbidden/);
+  assert.deepEqual(denied, ["PATCH", "GET"]);
 }
 
 {

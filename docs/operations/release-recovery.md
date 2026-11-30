@@ -13,13 +13,34 @@ The composition report establishes what would ship. Release authorization additi
 
 ## Provision and verify the trusted recovery path
 
-The deployed gate rejects mixed clinical and release-control changes before it collects reviews. A repository maintainer must first provision an independently trusted gate and merge-controller revision. Review and pin that revision separately from the proposed clinical and tooling changes. Confirm its authority on a test repository with the same required checks and both judge roles before enabling it for Radulator.
+The recovery path is for a direct production hotfix against the exact current `main` commit. It keeps integration promotions single-domain. A repository maintainer must first provision the independently reviewed gate, merge controller, and both Hermes judge consumers. Review and pin that revision separately from the clinical and tooling candidates. Confirm its authority on a test repository with the same branch protection and both judge roles before enabling it for Radulator.
 
-For each recovery, the trusted path must read maintainer authorization bound to exactly one repository, PR, base, head, composition digest, and expiry. The authorization comes from maintainer-controlled configuration outside the candidate. The evaluator independently recomputes the file and blob proof, validates the established exact-revision CI, and requires fresh signatures from both configured clinical roles for the same recovery and CI evidence. The controller repeats those checks on readback immediately before merge. Keep the GitHub required checks and existing review identities in force.
+Set `RADULATOR_RELEASE_RECOVERY_JSON` in the trusted workflows and both judge profiles. The owner supplies one JSON object with these exact keys.
+
+| Fields | Required value |
+| --- | --- |
+| `repository`, `repositoryId`, `pr` | Canonical repository name, numeric repository ID, and numeric hotfix PR number |
+| `base`, `candidate` | Exact protected main and candidate commits |
+| `tooling`, `clinical` | Exact independently inspected component commits |
+| `compositionSha256` | Digest from the trusted verifier |
+| `expiresAt` | UTC timestamp in JavaScript ISO form, including milliseconds |
+| `approvalCommentId` | Numeric ID of the repository owner's live approval comment |
+
+The owner posts the marker returned by `recoveryApprovalMarker(record)` as the whole PR comment. The marker hashes all fields except `approvalCommentId`, which GitHub allocates after posting. The evaluator requires the trusted configuration and an unedited comment authenticated to the repository owner's account. Keep write access to the workflow variable under maintainer control, separate from the judge jobs. Editing or deleting the comment revokes authority. The merger checks the comment and its edit history again immediately before submitting the merge. A later authorization requires a new comment ID.
+
+From the reviewed controller checkout, print the marker for the prepared JSON record before adding the comment ID.
+
+```bash
+node --input-type=module -e 'import { readFileSync } from "node:fs"; import { recoveryApprovalMarker } from "./scripts/release-recovery-composition.mjs"; console.log(recoveryApprovalMarker(JSON.parse(readFileSync(process.argv[1], "utf8"))));' /path/to/recovery.json
+```
+
+Add the resulting comment's numeric ID to the record and set the same record in all three consumers. Keep each component commit reachable in the repository until the recovery ends. Clear the configuration after successful production smoke or revocation.
+
+The evaluator fetches the exact Git objects into an isolated bare repository and recomputes the proof. The two judge signatures bind the authorization digest, expiration, and five authenticated checks from a single successful E2E attempt. Full CI includes the production dependency audit and every live source audit on the main-targeted candidate.
 
 Exercise refusal on a stale base, expired maintainer authorization, an altered workflow or composition, a failed source audit, a missing or stale signature, and a changed merge head. A test with both fresh signatures and green full CI must make precisely the approved head eligible for the existing protected merge and deployment.
 
-Recompute everything against the current production base if the recovery passes through `develop`. A promotion can change the head, base, and tree, so it requires fresh full CI and both approvals. Validate the served SHA and the changed calculator on radulator.com before closing the source-drift issue and the recovery record.
+An advance to `main` requires a new composition, a new approval, full CI, and both fresh signatures. Validate the served SHA and the changed calculator on radulator.com before closing the source-drift issue and the recovery record.
 
 ## Prevent the same outage
 

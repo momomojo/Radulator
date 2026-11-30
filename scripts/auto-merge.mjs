@@ -17,7 +17,9 @@ import {
   loadGateState,
   paged,
   REQUIRED_CONTEXT,
+  verifyRecoveryApprovalHistory,
 } from "./independent-review-gate.mjs";
+import { recoveryApprovalStillMatches } from "./release-recovery-composition.mjs";
 import {
   deploymentAuthorizationSucceeded,
   liveSmokePassed,
@@ -248,6 +250,7 @@ function defaultApi(env) {
     expectedWorkflowId: Number(env.RADULATOR_E2E_WORKFLOW_ID || 0),
     expectedCiAppId: Number(env.RADULATOR_CI_APP_ID || 0),
     publicKeys: configuredPublicKeys(env),
+    recoveryAuthorization: env.RADULATOR_RELEASE_RECOVERY_JSON,
   };
   const api = {
     findPullNumbers: () => findPullNumbers(token, owner, repo, env),
@@ -255,6 +258,15 @@ function defaultApi(env) {
     listCheckRuns: (headSha) => paged(token, checkRunsPath(owner, repo, headSha), "check_runs"),
     listCommitStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
     getBranchRules: (baseRef) => paged(token, `/repos/${owner}/${repo}/rules/branches/${encodeURIComponent(baseRef)}`),
+    async getRecoveryApproval(id) {
+      try {
+        const comment = await githubRequest(token, `/repos/${owner}/${repo}/issues/comments/${id}`);
+        return await verifyRecoveryApprovalHistory(token, comment);
+      } catch (error) {
+        if (error?.status !== 404) throw error;
+        return null;
+      }
+    },
     merge: (prNumber, payload) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}/merge`, {
       method: "PUT",
       body: JSON.stringify(payload),
@@ -400,6 +412,15 @@ export async function runAutoMerge({
       );
       if (!lane.ok) {
         results.push(lane);
+        continue;
+      }
+    }
+
+    if (finalGate.risk?.recovery) {
+      const proof = finalState.recovery;
+      const approval = proof && await client.getRecoveryApproval(proof.authorization.approvalCommentId);
+      if (!recoveryApprovalStillMatches(proof, finalState.pr, approval)) {
+        results.push(blocked("RECOVERY_AUTHORIZATION_REVOKED", "Recovery authorization expired or changed before merge."));
         continue;
       }
     }

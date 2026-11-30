@@ -538,8 +538,10 @@ export async function collectCandidates({
       });
     }
     completeReviewEvidence(state.files, state.pr.headSha, state.pr.baseSha);
-    if (!validateCiPolicy(state).ok) continue;
-    const { risk, details: riskDetails } = analyzeRisk(state.files, state.pr);
+    const policy = validateCiPolicy(state);
+    if (!policy.ok) continue;
+    const risk = policy.risk;
+    const { details: riskDetails } = analyzeRisk(state.files, state.pr);
     const exact = exactState(state, risk, { batchReview: promotionBatchReview });
     const existing = newestByRole(state, publicKeys, exact);
     if (shouldReview(role, risk, existing)) {
@@ -776,6 +778,7 @@ async function run() {
   const config = {
     ...ciIdentity,
     publicKeys,
+    recoveryAuthorization: process.env.RADULATOR_RELEASE_RECOVERY_JSON,
   };
   const api = {
     async listOpenPrs() {

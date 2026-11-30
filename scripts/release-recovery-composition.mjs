@@ -1,9 +1,16 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { classifyRisk, digest } from "./release-policy.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
+const DIGEST = /^[0-9a-f]{64}$/;
+const REPOSITORY = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*\/[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+const AUTHORIZATION_FIELDS = "approvalCommentId,base,candidate,clinical,compositionSha256,expiresAt,pr,repository,repositoryId,tooling";
+const verifiedProofs = new WeakSet();
 const WORKFLOW = ".github/workflows/e2e-tests.yml";
 const LOCKFILE = "package-lock.json";
 const BROWSER_JOBS = ["smoke-tests", "targeted-tests", "full-tests"];
@@ -74,9 +81,9 @@ function componentDigest(paths) {
 
 // This verifies Git composition only. CI and signatures are checked by the release authority
 // for the resulting exact head and base. The report itself confers no merge permission.
-export function verifyRecoveryComposition({ cwd = process.cwd(), base, tooling, clinical, candidate }) {
+export function verifyRecoveryComposition({ cwd = process.cwd(), base, tooling, clinical, candidate, env = process.env }) {
   const gitBytes = (...args) => execFileSync("git", ["--no-replace-objects", ...args], {
-    cwd, stdio: ["ignore", "pipe", "pipe"],
+    cwd, env, stdio: ["ignore", "pipe", "pipe"], timeout: 45000,
   });
   const git = (...args) => gitBytes(...args).toString("utf8");
   for (const revision of [base, tooling, clinical, candidate]) {
@@ -145,6 +152,129 @@ export function verifyRecoveryComposition({ cwd = process.cwd(), base, tooling, 
     candidateTree,
   };
   return { ...report, digest: digest(report) };
+}
+
+function authorizationMatchesPr(authorization, pr, now) {
+  const expiration = Date.parse(authorization?.expiresAt);
+  if (!authorization || typeof authorization !== "object" ||
+      Object.keys(authorization).sort().join(",") !== AUTHORIZATION_FIELDS ||
+      !REPOSITORY.test(authorization.repository || "") ||
+      !Number.isSafeInteger(authorization.repositoryId) || authorization.repositoryId < 1 ||
+      !Number.isSafeInteger(authorization.approvalCommentId) || authorization.approvalCommentId < 1 ||
+      !Number.isSafeInteger(authorization.pr) || authorization.pr < 1 ||
+      ![authorization.base, authorization.tooling, authorization.clinical, authorization.candidate]
+        .every((commit) => typeof commit === "string" && SHA.test(commit)) ||
+      !DIGEST.test(authorization.compositionSha256 || "") ||
+      typeof authorization.expiresAt !== "string" || !(expiration > now) ||
+      new Date(expiration).toISOString() !== authorization.expiresAt) {
+    return false;
+  }
+  return pr?.baseRef === "main" &&
+    pr.repositoryId === authorization.repositoryId &&
+    pr.repositoryFullName === authorization.repository &&
+    pr.headRepoFullName === authorization.repository &&
+    pr.number === authorization.pr &&
+    pr.baseSha === authorization.base &&
+    pr.headSha === authorization.candidate;
+}
+
+export function recoveryApprovalMarker(record) {
+  const authorization = { ...record };
+  delete authorization.approvalCommentId;
+  return `<!-- radulator-release-recovery-approved/v1 ${digest(authorization)} -->`;
+}
+
+function validApproval(authorization, pr, comment, now) {
+  return Number.isSafeInteger(pr.repositoryOwnerId) && pr.repositoryOwnerId > 0 &&
+    comment?.id === authorization.approvalCommentId &&
+    comment.user?.id === pr.repositoryOwnerId && comment.user.type === "User" &&
+    !comment.performed_via_github_app &&
+    comment.body?.trim() === recoveryApprovalMarker(authorization) &&
+    Number.isFinite(Date.parse(comment.created_at)) && comment.updated_at === comment.created_at &&
+    Date.parse(comment.created_at) <= now;
+}
+
+// Inspect only Git objects in an isolated bare repository. Neither the
+// candidate tree nor its hooks, drivers, or scripts are ever checked out.
+function verifyFetchedComposition(authorization) {
+  const cwd = mkdtempSync(join(tmpdir(), "radulator-recovery-objects-"));
+  const env = {
+    PATH: process.env.PATH,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+  const git = (...args) => execFileSync("git", ["--no-replace-objects", ...args], {
+    cwd,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 45000,
+  });
+  try {
+    git("init", "--bare", "--quiet");
+    git("fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
+      `https://github.com/${authorization.repository}.git`,
+      authorization.base, authorization.tooling, authorization.clinical, authorization.candidate);
+    return verifyRecoveryComposition({ cwd, env, ...authorization });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+// The caller supplies maintainer-side configuration only. A PR label, body,
+// comment, or file cannot create recovery authority.
+function configuredApproval(raw, pr, comments, now) {
+  if (!raw) return null;
+  try {
+    const authorization = JSON.parse(raw);
+    if (!authorizationMatchesPr(authorization, pr, now)) return null;
+    const approval = (comments || []).find((comment) => comment.id === authorization.approvalCommentId);
+    if (!validApproval(authorization, pr, approval, now)) return null;
+    return { authorization, approval };
+  } catch {
+    return null;
+  }
+}
+
+export function recoveryApprovalForPullRequest(raw, pr, comments) {
+  return configuredApproval(raw, pr, comments, Date.now())?.approval ?? null;
+}
+
+export function loadRecoveryProof(raw, pr, { comments, cwd, now = Date.now() } = {}) {
+  const configured = configuredApproval(raw, pr, comments, now);
+  if (configured?.approval.recoveryUnedited !== true) return null;
+  const { authorization, approval } = configured;
+  try {
+    const composition = cwd
+      ? verifyRecoveryComposition({ cwd, ...authorization })
+      : verifyFetchedComposition(authorization);
+    if (composition.digest !== authorization.compositionSha256) return null;
+    const proof = Object.freeze({
+      authorization: Object.freeze(authorization),
+      authorizationSha256: digest({ authorization, approvalUpdatedAt: approval.updated_at }),
+      approvalUpdatedAt: approval.updated_at,
+      paths: Object.freeze([...composition.tooling.paths, ...composition.clinical.paths].sort()),
+    });
+    verifiedProofs.add(proof);
+    return proof;
+  } catch {
+    return null;
+  }
+}
+
+export function recoveryMatchesPullRequest(proof, pr, files, now = Date.now()) {
+  return verifiedProofs.has(proof) &&
+    authorizationMatchesPr(proof.authorization, pr, now) &&
+    files.length === proof.paths.length &&
+    files.map((file) => file.filename).sort().every((path, index) => path === proof.paths[index]);
+}
+
+export function recoveryApprovalStillMatches(proof, pr, comment, now = Date.now()) {
+  return verifiedProofs.has(proof) &&
+    authorizationMatchesPr(proof.authorization, pr, now) &&
+    comment?.recoveryUnedited === true &&
+    validApproval(proof.authorization, pr, comment, now) &&
+    comment.updated_at === proof.approvalUpdatedAt;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
