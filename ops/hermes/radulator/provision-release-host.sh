@@ -1,5 +1,19 @@
 #!/bin/bash
 # Install one reviewed controller revision on the Mac mini. Run as a maintainer.
+normalize_judge_map() (
+  local revision=$1
+  shift
+  cd "$revision" || return 1
+  # Import the pinned module as a library. Passing its filename to node -e as
+  # argv[1] would also dispatch the module's release CLI.
+  "$@" /usr/bin/env -i PATH=/usr/bin:/bin "$revision/bin/node" --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { publicJudgeMap } from "./ops/hermes/radulator/release-app.mjs";
+    process.stdout.write(publicJudgeMap(readFileSync(0)));
+  '
+)
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 set -euo pipefail
 set -E
 trap 'printf "Release host setup stopped at line %s (exit %s).\n" "$LINENO" "$?" >&2' ERR
@@ -118,12 +132,7 @@ done
 # Import only the independently pinned public map. The reader has judge-level
 # file access, and the normalizer has only the release account's privileges.
 sudo -u agent /bin/cat /Users/agent/.hermes/profiles/radulator/keys/radulator-clinical/public-keys.json |
-  sudo -u "$account" /usr/bin/env -i PATH="$PATH" "$dest/bin/node" --input-type=module -e '
-    import {readFileSync} from "node:fs";
-    import {pathToFileURL} from "node:url";
-    const { publicJudgeMap } = await import(pathToFileURL(process.argv[1]));
-    process.stdout.write(publicJudgeMap(readFileSync(0)));
-  ' "$dest/ops/hermes/radulator/release-app.mjs" > "$tmp/judges.json"
+  normalize_judge_map "$dest" sudo -u "$account" > "$tmp/judges.json"
 install -m 0444 -o root -g wheel "$tmp/judges.json" "$base/config/judge-public-keys.json"
 
 # The desktop encrypts the GitHub download before transfer. Only the operator

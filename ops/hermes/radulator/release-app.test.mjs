@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
-import { chmod, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import process from "node:process";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { publicJudgeMap, runReleaseApp } from "./release-app.mjs";
 const repo = { id: 1027532341, full_name: "momomojo/Radulator", fork: false };
@@ -201,6 +203,22 @@ test("production paths are enforced before any credentials or network use", asyn
 
 test("provisioning always authenticates the pinned production judge map", () => {
   assert.throws(() => publicJudgeMap(JSON.stringify(judges), trustDigest), /pinned independent/);
+});
+
+test("the installer invokes the pinned public-map validator without starting the release CLI", async (t) => {
+  const revision = await mkdtemp(join(tmpdir(), "release revision "));
+  t.after(() => rm(revision, { recursive: true, force: true }));
+  await mkdir(join(revision, "bin"));
+  await symlink(process.execPath, join(revision, "bin", "node"));
+  await symlink(fileURLToPath(new URL("../../", import.meta.url)), join(revision, "ops"));
+  const installer = fileURLToPath(new URL("provision-release-host.sh", import.meta.url));
+  const result = spawnSync("/bin/bash", ["-c", 'source "$1"; normalize_judge_map "$2"', "test", installer, revision], {
+    cwd: "/", input: JSON.stringify(judges), encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /public judge keys do not match the pinned independent release authorities/);
+  assert.doesNotMatch(result.stderr, /Choose rehearse, publish, or merge/);
 });
 
 test("only exact unexpired recovery input for the target reaches the trusted gate", async (t) => {
