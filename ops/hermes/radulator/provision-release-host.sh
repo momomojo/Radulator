@@ -13,18 +13,49 @@ normalize_judge_map() (
   '
 )
 
+receive_key() (
+  local envelope=$1 expected=$2 dir=$3 config=$4
+  local filename=${envelope##*/} cert staged deadline actual
+  cert="$config/enroll-${filename%.cms}.crt"
+  [[ ! -e $cert && ! -L $cert ]] || return 1
+  umask 077
+  openssl req -new -x509 -newkey rsa:3072 -nodes -days 1 -subj '/CN=Radulator enrollment' \
+    -keyout "$dir/recipient.key" -out "$dir/recipient.crt" 2>"$dir/req.log" || return 1
+  staged=$(mktemp "$config/.recipient.XXXXXXXX") || return 1
+  trap '/bin/rm -f "$staged" "$cert" "$dir/recipient.key"' EXIT
+  install -m 0444 "$dir/recipient.crt" "$staged" && mv "$staged" "$cert" || return 1
+  deadline=$((SECONDS + 120))
+  while [[ ! -f $envelope ]]; do
+    if ((SECONDS >= deadline)); then echo "Timed out waiting for the encrypted App key." >&2; return 1; fi
+    sleep 1
+  done
+  [[ ! -L $envelope ]] || return 1
+  # The transfer directory is owned by the SSH user. Read it without root
+  # privileges. Only the private root scratch directory holds plaintext.
+  sudo -u agent /bin/dd if="$envelope" bs=65536 count=1 > "$dir/envelope.der" 2>/dev/null || return 1
+  openssl smime -decrypt -binary -inform DER -recip "$dir/recipient.crt" -inkey "$dir/recipient.key" \
+    -in "$dir/envelope.der" -out "$dir/app.pem" || return 1
+  actual=$(openssl rsa -in "$dir/app.pem" -passin pass: -pubout -outform DER 2>/dev/null | shasum -a 256 | awk '{print $1}') || return 1
+  [[ $actual = "$expected" ]] || { echo "The received App key has a different public fingerprint." >&2; return 1; }
+)
+
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 set -euo pipefail
 set -E
 trap 'printf "Release host setup stopped at line %s (exit %s).\n" "$LINENO" "$?" >&2' ERR
 umask 022
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-if [[ $(uname -s) != Darwin || $EUID != 0 || ( $# -lt 1 || $# -gt 2 ) || ! $1 =~ ^[0-9a-f]{40}$ ]]; then
-  echo "Usage on macOS: sudo /bin/bash provision-release-host.sh REVIEWED_COMMIT_SHA [ENCRYPTED_PKCS8_FILE]" >&2
+if [[ $(uname -s) != Darwin || $EUID != 0 || ! ${1:-} =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Run as a Mac mini administrator with a full reviewed commit SHA." >&2
   exit 2
 fi
 revision=$1
 encrypted_key=${2:-}
+if [[ $encrypted_key = --receive-key ]]; then
+  [[ $# = 4 && $3 =~ ^/private/tmp/radulator-enroll\.[A-Za-z0-9]{8}/[0-9a-f]{32}\.cms$ && $4 =~ ^[0-9a-f]{64}$ ]] || exit 2
+elif (( $# > 2 )); then
+  exit 2
+fi
 base=/Library/RadulatorRelease
 account=_radrelease
 node_version=24.22.3
@@ -135,15 +166,18 @@ sudo -u agent /bin/cat /Users/agent/.hermes/profiles/radulator/keys/radulator-cl
   normalize_judge_map "$dest" sudo -u "$account" > "$tmp/judges.json"
 install -m 0444 -o root -g wheel "$tmp/judges.json" "$base/config/judge-public-keys.json"
 
-# The desktop encrypts the GitHub download before transfer. Only the operator
-# enters the passphrase, directly in OpenSSL's TTY. Plaintext stays private.
 key="$base/config/app.pem"
 if [[ -n $encrypted_key ]]; then
-  [[ $encrypted_key = /* && ! -e $key && ! -L $key ]] || {
-    echo "App key import requires an absolute input path and an empty key slot." >&2; exit 1;
+  [[ ! -e $key && ! -L $key ]] || {
+    echo "App key import requires an empty key slot." >&2; exit 1;
   }
-  sudo -u agent /bin/cat "$encrypted_key" > "$tmp/encrypted.pem"
-  openssl pkcs8 -in "$tmp/encrypted.pem" -out "$tmp/app.pem"
+  if [[ $encrypted_key = --receive-key ]]; then
+    receive_key "$3" "$4" "$tmp" "$base/config"
+  else
+    [[ $encrypted_key = /* ]] || exit 2
+    sudo -u agent /bin/cat "$encrypted_key" > "$tmp/encrypted.pem"
+    openssl pkcs8 -in "$tmp/encrypted.pem" -out "$tmp/app.pem"
+  fi
   chmod 0600 "$tmp/app.pem"
   openssl rsa -in "$tmp/app.pem" -check -noout >/dev/null
   install -m 0400 -o "$account" -g daemon "$tmp/app.pem" "$key"
