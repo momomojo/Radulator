@@ -1,6 +1,8 @@
 #!/bin/bash
 # Install one reviewed controller revision on the Mac mini. Run as a maintainer.
 set -euo pipefail
+set -E
+trap 'printf "Release host setup stopped at line %s (exit %s).\n" "$LINENO" "$?" >&2' ERR
 umask 022
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 if [[ $(uname -s) != Darwin || $EUID != 0 || ( $# -lt 1 || $# -gt 2 ) || ! $1 =~ ^[0-9a-f]{40}$ ]]; then
@@ -14,6 +16,11 @@ account=_radrelease
 node_version=24.22.3
 node_pkg_digest=0924690f44874cd8eff3ea0d436564c006fba207a76b567d6d4f3dbfdba9fd04
 source_url=https://github.com/momomojo/Radulator.git
+require_empty_find() {
+  local matches
+  matches=$(find "$@") || return 1
+  test -z "$matches"
+}
 tmp=$(mktemp -d /private/tmp/radulator-release.XXXXXXXX)
 trap '/bin/rm -r "$tmp"' EXIT
 chmod 700 "$tmp"
@@ -27,7 +34,7 @@ env -i PATH="$PATH" HOME="$tmp" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/nul
 test "$(git -C objects rev-parse 'FETCH_HEAD^{commit}')" = "$revision"
 mkdir controller
 git -C objects archive "$revision" scripts ops/hermes/radulator | tar -xf - -C controller
-[[ -z $(find controller ! -type f ! -type d -print) ]]
+require_empty_find controller ! -type f ! -type d -print
 test -f controller/ops/hermes/radulator/release-app.mjs
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
   "https://nodejs.org/dist/v${node_version}/node-v${node_version}.pkg" --output node.pkg
@@ -52,18 +59,26 @@ if ! dscl . -read "/Users/$account" >/dev/null 2>&1; then
   dscl . -create "/Users/$account" IsHidden 1
   dscl . -create "/Users/$account" Password '*'
 fi
-test "$(dscl . -read "/Users/$account" UserShell)" = 'UserShell: /usr/bin/false'
-test "$(dscl . -read "/Users/$account" NFSHomeDirectory)" = 'NFSHomeDirectory: /var/empty'
-test "$(dscl . -read "/Users/$account" IsHidden)" = 'IsHidden: 1'
-test "$(id -g "$account")" = 1
+verify_service_account() {
+  local account=$1 uid=$2 record owners groups
+  record=$(dscl -plist . -read "/Users/$account" UserShell NFSHomeDirectory IsHidden) || return 1
+  test "$(plutil -extract 'dsAttrTypeStandard:UserShell.0' raw -o - - <<< "$record")" = /usr/bin/false || return 1
+  test "$(plutil -extract 'dsAttrTypeStandard:NFSHomeDirectory.0' raw -o - - <<< "$record")" = /var/empty || return 1
+  test "$(plutil -extract 'dsAttrTypeNative:IsHidden.0' raw -o - - <<< "$record")" = 1 || return 1
+  test "$(id -g "$account")" = 1 || return 1
+  owners=$(dscl . -list /Users UniqueID | awk -v uid="$uid" '$2 == uid {print $1}') || return 1
+  [[ $uid -ge 400 && $uid -le 439 && $owners = "$account" ]] || return 1
+  groups=$(id -Gn "$account") || return 1
+  case " $groups " in *" admin "*|*" wheel "*) return 1 ;; esac
+}
 uid=$(id -u "$account")
-[[ $uid -ge 400 && $uid -le 439 && $(dscl . -search /Users UniqueID "$uid" | awk '{print $1}') = "$account" ]]
-case " $(id -Gn "$account") " in *" admin "*|*" wheel "*) exit 1 ;; esac
+verify_service_account "$account" "$uid"
 
 # Validate existing components before creating children. An ACL can grant write
 # access even if the POSIX mode is 0755. Never follow an existing symbolic link.
 trusted_directory() {
-  [[ -d $1 && ! -L $1 && $(stat -f '%u:%g:%Lp' "$1") = 0:0:755 && -z $(find "$1" -maxdepth 0 -acl) ]]
+  [[ -d $1 && ! -L $1 && $(stat -f '%u:%g:%Lp' "$1") = 0:0:755 ]] || return 1
+  require_empty_find "$1" -maxdepth 0 -acl
 }
 trusted_directory /Library
 for dir in "$base" "$base/revisions" "$base/config"; do
@@ -84,9 +99,9 @@ chmod 0755 "$staging"
 # digest with a fresh reconstruction of the pinned public code and signed Node.
 mtree -c -p "$staging" -k 'type,uid,gid,mode,nlink,sha256digest' > "$tmp/expected"
 verify_tree() {
-  trusted_directory "$1"
-  [[ -z $(find "$1" -acl -print) ]]
-  [[ -z $(find "$1" ! -type f ! -type d -print) ]]
+  trusted_directory "$1" || return 1
+  require_empty_find "$1" -acl -print || return 1
+  require_empty_find "$1" ! -type f ! -type d -print || return 1
   mtree -p "$1" -f "$tmp/expected"
 }
 if [[ -e $dest || -L $dest ]]; then
@@ -97,7 +112,7 @@ else
 fi
 cd /
 for keys in /Users/agent/.hermes/{profiles/radulator/,}keys/radulator-clinical; do
-  [[ -d $keys ]]
+  test -d "$keys"
   if sudo -u "$account" test -x "$keys"; then echo "Judge keys accessible to release account." >&2; exit 1; fi
 done
 # Import only the independently pinned public map. The reader has judge-level
@@ -125,7 +140,10 @@ if [[ -n $encrypted_key ]]; then
   install -m 0400 -o "$account" -g daemon "$tmp/app.pem" "$key"
 fi
 if [[ -e $key || -L $key ]]; then
-  [[ -f $key && ! -L $key && $(stat -f '%u:%Lp:%l' "$key") = "$uid:400:1" && -z $(find "$key" -acl) ]]
+  [[ -f $key && ! -L $key && $(stat -f '%u:%Lp:%l' "$key") = "$uid:400:1" ]] || {
+    echo "Unexpected App key type, owner, mode or link count." >&2; exit 1;
+  }
+  require_empty_find "$key" -acl
   if sudo -u agent test -r "$key"; then echo "App key accessible to Hermes." >&2; exit 1; fi
   sudo -u "$account" test -r "$key"
 fi
