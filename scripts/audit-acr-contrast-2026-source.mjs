@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import process from "node:process";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { ContrastDosing } from "../src/components/calculators/ContrastDosing.jsx";
 
 const FIXTURE_PATH = "tests/fixtures/compute/contrast-dosing.json";
@@ -13,7 +13,7 @@ const GUIDELINE_REGISTRY_PATH =
 const SOURCE_HOST = "edge.sitecorecloud.io";
 const EXPECTED_REGISTRY_LOCATORS = Object.freeze({
   "acr-2026-stable-egfr-prophylaxis":
-    "Manual PDF pp. 41 and 46 (printed pp. 39 and 44): recommendation 5.1, stable eGFR risk and conditional prophylaxis through 45",
+    "Manual PDF pp. 41, 46 and 47 (printed pp. 39, 44 and 45): recommendation 5.1, stable eGFR risk and conditional prophylaxis through 45, including recent resolved AKI",
   "acr-2026-aki-and-egfr-under-30":
     "Manual PDF pp. 41 and 43 (printed pp. 39 and 41): recommendations 5.1, 5.4, 7.1 and 10.1 on AKI, severe CKD, saline and diagnostic dose",
   "acr-2026-dialysis-renal-function":
@@ -53,8 +53,8 @@ const BOUND_VECTOR_IDS = Object.freeze([
   "lower-viscosity-300-no-routine-warming",
   "higher-viscosity-370-selective-warming",
 ]);
-const MANUAL_PDF_PAGES = Object.freeze([32, 41, 43, 46, 48]);
-const MANUAL_PRINTED_PAGES = Object.freeze([30, 39, 41, 44, 46]);
+const MANUAL_PDF_PAGES = Object.freeze([32, 41, 43, 46, 47, 48]);
+const MANUAL_PRINTED_PAGES = Object.freeze([30, 39, 41, 44, 45, 46]);
 const VERIFIED_SOURCE_TEXT_CLAIM_IDS = Object.freeze([
   "stable-egfr-45-no-elevated-ciaki-risk",
   "stable-egfr-30-through-44-low-ciaki-risk",
@@ -174,18 +174,18 @@ const SOURCE_RUNTIME_BINDINGS = Object.freeze([
   }),
   Object.freeze({
     source_claim_id: "stable-egfr-30-through-45-individual-high-risk-only",
-    manual_pdf_pages: [41],
-    manual_printed_pages: [39],
+    manual_pdf_pages: [41, 47],
+    manual_printed_pages: [39, 45],
     runtime_assertions: [
       {
         vector_id: "stable-egfr-44-individual-high-risk-only",
         output_field: "Renal Recommendation",
-        output_includes: ["individual high-risk circumstances"],
+        output_includes: ["individual high-risk circumstances", "recent AKI that has resolved"],
       },
       {
         vector_id: "stable-egfr-45-individual-high-risk-only",
         output_field: "Renal Recommendation",
-        output_includes: ["individual high-risk circumstances"],
+        output_includes: ["individual high-risk circumstances", "recent AKI that has resolved"],
       },
     ],
   }),
@@ -272,22 +272,19 @@ async function fetchExactPdf(source) {
         if (response.status !== 429 && response.status < 500) break;
       } else {
         const finalUrl = new URL(response.url);
-        const expectedUrl = new URL(source.url);
         assert.equal(finalUrl.protocol, "https:", `${source.key}: redirect left HTTPS`);
         assert.equal(finalUrl.hostname, SOURCE_HOST, `${source.key}: redirect left the ACR source host`);
-        assert.equal(finalUrl.pathname, expectedUrl.pathname, `${source.key}: unexpected redirect path`);
-        assert.match(
-          response.headers.get("content-type") ?? "",
-          /^application\/pdf\b/i,
-          `${source.key}: source must be a PDF`,
-        );
+        assert.equal(finalUrl.href, source.url, `${source.key}: unexpected final PDF URL`);
+        const mediaType = (response.headers.get("content-type") ?? "").split(";", 1)[0].trim().toLowerCase();
+        assert.equal(mediaType, "application/pdf", `${source.key}: unexpected PDF media type`);
         const bytes = Buffer.from(await response.arrayBuffer());
         assert.equal(bytes.subarray(0, 5).toString("ascii"), "%PDF-", `${source.key}: missing PDF header`);
         assert.equal(bytes.length, source.bytes, `${source.key}: source byte length drifted`);
         assert.equal(sha256(bytes), source.sha256, `${source.key}: source SHA-256 drifted`);
-        return bytes;
+        return { bytes, retrieval: { final_url: finalUrl.href, media_type: mediaType } };
       }
     } catch (error) {
+      if (error instanceof assert.AssertionError) throw error;
       lastFailure = error instanceof Error ? error.message : String(error);
     }
     if (attempt < 3) {
@@ -309,10 +306,13 @@ function verifyPassage(text, page, start, end, expectedSha256) {
   assert.ok(startIndex >= 0 && startIndex === text.lastIndexOf(startText), `page ${page}: missing or ambiguous ${start}`);
   const endIndex = text.indexOf(normalizeSourceText(end), startIndex + startText.length);
   assert.ok(endIndex > startIndex, `page ${page}: missing passage end ${end}`);
-  assert.equal(sha256(text.slice(startIndex, endIndex)), expectedSha256, `page ${page}: ${start} passage changed`);
+  const passage = text.slice(startIndex, endIndex);
+  assert.equal(sha256(passage), expectedSha256, `page ${page}: ${start} passage changed`);
+  return passage;
 }
 
 async function verifyManualSourceText(manualBytes) {
+  assert.equal(pdfjsVersion, "4.10.38", "loaded PDF parser version drifted");
   const document = await getDocument({
     data: new Uint8Array(manualBytes),
     useSystemFonts: true,
@@ -332,12 +332,13 @@ async function verifyManualSourceText(manualBytes) {
   }
   const verifiedClaimPages = new Map();
   const verify = (page, start, end, digest, claimIds) => {
-    verifyPassage(pageText.get(page), page, start, end, digest);
+    const passage = verifyPassage(pageText.get(page), page, start, end, digest);
     for (const id of claimIds) {
       const pages = verifiedClaimPages.get(id) ?? [];
       pages.push(page);
       verifiedClaimPages.set(id, pages);
     }
+    return passage;
   };
 
   verify(32, "Question 1:", "Strength of evidence: Limited",
@@ -371,6 +372,11 @@ async function verifyManualSourceText(manualBytes) {
       "stable-egfr-45-no-elevated-ciaki-risk",
       "stable-egfr-30-through-44-low-ciaki-risk",
     ]);
+  const conditionalProphylaxis = verify(47, "Prophylaxis can be considered in patients with eGFR",
+    "Prophylaxis is not recommended for patients", "cff60be1b71bc2b7f9447bc7e785f6430886bab134f9e50b0218ace4208c3351",
+    ["stable-egfr-30-through-45-individual-high-risk-only"]);
+  assert.ok(conditionalProphylaxis.includes(normalizeSourceText("recent (now resolved) AKI")),
+    "page 47: conditional prophylaxis refers to recent AKI that has resolved");
   verify(48, "Patients undergoing chronic dialysis with residual renal function should", "Additional studies are needed",
     "138a2f9bf00037bc95783b2090db2c54ff2d15502fac57c8cf550d3700c9da3b", [
       "residual-dialysis-consult-on-fluid-volume",
@@ -378,7 +384,7 @@ async function verifyManualSourceText(manualBytes) {
 
   await document.destroy();
   return {
-    engine: "pdfjs-dist@4.10.38",
+    engine: `pdfjs-dist@${pdfjsVersion}`,
     manual_pdf_pages: [...MANUAL_PDF_PAGES],
     manual_printed_pages: [...MANUAL_PRINTED_PAGES],
     verified_claim_ids: [...VERIFIED_SOURCE_TEXT_CLAIM_IDS],
@@ -409,7 +415,7 @@ function assertFixtureExpectation(result, expectation, vectorId) {
 }
 
 const downloaded = await Promise.all(SOURCES.map(fetchExactPdf));
-const sourceTextVerification = await verifyManualSourceText(downloaded[0]);
+const sourceTextVerification = await verifyManualSourceText(downloaded[0].bytes);
 const fixture = JSON.parse(await readFile(FIXTURE_PATH, "utf8"));
 const guidelineRegistry = JSON.parse(await readFile(GUIDELINE_REGISTRY_PATH, "utf8"));
 assert.equal(fixture.calculatorId, "contrast-dosing");
@@ -477,7 +483,7 @@ for (const binding of SOURCE_RESOURCE_BINDINGS) {
     const sourceIndex = SOURCES.findIndex((source) => source.key === sourceKey);
     assert.notEqual(sourceIndex, -1, `${binding.source_claim_id}: unknown source ${sourceKey}`);
     const source = SOURCES[sourceIndex];
-    assert.equal(downloaded[sourceIndex].length, source.bytes, `${sourceKey}: downloaded source bytes drifted`);
+    assert.equal(downloaded[sourceIndex].bytes.length, source.bytes, `${sourceKey}: downloaded source bytes drifted`);
     assert.ok(refUrls.has(source.url), `${binding.source_claim_id}: calculator omits ${sourceKey}`);
   }
   const testCase = casesById.get(binding.vector_id);
@@ -559,7 +565,8 @@ const audit = {
   schema: "radulator-acr-contrast-2026-source-audit/v1",
   source_authority: "American College of Radiology",
   source_urls: SOURCES.map((source) => source.url),
-  source_bytes: Object.fromEntries(SOURCES.map((source, index) => [source.key, downloaded[index].length])),
+  source_retrieval: Object.fromEntries(SOURCES.map((source, index) => [source.key, downloaded[index].retrieval])),
+  source_bytes: Object.fromEntries(SOURCES.map((source, index) => [source.key, downloaded[index].bytes.length])),
   source_sha256: Object.fromEntries(SOURCES.map((source) => [source.key, source.sha256])),
   source_text_verification: sourceTextVerification,
   source_claims: Object.fromEntries(
@@ -572,6 +579,7 @@ const audit = {
   stable_egfr_boundaries: {
     risk_pdf_page: sourceTextVerification.verified_claim_pages["stable-egfr-30-through-44-low-ciaki-risk"][0],
     prophylaxis_pdf_page: sourceTextVerification.verified_claim_pages["stable-egfr-30-through-45-individual-high-risk-only"][0],
+    resolved_aki_pdf_page: sourceTextVerification.verified_claim_pages["stable-egfr-30-through-45-individual-high-risk-only"][1],
     cases: stableEgfrCases,
   },
   upper_neighbor_egfr: stableEgfrCases.at(-1).egfr,
