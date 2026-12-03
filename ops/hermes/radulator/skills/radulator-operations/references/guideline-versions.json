@@ -841,7 +841,7 @@
             "id": "acr-2026-stable-egfr-prophylaxis",
             "source_url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/ACR-Manual-on-Contrast-Media.pdf",
             "source_sha256": "d75c37ac3783c708452bf96d480ba197d75c78412da30526c80f8991c38302dc",
-            "source_locator": "Manual PDF pp. 41 and 46 (printed pp. 39 and 44): recommendation 5.1, stable eGFR risk and conditional prophylaxis through 45",
+            "source_locator": "Manual PDF pp. 41, 46 and 47 (printed pp. 39, 44 and 45): recommendation 5.1, stable eGFR risk and conditional prophylaxis through 45, including recent resolved AKI",
             "fact": "Stable eGFR 30–44 carries low CI-AKI risk, if present. At ≥45 there is no evidence of elevated risk. The manual gives no risk estimate between 44 and 45. Prophylaxis is not indicated at stable eGFR ≥30 without major risk factors and may be considered at 30–45 inclusive in individual high-risk circumstances.",
             "dimensions": [
               "scope",
