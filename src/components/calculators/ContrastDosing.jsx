@@ -42,9 +42,10 @@ Dosing Approach:
 • IDR targets: 1.0-2.0 g I/s depending on application
 
 ACR 2026 renal-safety boundaries for IV iodinated contrast:
-• Stable eGFR ≥30: prophylaxis is not indicated for the general population
-• Stable eGFR 30-44: prophylaxis may be considered only in individual high-risk circumstances
+• Stable eGFR ≥30 without major risk factors: routine prophylaxis is not indicated
+• Stable eGFR 30–45 inclusive: consider prophylaxis only in individual high-risk circumstances, such as ICU care or recently resolved AKI
 • AKI or stable eGFR <30: individualized risk-benefit assessment and isotonic IV volume expansion when appropriate
+• Maintenance dialysis with residual kidney function: prophylaxis is recommended; individualize fluid volume with the treating team
 • Before volume expansion, assess heart failure and other hypervolemic conditions
 
 Acute reactions require an emergency response protocol; use the official ACR adult or pediatric reaction card linked in References. This dosing aid does not manage an acute reaction.`,
@@ -343,12 +344,12 @@ Acute reactions require an emergency response protocol; use the official ACR adu
     if (renal_status === "aki") {
       higherRiskRenalPathway = true;
       renalContext =
-        "Known or suspected AKI: eGFR is unreliable for AKI risk stratification. Iodinated contrast is a relative, not absolute, concern; proceed only when the expected diagnostic benefit outweighs the renal risk.";
+        "Known or suspected AKI takes priority over a single eGFR; weigh the expected diagnostic benefit of IV contrast against renal risk with the treating team.";
       renalRecommendation =
         "IV isotonic volume expansion is indicated when clinically feasible; 0.9% normal saline is preferred, but the ideal infusion rate and volume are unknown. Use an individualized institutional regimen.";
     } else if (renal_status === "dialysis_anuric") {
       renalContext =
-        "Anuric end-stage kidney disease on maintenance dialysis without a functioning transplant is not at risk for further renal injury from iodinated contrast. Confirm true anuria and consider volume/osmotic load.";
+        "Anuric maintenance dialysis without a functioning transplant. Confirm absence of residual kidney function and consider the volume and osmotic load.";
       renalRecommendation =
         "Prophylaxis is not indicated for contrast-induced acute kidney injury (CI-AKI) prevention in anuric maintenance dialysis.";
     } else if (renal_status === "dialysis_residual") {
@@ -356,18 +357,21 @@ Acute reactions require an emergency response protocol; use the official ACR adu
       renalContext =
         "Maintenance dialysis with residual kidney function or uncertain urine output should be managed as a higher-risk renal state because loss of residual function remains possible.";
       renalRecommendation =
-        "Use an individualized risk-benefit assessment and determine whether isotonic volume expansion is appropriate with the treating team.";
+        "Confirm residual urine output. If residual kidney function is present, prophylaxis is recommended. Consult the treating team about the amount of isotonic fluid, if any, given the patient’s volume tolerance.";
     } else if (renal_status === "stable" && egfrProvided) {
-      if (egfrValue >= 45) {
-        renalContext =
-          `Stable eGFR ${egfrValue} mL/min/1.73m²: IV iodinated contrast is not an independent nephrotoxic risk factor at eGFR ≥45.`;
-        renalRecommendation =
-          "Prophylaxis is not indicated for the general population with stable eGFR ≥30.";
-      } else if (egfrValue >= 30) {
-        renalContext =
-          `Stable eGFR ${egfrValue} mL/min/1.73m²: IV iodinated contrast is either not nephrotoxic or rarely so in the 30-44 range.`;
-        renalRecommendation =
-          "Prophylaxis is not indicated for the general population with stable eGFR ≥30. It may be considered only in individual high-risk circumstances such as numerous risk factors, recent AKI, or borderline eGFR.";
+      if (egfrValue >= 30) {
+        renalContext = `Stable eGFR ${egfrValue} mL/min/1.73m²: `;
+        if (egfrValue >= 45) {
+          renalContext += "there is no evidence of elevated CI-AKI risk from IV iodinated contrast at eGFR ≥45.";
+        } else if (egfrValue <= 44) {
+          renalContext += "CI-AKI risk is low, if present, in this range.";
+        } else {
+          renalContext += "The ACR manual does not assign a CI-AKI risk estimate between eGFR 44 and 45.";
+        }
+        renalRecommendation = "Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors.";
+        if (egfrValue <= 45) {
+          renalRecommendation += " It may be considered only in individual high-risk circumstances, such as ICU care or recent AKI that has resolved.";
+        }
       } else {
         higherRiskRenalPathway = true;
         renalContext =
@@ -391,8 +395,9 @@ Acute reactions require an emergency response protocol; use the official ACR adu
       diagnosticDoseNote =
         "Do not reduce the diagnostic contrast dose solely to mitigate CI-AKI risk. If IV contrast is clinically necessary, use a standard diagnostic dose after individualized risk-benefit assessment.";
       if (volume_expansion_risk === "none_known") {
-        volumeExpansionSafety =
-          "No known heart failure or hypervolemic condition was selected; apply the institutional isotonic-fluid protocol and monitor volume tolerance.";
+        volumeExpansionSafety = renal_status === "dialysis_residual"
+          ? "Confirm residual kidney function and agree with the treating team on whether fluid is appropriate and how much to give."
+          : "No known heart failure or hypervolemic condition was selected; apply the institutional isotonic-fluid protocol and monitor volume tolerance.";
       } else if (volume_expansion_risk === "heart_failure_or_hypervolemia") {
         volumeExpansionSafety =
           "Heart failure or hypervolemia may make volume expansion harmful; individualize or defer prophylaxis with the responsible clinical team before initiation.";

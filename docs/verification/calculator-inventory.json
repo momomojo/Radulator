@@ -747,7 +747,7 @@
       "sourcePath": "src/components/calculators/ContrastDosing.jsx",
       "registry": {
         "status": "verified",
-        "lastVerified": "2026-08-29",
+        "lastVerified": "2026-11-30",
         "reviewScope": "source-derived evidence (6 claim(s), 10 vector(s))",
         "justification": "The exact ACR 2026 manual and official adult/pediatric reaction-card PDFs are byte-pinned and bound to executable renal-safety and warming vectors. Verification is deliberately limited to those claims and the official card links; the study-type iodine targets, volume cap, access-flow ranges, and saline-flush default remain locally encoded planning defaults rather than ACR-verified universal protocols.",
         "sourceReferences": [
@@ -756,21 +756,21 @@
             "title": "ACR Manual on Contrast Media 2026",
             "role": "official-authority",
             "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/ACR-Manual-on-Contrast-Media.pdf",
-            "artifactSha256": "24bfacd3344310d1546636f50aabba11d6458f432b3c8b1205d9c63efe751be2"
+            "artifactSha256": "d75c37ac3783c708452bf96d480ba197d75c78412da30526c80f8991c38302dc"
           },
           {
             "authority": "American College of Radiology",
             "title": "ACR Adult Contrast Reaction Card",
             "role": "official-authority",
             "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/Contrast-Reaction-Card-Adult.pdf",
-            "artifactSha256": "6c3d1225c05038659d83e001b49c3b04e6460bb99dace6823f6ca95c9b4cbc99"
+            "artifactSha256": "ed7a2331e076e38f89576b6e46a0773a06c8c8cf1af4d2dde02556e4e735f639"
           },
           {
             "authority": "American College of Radiology",
             "title": "ACR Pediatric Contrast Reaction Card",
             "role": "official-authority",
             "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/Contrast-Reaction-Card-Pediatric.pdf",
-            "artifactSha256": "3980e786cc9ae9f3d5edc8008b2ab48fb8ab0b7861d52fb7cd51cd43f5033b84"
+            "artifactSha256": "ae2ed3447fcb0856235239b719785d2b2580768295aed551dcdebb11dbf17101"
           }
         ],
         "implementationEvidence": {
