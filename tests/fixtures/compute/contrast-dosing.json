@@ -31,7 +31,8 @@
           { "key": "Renal Safety Context", "includes": "Stable eGFR 45 mL/" },
           { "key": "Renal Safety Context", "includes": "no evidence of elevated CI-AKI risk" },
           { "key": "Renal Recommendation", "includes": "without major risk factors" },
-          { "key": "Renal Recommendation", "includes": "individual high-risk circumstances" }
+          { "key": "Renal Recommendation", "includes": "individual high-risk circumstances" },
+          { "key": "Renal Recommendation", "includes": "recent AKI that has resolved" }
         ]
       }
     },
@@ -64,7 +65,7 @@
           { "key": "Renal Safety Context", "includes": "CI-AKI risk is low, if present" },
           { "key": "Renal Recommendation", "includes": "without major risk factors" },
           { "key": "Renal Recommendation", "includes": "individual high-risk circumstances" },
-          { "key": "Renal Recommendation", "includes": "recent AKI" }
+          { "key": "Renal Recommendation", "includes": "recent AKI that has resolved" }
         ]
       }
     },
