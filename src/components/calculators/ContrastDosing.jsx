@@ -363,9 +363,14 @@ Acute reactions require an emergency response protocol; use the official ACR adu
         "Confirm residual urine output. If residual kidney function is present, prophylaxis is recommended. Consult the treating team about the amount of isotonic fluid, if any, given the patient’s volume tolerance.";
     } else if (renal_status === "stable" && egfrProvided) {
       if (egfrValue >= 30) {
-        renalContext = egfrValue >= 45
-          ? `Stable eGFR ${egfrValue} mL/min/1.73m²: there is no evidence of elevated CI-AKI risk from IV iodinated contrast at eGFR ≥45.`
-          : `Stable eGFR ${egfrValue} mL/min/1.73m²: CI-AKI risk is low, if present, in this range.`;
+        renalContext = `Stable eGFR ${egfrValue} mL/min/1.73m²: `;
+        if (egfrValue >= 45) {
+          renalContext += "there is no evidence of elevated CI-AKI risk from IV iodinated contrast at eGFR ≥45.";
+        } else if (egfrValue <= 44) {
+          renalContext += "CI-AKI risk is low, if present, in this range.";
+        } else {
+          renalContext += "The ACR manual does not assign a CI-AKI risk estimate between eGFR 44 and 45.";
+        }
         renalRecommendation = "Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors.";
         if (egfrValue <= 45) {
           renalRecommendation += " It may be considered only in individual high-risk circumstances, such as ICU care or recent AKI that has resolved.";

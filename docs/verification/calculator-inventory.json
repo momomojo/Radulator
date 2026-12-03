@@ -20,7 +20,7 @@
     },
     "compute": {
       "fixtureFiles": 12,
-      "cases": 313
+      "cases": 315
     },
     "browser": {
       "allSpecFiles": 48,
@@ -752,7 +752,7 @@
       "registry": {
         "status": "verified",
         "lastVerified": "2026-11-30",
-        "reviewScope": "source-derived evidence (6 claim(s), 10 vector(s))",
+        "reviewScope": "source-derived evidence (6 claim(s), 12 vector(s))",
         "justification": "The exact ACR 2026 manual and official adult/pediatric reaction-card PDFs are byte-pinned and bound to executable renal-safety and warming vectors. Verification is deliberately limited to those claims and the official card links; the study-type iodine targets, volume cap, access-flow ranges, and saline-flush default remain locally encoded planning defaults rather than ACR-verified universal protocols.",
         "sourceReferences": [
           {
@@ -782,14 +782,14 @@
           "fixturePath": "tests/fixtures/compute/contrast-dosing.json",
           "testCommand": "npm run test:hermes-guideline-registry",
           "claimCount": 6,
-          "sourceAuditVectorCount": 10
+          "sourceAuditVectorCount": 12
         }
       },
       "compute": {
         "fixturePaths": [
           "tests/fixtures/compute/contrast-dosing.json"
         ],
-        "caseCount": 11
+        "caseCount": 13
       },
       "browser": {
         "specPaths": [

@@ -58,9 +58,42 @@
       "expect": {
         "noError": true,
         "fields": [
-          { "key": "Renal Safety Context", "includes": "CI-AKI risk is low" },
+          { "key": "Renal Safety Context", "includes": "CI-AKI risk is low, if present" },
           { "key": "Renal Recommendation", "includes": "individual high-risk circumstances" },
           { "key": "Renal Recommendation", "includes": "recent AKI" }
+        ]
+      }
+    },
+    {
+      "id": "stable-egfr-44-5-unclassified-risk",
+      "description": "At stable eGFR 44.5, the risk discussion gives no estimate for this interval. Recommendation 5.1 still permits individualized high-risk prophylaxis.",
+      "inputs": {
+        "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
+        "egfr": "44.5", "renal_status": "stable", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "Renal Safety Context", "includes": "Stable eGFR 44.5" },
+          { "key": "Renal Safety Context", "includes": "The ACR manual does not assign a CI-AKI risk estimate between eGFR 44 and 45." },
+          { "key": "Renal Recommendation", "includes": "without major risk factors" },
+          { "key": "Renal Recommendation", "includes": "individual high-risk circumstances" }
+        ]
+      }
+    },
+    {
+      "id": "stable-egfr-45-1-no-conditional-prophylaxis",
+      "description": "Stable eGFR 45.1 is within the range without evidence of elevated CI-AKI risk and above the 30–45 range for conditional prophylaxis.",
+      "inputs": {
+        "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
+        "egfr": "45.1", "renal_status": "stable", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "Renal Safety Context", "includes": "Stable eGFR 45.1" },
+          { "key": "Renal Safety Context", "includes": "no evidence of elevated CI-AKI risk" },
+          { "key": "Renal Recommendation", "equals": "Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors." }
         ]
       }
     },
