@@ -46,8 +46,6 @@ const BOUND_VECTOR_IDS = Object.freeze([
   "stable-egfr-45-individual-high-risk-only",
   "stable-egfr-30-no-routine-prophylaxis",
   "stable-egfr-44-individual-high-risk-only",
-  "stable-egfr-44-5-unclassified-risk",
-  "stable-egfr-45-1-no-conditional-prophylaxis",
   "stable-egfr-29-isotonic-prophylaxis",
   "aki-egfr-is-unreliable",
   "anuric-dialysis-no-ciaki-prophylaxis",
@@ -83,11 +81,6 @@ const SOURCE_RUNTIME_BINDINGS = Object.freeze([
         output_field: "Renal Safety Context",
         output_includes: ["no evidence of elevated CI-AKI risk"],
       },
-      {
-        vector_id: "stable-egfr-45-1-no-conditional-prophylaxis",
-        output_field: "Renal Safety Context",
-        output_includes: ["no evidence of elevated CI-AKI risk"],
-      },
     ],
   }),
   Object.freeze({
@@ -99,11 +92,6 @@ const SOURCE_RUNTIME_BINDINGS = Object.freeze([
         vector_id: "stable-egfr-44-individual-high-risk-only",
         output_field: "Renal Safety Context",
         output_includes: ["CI-AKI risk is low, if present"],
-      },
-      {
-        vector_id: "stable-egfr-44-5-unclassified-risk",
-        output_field: "Renal Safety Context",
-        output_includes: ["The ACR manual does not assign a CI-AKI risk estimate between eGFR 44 and 45."],
       },
     ],
   }),
@@ -182,11 +170,6 @@ const SOURCE_RUNTIME_BINDINGS = Object.freeze([
         output_field: "Renal Recommendation",
         output_includes: ["without major risk factors"],
       },
-      {
-        vector_id: "stable-egfr-45-1-no-conditional-prophylaxis",
-        output_field: "Renal Recommendation",
-        output_includes: ["Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors."],
-      },
     ],
   }),
   Object.freeze({
@@ -196,11 +179,6 @@ const SOURCE_RUNTIME_BINDINGS = Object.freeze([
     runtime_assertions: [
       {
         vector_id: "stable-egfr-44-individual-high-risk-only",
-        output_field: "Renal Recommendation",
-        output_includes: ["individual high-risk circumstances"],
-      },
-      {
-        vector_id: "stable-egfr-44-5-unclassified-risk",
         output_field: "Renal Recommendation",
         output_includes: ["individual high-risk circumstances"],
       },
@@ -482,7 +460,7 @@ for (const binding of SOURCE_RUNTIME_BINDINGS) {
       assert.ok(
         testCase.expect.fields.some(
           (field) =>
-            field.key === runtimeAssertion.output_field && (field.includes === expectedText || field.equals === expectedText),
+            field.key === runtimeAssertion.output_field && field.includes === expectedText,
         ),
         `${runtimeAssertion.vector_id}: fixture does not bind ${binding.source_claim_id} to ${runtimeAssertion.output_field}`,
       );
@@ -528,12 +506,26 @@ for (const vectorId of BOUND_VECTOR_IDS) {
     vectorId,
   );
 }
-const fractionalGap = casesById.get("stable-egfr-44-5-unclassified-risk");
-assert.doesNotMatch(
-  ContrastDosing.compute(fractionalGap.inputs)["Renal Safety Context"],
-  /\b(?:low|elevated)\b/i,
-  "the manual's risk statements on page 46 do not classify the interval strictly between 44 and 45",
-);
+// Vary only the reported eGFR. The risk discussion and recommendation 5.1 use different intervals.
+const stablePatient = casesById.get("stable-egfr-45-individual-high-risk-only").inputs;
+assert.equal(stablePatient.renal_status, "stable");
+const routineAdvice = "Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors.";
+const conditionalAdvice = routineAdvice + " It may be considered only in individual high-risk circumstances, such as ICU care or recent AKI that has resolved.";
+const stableEgfrCases = [
+  [44, "CI-AKI risk is low, if present", /elevated|does not assign/i, conditionalAdvice],
+  [44.5, "The ACR manual does not assign a CI-AKI risk estimate between eGFR 44 and 45.", /\b(?:low|elevated)\b/i, conditionalAdvice],
+  [45, "no evidence of elevated CI-AKI risk", /\blow\b|does not assign/i, conditionalAdvice],
+  [45.1, "no evidence of elevated CI-AKI risk", /\blow\b|does not assign/i, routineAdvice],
+].map(([egfr, expectedRisk, excludedRisk, expectedAdvice]) => {
+  const result = ContrastDosing.compute({ ...stablePatient, egfr: String(egfr) });
+  const risk = result["Renal Safety Context"];
+  const advice = result["Renal Recommendation"];
+  assert.ok(risk.startsWith(`Stable eGFR ${egfr} mL/`), `eGFR ${egfr}: display the original value`);
+  assert.ok(risk.includes(expectedRisk), `eGFR ${egfr}: implement the page 46 risk statement`);
+  assert.doesNotMatch(risk, excludedRisk, `eGFR ${egfr}: omit an unsupported risk classification`);
+  assert.equal(advice, expectedAdvice, `eGFR ${egfr}: apply recommendation 5.1 independently of the risk wording`);
+  return { egfr, renal_safety_context: risk, renal_recommendation: advice };
+});
 // Removing a fluid-tolerance warning does not establish residual function or a fluid prescription.
 const residualDialysis = casesById.get("dialysis-residual-function-higher-risk");
 const noVolumeRisk = ContrastDosing.compute({ ...residualDialysis.inputs, volume_expansion_risk: "none_known" });
@@ -577,7 +569,12 @@ const audit = {
   source_resource_bindings: SOURCE_RESOURCE_BINDINGS.map((binding) => ({ ...binding })),
   registry_claim_locators: registryClaimLocators,
   bound_vector_ids: [...BOUND_VECTOR_IDS],
-  upper_neighbor_egfr: Number(casesById.get("stable-egfr-45-1-no-conditional-prophylaxis").inputs.egfr),
+  stable_egfr_boundaries: {
+    risk_pdf_page: sourceTextVerification.verified_claim_pages["stable-egfr-30-through-44-low-ciaki-risk"][0],
+    prophylaxis_pdf_page: sourceTextVerification.verified_claim_pages["stable-egfr-30-through-45-individual-high-risk-only"][0],
+    cases: stableEgfrCases,
+  },
+  upper_neighbor_egfr: stableEgfrCases.at(-1).egfr,
   runtime_vector_match:
     SOURCE_RUNTIME_BINDINGS.length === sourceTextVerification.verified_claim_ids.length,
   fixture_vector_match: BOUND_VECTOR_IDS.every((vectorId) => casesById.has(vectorId)),
@@ -588,6 +585,6 @@ if (process.argv.includes("--json")) {
   process.stdout.write(`${JSON.stringify(audit)}\n`);
 } else {
   console.log(
-    "ACR Contrast 2026 source audit passed: exact manual/cards, 13 page-extracted source statements, 14 explicit source bindings, and 12 fixture vectors.",
+    "ACR Contrast 2026 source audit passed: exact manual/cards, 13 page-extracted source statements, 14 explicit source bindings, 10 fixture vectors and 4 paired eGFR boundary cases.",
   );
 }

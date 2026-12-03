@@ -69,16 +69,32 @@ assert.deepEqual(audit.source_text_verification, {
     "higher-viscosity-warming-selective-not-routine": [32],
   },
 });
+const boundaries = audit.stable_egfr_boundaries;
+assert.ok(boundaries, "the source audit must record the computed results at all four eGFR boundaries");
+assert.equal(boundaries.risk_pdf_page, 46);
+assert.equal(boundaries.prophylaxis_pdf_page, 41);
+assert.deepEqual(boundaries.cases.map((entry) => entry.egfr), [44, 44.5, 45, 45.1]);
+assert.deepEqual(boundaries.cases.map((entry) => entry.renal_safety_context), [
+  "Stable eGFR 44 mL/min/1.73m²: CI-AKI risk is low, if present, in this range.",
+  "Stable eGFR 44.5 mL/min/1.73m²: The ACR manual does not assign a CI-AKI risk estimate between eGFR 44 and 45.",
+  "Stable eGFR 45 mL/min/1.73m²: there is no evidence of elevated CI-AKI risk from IV iodinated contrast at eGFR ≥45.",
+  "Stable eGFR 45.1 mL/min/1.73m²: there is no evidence of elevated CI-AKI risk from IV iodinated contrast at eGFR ≥45.",
+]);
+const routineAdvice = "Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors.";
+const conditionalAdvice = routineAdvice + " It may be considered only in individual high-risk circumstances, such as ICU care or recent AKI that has resolved.";
+assert.deepEqual(boundaries.cases.map((entry) => entry.renal_recommendation), [
+  conditionalAdvice, conditionalAdvice, conditionalAdvice, routineAdvice,
+]);
 const expectedBindingVectors = {
-  "stable-egfr-45-no-elevated-ciaki-risk": ["stable-egfr-45-individual-high-risk-only", "stable-egfr-45-1-no-conditional-prophylaxis"],
-  "stable-egfr-30-through-44-low-ciaki-risk": ["stable-egfr-44-individual-high-risk-only", "stable-egfr-44-5-unclassified-risk"],
+  "stable-egfr-45-no-elevated-ciaki-risk": ["stable-egfr-45-individual-high-risk-only"],
+  "stable-egfr-30-through-44-low-ciaki-risk": ["stable-egfr-44-individual-high-risk-only"],
   "pre-existing-aki-prophylaxis-regardless-of-egfr": ["aki-egfr-is-unreliable"],
   "severe-ckd-relative-not-absolute": ["stable-egfr-29-isotonic-prophylaxis"],
   "standard-diagnostic-dose-not-reduced": ["stable-egfr-29-isotonic-prophylaxis"],
   "isotonic-normal-saline-preferred-regimen-unknown": ["stable-egfr-29-isotonic-prophylaxis"],
   "aki-or-egfr-under-30-prophylaxis": ["stable-egfr-29-isotonic-prophylaxis", "aki-egfr-is-unreliable"],
-  "stable-egfr-30-without-major-risk-no-prophylaxis": ["stable-egfr-30-no-routine-prophylaxis", "stable-egfr-45-1-no-conditional-prophylaxis"],
-  "stable-egfr-30-through-45-individual-high-risk-only": ["stable-egfr-44-individual-high-risk-only", "stable-egfr-44-5-unclassified-risk", "stable-egfr-45-individual-high-risk-only"],
+  "stable-egfr-30-without-major-risk-no-prophylaxis": ["stable-egfr-30-no-routine-prophylaxis"],
+  "stable-egfr-30-through-45-individual-high-risk-only": ["stable-egfr-44-individual-high-risk-only", "stable-egfr-45-individual-high-risk-only"],
   "dialysis-without-residual-function-no-prophylaxis": ["anuric-dialysis-no-ciaki-prophylaxis"],
   "residual-dialysis-consult-on-fluid-volume": ["dialysis-residual-function-higher-risk", "dialysis-residual-function-higher-risk"],
   "lower-viscosity-routine-warming-unsupported": ["lower-viscosity-300-no-routine-warming"],
@@ -132,12 +148,23 @@ assert.deepEqual(audit.registry_claim_locators, {
   "acr-2026-contrast-warming":
     "Manual PDF p. 32 (printed p. 30): warming question 1, viscosity, injection pressure and limited evidence",
 });
-assert.equal(audit.bound_vector_ids.length, 12);
+assert.deepEqual(audit.bound_vector_ids, [
+  "egfr-without-stability-status-fails-closed",
+  "stable-egfr-45-individual-high-risk-only",
+  "stable-egfr-30-no-routine-prophylaxis",
+  "stable-egfr-44-individual-high-risk-only",
+  "stable-egfr-29-isotonic-prophylaxis",
+  "aki-egfr-is-unreliable",
+  "anuric-dialysis-no-ciaki-prophylaxis",
+  "dialysis-residual-function-higher-risk",
+  "lower-viscosity-300-no-routine-warming",
+  "higher-viscosity-370-selective-warming",
+]);
 assert.equal(audit.upper_neighbor_egfr, 45.1);
 assert.equal(audit.runtime_vector_match, true);
 assert.equal(audit.fixture_vector_match, true);
 assert.equal(audit.source_bytes_committed, false);
 
 console.log(
-  "ACR Contrast 2026 source audit verified exact manual/card bytes, 13 page-extracted source statements, 14 explicit source bindings, and 12 fixture vectors.",
+  "ACR Contrast 2026 source audit verified exact manual/card bytes, 13 page-extracted source statements, 14 explicit source bindings, 10 fixture vectors and 4 paired eGFR boundary cases.",
 );
