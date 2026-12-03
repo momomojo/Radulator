@@ -40,6 +40,16 @@ const MAX_REVIEW_BLOB_BYTES = 1_000_000;
 const FILE_STATUSES = new Set(["added", "modified", "deleted", "removed", "renamed", "copied", "changed", "unchanged"]);
 const REVIEW_BLOB_MODES = new Set(["100644", "100755", "120000"]);
 const DELETED_STATUSES = new Set(["deleted", "removed"]);
+// Only the installed controller's manifest identifies audits for extra source context.
+const auditManifest = JSON.parse(await readFile(new URL("../../../scripts/source-audit-manifest.json", import.meta.url), "utf8"));
+const declaredAuditTests = new Set(auditManifest.audits.map((audit) => audit.test));
+
+function isSourceAudit(filename) {
+  if (!filename) return false;
+  if (declaredAuditTests.has(filename)) return true;
+  const test = filename.endsWith(".test.mjs") ? filename : filename.replace(/\.mjs$/, ".test.mjs");
+  return declaredAuditTests.has(test) || path.posix.matchesGlob(test, auditManifest.discovery_glob);
+}
 
 function exactPath(value) {
   return typeof value === "string" && value.length > 0 && !value.includes("\0") && !value.startsWith("/") &&
@@ -130,9 +140,10 @@ function patchIsExact(file) {
     file.changes === additions + deletions;
 }
 
-function needsHydration(file) {
-  fileIdentity(file);
-  return !patchIsExact(file);
+function requiredBlobEvidence(file) {
+  const { filename, previousFilename: prior } = fileIdentity(file);
+  if (!patchIsExact(file)) return { patch: null };
+  return isSourceAudit(filename) || isSourceAudit(prior) ? { patch: file.patch } : null;
 }
 
 function exactBase64(value) {
@@ -316,7 +327,7 @@ export async function hydratePatchlessReviewEvidence({
     throw new Error("Patchless review-evidence identity is malformed.");
   }
   assertUniqueChangedFiles(files, "Patchless review-evidence");
-  const hydration = files.map((file) => ({ file, required: needsHydration(file) }));
+  const hydration = files.map((file) => ({ file, required: requiredBlobEvidence(file) }));
   if (!hydration.some(({ required }) => required)) {
     for (const { file } of hydration) {
       if (file.reviewEvidence !== undefined) validateReviewEvidence(file, headSha, baseSha);
@@ -345,7 +356,7 @@ export async function hydratePatchlessReviewEvidence({
     }
     hydrated.push({
       ...file,
-      patch: null,
+      patch: required.patch,
       reviewEvidence: {
         schema: FILE_REVIEW_EVIDENCE_SCHEMA,
         status: file.status,
@@ -517,11 +528,11 @@ export async function collectCandidates({
     if (!state.ci?.ok || !completeFileList(state.pr, state.files)) continue;
     const sourceFiles = state.files;
     assertUniqueChangedFiles(sourceFiles, `PR #${state.pr.number} changed-file`);
-    const hydration = sourceFiles.map((file) => needsHydration(file));
+    const hydration = sourceFiles.map(requiredBlobEvidence);
     const sourceIdentityKeys = sourceFiles.map(fileIdentityKey);
     if (hydration.some(Boolean)) {
       if (typeof api.hydrateReviewEvidence !== "function") {
-        throw new Error(`Incomplete or malformed patches for PR #${state.pr.number} require exact Git object evidence.`);
+        throw new Error(`PR #${state.pr.number} requires exact Git object evidence for source audits or incomplete patches.`);
       }
       state.files = await api.hydrateReviewEvidence(state.pr, sourceFiles);
       assertUniqueChangedFiles(state.files, `PR #${state.pr.number} hydrated changed-file`);
@@ -532,14 +543,16 @@ export async function collectCandidates({
         throw new Error(`Exact hydration returned an incomplete file list for PR #${state.pr.number}.`);
       }
       state.files.forEach((file, index) => {
-        if (hydration[index] && (file.patch !== null || file.reviewEvidence === undefined)) {
+        if (hydration[index] && (file.patch !== hydration[index].patch || file.reviewEvidence === undefined)) {
           throw new Error(`Exact hydration returned incomplete evidence for ${file.filename}.`);
         }
       });
     }
     completeReviewEvidence(state.files, state.pr.headSha, state.pr.baseSha);
-    if (!validateCiPolicy(state).ok) continue;
-    const { risk, details: riskDetails } = analyzeRisk(state.files, state.pr);
+    const policy = validateCiPolicy(state);
+    if (!policy.ok) continue;
+    const risk = policy.risk;
+    const { details: riskDetails } = analyzeRisk(state.files, state.pr);
     const exact = exactState(state, risk, { batchReview: promotionBatchReview });
     const existing = newestByRole(state, publicKeys, exact);
     if (shouldReview(role, risk, existing)) {
@@ -776,6 +789,7 @@ async function run() {
   const config = {
     ...ciIdentity,
     publicKeys,
+    recoveryAuthorization: process.env.RADULATOR_RELEASE_RECOVERY_JSON,
   };
   const api = {
     async listOpenPrs() {

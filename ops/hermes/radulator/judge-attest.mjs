@@ -281,6 +281,7 @@ async function runPost() {
   const config = {
     ...ciIdentity,
     publicKeys,
+    recoveryAuthorization: process.env.RADULATOR_RELEASE_RECOVERY_JSON,
   };
   const api = {
     loadGateState: (pr) => loadGateState(token, owner, repo, pr, config),

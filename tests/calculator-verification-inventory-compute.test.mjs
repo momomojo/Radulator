@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import process from "node:process";
 import {
@@ -157,8 +159,13 @@ test("collectInventory reflects the checked-out source, registry, fixtures, and 
   assert.equal(inventory.excluded[0].id, "feedback-form");
   assert.equal(inventory.summary.registry.verified, 10);
   assert.equal(inventory.summary.registry.seedUnverified, 32);
-  assert.equal(inventory.summary.compute.fixtureFiles, 12);
-  assert.equal(inventory.summary.compute.cases, 313);
+  const fixtureDir = "tests/fixtures/compute";
+  const fixtureFiles = readdirSync(fixtureDir).filter((file) => file.endsWith(".json"));
+  const caseCounts = fixtureFiles.map((file) =>
+    JSON.parse(readFileSync(join(fixtureDir, file), "utf8")).cases.length);
+  assert.ok(fixtureFiles.length > 0);
+  assert.equal(inventory.summary.compute.fixtureFiles, fixtureFiles.length);
+  assert.equal(inventory.summary.compute.cases, caseCounts.reduce((sum, count) => sum + count, 0));
   assert.equal(inventory.summary.browser.calculatorSpecificSpecFiles, 42);
   assert.equal(inventory.summary.browser.sharedSpecFiles, 3);
   assert.ok(inventory.rows.every((row) => row.clinicalSignoff === "not established"));

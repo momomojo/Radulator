@@ -275,7 +275,7 @@ function githubWrappedBase64(value, lineLength = 60, lineEnding = "\n") {
   return `${lines.join(lineEnding)}${lineEnding}`;
 }
 
-function exactHydrationRequest({ headTreeSha, baseTreeSha, headBlob, baseBlob, overrides = {} }) {
+function exactHydrationRequest({ headTreeSha, baseTreeSha, headBlob, baseBlob, filename = "tests/fixtures/compute/meld-na.json", overrides = {} }) {
   return async (_token, endpoint) => {
     if (overrides[endpoint]) return overrides[endpoint];
     if (endpoint === `/repos/momomojo/Radulator/git/commits/${HEAD}`) {
@@ -288,14 +288,14 @@ function exactHydrationRequest({ headTreeSha, baseTreeSha, headBlob, baseBlob, o
       return {
         sha: headTreeSha,
         truncated: false,
-        tree: [{ path: "tests/fixtures/compute/meld-na.json", mode: "100644", type: "blob", ...headBlob }],
+        tree: [{ path: filename, mode: "100644", type: "blob", ...headBlob }],
       };
     }
     if (endpoint === `/repos/momomojo/Radulator/git/trees/${baseTreeSha}?recursive=1`) {
       return {
         sha: baseTreeSha,
         truncated: false,
-        tree: [{ path: "tests/fixtures/compute/meld-na.json", mode: "100644", type: "blob", ...baseBlob }],
+        tree: [{ path: filename, mode: "100644", type: "blob", ...baseBlob }],
       };
     }
     if (endpoint === `/repos/momomojo/Radulator/git/blobs/${headBlob.sha}`) {
@@ -645,6 +645,44 @@ assert.equal(standard[0].risk.tier, "standard");
 assert.equal(standard[0].headSha, HEAD);
 assert.equal(standard[0].candidateId.length, 64);
 assert.ok(standard[0].riskDetails.length > 0);
+
+{
+  const patch = "@@ -4 +4 @@\n-oldClaim();\n+newClaim();";
+  const guard = "requireExactFinalUrl(response);\nrequirePinnedParser();\n";
+  const headBlob = gitBlob(guard + "\nnewClaim();\n");
+  const baseBlob = gitBlob(guard + "\noldClaim();\n");
+  const hydrate = (file, overrides = {}) => hydratePatchlessReviewEvidence({
+    token: "opaque-token", owner: "momomojo", repo: "Radulator", headSha: HEAD, baseSha: BASE,
+    files: [file],
+    request: exactHydrationRequest({
+      filename: file.filename, headTreeSha: "1".repeat(40), baseTreeSha: "2".repeat(40), headBlob, baseBlob, overrides,
+    }),
+  });
+  const file = { filename: "scripts/audit-acr-contrast-2026-source.mjs", status: "modified", additions: 1, deletions: 1, changes: 2, patch };
+  const state = stateFixture([file], [], { requiredCi: HIGH_REQUIRED_CI });
+  const fetchCandidate = (hydrateReviewEvidence) => collectCandidates({
+    repository: "momomojo/Radulator", role: "primary", publicKeys: PUBLIC_KEYS,
+    api: {
+      async listOpenPrs() { return [{ number: 123, labels: [{ name: "ready-for-gate" }] }]; },
+      async loadGateState() { return structuredClone(state); },
+      hydrateReviewEvidence,
+    },
+  });
+  const [candidate] = await fetchCandidate((_pr, [source]) => hydrate(source));
+  assert.equal(candidate.files[0].patch, patch);
+  assert.deepEqual(candidate.risk, classifyRisk([file], state.pr), "context cannot change the gate's signed risk identity");
+  assert.equal(candidate.files[0].reviewEvidence.head.content, headBlob.content, "the review includes unchanged guards outside the valid patch");
+  assert.equal(candidate.files[0].reviewEvidence.base.content, baseBlob.content);
+  await assert.rejects(fetchCandidate(() => [file]), /incomplete evidence/, "both patch and full evidence are required for audits");
+  await assert.rejects(fetchCandidate(() => [{ ...candidate.files[0], patch: null }]), /incomplete evidence/);
+  await assert.rejects(fetchCandidate((_pr, [source]) => hydrate(source, {
+    [`/repos/momomojo/Radulator/git/blobs/${headBlob.sha}`]: { ...headBlob, encoding: "base64", content: baseBlob.content },
+  })), /blob content is malformed/);
+  for (const filename of ["scripts/audit-new-topic-source.test.mjs", "ops/hermes/radulator/cac-drs-auc-boundary.test.mjs"]) {
+    const [audit] = await hydrate({ ...file, filename });
+    assert.equal(audit.reviewEvidence.head.path, filename, "both discovered and declared audit paths receive source context");
+  }
+}
 
 const patchlessFilename = "tests/fixtures/compute/meld-na.json";
 const patchlessFile = {
