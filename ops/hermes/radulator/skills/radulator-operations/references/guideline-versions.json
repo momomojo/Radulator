@@ -827,6 +827,8 @@
             "stable-egfr-45-individual-high-risk-only",
             "stable-egfr-30-no-routine-prophylaxis",
             "stable-egfr-44-individual-high-risk-only",
+            "stable-egfr-44-5-unclassified-risk",
+            "stable-egfr-45-1-no-conditional-prophylaxis",
             "stable-egfr-29-isotonic-prophylaxis",
             "aki-egfr-is-unreliable",
             "anuric-dialysis-no-ciaki-prophylaxis",
@@ -842,7 +844,7 @@
             "source_url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/Clinical/Contrast-Manual/ACR-Manual-on-Contrast-Media.pdf",
             "source_sha256": "d75c37ac3783c708452bf96d480ba197d75c78412da30526c80f8991c38302dc",
             "source_locator": "Manual PDF pp. 41 and 46 (printed pp. 39 and 44): recommendation 5.1, stable eGFR risk and conditional prophylaxis through 45",
-            "fact": "There is no evidence of elevated CI-AKI risk with IV iodinated contrast at stable eGFR of at least 45. At stable eGFR of at least 30 without major risk factors, prophylaxis is not indicated. In high-risk circumstances it may be considered from 30 through 45 inclusive.",
+            "fact": "Stable eGFR 30–44 carries low CI-AKI risk, if present. At ≥45 there is no evidence of elevated risk. The manual gives no risk estimate between 44 and 45. Prophylaxis is not indicated at stable eGFR ≥30 without major risk factors and may be considered at 30–45 inclusive in individual high-risk circumstances.",
             "dimensions": [
               "scope",
               "threshold",
@@ -853,7 +855,9 @@
             "vector_ids": [
               "stable-egfr-45-individual-high-risk-only",
               "stable-egfr-30-no-routine-prophylaxis",
-              "stable-egfr-44-individual-high-risk-only"
+              "stable-egfr-44-individual-high-risk-only",
+              "stable-egfr-44-5-unclassified-risk",
+              "stable-egfr-45-1-no-conditional-prophylaxis"
             ]
           },
           {

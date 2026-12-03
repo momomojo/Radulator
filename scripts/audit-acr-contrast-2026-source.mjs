@@ -46,6 +46,8 @@ const BOUND_VECTOR_IDS = Object.freeze([
   "stable-egfr-45-individual-high-risk-only",
   "stable-egfr-30-no-routine-prophylaxis",
   "stable-egfr-44-individual-high-risk-only",
+  "stable-egfr-44-5-unclassified-risk",
+  "stable-egfr-45-1-no-conditional-prophylaxis",
   "stable-egfr-29-isotonic-prophylaxis",
   "aki-egfr-is-unreliable",
   "anuric-dialysis-no-ciaki-prophylaxis",
@@ -57,7 +59,7 @@ const MANUAL_PDF_PAGES = Object.freeze([32, 41, 43, 46, 48]);
 const MANUAL_PRINTED_PAGES = Object.freeze([30, 39, 41, 44, 46]);
 const VERIFIED_SOURCE_TEXT_CLAIM_IDS = Object.freeze([
   "stable-egfr-45-no-elevated-ciaki-risk",
-  "stable-egfr-under-45-low-ciaki-risk",
+  "stable-egfr-30-through-44-low-ciaki-risk",
   "pre-existing-aki-prophylaxis-regardless-of-egfr",
   "severe-ckd-relative-not-absolute",
   "standard-diagnostic-dose-not-reduced",
@@ -81,17 +83,27 @@ const SOURCE_RUNTIME_BINDINGS = Object.freeze([
         output_field: "Renal Safety Context",
         output_includes: ["no evidence of elevated CI-AKI risk"],
       },
+      {
+        vector_id: "stable-egfr-45-1-no-conditional-prophylaxis",
+        output_field: "Renal Safety Context",
+        output_includes: ["no evidence of elevated CI-AKI risk"],
+      },
     ],
   }),
   Object.freeze({
-    source_claim_id: "stable-egfr-under-45-low-ciaki-risk",
+    source_claim_id: "stable-egfr-30-through-44-low-ciaki-risk",
     manual_pdf_pages: [46],
     manual_printed_pages: [44],
     runtime_assertions: [
       {
         vector_id: "stable-egfr-44-individual-high-risk-only",
         output_field: "Renal Safety Context",
-        output_includes: ["CI-AKI risk is low"],
+        output_includes: ["CI-AKI risk is low, if present"],
+      },
+      {
+        vector_id: "stable-egfr-44-5-unclassified-risk",
+        output_field: "Renal Safety Context",
+        output_includes: ["The ACR manual does not assign a CI-AKI risk estimate between eGFR 44 and 45."],
       },
     ],
   }),
@@ -170,6 +182,11 @@ const SOURCE_RUNTIME_BINDINGS = Object.freeze([
         output_field: "Renal Recommendation",
         output_includes: ["without major risk factors"],
       },
+      {
+        vector_id: "stable-egfr-45-1-no-conditional-prophylaxis",
+        output_field: "Renal Recommendation",
+        output_includes: ["Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors."],
+      },
     ],
   }),
   Object.freeze({
@@ -179,6 +196,11 @@ const SOURCE_RUNTIME_BINDINGS = Object.freeze([
     runtime_assertions: [
       {
         vector_id: "stable-egfr-44-individual-high-risk-only",
+        output_field: "Renal Recommendation",
+        output_includes: ["individual high-risk circumstances"],
+      },
+      {
+        vector_id: "stable-egfr-44-5-unclassified-risk",
         output_field: "Renal Recommendation",
         output_includes: ["individual high-risk circumstances"],
       },
@@ -369,7 +391,7 @@ async function verifyManualSourceText(manualBytes) {
   verify(46, "There is no evidence of elevated", "Should patients be screened",
     "adb9b85c999bf98658c96af8f21a107292dc7555384e4b57c25925ef7b636bac", [
       "stable-egfr-45-no-elevated-ciaki-risk",
-      "stable-egfr-under-45-low-ciaki-risk",
+      "stable-egfr-30-through-44-low-ciaki-risk",
     ]);
   verify(48, "Patients undergoing chronic dialysis with residual renal function should", "Additional studies are needed",
     "138a2f9bf00037bc95783b2090db2c54ff2d15502fac57c8cf550d3700c9da3b", [
@@ -460,7 +482,7 @@ for (const binding of SOURCE_RUNTIME_BINDINGS) {
       assert.ok(
         testCase.expect.fields.some(
           (field) =>
-            field.key === runtimeAssertion.output_field && field.includes === expectedText,
+            field.key === runtimeAssertion.output_field && (field.includes === expectedText || field.equals === expectedText),
         ),
         `${runtimeAssertion.vector_id}: fixture does not bind ${binding.source_claim_id} to ${runtimeAssertion.output_field}`,
       );
@@ -506,13 +528,11 @@ for (const vectorId of BOUND_VECTOR_IDS) {
     vectorId,
   );
 }
-// Keep the same patient and change only the eGFR across the inclusive upper boundary.
-const at45 = casesById.get("stable-egfr-45-individual-high-risk-only");
-const above45 = ContrastDosing.compute({ ...at45.inputs, egfr: "45.1" });
-assert.equal(
-  above45["Renal Recommendation"],
-  "Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors.",
-  "the conditional recommendation stops above 45",
+const fractionalGap = casesById.get("stable-egfr-44-5-unclassified-risk");
+assert.doesNotMatch(
+  ContrastDosing.compute(fractionalGap.inputs)["Renal Safety Context"],
+  /\b(?:low|elevated)\b/i,
+  "the manual's risk statements on page 46 do not classify the interval strictly between 44 and 45",
 );
 // Removing a fluid-tolerance warning does not establish residual function or a fluid prescription.
 const residualDialysis = casesById.get("dialysis-residual-function-higher-risk");
@@ -557,7 +577,7 @@ const audit = {
   source_resource_bindings: SOURCE_RESOURCE_BINDINGS.map((binding) => ({ ...binding })),
   registry_claim_locators: registryClaimLocators,
   bound_vector_ids: [...BOUND_VECTOR_IDS],
-  upper_neighbor_egfr: 45.1,
+  upper_neighbor_egfr: Number(casesById.get("stable-egfr-45-1-no-conditional-prophylaxis").inputs.egfr),
   runtime_vector_match:
     SOURCE_RUNTIME_BINDINGS.length === sourceTextVerification.verified_claim_ids.length,
   fixture_vector_match: BOUND_VECTOR_IDS.every((vectorId) => casesById.has(vectorId)),
@@ -568,6 +588,6 @@ if (process.argv.includes("--json")) {
   process.stdout.write(`${JSON.stringify(audit)}\n`);
 } else {
   console.log(
-    "ACR Contrast 2026 source audit passed: exact manual/cards, 13 page-extracted source statements, 14 explicit source bindings, and 10 fixture vectors plus the upper-neighbor case.",
+    "ACR Contrast 2026 source audit passed: exact manual/cards, 13 page-extracted source statements, 14 explicit source bindings, and 12 fixture vectors.",
   );
 }

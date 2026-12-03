@@ -40,7 +40,7 @@ assert.deepEqual(audit.source_text_verification, {
   manual_printed_pages: [30, 39, 41, 44, 46],
   verified_claim_ids: [
     "stable-egfr-45-no-elevated-ciaki-risk",
-    "stable-egfr-under-45-low-ciaki-risk",
+    "stable-egfr-30-through-44-low-ciaki-risk",
     "pre-existing-aki-prophylaxis-regardless-of-egfr",
     "severe-ckd-relative-not-absolute",
     "standard-diagnostic-dose-not-reduced",
@@ -55,7 +55,7 @@ assert.deepEqual(audit.source_text_verification, {
   ],
   verified_claim_pages: {
     "stable-egfr-45-no-elevated-ciaki-risk": [46],
-    "stable-egfr-under-45-low-ciaki-risk": [46],
+    "stable-egfr-30-through-44-low-ciaki-risk": [46],
     "pre-existing-aki-prophylaxis-regardless-of-egfr": [41],
     "severe-ckd-relative-not-absolute": [43],
     "standard-diagnostic-dose-not-reduced": [43],
@@ -70,15 +70,15 @@ assert.deepEqual(audit.source_text_verification, {
   },
 });
 const expectedBindingVectors = {
-  "stable-egfr-45-no-elevated-ciaki-risk": ["stable-egfr-45-individual-high-risk-only"],
-  "stable-egfr-under-45-low-ciaki-risk": ["stable-egfr-44-individual-high-risk-only"],
+  "stable-egfr-45-no-elevated-ciaki-risk": ["stable-egfr-45-individual-high-risk-only", "stable-egfr-45-1-no-conditional-prophylaxis"],
+  "stable-egfr-30-through-44-low-ciaki-risk": ["stable-egfr-44-individual-high-risk-only", "stable-egfr-44-5-unclassified-risk"],
   "pre-existing-aki-prophylaxis-regardless-of-egfr": ["aki-egfr-is-unreliable"],
   "severe-ckd-relative-not-absolute": ["stable-egfr-29-isotonic-prophylaxis"],
   "standard-diagnostic-dose-not-reduced": ["stable-egfr-29-isotonic-prophylaxis"],
   "isotonic-normal-saline-preferred-regimen-unknown": ["stable-egfr-29-isotonic-prophylaxis"],
   "aki-or-egfr-under-30-prophylaxis": ["stable-egfr-29-isotonic-prophylaxis", "aki-egfr-is-unreliable"],
-  "stable-egfr-30-without-major-risk-no-prophylaxis": ["stable-egfr-30-no-routine-prophylaxis"],
-  "stable-egfr-30-through-45-individual-high-risk-only": ["stable-egfr-44-individual-high-risk-only", "stable-egfr-45-individual-high-risk-only"],
+  "stable-egfr-30-without-major-risk-no-prophylaxis": ["stable-egfr-30-no-routine-prophylaxis", "stable-egfr-45-1-no-conditional-prophylaxis"],
+  "stable-egfr-30-through-45-individual-high-risk-only": ["stable-egfr-44-individual-high-risk-only", "stable-egfr-44-5-unclassified-risk", "stable-egfr-45-individual-high-risk-only"],
   "dialysis-without-residual-function-no-prophylaxis": ["anuric-dialysis-no-ciaki-prophylaxis"],
   "residual-dialysis-consult-on-fluid-volume": ["dialysis-residual-function-higher-risk", "dialysis-residual-function-higher-risk"],
   "lower-viscosity-routine-warming-unsupported": ["lower-viscosity-300-no-routine-warming"],
@@ -132,12 +132,12 @@ assert.deepEqual(audit.registry_claim_locators, {
   "acr-2026-contrast-warming":
     "Manual PDF p. 32 (printed p. 30): warming question 1, viscosity, injection pressure and limited evidence",
 });
-assert.equal(audit.bound_vector_ids.length, 10);
+assert.equal(audit.bound_vector_ids.length, 12);
 assert.equal(audit.upper_neighbor_egfr, 45.1);
 assert.equal(audit.runtime_vector_match, true);
 assert.equal(audit.fixture_vector_match, true);
 assert.equal(audit.source_bytes_committed, false);
 
 console.log(
-  "ACR Contrast 2026 source audit verified exact manual/card bytes, 13 page-extracted source statements, 14 explicit source bindings, and 10 fixture vectors plus the upper-neighbor case.",
+  "ACR Contrast 2026 source audit verified exact manual/card bytes, 13 page-extracted source statements, 14 explicit source bindings, and 12 fixture vectors.",
 );
