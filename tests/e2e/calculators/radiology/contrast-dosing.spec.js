@@ -352,13 +352,12 @@ test.describe("IV Contrast Dosing Calculator", () => {
       ).toBeVisible();
     });
 
-    test("should show the high-risk prophylaxis exception at stable eGFR exactly 45", async ({ page }) => {
+    test("keeps stable eGFR risk and conditional prophylaxis separate at 44, 44.5, 45 and 45.1", async ({ page, browserName }) => {
       await page.getByText("Kilograms (kg)").click();
       await page.fill('input[id="weight"]', "70");
       await page.getByText("Centimeters (cm)").click();
       await page.fill('input[id="height"]', "175");
       await page.getByRole("radio", { name: /^Male$/ }).check();
-      await page.fill('input[id="egfr"]', "45");
       await page
         .getByRole("radio", { name: "Stable renal function / no known AKI" })
         .check();
@@ -367,22 +366,36 @@ test.describe("IV Contrast Dosing Calculator", () => {
       await page.locator('select[id="study_type"]').selectOption("routine");
       await page.locator('select[id="iv_access"]').selectOption("20g");
 
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator("text=without major risk factors").first(),
-      ).toBeVisible();
-      await expect(
-        page.locator("text=individual high-risk circumstances").first(),
-      ).toBeVisible();
       const results = page.getByRole("status", { name: "Calculator results" });
-      await expect(results).not.toContainText("ensure adequate hydration");
-      await expect(results).not.toContainText("strongly recommended");
-
-      await page.locator("#egfr").fill("45.1");
-      await page.getByRole("button", { name: "Calculate", exact: true }).click();
-      await expect(results).toContainText("Stable eGFR 45.1");
-      await expect(results).not.toContainText("individual high-risk circumstances");
+      for (const [egfr, riskText, excludedRisk, conditional] of [
+        ["44", "CI-AKI risk is low, if present", /no evidence of elevated CI-AKI risk/i, true],
+        ["44.5", "The ACR manual does not assign a CI-AKI risk estimate between eGFR 44 and 45.", /\b(?:low|elevated)\b/i, true],
+        ["45", "no evidence of elevated CI-AKI risk", /CI-AKI risk is low/i, true],
+        ["45.1", "no evidence of elevated CI-AKI risk", /CI-AKI risk is low/i, false],
+      ]) {
+        await page.locator("#egfr").fill(egfr);
+        await page.getByRole("button", { name: "Calculate", exact: true }).click();
+        const risk = results.getByText(`Stable eGFR ${egfr} mL/`);
+        const advice = results.getByText("Prophylaxis is not indicated for stable eGFR");
+        await expect(risk).toContainText(riskText);
+        await expect(risk).not.toContainText(excludedRisk);
+        await expect(advice).toContainText("without major risk factors");
+        if (conditional) {
+          await expect(advice).toContainText("individual high-risk circumstances");
+        } else {
+          await expect(advice).not.toContainText("individual high-risk circumstances");
+        }
+        await expect(results).not.toContainText(/ensure adequate hydration|strongly recommended/i);
+        if (egfr === "44.5" && browserName === "chromium") {
+          await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+          await page.getByRole("button", { name: "Copy results", exact: true }).click();
+          const report = await page.evaluate(() => navigator.clipboard.readText());
+          expect(report).toContain("Renal Safety Context: Stable eGFR 44.5");
+          expect(report).toContain(riskText);
+          expect(report).toContain("individual high-risk circumstances");
+          expect(report).not.toMatch(/CI-AKI risk is low|no evidence of elevated CI-AKI risk/i);
+        }
+      }
     });
 
     test("should indicate individualized isotonic prophylaxis for stable eGFR < 30", async ({ page }) => {
