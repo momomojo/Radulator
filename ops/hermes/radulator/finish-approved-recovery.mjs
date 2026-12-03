@@ -146,7 +146,7 @@ async function main() {
     report: (event) => console.log(JSON.stringify(event)) });
 }
 
-if (process.argv[1] === "-" && fileURLToPath(import.meta.url) === resolve("[eval1]")) {
+if (process.argv[1] === "-" && resolve(fileURLToPath(import.meta.url)) === resolve("[eval1]")) {
   main().catch((error) => {
     console.error(error instanceof Stop ? error.message : "SUPERVISED_RELEASE_STOPPED");
     process.exitCode = 1;

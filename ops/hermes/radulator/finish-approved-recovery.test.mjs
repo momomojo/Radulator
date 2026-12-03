@@ -133,19 +133,20 @@ test("invalid initial recovery inputs never call the wrapper", async () => {
   }
 });
 
-test("stdin entry rejects execution outside the sealed service account without leaking inputs", async () => {
-  const source = await readFile(new URL("./finish-approved-recovery.mjs", import.meta.url));
-  const run = spawnSync(process.execPath, ["--input-type=module", "-", ...args], { input: source, encoding: "utf8" });
-  assert.notEqual(run.status, 0);
-  assert.equal(run.stdout, "");
-  assert.match(run.stderr, /UNTRUSTED_HOST/);
-  assert.ok(!run.stderr.includes(process.execPath));
-});
+for (const [location, cwd] of [["the repository", process.cwd()], ["the filesystem root", "/"]]) {
+  test(`stdin entry from ${location} rejects execution outside the sealed service account`, async () => {
+    const source = await readFile(new URL("./finish-approved-recovery.mjs", import.meta.url));
+    const run = spawnSync(process.execPath, ["--input-type=module", "-", ...args], { cwd, input: source, encoding: "utf8" });
+    assert.equal(run.status, 1);
+    assert.equal(run.stdout, "");
+    assert.equal(run.stderr.trimEnd(), "UNTRUSTED_HOST");
+  });
+}
 
 test("importing the driver from another stdin module starts no release", () => {
   const moduleUrl = new URL("./finish-approved-recovery.mjs", import.meta.url).href;
   const run = spawnSync(process.execPath, ["--input-type=module", "-"], {
-    input: "await import(" + JSON.stringify(moduleUrl) + ")", encoding: "utf8",
+    cwd: "/", input: "await import(" + JSON.stringify(moduleUrl) + ")", encoding: "utf8",
   });
   assert.equal(run.status, 0);
   assert.equal(run.stdout, "");
