@@ -59,16 +59,78 @@ test("only neutral missing quorum and the exact pre-write missing-rule signal wa
   const merged = await s.run();
   assert.deepEqual(s.state.modes, ["rehearse", "rehearse", "rehearse", "publish", "merge", "merge", "merge"]);
   assert.ok(s.state.waits.length === 4 && s.state.waits.every((ms) => ms > 0 && ms <= 60_000));
-  assert.deepEqual(s.state.events.map((event) => event.event), ["waiting_for_judges", "published", "waiting_for_rule", "merged"]);
+  assert.deepEqual(s.state.events.map((event) => event.event), ["waiting_for_judges", "rehearsed", "published", "waiting_for_rule", "merged"]);
   assert.deepEqual(merged.mergeReceipt, receipt.mergeReceipt);
   assert.equal(merged.mergeSha, receipt.mergeSha);
   assert.equal(s.state.events[1].fingerprint, fingerprint);
+  assert.equal(s.state.events[2].fingerprint, fingerprint);
+});
+
+const concurrent = gate("rehearse", "CONCURRENT_STATE_CHANGE", "failure");
+const socketReset = new TypeError("fetch failed", { cause: Object.assign(new Error("private connection"), { code: "ECONNRESET" }) });
+const unavailable = new Error("GitHub rejected GET /private/location?private=query (HTTP 503).");
+
+test("only a fresh matching rehearsal PASS after bounded exact read failures can reach publication", async () => {
+  for (const temporary of [concurrent, socketReset, unavailable]) {
+    const s = scenario([temporary, temporary, gate("rehearse"), gate("publish"), receipt]);
+    await s.run();
+    assert.deepEqual(s.state.modes, ["rehearse", "rehearse", "rehearse", "publish", "merge"]);
+    assert.deepEqual(s.state.events.map((e) => e.event), ["rehearsal_retry", "rehearsal_retry", "rehearsed", "published", "merged"]);
+    assert.deepEqual(s.state.waits, [60_000, 60_000]);
+    assert.doesNotMatch(JSON.stringify(s.state.events), /private/);
+  }
+});
+
+test("changing snapshots and network errors stop after three unsuccessful rehearsals", async () => {
+  for (const [error, reason] of [[concurrent, "CONCURRENT_STATE_CHANGE"], [socketReset, "NETWORK_READ_FAILED"], [unavailable, "GITHUB_HTTP_503"]]) {
+    const s = scenario([error, error, error]);
+    await assert.rejects(s.run, { message: reason });
+    assert.deepEqual(s.state.events.at(-1), { event: "stopped", pr: 351, head, phase: "rehearse", reason });
+    assert.deepEqual(s.state.modes, ["rehearse", "rehearse", "rehearse"]);
+    assert.equal(s.state.waits.length, 2);
+  }
+});
+
+test("retires read retries when authorization expires or changes, or when clinical evidence is adverse", async () => {
+  const expired = scenario([concurrent], 2500);
+  await assert.rejects(expired.run, /EXPIRED/);
+  assert.deepEqual(expired.state.modes, ["rehearse"]);
+  const changed = scenario([state => { state.recovery.approvalCommentId++; throw socketReset; }]);
+  await assert.rejects(changed.run, /CHANGED/);
+  assert.deepEqual(changed.state.modes, ["rehearse"]);
+  const adverse = scenario([concurrent, gate("rehearse", "NEEDS_FIX", "failure")]);
+  await assert.rejects(adverse.run, { message: "NEEDS_FIX" });
+  assert.deepEqual(adverse.state.modes, ["rehearse", "rehearse"]);
+});
+
+test("only known diagnostic reasons leave the trusted supervisor without exception text or request paths", async () => {
+  for (const [input, phase, reason, endpoint] of [
+    [[gate("rehearse", "MIXED_TRUST_DOMAIN_CHANGE", "failure")], "rehearse", "MIXED_TRUST_DOMAIN_CHANGE"],
+    [[gate("rehearse", "PRIVATE_INFORMATION", "failure")], "rehearse", "REHEARSAL_DENIED"],
+    [[new Error("GitHub rejected GET /private?query=private (HTTP 403).")], "rehearse", "GITHUB_HTTP_403"],
+    [[new Error("GitHub rejected POST /app/installations/123/access_tokens (HTTP 503).")], "rehearse", "GITHUB_HTTP_503", "installation_grant"],
+    [[new Error("GitHub rejected GET /installation/repositories?per_page=2 (HTTP 403).")], "rehearse", "GITHUB_HTTP_403", "installation_scope"],
+    [[new TypeError("fetch failed")], "rehearse", "REHEARSE_UNCONFIRMED"],
+    [[new Error("The issued token did not have exactly the requested permissions and a live expiry.")], "rehearse", "INVALID_INSTALLATION_GRANT"],
+    [[gate("rehearse"), unavailable], "publish", "GITHUB_HTTP_503"],
+    [[gate("rehearse"), new Error("The trusted release CLI failed. Check GitHub for the exact PR before retrying.")], "publish", "TRUSTED_CLI_FAILED"],
+    [[gate("rehearse"), gate("publish"), socketReset], "merge", "MERGE_UNCONFIRMED"],
+    [[gate("rehearse"), new Error("unexpected private exception")], "publish", "PUBLISH_UNCONFIRMED"],
+  ]) {
+    const s = scenario([...input]);
+    await assert.rejects(s.run, { message: reason });
+    assert.equal(s.state.modes.length, input.length);
+    assert.deepEqual(s.state.waits, []);
+    assert.deepEqual(s.state.events.at(-1), { event: "stopped", pr: 351, head, phase, reason, ...(endpoint && { endpoint }) });
+    assert.doesNotMatch(JSON.stringify(s.state.events), /private|PRIVATE_INFORMATION/i);
+  }
 });
 
 test("a denial, stale evidence, malformed proof, or wrong identity ends rehearsal", async () => {
   for (const denial of [gate("rehearse", "NEEDS_FIX", "failure"), gate("rehearse", "STALE_ATTESTATION", "neutral"),
     gate("rehearse", "MISSING_JUDGE_ROLE", "failure"), gate("rehearse", "CI_NOT_STARTED", "neutral"),
     { ...missing, pr: 352 }, { ...missing, head: base }, { ...missing, mode: "publish" },
+    { ...concurrent, head: base }, { ...concurrent, conclusion: "neutral" },
     { ...gate("rehearse"), fingerprint: null }, { ...missing, fingerprint: [fingerprint] }, null, new Error(ruleMissing)]) {
     const s = scenario([denial]);
     await assert.rejects(s.run);
