@@ -61,7 +61,9 @@ sudo -u _radrelease /usr/bin/env -i PATH=/usr/bin:/bin "$dir/bin/node" \
   --recovery-file "$config/recovery.json"
 ```
 
-When key transfer fails, inspect `/Library/RadulatorRelease/config/enrollment-result.json`. Match its attempt ID to the launcher. The receipt records only the last transfer step and time. A verified envelope proves key delivery; `rehearsal-351.json` records the separate authenticated GitHub result.
+For #351, the desktop launcher's `--finish-approved-recovery` mode keeps one authenticated Terminal session open from enrollment through merge. An expired owner record triggers a fresh review of the exact composition and CI before the owner can authorize it. The two existing Hermes jobs independently review the candidate. The App waits for their signatures, publishes the decision and waits for the maintainer to verify both published results and update the strict rule in step 4. The App has no permission to change that rule. An adverse review, changed authorization or uncertain merge result stops the session. Check GitHub before retrying a merge.
+
+When key transfer fails, inspect `/Library/RadulatorRelease/config/enrollment-result.json`. Match its attempt ID to the launcher. The receipt records the last transfer step and time. A verified envelope proves key delivery. The separate `rehearsal-351.json` records the authenticated GitHub result, and `finish-<attempt>.jsonl` records signed publication and the merge receipt when each succeeds.
 
 The recovery file applies only to the named mixed-change PR. Omit it for a conventional hotfix. Before leaving the App installed as the required producer for ordinary releases, verify that an unattended `develop` promotion receives its signed full-batch status and deploys. If the App has only been commissioned for attended hotfixes, restore the original Actions producer after the recovery window and read back the strict CI requirements. The pinned standby controller remains available for future coupled failures.
 
