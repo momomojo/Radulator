@@ -15,28 +15,45 @@ normalize_judge_map() (
 
 receive_key() (
   local envelope=$1 expected=$2 dir=$3 config=$4
-  local filename=${envelope##*/} cert staged deadline actual
-  cert="$config/enroll-${filename%.cms}.crt"
+  local filename=${envelope##*/} cert staged deadline actual step=recipient
+  local attempt=${filename%.cms}
+  [[ $attempt =~ ^[0-9a-f]{32}$ ]] || return 1
+  cert="$config/enroll-$attempt.crt"
   [[ ! -e $cert && ! -L $cert ]] || return 1
   umask 077
+  # The encrypted staging directory is removed by the desktop even on error.
+  # Retain only the attempt ID and last step so a later SSH session can diagnose it.
+  record_transfer() {
+    local receipt
+    receipt=$(mktemp "$config/.transfer-result.XXXXXXXX") || return 1
+    printf '{"attempt":"%s","step":"%s","time":"%s"}\n' "$attempt" "$step" "$(date -u +%FT%TZ)" > "$receipt" &&
+      chmod 0444 "$receipt" && mv -f "$receipt" "$config/enrollment-result.json"
+  }
+  staged=$(mktemp "$config/.recipient.XXXXXXXX") || return 1
+  trap 'record_transfer; /bin/rm -f "$staged" "$cert" "$dir/recipient.key"' EXIT
   openssl req -new -x509 -newkey rsa:3072 -nodes -days 1 -subj '/CN=Radulator enrollment' \
     -keyout "$dir/recipient.key" -out "$dir/recipient.crt" 2>"$dir/req.log" || return 1
-  staged=$(mktemp "$config/.recipient.XXXXXXXX") || return 1
-  trap '/bin/rm -f "$staged" "$cert" "$dir/recipient.key"' EXIT
   install -m 0444 "$dir/recipient.crt" "$staged" && mv "$staged" "$cert" || return 1
+  step=awaiting_envelope
+  record_transfer || return 1
   deadline=$((SECONDS + 120))
   while [[ ! -f $envelope ]]; do
-    if ((SECONDS >= deadline)); then echo "Timed out waiting for the encrypted App key." >&2; return 1; fi
+    if [[ -f $envelope.failed ]]; then step=desktop_transfer_failed; echo "Desktop could not deliver the encrypted App key." >&2; return 1; fi
+    if ((SECONDS >= deadline)); then step=transfer_timeout; echo "Timed out waiting for the encrypted App key." >&2; return 1; fi
     sleep 1
   done
+  step=read_envelope
   [[ ! -L $envelope ]] || return 1
   # The transfer directory is owned by the SSH user. Read it without root
   # privileges. Only the private root scratch directory holds plaintext.
   sudo -u agent /bin/dd if="$envelope" bs=65536 count=1 > "$dir/envelope.der" 2>/dev/null || return 1
+  step=decrypt_envelope
   openssl smime -decrypt -binary -inform DER -recip "$dir/recipient.crt" -inkey "$dir/recipient.key" \
     -in "$dir/envelope.der" -out "$dir/app.pem" || return 1
+  step=verify_fingerprint
   actual=$(openssl rsa -in "$dir/app.pem" -passin pass: -pubout -outform DER 2>/dev/null | shasum -a 256 | awk '{print $1}') || return 1
   [[ $actual = "$expected" ]] || { echo "The received App key has a different public fingerprint." >&2; return 1; }
+  step=verified_envelope
 )
 
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi

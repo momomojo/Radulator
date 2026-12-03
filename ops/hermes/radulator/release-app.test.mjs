@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import process from "node:process";
@@ -236,4 +236,28 @@ test("only exact unexpired recovery input for the target reaches the trusted gat
   await writeFile(file, JSON.stringify(exact));
   await f.run();
   assert.deepEqual(JSON.parse(f.children[0].env.RADULATOR_RELEASE_RECOVERY_JSON), exact);
+});
+
+test("an interrupted desktop transfer records its failure and removes the temporary recipient", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "release-transfer-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const scratch = join(dir, "scratch");
+  const config = join(dir, "config");
+  await mkdir(scratch);
+  await mkdir(config);
+  const attempt = "7".repeat(32);
+  const envelope = join(dir, attempt + ".cms");
+  await writeFile(envelope + ".failed", "");
+  const installer = fileURLToPath(new URL("provision-release-host.sh", import.meta.url));
+  const result = spawnSync("/bin/bash",
+    ["-c", 'set -euo pipefail; source "$1"; receive_key "$2" unused "$3" "$4"', "test", installer, envelope, scratch, config],
+    { encoding: "utf8", timeout: 15000 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Desktop could not deliver/);
+  const receipt = JSON.parse(await readFile(join(config, "enrollment-result.json"), "utf8"));
+  assert.equal(receipt.attempt, attempt);
+  assert.equal(receipt.step, "desktop_transfer_failed");
+  assert.ok(Number.isFinite(Date.parse(receipt.time)));
+  assert.deepEqual(await readdir(config), ["enrollment-result.json"]);
+  assert.ok(!(await readdir(scratch)).includes("recipient.key"));
 });
