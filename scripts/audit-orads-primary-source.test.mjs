@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { getDocument, VerbosityLevel } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { readFile } from "node:fs/promises";
+import { getDocument, VerbosityLevel, version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 import "./register-jsx-loader.mjs";
 
 const { ORADS } = await import("../src/components/calculators/ORADS.jsx");
 const directory = "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/";
 const compact = (text) => text.normalize("NFKC").replace(/\s+/gu, "");
+
+const lock = JSON.parse(await readFile(new URL("../package-lock.json", import.meta.url), "utf8"));
+const lockedParser = lock.packages["node_modules/pdfjs-dist"].version;
+assert.equal(lockedParser, "4.10.38", "Review the PDF parser change before updating the audit pin");
+assert.equal(pdfjsVersion, lockedParser, "The loaded PDF parser must match the reviewed lockfile");
+console.log(`O-RADS source parser: pdfjs-dist@${pdfjsVersion} (verified against package-lock.json)`);
 
 // Pin the complete ACR file. Check short phrases on the reviewed assessment page
 // without depending on PDF coordinates, font runs or column alignment.
@@ -194,7 +201,9 @@ function assertMRI5(inputs) {
   assert.equal(result["Category PPV"], "~90%");
   assert.ok(!Object.hasOwn(result, "Management"), "MRI 5 assessment provides category risk only");
 }
-assertMRI5({ mri_finding: "nonlipid_solid_enhancing", mri_tic: "high", peritoneal: "uncertain" });
+const highCurve = { mri_dce_interval_s: "15", mri_tic: "shoulder_plateau",
+  mri_myometrial_reference: "available", mri_tic_slope: "above" };
+assertMRI5({ mri_finding: "nonlipid_solid_enhancing", ...highCurve, peritoneal: "uncertain" });
 assertMRI5({ mri_finding: "nonlipid_solid_enhancing", peritoneal: "present" });
 
 // The MRI algorithm requires peritoneal disease AND an adnexal lesion for this MRI 5 route.
@@ -266,7 +275,7 @@ for (const inputs of [
 pageContains(mri, "2 Almost Certainly Benign <0.5%", "Homogeneously hypointense on T2 and DWI",
   "5 High Risk ~90%^ Lesion with solid tissue (excluding T2 dark/DWI dark)");
 for (const mri_finding of ["unilocular_nonsimple_nonlipid", "multilocular_nonlipid"]) {
-  const lesion = { mri_finding, mri_target: "confirmed", mri_tic: "high" };
+  const lesion = { mri_finding, mri_target: "confirmed", ...highCurve };
   assertMRI5({ ...lesion, mri_solid_tissue: "enhancing_non_dark", peritoneal: "uncertain" });
   const dark = { ...lesion, mri_solid_tissue: "dark_t2_dwi" };
   assert.equal(assess("mri", dark, 2).PPV, "<0.5%");
@@ -317,17 +326,63 @@ const acute = ORADS.compute({ modality: "mri", study_complete: "yes", mri_findin
 assert.match(acute.Error, /acute symptoms/i);
 assert.ok(!Object.hasOwn(acute, "Category PPV"));
 
-pageContains(mri, "Low risk time intensity curve on DCE MRI", "Intermediate risk time intensity curve on DCE MRI");
-for (const [curve, score] of [["low", 3], ["intermediate", 4], ["high", 5]]) {
-  const lesion = { mri_finding: "nonlipid_solid_enhancing", mri_tic: curve };
-  assess("mri", lesion, score);
-  const unassessed = ORADS.compute({ ...lesion, modality: "mri", study_complete: "yes", peritoneal: "" });
-  if (score === 5) {
-    assert.match(unassessed["O-RADS Category"], /MRI 5/);
-    assert.match(unassessed["Peritoneal findings"], /unassessed/i);
-  } else {
-    assert.match(unassessed.Error, /unassessed peritoneal/i);
-    assert.ok(!Object.hasOwn(unassessed, "O-RADS Category"));
-  }
+pageContains(mriAlgorithm, "Low risk (no shoulder)", "intermediate risk (shoulder", "high risk (shoulder",
+  "slope of enhancement > myometrium", "Solid tissue: Enhances on post-contrast images",
+  "Not solid tissue: Enhancing smooth septation(s), non-enhancing debris");
+pageContains(mri, "Low risk time intensity curve on DCE MRI", "Intermediate risk time intensity curve on DCE MRI",
+  "time resolution of 15 seconds or less", "Solid tissue is defined as a lesion component that enhances");
+
+const field = (id) => ORADS.fields.find((item) => item.id === id);
+const option = (id, value) => field(id).opts.find((item) => item.value === value);
+const lowLabel = option("mri_tic", "low").label;
+assert.match(lowLabel, /(?:gradual|steady)/i);
+assert.match(lowLabel, /(?:without|no) (?:a )?shoulder/i);
+assert.doesNotMatch(lowLabel, /myometrium/i);
+assert.match(option("mri_tic", "shoulder_plateau").label, /shoulder.*plateau/i);
+assert.match(option("mri_finding", "nonlipid_enhancing_dark_t2_dwi").label, /enhancing solid tissue/i);
+assert.match(option("mri_finding", "nonlipid_enhancing_dark_t2_dwi").label, /dark.*T2.*DWI/i);
+assert.match([field("mri_dce_interval_s").label, field("mri_dce_interval_s").helpText].join(" "), /15/);
+
+function assertWithholdMRI(inputs) {
+  const result = ORADS.compute({ modality: "mri", study_complete: "yes", peritoneal: "none", ...inputs });
+  assert.ok(result.Error, JSON.stringify(inputs));
+  for (const key of ["O-RADS Category", "PPV", "Category PPV"]) assert.ok(!Object.hasOwn(result, key));
 }
+const ticLesions = [
+  { mri_finding: "nonlipid_solid_enhancing" },
+  { mri_finding: "unilocular_nonsimple_nonlipid", mri_target: "confirmed", mri_solid_tissue: "enhancing_non_dark" },
+  { mri_finding: "multilocular_nonlipid", mri_solid_tissue: "enhancing_non_dark" },
+];
+for (const lesion of ticLesions) {
+  for (const interval of ["14.99", "15"]) {
+    const scan = { ...lesion, mri_dce_interval_s: interval };
+    for (const reference of ["available", "unavailable"]) {
+      assess("mri", { ...scan, mri_tic: "low", mri_myometrial_reference: reference }, 3);
+    }
+    for (const [slope, score] of [["below", 4], ["equal", 4], ["above", 5]]) {
+      const inputs = { ...scan, mri_tic: "shoulder_plateau", mri_tic_slope: slope };
+      assess("mri", { ...inputs, mri_myometrial_reference: "available" }, score);
+      assertWithholdMRI({ ...inputs, mri_myometrial_reference: "unavailable" });
+      assertWithholdMRI({ ...inputs, mri_myometrial_reference: "" });
+    }
+  }
+  for (const interval of ["", "0", "-1", "15.01", "unknown"]) {
+    const inputs = { ...lesion, ...highCurve, mri_dce_interval_s: interval };
+    assertWithholdMRI(inputs);
+    assertMRI5({ ...inputs, peritoneal: "present" });
+  }
+  assertWithholdMRI({ ...lesion, ...highCurve, mri_tic_slope: "indeterminate" });
+  assertWithholdMRI({ ...lesion, ...highCurve, mri_tic: "high" });
+  const high = assess("mri", { ...lesion, ...highCurve, peritoneal: "" }, 5);
+  assert.match(high["Peritoneal findings"], /unassessed/i);
+  assertWithholdMRI({ ...lesion, ...highCurve, mri_tic_slope: "equal", peritoneal: "" });
+}
+// The historic shortcut never affirmed enhancement. A nonenhancing blood clot is
+// assessed under the cyst's wall and fluid criteria, even when it appears dark.
+assertWithholdMRI({ mri_finding: "nonlipid_dark_t2_dwi" });
+assess("mri", { mri_finding: "nonlipid_enhancing_dark_t2_dwi" }, 2);
+const clot = assess("mri", { mri_finding: "unilocular_nonsimple_nonlipid", mri_target: "confirmed",
+  mri_solid_tissue: "none", mri_nonphysiologic_wall: "smooth", mri_nonsimple_fluid: "proteinaceous_hemorrhagic_mucinous",
+  ...highCurve }, 3);
+assert.equal(clot.PPV, "~5%");
 console.log("O-RADS primary-source audit passed: US assessment pp. 1–2, US algorithm and governing concepts, MRI assessment and algorithm; cyst morphology, management, tissue and peritoneal criteria.");

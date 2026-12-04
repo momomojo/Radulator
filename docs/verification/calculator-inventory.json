@@ -20,7 +20,7 @@
     },
     "compute": {
       "fixtureFiles": 13,
-      "cases": 472
+      "cases": 492
     },
     "browser": {
       "allSpecFiles": 48,
@@ -1516,7 +1516,7 @@
         "fixturePaths": [
           "tests/fixtures/compute/orads.json"
         ],
-        "caseCount": 159
+        "caseCount": 179
       },
       "browser": {
         "specPaths": [

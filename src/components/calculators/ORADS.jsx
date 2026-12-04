@@ -32,10 +32,25 @@ const US_CYST_LOCULE_LABELS = {
 };
 const US_MANAGEMENT_CONTEXT = "Initial management guidance is for average-risk patients without acute symptoms.";
 const US_LESION_FIELDS = ["us_size", "us_solid_component", "us_inner_wall", "us_solid_contour", "us_color_score", "us_shadowing", "peritoneal"];
-const MRI_LESION_FIELDS = ["mri_solid_tissue", "mri_nonphysiologic_wall", "mri_nonsimple_fluid", "mri_multilocular_pattern", "mri_lipid_solid", "mri_extraovarian_pattern", "mri_tic", "peritoneal"];
+const MRI_TIC_FIELDS = ["mri_dce_interval_s", "mri_tic", "mri_myometrial_reference", "mri_tic_slope"];
+const MRI_LESION_FIELDS = ["mri_solid_tissue", "mri_nonphysiologic_wall", "mri_nonsimple_fluid", "mri_multilocular_pattern", "mri_lipid_solid", "mri_extraovarian_pattern", ...MRI_TIC_FIELDS, "peritoneal"];
 
 function hasMRITarget(vals) {
   return !MRI_FINDINGS_REQUIRING_TARGET.has(vals.mri_finding) || vals.mri_target === "confirmed";
+}
+
+function usesMRITIC(vals) {
+  return vals.modality === "mri" && vals.study_complete === "yes" && hasMRITarget(vals) &&
+    (vals.mri_finding === "nonlipid_solid_enhancing" ||
+      (MRI_CYSTIC_SOLID_TISSUE_FINDINGS.has(vals.mri_finding) && vals.mri_solid_tissue === "enhancing_non_dark"));
+}
+
+function hasAdequateDCEInterval(vals) {
+  return parsePositiveDecimal(vals.mri_dce_interval_s) <= 15;
+}
+
+function canCharacterizeMRICurve(vals) {
+  return usesMRITIC(vals) && hasAdequateDCEInterval(vals);
 }
 
 export const ORADS = {
@@ -242,7 +257,7 @@ Key concepts:
     {
       id: "mri_finding",
       label: "Primary MRI Finding",
-      helpText: "O-RADS MRI assesses adnexal findings in average-risk patients without acute symptoms. Choose the lipid-containing pathway for an adnexal lesion with macroscopic fat.",
+      helpText: "O-RADS MRI assesses adnexal findings in average-risk patients without acute symptoms. Choose the lipid-containing pathway for macroscopic fat. Nonenhancing clot or debris is cyst content. Assess the underlying cyst when there is no enhancing solid tissue.",
       type: "radio",
       clearOnChange: ["mri_target", ...MRI_LESION_FIELDS],
       showIf: (vals) =>
@@ -258,8 +273,8 @@ Key concepts:
         { value: "multilocular_nonlipid", label: "Multilocular adnexal cyst without macroscopic lipid" },
         { value: "lipid", label: "Adnexal lesion containing macroscopic lipid (e.g., dermoid)" },
         {
-          value: "nonlipid_dark_t2_dwi",
-          label: "Adnexal lesion without macroscopic lipid, with all solid tissue homogeneously dark on T2 and high-b-value DWI",
+          value: "nonlipid_enhancing_dark_t2_dwi",
+          label: "Adnexal lesion without macroscopic lipid: enhancing solid tissue (papillary projection, mural nodule, irregular wall or septum, or larger solid portion), all homogeneously dark on both T2 and high-b-value DWI",
         },
         { value: "nonlipid_solid_enhancing", label: "Adnexal lesion with enhancing solid tissue and no macroscopic lipid, with a portion that is not homogeneously dark on both T2 and high-b-value DWI" },
         { value: "paraovarian", label: "Paraovarian cyst or dilated fallopian tube" },
@@ -284,9 +299,9 @@ Key concepts:
     {
       id: "mri_solid_tissue",
       label: "Enhancing Solid Tissue",
-      helpText: "Examples include an enhancing papillary projection, mural nodule, irregular septum or wall, or a larger solid portion.",
+      helpText: "Solid tissue enhances and has the morphology of a papillary projection, mural nodule, irregular septum or wall, or a larger solid portion. Nonenhancing clot or debris is cyst content. Select None if there is no enhancing solid tissue.",
       type: "radio",
-      clearOnChange: ["mri_tic", "mri_nonphysiologic_wall", "mri_nonsimple_fluid", "mri_multilocular_pattern"],
+      clearOnChange: [...MRI_TIC_FIELDS, "mri_nonphysiologic_wall", "mri_nonsimple_fluid", "mri_multilocular_pattern"],
       showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" &&
         MRI_CYSTIC_SOLID_TISSUE_FINDINGS.has(vals.mri_finding) && hasMRITarget(vals),
       opts: [
@@ -365,25 +380,51 @@ Key concepts:
       ],
     },
 
-    // MRI TIC TYPE
+    {
+      id: "mri_dce_interval_s",
+      label: "DCE acquisition interval (seconds)",
+      helpText: "Enter the time between successive dynamic contrast-enhanced acquisitions. TIC scoring requires a temporal resolution of 15 seconds or less.",
+      type: "number",
+      step: "any",
+      clearOnChange: ["mri_tic", "mri_myometrial_reference", "mri_tic_slope"],
+      showIf: usesMRITIC,
+    },
     {
       id: "mri_tic",
-      label: "Time-Intensity Curve (TIC)",
-      helpText: "Compare the initial rise of the dynamic contrast-enhanced MRI curve with outer myometrium. After hysterectomy, a steady rise without a shoulder or plateau may identify a low-risk curve. Distinguishing intermediate from high risk requires a myometrial reference. For an indeterminate curve, consult the ACR MRI assessment table.",
+      label: "Enhancement pattern on the time-intensity curve (TIC)",
+      helpText: "A gradual, steady rise without a shoulder or plateau can identify a low-risk curve even after hysterectomy.",
       type: "radio",
-      showIf: (vals) =>
-        vals.modality === "mri" && vals.study_complete === "yes" && hasMRITarget(vals) &&
-        (vals.mri_finding === "nonlipid_solid_enhancing" ||
-          (MRI_CYSTIC_SOLID_TISSUE_FINDINGS.has(vals.mri_finding) &&
-            vals.mri_solid_tissue === "enhancing_non_dark")),
+      clearOnChange: ["mri_tic_slope"],
+      showIf: canCharacterizeMRICurve,
       opts: [
-        { value: "low", label: "Low-risk TIC (rise slower than outer myometrium, no shoulder or plateau)" },
-        {
-          value: "intermediate",
-          label: "Intermediate-risk TIC (slope ≤ outer myometrium, with shoulder and plateau)",
-        },
-        { value: "high", label: "High-risk TIC (slope > outer myometrium, with shoulder and plateau)" },
+        { value: "low", label: "Gradual, steady rise without a shoulder or plateau" },
+        { value: "shoulder_plateau", label: "Initial rise with a shoulder followed by a plateau" },
         { value: "unavailable", label: "Curve unavailable or indeterminate" },
+      ],
+    },
+    {
+      id: "mri_myometrial_reference",
+      label: "Is an adequate outer myometrium reference available?",
+      helpText: "A shoulder and plateau require a reference curve from the outer myometrium to distinguish intermediate from high risk.",
+      type: "radio",
+      clearOnChange: ["mri_tic_slope"],
+      showIf: canCharacterizeMRICurve,
+      opts: [
+        { value: "available", label: "Adequate outer myometrium reference available" },
+        { value: "unavailable", label: "Reference absent or inadequate (e.g., after hysterectomy)" },
+      ],
+    },
+    {
+      id: "mri_tic_slope",
+      label: "Initial enhancement slope compared with outer myometrium",
+      type: "radio",
+      showIf: (vals) => canCharacterizeMRICurve(vals) && vals.mri_tic === "shoulder_plateau" &&
+        vals.mri_myometrial_reference === "available",
+      opts: [
+        { value: "below", label: "Slower than the outer myometrium" },
+        { value: "equal", label: "Equal to the outer myometrium" },
+        { value: "above", label: "Faster than the outer myometrium" },
+        { value: "indeterminate", label: "Relative slope indeterminate" },
       ],
     },
 
@@ -549,16 +590,16 @@ function mriHighRisk(findings) {
   };
 }
 
-function parseUSSize(value) {
-  const rawSize = typeof value === "string" ? value.trim() : value;
-  const validDecimal = typeof rawSize === "number" ||
-    (typeof rawSize === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(rawSize));
-  const size = validDecimal ? Number(rawSize) : NaN;
-  return Number.isFinite(size) && size > 0 ? size : NaN;
+function parsePositiveDecimal(value) {
+  const raw = typeof value === "string" ? value.trim() : value;
+  const validDecimal = typeof raw === "number" ||
+    (typeof raw === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw));
+  const number = validDecimal ? Number(raw) : NaN;
+  return Number.isFinite(number) && number > 0 ? number : NaN;
 }
 
 function computeUSSimpleCyst({ us_size, us_menopausal }) {
-  const size = parseUSSize(us_size);
+  const size = parsePositiveDecimal(us_size);
   if (!Number.isFinite(size)) {
     return { Error: "Enter a positive lesion size in cm." };
   }
@@ -615,7 +656,7 @@ function computeORADSUS(vals) {
     us_shadowing = "",
   } = vals;
 
-  const size = parseUSSize(us_size);
+  const size = parsePositiveDecimal(us_size);
   const cs = ["1", "2", "3", "4"].includes(String(us_color_score)) ? Number(us_color_score) : null;
 
   // Category 1: Normal
@@ -775,7 +816,6 @@ function computeORADSMRI(vals) {
     mri_finding = "",
     mri_solid_tissue = "",
     mri_lipid_solid = "",
-    mri_tic = "",
   } = vals;
 
   if (!mri_finding) {
@@ -800,7 +840,7 @@ function computeORADSMRI(vals) {
   }
 
   const cystic = MRI_CYSTIC_SOLID_TISSUE_FINDINGS.has(mri_finding);
-  if (mri_finding === "nonlipid_dark_t2_dwi" || (cystic && mri_solid_tissue === "dark_t2_dwi")) {
+  if (mri_finding === "nonlipid_enhancing_dark_t2_dwi" || (cystic && mri_solid_tissue === "dark_t2_dwi")) {
     return {
       "O-RADS Category": "O-RADS MRI 2 - Almost Certainly Benign",
       PPV: "<0.5%",
@@ -818,7 +858,7 @@ function computeORADSMRI(vals) {
       return unilocularMRIWithoutSolid(vals);
     }
     // Has solid tissue - use TIC
-    return computeByTIC(mri_tic, "Unilocular with solid tissue");
+    return computeByTIC(vals, "Unilocular with solid tissue");
   }
 
   // Multilocular
@@ -834,7 +874,7 @@ function computeORADSMRI(vals) {
         _severity: "warning",
       };
     }
-    return computeByTIC(mri_tic, "Multilocular with solid tissue");
+    return computeByTIC(vals, "Multilocular with solid tissue");
   }
 
   // Lipid-containing (dermoid)
@@ -860,17 +900,21 @@ function computeORADSMRI(vals) {
 
   // Enhancing solid tissue
   if (mri_finding === "nonlipid_solid_enhancing") {
-    return computeByTIC(mri_tic, "Enhancing solid tissue");
+    return computeByTIC(vals, "Enhancing solid tissue");
   }
 
   return { Error: "Unable to classify MRI finding." };
 }
 
-function computeByTIC(tic, lesionDesc) {
+function computeByTIC(vals, lesionDesc) {
+  const { mri_tic: tic, mri_myometrial_reference, mri_tic_slope } = vals;
+  if (!hasAdequateDCEInterval(vals)) {
+    return { Error: "TIC scoring requires a known DCE acquisition interval greater than zero and no more than 15 seconds. Consult the ACR MRI assessment table for the separate non-DCE criteria when applicable." };
+  }
   if (tic === "unavailable") {
     return { Error: "A TIC-based score requires an interpretable dynamic contrast-enhanced MRI curve. Consult the ACR MRI assessment table for the separate non-DCE criteria when applicable." };
   }
-  if (!["low", "intermediate", "high"].includes(tic)) {
+  if (!["low", "shoulder_plateau"].includes(tic)) {
     return { Error: "Select the time-intensity curve for the enhancing solid tissue." };
   }
 
@@ -882,7 +926,13 @@ function computeByTIC(tic, lesionDesc) {
       _severity: "warning",
     };
   }
-  if (tic === "intermediate") {
+  if (mri_myometrial_reference !== "available") {
+    return { Error: "Distinguishing intermediate from high risk for a curve with a shoulder and plateau requires an adequate outer myometrium reference." };
+  }
+  if (!["below", "equal", "above"].includes(mri_tic_slope)) {
+    return { Error: "Determine the initial enhancement slope relative to the outer myometrium before assigning a TIC-based score." };
+  }
+  if (mri_tic_slope !== "above") {
     return {
       "O-RADS Category": "O-RADS MRI 4 - Intermediate Risk",
       PPV: "~50%",

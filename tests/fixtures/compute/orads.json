@@ -454,23 +454,123 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Lesion", "includes": "≥4 papillary projections"}]}
     },
     {
+      "id": "mri-gradual-curve-after-hysterectomy-at-15-seconds",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": "15", "mri_tic": "low", "mri_myometrial_reference": "unavailable"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 3 - Low Risk"}, {"key": "PPV", "equals": "~5%"}]}
+    },
+    {
+      "id": "mri-dce-interval-just-below-boundary",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": 14.99, "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "mri-dce-interval-at-boundary",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": 15, "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "mri-dce-interval-just-above-boundary",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": 15.01, "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "DCE acquisition interval"}]}
+    },
+    {
+      "id": "mri-dce-interval-negative-boundary",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": -1, "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "DCE acquisition interval"}]}
+    },
+    {
+      "id": "mri-dce-interval-zero-boundary",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": 0, "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "DCE acquisition interval"}]}
+    },
+    {
+      "id": "mri-dce-interval-unknown-boundary",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": "unknown", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "DCE acquisition interval"}]}
+    },
+    {
+      "id": "mri-dce-interval-missing-boundary",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": "", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "DCE acquisition interval"}]}
+    },
+    {
+      "id": "mri-shoulder-initial-slope-below",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "below"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 4 - Intermediate Risk"}, {"key": "PPV", "equals": "~50%"}]}
+    },
+    {
+      "id": "mri-shoulder-initial-slope-equal",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "equal"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 4 - Intermediate Risk"}, {"key": "PPV", "equals": "~50%"}]}
+    },
+    {
+      "id": "mri-shoulder-initial-slope-above",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "mri-shoulder-initial-slope-indeterminate",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "indeterminate"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "initial enhancement slope"}]}
+    },
+    {
+      "id": "mri-shoulder-initial-slope-missing",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "initial enhancement slope"}]}
+    },
+    {
+      "id": "mri-shoulder-reference-unavailable",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "unavailable", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "outer myometrium"}]}
+    },
+    {
+      "id": "mri-shoulder-reference-missing",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "outer myometrium"}]}
+    },
+    {
+      "id": "mri-prior-preclassified-high-requires-observations",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "none", "mri_dce_interval_s": "15", "mri_tic": "high", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "time-intensity curve"}]}
+    },
+    {
+      "id": "mri-peritoneal-disease-independent-of-inadequate-dce",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "present", "mri_dce_interval_s": "20", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "unavailable", "mri_tic_slope": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "mri-enhancing-dark-tissue-without-lipid-needs-no-tic",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_enhancing_dark_t2_dwi", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
+    },
+    {
+      "id": "mri-prior-dark-choice-never-confirmed-enhancement",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_dark_t2_dwi", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "primary MRI finding"}]}
+    },
+    {
+      "id": "mri-nonenhancing-clot-with-smooth-enhancing-wall",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "none", "mri_target": "confirmed", "mri_solid_tissue": "none", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "proteinaceous_hemorrhagic_mucinous", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 3 - Low Risk"}, {"key": "PPV", "equals": "~5%"}]}
+    },
+    {
       "id": "mri-low-curve-blank-peritoneum",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "low", "peritoneal": ""},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "mri_dce_interval_s": "15", "mri_tic": "low", "peritoneal": ""},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Unassessed peritoneal findings"}]}
     },
     {
       "id": "mri-intermediate-curve-blank-peritoneum",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "intermediate", "peritoneal": ""},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "equal", "peritoneal": ""},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Unassessed peritoneal findings"}]}
     },
     {
       "id": "mri-high-curve-blank-peritoneum",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "high", "peritoneal": ""},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": ""},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Peritoneal findings", "includes": "Unassessed"}]}
     },
     {
       "id": "mri-uninterpretable-curve-withholds-tic-based-score",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "unavailable", "peritoneal": "none"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "mri_dce_interval_s": "15", "mri_tic": "unavailable", "peritoneal": "none"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "interpretable dynamic contrast-enhanced MRI curve"}]}
     },
     {
@@ -480,7 +580,7 @@
     },
     {
       "id": "high-risk-curve-mri5-with-uncertain-peritoneum",
-      "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "high", "peritoneal": "uncertain"},
+      "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "nonlipid_solid_enhancing", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "uncertain"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}, {"key": "Peritoneal findings", "includes": "Uncertain"}]}
     },
     {
@@ -640,12 +740,12 @@
     },
     {
       "id": "unilocular_nonsimple-eligible-solid-high-tic",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_tic": "high", "peritoneal": "uncertain", "mri_solid_tissue": "enhancing_non_dark", "mri_target": "confirmed"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "uncertain", "mri_solid_tissue": "enhancing_non_dark", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
     },
     {
       "id": "unilocular_nonsimple-dark-tissue-ignores-stale-high-tic",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_tic": "high", "peritoneal": "none", "mri_solid_tissue": "dark_t2_dwi", "mri_target": "confirmed"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "none", "mri_solid_tissue": "dark_t2_dwi", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
     },
     {
@@ -730,32 +830,32 @@
     },
     {
       "id": "multilocular-eligible-solid-high-tic",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular_nonlipid", "mri_tic": "high", "peritoneal": "uncertain", "mri_solid_tissue": "enhancing_non_dark"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular_nonlipid", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "uncertain", "mri_solid_tissue": "enhancing_non_dark"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
     },
     {
       "id": "multilocular-dark-tissue-ignores-stale-high-tic",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular_nonlipid", "mri_tic": "high", "peritoneal": "none", "mri_solid_tissue": "dark_t2_dwi"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular_nonlipid", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "none", "mri_solid_tissue": "dark_t2_dwi"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
     },
     {
       "id": "mri-dark-solid-with-independent-peritoneal-criterion",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular_nonlipid", "mri_tic": "high", "peritoneal": "present", "mri_solid_tissue": "dark_t2_dwi"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular_nonlipid", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "present", "mri_solid_tissue": "dark_t2_dwi"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
     },
     {
       "id": "legacy-unspecified-cystic-solid-requires-signal",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular_nonlipid", "mri_tic": "high", "peritoneal": "none", "mri_solid_tissue": "present"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular_nonlipid", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "none", "mri_solid_tissue": "present"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Characterize the enhancing solid tissue"}]}
     },
     {
       "id": "unrecognized-curve-cannot-establish-mri5",
-      "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "other", "peritoneal": "uncertain"},
+      "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "nonlipid_solid_enhancing", "mri_dce_interval_s": "15", "mri_tic": "other", "peritoneal": "uncertain"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "time-intensity curve"}]}
     },
     {
       "id": "hidden-curve-cannot-establish-mri5",
-      "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "multilocular_nonlipid", "mri_tic": "high", "peritoneal": "uncertain", "mri_solid_tissue": ""},
+      "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "multilocular_nonlipid", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "uncertain", "mri_solid_tissue": ""},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "enhancing solid tissue"}]}
     },
     {
