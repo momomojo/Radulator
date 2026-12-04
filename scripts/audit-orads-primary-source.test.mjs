@@ -28,7 +28,7 @@ async function verifiedBytes(url, contentType, length, sha256) {
 }
 
 async function assessmentPages(filename, length, sha256, pageNumbers = [1]) {
-  const url = directory + filename;
+  const url = new URL(filename, directory).href;
   const bytes = await verifiedBytes(url, "application/pdf", length, sha256);
   const task = getDocument({ data: bytes, useSystemFonts: true, isEvalSupported: false, verbosity: VerbosityLevel.ERRORS });
   try {
@@ -46,7 +46,7 @@ async function assessmentPages(filename, length, sha256, pageNumbers = [1]) {
   }
 }
 
-const [[us, classicBenign], [usAlgorithm], [governing], [usLexicon, usDoppler], [mri], [mriAlgorithm], [mriTechnique], [mriLexicon], [mriGoverning]] = await Promise.all([
+const [[us, classicBenign], [usAlgorithm], [governing], [usLexicon, usDoppler], [mri], [mriAlgorithm], [mriTechnique], [mriLexicon], [mriGoverning], [mriCurveDefinition]] = await Promise.all([
   assessmentPages("O-RADS--Ultrasound-v2022-Assessment-Categories.pdf", 260436,
     "bf1bb1ef9c181db59357bd0ecb0c0f3c4d65886618ffb49755fafef613df2ddb", [1, 2]),
   assessmentPages("O-RADS-Ultrasound-v2022-Assessment-Categories-Algorithm.pdf", 172542,
@@ -65,6 +65,9 @@ const [[us, classicBenign], [usAlgorithm], [governing], [usLexicon, usDoppler], 
     "132c5625d571bdb6e9923482810df0e770825306ba85b9b9a3c8b7502724d11a", [3]),
   assessmentPages("O-RADS-MRI-Risk-Score-Governing-Concepts.pdf", 130063,
     "4fd1286d718ad2a22ffeeed092c327e52cf89b3ab7a1bc7b4074e932c9861067"),
+  // Published ACR O-RADS MRI Committee white paper, JACR 2021;18:713–729, §6a.
+  assessmentPages("https://geiselmed.dartmouth.edu/radiology/wp-content/uploads/sites/47/2022/07/O-RADS-Reporting-ACR.pdf",
+    1695575, "8bb171e2d8d797f63bdaf189446813a79103429c0a9a6da3986da41a370e72fa", [14]),
 ]);
 
 // Versioned full text of the original prospective multicentre validation study.
@@ -505,6 +508,26 @@ function assertPeritonealWithoutTarget(inputs) {
   assert.match(result.Error, /nonphysiologic adnexal lesion/i);
   for (const key of ["O-RADS Category", "PPV", "Category PPV"]) assert.ok(!Object.hasOwn(result, key));
 }
+// A measured peritoneal observation survives an unresolved target, without
+// converting uncertain or previously grouped anatomy into a score or PPV.
+for (const finding of ["", "lipid", "unilocular_simple", "unrecognized"]) {
+  for (const population of ["average_nonacute", "acute", "unknown", ""]) {
+    const exam = { modality: "mri", study_complete: "yes", mri_finding: finding, mri_population: population };
+    const report = compute({ ...exam, peritoneal: mriPositive });
+    assert.match(report.Error, /peritoneal/i, JSON.stringify({ finding, report }));
+    assert.match(report.Error, /nodul|thicken/i, JSON.stringify({ finding, report }));
+    assert.ok(!report["O-RADS Category"] && !report.PPV && !report["Category PPV"]);
+    const negative = compute({ ...exam, peritoneal: mriNegative });
+    assert.doesNotMatch(negative.Error, /peritoneal disease is present/i);
+  }
+}
+for (const complete of ["", "no"]) {
+  const exam = compute({ modality: "mri", study_complete: complete, mri_finding: "", peritoneal: mriPositive });
+  assert.match(Object.values(exam).join(" "), /nodul|thicken/i);
+  if (complete === "no") assert.match(exam["O-RADS Category"], /^O-RADS MRI 0/);
+  else assert.ok(!exam["O-RADS Category"]);
+  assert.doesNotMatch([exam["Category PPV"], exam.PPV].join(" "), /\d+\s*%/);
+}
 for (const mri_finding of ["physiologic", "no_lesion"]) {
   const negative = assess("mri", { mri_finding, peritoneal: mriNegative }, 1);
   assert.equal(negative.PPV, "N/A");
@@ -680,6 +703,7 @@ function assertWithholdMRI(inputs) {
   assert.ok(result.Error, JSON.stringify(inputs));
   for (const key of ["O-RADS Category", "PPV", "Category PPV"]) assert.ok(!Object.hasOwn(result, key));
 }
+pageContains(mriCurveDefinition, "slower than the myometrium, without a well-defined shoulder and no plateau");
 const ticLesions = [
   { mri_finding: "nonlipid_solid_enhancing" },
   { mri_finding: "unilocular_nonsimple_nonlipid", mri_target: "confirmed", mri_solid_tissue: "enhancing_non_dark" },
@@ -688,8 +712,17 @@ const ticLesions = [
 for (const lesion of ticLesions) {
   for (const interval of ["14.99", "15"]) {
     const scan = { ...lesion, mri_dce_interval_s: interval };
-    for (const reference of ["available", "unavailable"]) {
-      assess("mri", { ...scan, mri_tic: "gradual_no_shoulder", mri_myometrial_reference: reference }, 3);
+    const gradual = { ...scan, mri_tic: "gradual_no_shoulder" };
+    assess("mri", { ...gradual, mri_myometrial_reference: "available", mri_tic_slope: "below" }, 3);
+    assertNoNumericPPV(assess("mri", { ...gradual, mri_myometrial_reference: "uterus_absent" }, 3));
+    for (const slope of ["", "indeterminate", "equal", "above"]) {
+      assertWithholdMRI({ ...gradual, mri_myometrial_reference: "available", mri_tic_slope: slope });
+    }
+    for (const reference of ["", "unavailable", "inadequate", "unknown"]) {
+      assertWithholdMRI({ ...gradual, mri_myometrial_reference: reference });
+    }
+    for (const slope of ["below", "equal", "above"]) {
+      assertWithholdMRI({ ...gradual, mri_myometrial_reference: "uterus_absent", mri_tic_slope: slope });
     }
     for (const [slope, score] of [["below", 4], ["equal", 4], ["above", 5]]) {
       const inputs = { ...scan, mri_tic: "shoulder_plateau", mri_tic_slope: slope };
@@ -721,7 +754,7 @@ for (const lesion of ticLesions) {
     assertWithholdMRI(crossed);
     assertMRI5({ ...crossed, peritoneal: mriPositive }, false);
   }
-  assess("mri", { ...lesion, mri_tic: "gradual_no_shoulder", mri_myometrial_reference: "unavailable" }, 3);
+  assess("mri", { ...lesion, mri_tic: "gradual_no_shoulder", mri_myometrial_reference: "uterus_absent" }, 3);
 }
 // The historic shortcut never affirmed enhancement. A nonenhancing blood clot is
 // assessed under the cyst's wall and fluid criteria, even when it appears dark.
@@ -745,7 +778,7 @@ for (const fact of [/indeterminate/i, /18/, /pregnan/i, /contraindication/i]) as
 for (const [lesion, score, ppv] of [
   [{ mri_finding: "nonlipid_enhancing_dark_t2_dwi" }, 2, "<0.5%"],
   [{ mri_finding: "macroscopic_lipid", mri_lipid_solid: "none_or_minimal_rokitansky" }, 2, "<0.5%"],
-  [{ mri_finding: "nonlipid_solid_enhancing", mri_tic: "gradual_no_shoulder" }, 3, "~5%"],
+  [{ mri_finding: "nonlipid_solid_enhancing", mri_tic: "gradual_no_shoulder", mri_myometrial_reference: "available", mri_tic_slope: "below" }, 3, "~5%"],
   [{ mri_finding: "nonlipid_solid_enhancing", ...highCurve, mri_tic_slope: "equal" }, 4, "~50%"],
   [qualifyingMRI, 5, "~90%"],
 ]) {
@@ -782,8 +815,11 @@ for (const lesion of ticLesions) {
   const protocol = { ...lesion, mri_protocol: "acr_non_dce", mri_dce_interval_s: "", mri_nondce_comparison: "above" };
   for (const delay of ["30", "35", "40"]) {
     for (const [comparison, score] of [["below", 4], ["equal", 4], ["above", 5]]) {
-      const result = assess("mri", { ...protocol, mri_nondce_delay_s: delay, mri_nondce_comparison: comparison }, score);
-      assertNoNumericPPV(result);
+      const timed = { ...protocol, mri_nondce_delay_s: delay, mri_nondce_comparison: comparison };
+      assertNoNumericPPV(assess("mri", timed, score));
+      const noUterus = { ...timed, mri_myometrial_reference: "uterus_absent" };
+      assertWithholdMRI(noUterus);
+      assertMRI5({ ...noUterus, peritoneal: mriPositive }, false);
     }
   }
   for (const delay of ["", "29.99", "40.01"]) assertWithholdMRI({ ...protocol, mri_nondce_delay_s: delay });
@@ -999,4 +1035,4 @@ for (const { us_finding, ...descriptors } of complete) {
 }
 for (const [key, allUS5] of possibleResults) assert.equal(givesUS5(JSON.parse(key)), allUS5, key);
 console.log(`US peritoneal classification: ${complete.length} full descriptions and ${possibleResults.size} reachable partial descriptions verified`);
-console.log("O-RADS primary-source audit passed: US assessment pp. 1–2, US algorithm, lexicon and governing concepts, MRI assessment, algorithm, governing concepts p. 1, technical guidance p. 2, lexicon p. 3 and the original MRI validation cohort; cyst morphology, management, curve eligibility, tissue and peritoneal criteria.");
+console.log("O-RADS primary-source audit passed: US assessment pp. 1–2, US algorithm, lexicon and governing concepts, MRI assessment, algorithm, governing concepts p. 1, technical guidance p. 2, lexicon p. 3, JACR committee curve definitions §6a and the original MRI validation cohort; cyst morphology, management, curve eligibility, tissue and peritoneal criteria.");

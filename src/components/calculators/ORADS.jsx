@@ -15,6 +15,7 @@ const US_LOW_RISK = "O-RADS US 3 - Low Risk";
 const US_INTERMEDIATE_RISK = "O-RADS US 4 - Intermediate Risk";
 const US_HIGH_RISK = "O-RADS US 5 - High Risk";
 const MRI_HIGH_RISK = "O-RADS MRI 5 - High Risk";
+const MRI_POSITIVE_PERITONEUM = "Peritoneal disease is present (peritoneal, mesenteric or omental nodules or irregular thickening).";
 const MRI_FINDINGS_REQUIRING_TARGET = new Set(["unilocular_simple_no_solid", "unilocular_nonsimple_nonlipid", "paraovarian"]);
 const MRI_CYSTIC_SOLID_TISSUE_FINDINGS = new Set(["unilocular_nonsimple_nonlipid", "multilocular_nonlipid"]);
 const LEGACY_FINDING_PROMPTS = {
@@ -104,7 +105,7 @@ function hasTimedNonDCEPhase(vals) {
 
 function hasMixedAcquisitions(vals) {
   const otherMethodFields = vals.mri_protocol === "acr_non_dce"
-    ? [vals.mri_dce_interval_s, vals.mri_tic, vals.mri_tic_slope, vals.mri_myometrial_reference]
+    ? [vals.mri_dce_interval_s, vals.mri_tic, vals.mri_tic_slope]
     : [vals.mri_nondce_delay_s, vals.mri_nondce_comparison];
   return otherMethodFields.some((value) => value != null && value !== "");
 }
@@ -173,7 +174,10 @@ Key concepts:
       id: "study_complete",
       label: "Study Complete/Diagnostic",
       type: "radio",
-      clearOnChange: ["mri_target", "peritoneal", ...MRI_EXAM_FIELDS],
+      clearOnChange: ({ modality, peritoneal }) => [
+        "mri_target", ...MRI_EXAM_FIELDS,
+        ...(modality === "mri" && peritoneal === "mri_nodules_or_thickening" ? [] : ["peritoneal"]),
+      ],
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
         { value: "no", label: "No - Incomplete (Category 0)" },
@@ -559,20 +563,21 @@ Key concepts:
     {
       id: "mri_myometrial_reference",
       label: "Is an adequate outer myometrium reference available?",
-      helpText: "A shoulder and plateau require a reference curve from the outer myometrium to distinguish intermediate from high risk.",
+      helpText: "Compare the initial slope with the outer myometrium when available. After hysterectomy, a gradual steady rise without a shoulder or plateau can identify low risk. A shoulder and plateau cannot distinguish intermediate from high risk without a reference.",
       type: "radio",
       clearOnChange: ["mri_tic_slope"],
       showIf: canCharacterizeMRICurve,
       opts: [
         { value: "available", label: "Adequate outer myometrium reference available" },
-        { value: "unavailable", label: "Reference absent or inadequate (e.g., after hysterectomy)" },
+        { value: "uterus_absent", label: "Uterus absent (after hysterectomy)" },
+        { value: "unavailable", label: "Reference inadequate or unavailable for another or unknown reason" },
       ],
     },
     {
       id: "mri_tic_slope",
       label: "Initial enhancement slope compared with outer myometrium",
       type: "radio",
-      showIf: (vals) => canCharacterizeMRICurve(vals) && vals.mri_tic === "shoulder_plateau" &&
+      showIf: (vals) => canCharacterizeMRICurve(vals) && ["gradual_no_shoulder", "shoulder_plateau"].includes(vals.mri_tic) &&
         vals.mri_myometrial_reference === "available",
       opts: [
         { value: "below", label: "Slower than the outer myometrium" },
@@ -590,9 +595,7 @@ Key concepts:
       type: "radio",
       helpText: "For US, consider other malignant and nonmalignant causes of ascites or peritoneal nodules.",
       showIf: (vals) =>
-        vals.study_complete === "yes" &&
-        ((vals.modality === "us" && vals.us_finding) ||
-          (vals.modality === "mri" && vals.mri_finding && vals.mri_finding !== "normal")),
+        vals.modality === "mri" || (vals.modality === "us" && vals.study_complete === "yes" && vals.us_finding),
       opts: [
         { value: "none", label: "No ascites or peritoneal nodules", showIf: ({ modality }) => modality === "us" },
         {
@@ -636,22 +639,23 @@ Key concepts:
       return { Error: "Please select imaging modality (US or MRI)." };
     }
 
+    const peritoneal = peritonealAssessment(modality, vals.peritoneal);
     // Category 0: Incomplete
     if (study_complete === "no") {
       return {
         "O-RADS Category": `O-RADS ${modality.toUpperCase()} 0 - Incomplete`,
         Management: "Additional imaging required for complete evaluation",
+        ...(modality === "mri" && peritoneal === "present" ? { "Peritoneal findings": MRI_POSITIVE_PERITONEUM } : {}),
         _severity: "info",
       };
     }
 
     if (study_complete !== "yes") {
-      return { Error: "Please select exam completeness." };
+      return assessmentError("Please select exam completeness.", modality, modality === "mri" ? peritoneal : "");
     }
 
     const findingId = `${modality}_finding`;
     const finding = vals[findingId];
-    const peritoneal = peritonealAssessment(modality, vals.peritoneal);
     if (modality === "mri") {
       const scope = mriScopeError(vals, peritoneal);
       if (scope) return assessmentError(scope, modality, peritoneal);
@@ -687,6 +691,10 @@ Key concepts:
     {
       t: "Sadowski EA, Thomassin-Naggara I, Rockall A, et al. O-RADS MRI Risk Stratification System. Radiology. 2022;303(1):35-47.",
       u: "https://pubmed.ncbi.nlm.nih.gov/35040672/",
+    },
+    {
+      t: "Wengert GJ, et al. O-RADS MRI Classification of Indeterminate Adnexal Lesions: Time-Intensity Curve Analysis Is Better Than Visual Assessment. Radiology. 2022.",
+      u: "https://doi.org/10.1148/radiol.210342",
     },
     {
       t: "ACR O-RADS Ultrasound Resources.",
@@ -726,6 +734,7 @@ function peritonealAssessment(modality, answer) {
 }
 
 function assessmentError(reason, modality, peritoneal) {
+  if (modality === "mri" && peritoneal === "present") return { Error: `${MRI_POSITIVE_PERITONEUM} ${reason}` };
   if (modality === "us") {
     const observation = {
       present: "Ascites or peritoneal nodules are present.",
@@ -928,15 +937,13 @@ function applyUSPeritoneal(baseline, peritoneal) {
 function mriScopeError(vals, peritoneal) {
   const recordedAcute = vals.mri_target === "acute" || vals.mri_extraovarian_pattern === "acute_symptoms";
   const observation = {
-    present: "Peritoneal disease is present. ",
     none: "No qualifying nodules or irregular thickening were reported. ",
     uncertain: "Peritoneal findings are uncertain. ",
   }[peritoneal] || "";
   if (vals.mri_population === "acute" || recordedAcute) {
-    const acuteFinding = peritoneal === "present" ? "Peritoneal disease is present with acute symptoms. " : observation;
     const conflict = recordedAcute && vals.mri_population === "average_nonacute"
       ? " Reconcile the recorded acute symptoms with the nonacute selection." : "";
-    return `${acuteFinding}Acute symptoms require clinical assessment outside O-RADS MRI scoring.${conflict}`;
+    return `${observation}Acute symptoms require clinical assessment outside O-RADS MRI scoring.${conflict}`;
   }
   if (vals.mri_population === "average_nonacute") return "";
   return observation + (vals.mri_population === "increased_risk"
@@ -948,6 +955,9 @@ function reportMRIPPV(vals, result) {
   const category = result["O-RADS Category"];
   if (!Object.hasOwn(MRI_CATEGORY_PPVS, category)) return result;
   const limitations = [];
+  if (category === "O-RADS MRI 3 - Low Risk" && usesMRITIC(vals) && vals.mri_myometrial_reference === "uterus_absent") {
+    limitations.push("The curve shape supports MRI 3 after hysterectomy. A separate PPV for this group was not established, so the calculator does not apply a numeric estimate.");
+  }
   if (result["Lesion morphology"] || result["Enhancement findings"]) {
     limitations.push("The lesion observations conflict. Reconcile them before applying a numeric category PPV.");
   }
@@ -994,9 +1004,14 @@ function mriWallConflict(vals) {
 }
 
 function mriCurveConflict(vals) {
-  if (!usesMRITIC(vals) || !usesDCE(vals)) return "";
+  if (!usesMRITIC(vals)) return "";
+  if (vals.mri_myometrial_reference === "uterus_absent" &&
+      ["below", "equal", "above"].includes(vals.mri_nondce_comparison)) {
+    return "Reconcile the myometrial reference. A non-DCE comparison to the outer myometrium was recorded despite the recorded absence of the uterus.";
+  }
+  if (!usesDCE(vals)) return "";
   const slope = vals.mri_tic_slope;
-  if (vals.mri_myometrial_reference === "unavailable" && ["below", "equal", "above"].includes(slope)) {
+  if (["unavailable", "uterus_absent"].includes(vals.mri_myometrial_reference) && ["below", "equal", "above"].includes(slope)) {
     return "Reconcile the myometrial reference. A relative enhancement slope was recorded despite an absent or inadequate outer myometrium reference.";
   }
   if (vals.mri_tic === "gradual_no_shoulder" && ["equal", "above"].includes(slope)) {
@@ -1049,12 +1064,9 @@ function assessMRI(vals, peritoneal) {
   const curveConflict = mriCurveConflict(vals);
   const conflict = [lesionConflict, curveConflict].filter(Boolean).join(" ");
   if (finding === "no_lesion" || finding === "physiologic") {
-    if (conflict) {
-      const observation = peritoneal === "present" ? "Peritoneal disease is present. " : "";
-      return assessmentError(observation + conflict, "mri", peritoneal);
-    }
+    if (conflict) return assessmentError(conflict, "mri", peritoneal);
     if (peritoneal === "present") {
-      return { Error: "Peritoneal disease is present without an identified nonphysiologic adnexal lesion. Evaluate the peritoneal abnormality and its origin. An adnexal risk score cannot be assigned." };
+      return assessmentError("No nonphysiologic adnexal lesion was identified. Evaluate the peritoneal abnormality and its origin before assigning an adnexal risk score.", "mri", peritoneal);
     }
     if (peritoneal !== "none") {
       return assessmentError(peritoneal === "unconfirmed" ? "There is no confirmed nonphysiologic adnexal lesion." : "Clarify the peritoneal findings before reporting a normal MRI assessment.", "mri", peritoneal);
@@ -1067,12 +1079,11 @@ function assessMRI(vals, peritoneal) {
     };
   }
   if (!hasMRITarget(vals) || vals.mri_target === "uncertain") {
-    const observation = peritoneal === "present" ? "Peritoneal disease is present. " : "";
-    const reason = `${observation}Confirm a nonphysiologic adnexal lesion before assigning its MRI risk score.`;
+    const reason = "Confirm a nonphysiologic adnexal lesion before assigning its MRI risk score.";
     return assessmentError(conflict ? `${reason} ${conflict}` : reason, "mri", peritoneal);
   }
   if (peritoneal === "present") {
-    const result = mriHighRisk({ "Critical Finding": "Peritoneal disease with a nonphysiologic adnexal lesion meets the MRI 5 criterion." });
+    const result = mriHighRisk({ "Critical Finding": "Peritoneal disease with a nonphysiologic adnexal lesion meets the MRI 5 criterion. Peritoneal, mesenteric or omental nodules or irregular thickening are present." });
     if (lesionConflict) result["Lesion morphology"] = lesionConflict;
     if (curveConflict) result["Enhancement findings"] = curveConflict;
     return result;
@@ -1514,9 +1525,17 @@ function classifyEnhancement(vals, lesionDesc) {
   }
 
   if (tic === "gradual_no_shoulder") {
+    if (mri_myometrial_reference !== "uterus_absent") {
+      if (mri_myometrial_reference !== "available") {
+        return { Error: "Confirm an adequate outer myometrium reference or absence of the uterus before interpreting the gradual curve." };
+      }
+      if (mri_tic_slope !== "below") {
+        return { Error: "Confirm that the initial enhancement slope is slower than the outer myometrium before assigning a low-risk TIC." };
+      }
+    }
     return {
       "O-RADS Category": "O-RADS MRI 3 - Low Risk",
-      Lesion: `${lesionDesc}, low-risk TIC`,
+      Lesion: `${lesionDesc}, low-risk TIC (${mri_myometrial_reference === "uterus_absent" ? "uterus absent, gradual rise without a shoulder or plateau" : "gradual rise without a shoulder or plateau, slower than the outer myometrium"})`,
       _severity: "warning",
     };
   }

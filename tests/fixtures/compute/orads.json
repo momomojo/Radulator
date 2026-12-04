@@ -1419,8 +1419,108 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Lesion", "includes": "≥4 papillary projections"}]}
     },
     {
+      "id": "mri-gradual-no-reference-answer",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "gradual_no_shoulder", "peritoneal": "mri_no_nodules_or_thickening", "mri_myometrial_reference": "", "mri_tic_slope": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm an adequate outer myometrium"}]}
+    },
+    {
+      "id": "mri-gradual-old-unavailable",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "gradual_no_shoulder", "peritoneal": "mri_no_nodules_or_thickening", "mri_myometrial_reference": "unavailable", "mri_tic_slope": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm an adequate outer myometrium"}]}
+    },
+    {
+      "id": "mri-gradual-reference-without-slope",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "gradual_no_shoulder", "peritoneal": "mri_no_nodules_or_thickening", "mri_myometrial_reference": "available", "mri_tic_slope": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "initial enhancement slope"}]}
+    },
+    {
+      "id": "mri-gradual-reference-indeterminate-slope",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "gradual_no_shoulder", "peritoneal": "mri_no_nodules_or_thickening", "mri_myometrial_reference": "available", "mri_tic_slope": "indeterminate"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "initial enhancement slope"}]}
+    },
+    {
+      "id": "mri-gradual-unrecognized-slope",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "gradual_no_shoulder", "peritoneal": "mri_no_nodules_or_thickening", "mri_myometrial_reference": "available", "mri_tic_slope": "unrecognized"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "initial enhancement slope"}]}
+    },
+    {
+      "id": "mri-gradual-absent-uterus-recorded-slope",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "gradual_no_shoulder", "peritoneal": "mri_no_nodules_or_thickening", "mri_myometrial_reference": "uterus_absent", "mri_tic_slope": "below"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the myometrial reference"}]}
+    },
+    {
+      "id": "mri-untimed-reference-uterus_absent-below-mri_no_nodules_or_thickening",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_myometrial_reference": "uterus_absent", "mri_nondce_comparison": "below", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "non-DCE comparison"}]}
+    },
+    {
+      "id": "mri-timed-reference-uterus_absent-below-mri_no_nodules_or_thickening",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "uterus_absent", "mri_nondce_comparison": "below", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "non-DCE comparison"}]}
+    },
+    {
+      "id": "mri-timed-reference-uterus_absent-equal-mri_no_nodules_or_thickening",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "uterus_absent", "mri_nondce_comparison": "equal", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "absence of the uterus"}]}
+    },
+    {
+      "id": "mri-timed-reference-uterus_absent-above-mri_no_nodules_or_thickening",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "uterus_absent", "mri_nondce_comparison": "above", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "absence of the uterus"}]}
+    },
+    {
+      "id": "mri-timed-reference-uterus_absent-above-mri_nodules_or_thickening",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "uterus_absent", "mri_nondce_comparison": "above", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 5"}, {"key": "Enhancement findings", "includes": "absence of the uterus"}, {"key": "PPV context", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-timed-reference-unavailable-below-mri_no_nodules_or_thickening",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "unavailable", "mri_nondce_comparison": "below", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 4"}, {"key": "Lesion", "includes": "less than outer myometrium"}]}
+    },
+    {
+      "id": "mri-gradual-absent-uterus-no-shoulder",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "gradual_no_shoulder", "peritoneal": "mri_no_nodules_or_thickening", "mri_myometrial_reference": "uterus_absent"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 3"}, {"key": "Lesion", "includes": "uterus absent"}, {"key": "PPV context", "includes": "A separate PPV for this group was not established"}]}
+    },
+    {
+      "id": "mri-shoulder-plateau-absent-uterus",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "shoulder_plateau", "peritoneal": "mri_no_nodules_or_thickening", "mri_myometrial_reference": "uterus_absent"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "requires an adequate outer myometrium reference"}]}
+    },
+    {
+      "id": "mri-observed-nodules-no-primary",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "peritoneal, mesenteric or omental nodules or irregular thickening"}, {"key": "Error", "includes": "select the primary MRI finding"}]}
+    },
+    {
+      "id": "mri-observed-nodules-retired-lipid",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "peritoneal": "mri_nodules_or_thickening", "mri_finding": "lipid"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "peritoneal, mesenteric or omental nodules or irregular thickening"}, {"key": "Error", "includes": "Confirm macroscopic lipid"}]}
+    },
+    {
+      "id": "mri-observed-nodules-unrecognized-primary",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "peritoneal": "mri_nodules_or_thickening", "mri_finding": "unrecognized"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "peritoneal, mesenteric or omental nodules or irregular thickening"}, {"key": "Error", "includes": "select the primary MRI finding"}]}
+    },
+    {
+      "id": "mri-observed-nodules-unspecified-completeness",
+      "inputs": {"modality": "mri", "study_complete": "", "mri_population": "average_nonacute", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "peritoneal, mesenteric or omental nodules or irregular thickening"}, {"key": "Error", "includes": "select exam completeness"}]}
+    },
+    {
+      "id": "mri-observed-nodules-unconfirmed-target",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "peritoneal": "mri_nodules_or_thickening", "mri_finding": "paraovarian", "mri_target": "unknown"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "peritoneal, mesenteric or omental nodules or irregular thickening"}, {"key": "Error", "includes": "Confirm a nonphysiologic adnexal lesion"}]}
+    },
+    {
+      "id": "mri-incomplete-retains-observed-nodules",
+      "inputs": {"modality": "mri", "study_complete": "no", "mri_population": "average_nonacute", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 0"}, {"key": "Peritoneal findings", "includes": "peritoneal, mesenteric or omental nodules or irregular thickening"}]}
+    },
+    {
       "id": "mri-gradual-curve-after-hysterectomy-at-15-seconds",
-      "inputs": {"mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "15", "modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "mri_no_nodules_or_thickening", "mri_tic": "gradual_no_shoulder", "mri_myometrial_reference": "unavailable", "mri_prior_us": "indeterminate"},
+      "inputs": {"mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "15", "modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "mri_no_nodules_or_thickening", "mri_tic": "gradual_no_shoulder", "mri_myometrial_reference": "uterus_absent", "mri_prior_us": "indeterminate"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 3 - Low Risk"}, {"key": "PPV context", "includes": "At exactly 15 seconds"}]}
     },
     {
@@ -1765,7 +1865,7 @@
     },
     {
       "id": "mri-tissue-deviated-dce-with-adequate-curve",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "dce_other", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "mri_no_nodules_or_thickening", "mri_dce_interval_s": 15, "mri_tic": "gradual_no_shoulder"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "dce_other", "mri_finding": "nonlipid_solid_enhancing", "peritoneal": "mri_no_nodules_or_thickening", "mri_dce_interval_s": 15, "mri_tic": "gradual_no_shoulder", "mri_myometrial_reference": "available", "mri_tic_slope": "below"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS MRI 3 -"}, {"key": "PPV context", "includes": "not reported"}]}
     },
     {
@@ -1865,7 +1965,7 @@
     },
     {
       "id": "mri-low-curve-blank-peritoneum",
-      "inputs": {"mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "15", "modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "gradual_no_shoulder", "peritoneal": ""},
+      "inputs": {"mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "15", "modality": "mri", "study_complete": "yes", "mri_finding": "nonlipid_solid_enhancing", "mri_tic": "gradual_no_shoulder", "mri_myometrial_reference": "available", "mri_tic_slope": "below", "peritoneal": ""},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Unassessed peritoneal findings"}]}
     },
     {
@@ -1901,7 +2001,7 @@
     {
       "id": "no_lesion-present-peritoneum-withholds-score",
       "inputs": {"mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "15", "modality": "mri", "study_complete": "yes", "mri_finding": "no_lesion", "peritoneal": "mri_nodules_or_thickening"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Peritoneal disease is present without an identified nonphysiologic adnexal lesion"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "No nonphysiologic adnexal lesion was identified"}]}
     },
     {
       "id": "no_lesion-uncertain-peritoneum-withholds-score",
@@ -1916,7 +2016,7 @@
     {
       "id": "physiologic-present-peritoneum-withholds-score",
       "inputs": {"mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "15", "modality": "mri", "study_complete": "yes", "mri_finding": "physiologic", "peritoneal": "mri_nodules_or_thickening"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Peritoneal disease is present without an identified nonphysiologic adnexal lesion"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "No nonphysiologic adnexal lesion was identified"}]}
     },
     {
       "id": "physiologic-uncertain-peritoneum-withholds-score",
