@@ -4,6 +4,146 @@
   "version": "us-v2022-simple-cyst-and-active-exam",
   "cases": [
     {
+      "id": "corpus-luteum-atypical-3.01",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_size": "3.01", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "slightly larger"}]}
+    },
+    {
+      "id": "corpus-luteum-atypical-12",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_size": "12", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "slightly larger"}]}
+    },
+    {
+      "id": "corpus-luteum-measurement-missing",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "positive lesion size"}]}
+    },
+    {
+      "id": "corpus-luteum-flow-missing",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_size": "2.9"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm peripheral flow"}]}
+    },
+    {
+      "id": "corpus-luteum-no-lesional-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_size": "2.9", "us_color_score": "1", "us_flow_location": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm peripheral flow"}]}
+    },
+    {
+      "id": "normal-measured-12",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "normal", "peritoneal": "none", "us_size": "12"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "combined normal or physiologic answer"}]}
+    },
+    {
+      "id": "normal-retained-lesional-doppler",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "normal", "peritoneal": "none", "us_color_score": "3"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "recorded lesion flow"}]}
+    },
+    {
+      "id": "normal_or_premenopausal_physiologic-measured-12",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "normal_or_premenopausal_physiologic", "peritoneal": "none", "us_size": "12"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "combined normal or physiologic answer"}]}
+    },
+    {
+      "id": "normal_or_premenopausal_physiologic-retained-lesional-doppler",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "normal_or_premenopausal_physiologic", "peritoneal": "none", "us_color_score": "3"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "recorded lesion flow"}]}
+    },
+    {
+      "id": "normal_ovary-lesional-flow-without-target",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "normal_ovary", "peritoneal": "none", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "recorded lesion flow"}]}
+    },
+    {
+      "id": "follicle-positive-flow-in-contents",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_follicle", "peritoneal": "none", "us_size": "3", "us_color_score": "2", "us_flow_location": "internal"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "simple-cyst-incompatible-septal-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "simple_ovarian_cyst", "peritoneal": "none", "us_size": "4", "us_color_score": "3", "us_flow_location": "septa"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "simple-cyst-confirmed-wall-perfusion",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "simple_ovarian_cyst", "peritoneal": "none", "us_size": "4", "us_color_score": "3", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}]}
+    },
+    {
+      "id": "hemorrhagic-cyst-confirmed-wall-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_hemorrhagic_cyst", "peritoneal": "none", "us_size": "8", "us_color_score": "4", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Management", "includes": "2–3 months"}]}
+    },
+    {
+      "id": "hemorrhagic-cyst-septal-flow-needs-new-morphology",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_hemorrhagic_cyst", "peritoneal": "none", "us_size": "8", "us_color_score": "2", "us_flow_location": "septa"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "hemorrhagic-cyst-internal-flow-and-ascites",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_hemorrhagic_cyst", "peritoneal": "us_unexplained_ascites_or_nodules", "us_size": "8", "us_color_score": "3", "us_flow_location": "internal"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present"}, {"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "dermoid-wall-without-flow-is-contradictory",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_dermoid", "peritoneal": "none", "us_size": "4", "us_color_score": "1", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Both flow and no flow"}]}
+    },
+    {
+      "id": "endometrioma-color-3-and-no-flow-is-contradictory",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_endometrioma", "peritoneal": "none", "us_size": "4", "us_color_score": "3", "us_flow_location": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Both flow and no flow"}]}
+    },
+    {
+      "id": "typical_endometrioma-septal-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_endometrioma", "peritoneal": "none", "us_size": "4", "us_color_score": "3", "us_flow_location": "septa"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}]}
+    },
+    {
+      "id": "typical_endometrioma-uncertain-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_endometrioma", "peritoneal": "none", "us_size": "4", "us_color_score": "2", "us_flow_location": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm the Doppler flow location"}]}
+    },
+    {
+      "id": "typical_dermoid-septal-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_dermoid", "peritoneal": "none", "us_size": "4", "us_color_score": "3", "us_flow_location": "septa"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}]}
+    },
+    {
+      "id": "typical_dermoid-uncertain-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_dermoid", "peritoneal": "none", "us_size": "4", "us_color_score": "2", "us_flow_location": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm the Doppler flow location"}]}
+    },
+    {
+      "id": "dermoid-ten-cm-flow-conflict-and-peritoneal-disease",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_dermoid", "peritoneal": "us_unexplained_ascites_or_nodules", "us_size": "10", "us_color_score": "3", "us_flow_location": "internal"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Doppler findings", "includes": "Recharacterize"}, {"key": "Management", "includes": "gynecologic oncologist"}]}
+    },
+    {
+      "id": "unilocular-nonsimple-no-solid-opposed-by-vascular-internal-tissue",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "unilocular", "peritoneal": "none", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.8", "us_color_score": "4", "us_flow_location": "internal"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Recharacterize the vascular tissue"}]}
+    },
+    {
+      "id": "unilocular-nonsimple-compatible-wall-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "unilocular", "peritoneal": "none", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.8", "us_color_score": "3", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}]}
+    },
+    {
+      "id": "solid-smooth-cs4-opposed-by-absent-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_80_percent", "us_solid_contour": "smooth", "us_color_score": "4", "us_flow_location": "none", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Both flow and no flow"}]}
+    },
+    {
+      "id": "solid-irregular-independent-us5-with-doppler-conflict",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_80_percent", "us_solid_contour": "irregular", "us_color_score": "1", "us_flow_location": "internal", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Doppler findings", "includes": "Both flow and no flow"}]}
+    },
+    {
+      "id": "extraovarian-fluid-collection-with-internal-doppler",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_extraovarian", "us_size": "11", "us_color_score": "4", "us_flow_location": "internal", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "normal ovarian tissue within a peritoneal inclusion cyst"}, {"key": "Error", "includes": "Ascites or peritoneal nodules are present"}]}
+    },
+    {
       "id": "bilocular-solid-component-irregular-solid-contour-cs1",
       "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "bilocular", "us_solid_component": "solid", "us_solid_contour": "irregular", "us_color_score": "1"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}]}
@@ -235,7 +375,7 @@
     },
     {
       "id": "physiologic-corpus-luteum-with-recorded-irregular-inner-wall",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_menopausal": "premenopausal", "us_size": "2", "us_inner_wall": "irregular", "us_solid_component": "none", "peritoneal": "none"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_menopausal": "premenopausal", "us_size": "2", "us_inner_wall": "irregular", "us_solid_component": "none", "us_flow_location": "wall_peripheral", "peritoneal": "none"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 1 -"}]}
     },
     {
@@ -274,9 +414,9 @@
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid morphology conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
     },
     {
-      "id": "recorded-dermoid-contents-or-flow-alone-retain-typical-assessment",
+      "id": "recorded-dermoid-positive-doppler-without-location-needs-clarification",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_dermoid", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "none", "us_solid_component": "none", "us_color_score": "2", "mri_solid_tissue": "enhancing_non_dark"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 2 -"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm the Doppler flow location"}]}
     },
     {
       "id": "unilocular-with-confirmed-papillary-tissue-retains-independent-us5",
@@ -320,7 +460,7 @@
     },
     {
       "id": "physiologic-corpus-luteum-before-menopause",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_size": "3", "us_menopausal": "premenopausal", "peritoneal": "none"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_size": "3", "us_menopausal": "premenopausal", "us_flow_location": "wall_peripheral", "peritoneal": "none"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 1 -"}]}
     },
     {
@@ -361,7 +501,7 @@
     {
       "id": "hemorrhagic-cyst-late-postmenopause-at-10",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_hemorrhagic_cyst", "us_size": "10", "us_menopausal": "postmenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "us_unexplained_ascites_or_nodules"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "Recharacterize"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Lesion morphology", "includes": "Recharacterize"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}]}
     },
     {
       "id": "hemorrhagic-cyst-unknown-time-after-menopause",

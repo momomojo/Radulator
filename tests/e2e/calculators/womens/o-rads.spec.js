@@ -213,6 +213,7 @@ test.describe("ACR O-RADS Calculator", () => {
 
       await choose("us_menopausal-premenopausal");
       await choose("us_finding-physiologic_follicle");
+      await page.locator("#us_size").fill("3");
       await choose("peritoneal-none");
       await calculate.click();
       await expect(result).toContainText("O-RADS US 1 - Normal/Physiologic");
@@ -268,9 +269,9 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result).toContainText("O-RADS US 5 - High Risk");
       await choose("us_postmenopause_timing-late_ge5");
       await calculate.click();
-      await expect(alert).toContainText("Ascites or peritoneal nodules are present.");
-      await expect(alert).toContainText("Recharacterize");
-      await expect(result).not.toContainText(/O-RADS US [1-5] -|routine imaging follow-up/);
+      await expect(result).toContainText("O-RADS US 5 - High Risk");
+      await expect(result).toContainText("Recharacterize");
+      await expect(result).toContainText("Referral to gynecologic oncologist");
 
       await choose("us_finding-typical_endometrioma");
       await expect(page.locator("#us_postmenopause_timing-late_ge5")).toHaveCount(0);
@@ -488,6 +489,90 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("ACR US v2022 morphology and peritoneal findings", () => {
+    test("a measured 12 cm corpus luteum or retained combined normal answer cannot export US 1", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Verifies the real clipboard and print layout.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const report = page.getByRole("status", { name: "Calculator results" });
+      const alert = page.getByRole("main").getByRole("alert");
+      await choose("modality-us");
+      await choose("study_complete-yes");
+      await choose("us_menopausal-premenopausal");
+      await choose("us_finding-physiologic_corpus_luteum");
+      await choose("us_flow_location-wall_peripheral");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(alert).toContainText("positive lesion size");
+      await page.locator("#us_size").fill("3");
+      await calculate.click();
+      await expect(report).toContainText("O-RADS US 1");
+      await copy.click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Physiologic corpus luteum");
+      await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+      await page.locator("#us_size").fill("12");
+      for (const legacy of [false, true]) {
+        if (legacy) {
+          await retainExamAnswer(page, ["us_finding"], "us_size");
+          await replayRadioAnswer(page, "us_finding", "normal");
+          await choose("peritoneal-none");
+        }
+        await calculate.click();
+        await expect(alert).toContainText(legacy ? "combined normal or physiologic answer" : "slightly larger");
+        await expect(copy).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+        expect(await printedReportText(page)).not.toContain("Noroutineimagingfollow-upforthe");
+      }
+    });
+
+    test("locates retained color flow before exporting classic ovarian surveillance", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Verifies the real clipboard and print layout.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const report = page.getByRole("status", { name: "Calculator results" });
+      const alert = page.getByRole("main").getByRole("alert");
+      await choose("modality-us");
+      await choose("study_complete-yes");
+      await choose("us_menopausal-premenopausal");
+      await choose("us_finding-bilocular");
+      await choose("us_solid_component-solid");
+      await choose("us_color_score-4");
+      await retainExamAnswer(page, ["us_finding"], "us_color_score");
+      await choose("us_finding-typical_hemorrhagic_cyst");
+      await page.locator("#us_size").fill("8");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(alert).toContainText("Confirm the Doppler flow location");
+      await expect(copy).toHaveCount(0);
+      expect(await printedReportText(page)).not.toContain("Follow-upultrasoundin2–3months");
+      await choose("us_flow_location-wall_peripheral");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(report).toContainText("Follow-up ultrasound in 2–3 months");
+      await copy.click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Follow-up ultrasound in 2–3 months");
+      await choose("us_color_score-1");
+      await expect(page.locator("#us_flow_location-wall_peripheral")).not.toBeChecked();
+      await choose("us_flow_location-internal");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(alert).toContainText("Both flow and no flow");
+      await expect(copy).toHaveCount(0);
+      await choose("us_finding-typical_dermoid");
+      await expect(page.locator("#us_flow_location-internal")).not.toBeChecked();
+      await page.locator("#us_size").fill("4");
+      await choose("us_color_score-3");
+      await choose("us_flow_location-septa");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(report).toContainText("O-RADS US 2");
+      expect(await printedReportText(page)).toContain("follow-upultrasoundin12months");
+    });
+
     test("exports a crossed bilocular and solid-lesion record only when both support US 5", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Uses Chromium clipboard and printed PDF.");
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);

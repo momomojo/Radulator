@@ -46,7 +46,7 @@ async function assessmentPages(filename, length, sha256, pageNumbers = [1]) {
   }
 }
 
-const [[us, classicBenign], [usAlgorithm], [governing], [usLexicon], [mri], [mriAlgorithm], [mriTechnique], [mriLexicon], [mriGoverning]] = await Promise.all([
+const [[us, classicBenign], [usAlgorithm], [governing], [usLexicon, usDoppler], [mri], [mriAlgorithm], [mriTechnique], [mriLexicon], [mriGoverning]] = await Promise.all([
   assessmentPages("O-RADS--Ultrasound-v2022-Assessment-Categories.pdf", 260436,
     "bf1bb1ef9c181db59357bd0ecb0c0f3c4d65886618ffb49755fafef613df2ddb", [1, 2]),
   assessmentPages("O-RADS-Ultrasound-v2022-Assessment-Categories-Algorithm.pdf", 172542,
@@ -54,7 +54,7 @@ const [[us, classicBenign], [usAlgorithm], [governing], [usLexicon], [mri], [mri
   assessmentPages("O-RADS-Ultrasound-v2022-Governing-Concepts.pdf", 152505,
     "93f746a69e0fcfc960af1afa8facff5da21cc9760bbfde496109baf57353738d"),
   assessmentPages("O-RADS-Ultrasound-v2022-Lexicon.pdf", 226627,
-    "965f0bc8f92fb71968b55c042e7f7494b8baa507bbc3558ecfc834c0fbc593d9"),
+    "965f0bc8f92fb71968b55c042e7f7494b8baa507bbc3558ecfc834c0fbc593d9", [1, 2]),
   assessmentPages("O-RADS-MRI-Risk-Score-Assessment.pdf", 179507,
     "9e17398b75cbbc1a525232732fab981dc62dfef15fe60c1237215859c8a42771"),
   assessmentPages("O-RADS-MRI-Assessment-Categories-Algorithm.pdf", 132688,
@@ -188,13 +188,60 @@ for (const size of ["5", "10"]) {
 for (const status of ["premenopausal", "postmenopausal", ""]) {
   assess("us", { us_finding: "normal_ovary", us_menopausal: status }, 1);
   for (const us_finding of ["physiologic_follicle", "physiologic_corpus_luteum"]) {
-    const fields = { us_finding, us_menopausal: status };
+    const fields = { us_finding, us_menopausal: status, us_size: "2.5",
+      us_flow_location: us_finding === "physiologic_corpus_luteum" ? "wall_peripheral" : "none" };
     if (status === "premenopausal") assess("us", fields, 1);
     else {
       const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", ...fields });
       assert.ok(result.Error && !result["O-RADS Category"] && !result.Management);
     }
   }
+}
+// A diameter above the usual corpus-luteum range prompts characterization. It is
+// not a diagnostic cutoff. The legacy choice could mean normal ovary or physiology.
+pageContains(usLexicon, "Thick-walled cyst typically ≤ 3 cm", "No internal flow");
+pageContains(usDoppler, "May have peripheral flow in wall or surrounding ovarian tissue",
+  "May have flow in walls or intervening septa", "Does not include flow in surrounding ovarian parenchyma");
+function withholdUS(fields) {
+  const report = compute({ modality: "us", study_complete: "yes", us_menopausal: "premenopausal", peritoneal: "none", ...fields });
+  assert.ok(report.Error && !report.Management && !report["O-RADS Category"], JSON.stringify(fields));
+}
+const corpus = { us_finding: "physiologic_corpus_luteum", us_menopausal: "premenopausal", us_flow_location: "wall_peripheral" };
+assess("us", { ...corpus, us_size: "3" }, 1);
+for (const size of ["", "3.01", "12"]) withholdUS({ ...corpus, us_size: size });
+for (const finding of ["normal", "normal_or_premenopausal_physiologic", "normal_ovary"]) {
+  for (const size of ["2", "12"]) withholdUS({ us_finding: finding, us_size: size });
+  withholdUS({ us_finding: finding, us_color_score: "4" });
+}
+for (const finding of ["typical_hemorrhagic_cyst", "typical_dermoid", "typical_endometrioma"]) {
+  const lesion = { us_finding: finding, us_menopausal: "premenopausal", us_size: "8" };
+  assess("us", { ...lesion, us_color_score: "1", us_flow_location: "none" }, 2);
+  for (const color of ["2", "3", "4"]) {
+    for (const location of ["", "none", "internal", "uncertain"]) {
+      withholdUS({ ...lesion, us_color_score: color, us_flow_location: location });
+    }
+    assess("us", { ...lesion, us_color_score: color, us_flow_location: "wall_peripheral" }, 2);
+    const septal = { ...lesion, us_color_score: color, us_flow_location: "septa" };
+    if (finding === "typical_hemorrhagic_cyst") withholdUS(septal);
+    else assess("us", septal, 2);
+  }
+}
+// Late postmenopause precludes the typical hemorrhagic subtype. An ovarian
+// lesion of this size with qualifying peritoneal disease still meets US 5.
+for (const timing of ["late_ge5", "unknown"]) {
+  const fields = { ...hemorrhagic, us_size: "10", us_menopausal: "postmenopausal", us_postmenopause_timing: timing };
+  withholdUS(fields);
+  const upgraded = assertUS5({ ...fields, peritoneal: usPositive });
+  assert.match(Object.values(upgraded).join(" "), /recharacterize/i);
+}
+for (const location of ["internal", "uncertain", "wall_peripheral"]) {
+  const opposed = { us_finding: "bilocular", us_solid_component: "solid", us_color_score: "1", us_flow_location: location };
+  withholdUS(opposed);
+  assert.match(assertUS5({ ...opposed, peritoneal: usPositive })["Doppler findings"], /flow/i);
+}
+for (const finding of ["unilocular", "bilocular"]) {
+  withholdUS({ us_finding: finding, us_solid_component: "none", us_inner_wall: "smooth",
+    us_size: "8", us_color_score: "4", us_flow_location: "internal" });
 }
 assess("us", { ...hemorrhagic, us_menopausal: "premenopausal", us_size: "10" }, 3);
 const extraovarian = assess("us", { us_finding: "classic_extraovarian", us_size: "10" }, 2);
@@ -738,7 +785,7 @@ for (const us_finding of ["simple_ovarian_cyst", "physiologic_follicle", "typica
   assert.ok(result.Error && !result["O-RADS Category"] && !result.Management, us_finding);
 }
 assess("us", { us_finding: "physiologic_corpus_luteum", us_menopausal: "premenopausal",
-  us_size: "2", us_inner_wall: "irregular" }, 1);
+  us_size: "2", us_inner_wall: "irregular", us_flow_location: "wall_peripheral" }, 1);
 for (const us_finding of ["simple_ovarian_cyst", "physiologic_follicle", "typical_hemorrhagic_cyst", "typical_endometrioma"]) {
   const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", us_finding,
     us_menopausal: "premenopausal", us_size: "2", us_solid_component: "papillary_4_plus" });
