@@ -129,6 +129,186 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 0 - Incomplete"}]}
     },
     {
+      "id": "non-simple-smooth-premenopausal-9.99cm-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "premenopausal", "us_size": "9.99", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "includes": "Follow-up ultrasound in 6 months"}]}
+    },
+    {
+      "id": "non-simple-smooth-premenopausal-9.99cm-present",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "premenopausal", "us_size": "9.99", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "consider other causes"}]}
+    },
+    {
+      "id": "non-simple-smooth-premenopausal-10.00cm-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "premenopausal", "us_size": "10.00", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk"}, {"key": "Management", "includes": "If not surgically excised, consider follow-up ultrasound within 6 months"}]}
+    },
+    {
+      "id": "non-simple-smooth-premenopausal-10.00cm-present",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "premenopausal", "us_size": "10.00", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}]}
+    },
+    {
+      "id": "non-simple-smooth-premenopausal-10.01cm-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "premenopausal", "us_size": "10.01", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk"}, {"key": "Management", "includes": "If not surgically excised, consider follow-up ultrasound within 6 months"}]}
+    },
+    {
+      "id": "non-simple-smooth-premenopausal-10.01cm-present",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "premenopausal", "us_size": "10.01", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}]}
+    },
+    {
+      "id": "non-simple-smooth-premenopausal-3cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "premenopausal", "us_size": "3", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "includes": "No routine imaging follow-up"}]}
+    },
+    {
+      "id": "non-simple-smooth-premenopausal-3.01cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "premenopausal", "us_size": "3.01", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "includes": "Follow-up ultrasound in 6 months"}]}
+    },
+    {
+      "id": "non-simple-smooth-postmenopausal-9.99cm-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "postmenopausal", "us_size": "9.99", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "includes": "Follow-up ultrasound in 6 months"}]}
+    },
+    {
+      "id": "non-simple-smooth-postmenopausal-9.99cm-present",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "postmenopausal", "us_size": "9.99", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "consider other causes"}]}
+    },
+    {
+      "id": "non-simple-smooth-postmenopausal-10.00cm-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "postmenopausal", "us_size": "10.00", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk"}, {"key": "Management", "includes": "If not surgically excised, consider follow-up ultrasound within 6 months"}]}
+    },
+    {
+      "id": "non-simple-smooth-postmenopausal-10.00cm-present",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "postmenopausal", "us_size": "10.00", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}]}
+    },
+    {
+      "id": "non-simple-smooth-postmenopausal-10.01cm-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "postmenopausal", "us_size": "10.01", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk"}, {"key": "Management", "includes": "If not surgically excised, consider follow-up ultrasound within 6 months"}]}
+    },
+    {
+      "id": "non-simple-smooth-postmenopausal-10.01cm-present",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "postmenopausal", "us_size": "10.01", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}]}
+    },
+    {
+      "id": "non-simple-smooth-postmenopausal-3cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "postmenopausal", "us_size": "3", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "includes": "Follow-up ultrasound in 12 months"}]}
+    },
+    {
+      "id": "non-simple-smooth-postmenopausal-3.01cm",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_menopausal": "postmenopausal", "us_size": "3.01", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "includes": "Follow-up ultrasound in 6 months"}]}
+    },
+    {
+      "id": "non-simple-smooth-small-size-requires-menopausal-status",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "select menopausal status"}]}
+    },
+    {
+      "id": "non-simple-invalid-size-cannot-establish-upgrade",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "10 cm", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "positive lesion size"}]}
+    },
+    {
+      "id": "non-simple-incomplete-wall-cannot-establish-upgrade",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_size": "10", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "wall or septation morphology"}]}
+    },
+    {
+      "id": "unilocular-nonpapillary-us4",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "nonpapillary", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 4 - Intermediate Risk"}, {"key": "Malignancy Risk", "includes": "10% to <50%"}]}
+    },
+    {
+      "id": "unilocular-papillary_1_3-us4",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "papillary_1_3", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 4 - Intermediate Risk"}, {"key": "Malignancy Risk", "includes": "10% to <50%"}]}
+    },
+    {
+      "id": "unilocular-old-generic-solid-cannot-establish-count",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "solid", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "characterize the solid component"}]}
+    },
+    {
+      "id": "unanswered-component-cannot-establish-unilocular-low-risk",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_inner_wall": "smooth", "us_size": "8", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "characterize the solid component"}]}
+    },
+    {
+      "id": "four-papillary-projections-with-positive-peritoneum-preserves-independent-us5",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "papillary_4_plus", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Lesion", "includes": "≥4"}, {"key": "Peritoneal findings", "includes": "independently"}]}
+    },
+    {
+      "id": "multilocular-with-papillary-projections-cs2",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular", "us_solid_component": "papillary_1_3", "us_color_score": "2", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 4 - Intermediate Risk"}]}
+    },
+    {
+      "id": "multilocular-with-papillary-projections-cs3",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular", "us_solid_component": "papillary_1_3", "us_color_score": "3", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}]}
+    },
+    {
+      "id": "multilocular-with-solids-no-color-cannot-establish-us5",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular", "us_solid_component": "solid", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Doppler color score"}]}
+    },
+    {
+      "id": "smooth-multilocular-under-10-requires-color",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "9.99", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Doppler color score"}]}
+    },
+    {
+      "id": "smooth-multilocular-at-10-establishes-us4",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "10", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 4 - Intermediate Risk"}]}
+    },
+    {
+      "id": "solid-missing-contour-with-hidden-cs4-cannot-establish-us5",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_color_score": "4", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "outer contour"}]}
+    },
+    {
+      "id": "smooth-solid-invalid-color-cannot-use-shadowing",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_solid_contour": "smooth", "us_color_score": "3abc", "us_shadowing": "yes", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Doppler color score"}]}
+    },
+    {
+      "id": "smooth-solid-cs2-shadowing-yes",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_solid_contour": "smooth", "us_color_score": "2", "us_shadowing": "yes", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk"}]}
+    },
+    {
+      "id": "smooth-solid-cs2-shadowing-no",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_solid_contour": "smooth", "us_color_score": "2", "us_shadowing": "no", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 4 - Intermediate Risk"}]}
+    },
+    {
+      "id": "smooth-solid-cs2-shadowing-unknown",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_solid_contour": "smooth", "us_color_score": "2", "us_shadowing": "", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "shadowing"}]}
+    },
+    {
+      "id": "smooth-solid-cs4-independent-of-shadowing",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_solid_contour": "smooth", "us_color_score": "4", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Peritoneal findings", "includes": "independently"}]}
+    },
+    {
+      "id": "irregular-multilocular-no-solid-any-size-any-color",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular", "us_solid_component": "none", "us_inner_wall": "irregular", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 4 - Intermediate Risk"}]}
+    },
+    {
       "id": "irregular-solid-us5-with-uncertain-peritoneum",
       "inputs": {"study_complete": "yes", "modality": "us", "us_finding": "solid", "us_solid_contour": "irregular", "peritoneal": "uncertain"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Management", "includes": "oncologist"}, {"key": "Peritoneal findings", "includes": "Uncertain"}]}
@@ -141,12 +321,87 @@
     {
       "id": "high-risk-curve-mri5-with-uncertain-peritoneum",
       "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "solid_enhancing", "mri_tic": "high", "peritoneal": "uncertain"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "PPV", "equals": "~90%"}, {"key": "Peritoneal findings", "includes": "Uncertain"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}, {"key": "Peritoneal findings", "includes": "Uncertain"}]}
     },
     {
       "id": "qualifying-peritoneal-mri5-independent-of-curve",
       "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "solid_enhancing", "mri_tic": "", "peritoneal": "present"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "PPV", "equals": "~90%"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "normal-or-physiologic-mri1",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "normal", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 1 - Normal"}, {"key": "PPV", "equals": "N/A"}]}
+    },
+    {
+      "id": "simple-cyst-smooth-enhancement-mri2",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
+    },
+    {
+      "id": "simple-cyst-legacy-wall-withholds-score",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "none", "mri_wall_enhancement": "smooth"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic cyst"}]}
+    },
+    {
+      "id": "no-solid-unilocular-cyst-needs-peritoneal-assessment",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "mri_nonphysiologic_wall": "smooth"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "peritoneal findings"}]}
+    },
+    {
+      "id": "possible-physiologic-cyst-withholds-score",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "none", "mri_nonphysiologic_wall": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic cyst"}]}
+    },
+    {
+      "id": "nonsimple-cyst-no-wall-enhancement-mri2",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple", "peritoneal": "none", "mri_nonphysiologic_wall": "none", "mri_solid_tissue": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
+    },
+    {
+      "id": "smooth-enhancing-endometriotic-cyst-mri2",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "endometriotic", "mri_solid_tissue": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
+    },
+    {
+      "id": "smooth-enhancing-proteinaceous-hemorrhagic-mucinous-cyst-mri3",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "proteinaceous_hemorrhagic_mucinous", "mri_solid_tissue": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 3 - Low Risk"}, {"key": "PPV", "equals": "~5%"}]}
+    },
+    {
+      "id": "smooth-enhancing-indeterminate-fluid-withholds-score",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "uncertain", "mri_solid_tissue": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Characterize the non-simple fluid"}]}
+    },
+    {
+      "id": "unilocular_nonsimple-eligible-solid-high-tic",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple", "mri_tic": "high", "peritoneal": "uncertain", "mri_solid_tissue": "enhancing_non_dark"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "unilocular_nonsimple-dark-tissue-ignores-stale-high-tic",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple", "mri_tic": "high", "peritoneal": "none", "mri_solid_tissue": "dark_t2_dwi"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
+    },
+    {
+      "id": "multilocular-eligible-solid-high-tic",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular", "mri_tic": "high", "peritoneal": "uncertain", "mri_solid_tissue": "enhancing_non_dark"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "multilocular-dark-tissue-ignores-stale-high-tic",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular", "mri_tic": "high", "peritoneal": "none", "mri_solid_tissue": "dark_t2_dwi"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
+    },
+    {
+      "id": "mri-dark-solid-with-independent-peritoneal-criterion",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular", "mri_tic": "high", "peritoneal": "present", "mri_solid_tissue": "dark_t2_dwi"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "legacy-unspecified-cystic-solid-requires-signal",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "multilocular", "mri_tic": "high", "peritoneal": "none", "mri_solid_tissue": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Characterize the enhancing solid tissue"}]}
     },
     {
       "id": "unrecognized-curve-cannot-establish-mri5",
