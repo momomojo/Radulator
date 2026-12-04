@@ -812,12 +812,35 @@ for (const protocol of ["", "unknown", "dce_other", "acr_non_dce"]) {
 for (const interval of ["", "20"]) {
   assertMRI5({ ...qualifyingMRI, mri_protocol: "acr_dce", mri_dce_interval_s: interval }, false);
 }
+// These observations cannot describe one patient. Check representative
+// morphology-based MRI grades and the independent peritoneal MRI 5 route; a lesion
+// scored without a time-intensity curve must not bypass this discrepancy.
+for (const lesion of [
+  { mri_finding: "nonlipid_enhancing_dark_t2_dwi" },
+  { mri_finding: "macroscopic_lipid", mri_lipid_solid: "none_or_minimal_rokitansky" },
+  { mri_finding: "unilocular_simple_no_solid", mri_target: "confirmed" },
+  { mri_finding: "paraovarian", mri_target: "confirmed", mri_extraovarian_pattern: "paraovarian_thin_smooth" },
+  { mri_finding: "multilocular_nonlipid", mri_solid_tissue: "none", mri_multilocular_pattern: "nonlipid_smooth_enhancing" },
+]) {
+  for (const observation of [{ mri_nondce_reference: "adequate_on_timed_phase" }, { mri_nondce_comparison: "above" },
+    { mri_tic_slope: "below" }, { mri_tic: "intermediate" }, { mri_tic: "high" }]) {
+    const inputs = { ...lesion, mri_myometrial_reference: "uterus_absent", ...observation };
+    assertWithholdMRI(inputs);
+    const independent = assertMRI5({ ...inputs, peritoneal: mriPositive }, false);
+    assert.match(independent["Enhancement findings"] ?? "", /reconcil|reference|uterus/i);
+  }
+}
 for (const lesion of ticLesions) {
   const protocol = { ...lesion, mri_protocol: "acr_non_dce", mri_dce_interval_s: "", mri_nondce_comparison: "above" };
   for (const delay of ["30", "35", "40"]) {
     for (const [comparison, score] of [["below", 4], ["equal", 4], ["above", 5]]) {
       const timed = { ...protocol, mri_nondce_delay_s: delay, mri_nondce_comparison: comparison };
-      assertNoNumericPPV(assess("mri", timed, score));
+      assertWithholdMRI(timed);
+      const independent = assertMRI5({ ...timed, peritoneal: mriPositive }, false);
+      assert.match(independent["Enhancement findings"] ?? "", /reference|myometri/i);
+      const confirmed = { ...timed, mri_nondce_reference: "adequate_on_timed_phase" };
+      assertNoNumericPPV(assess("mri", confirmed, score));
+      assertNoNumericPPV(assess("mri", { ...confirmed, mri_myometrial_reference: "dce_unavailable" }, score));
       const ambiguousReference = { ...timed, mri_myometrial_reference: "unavailable" };
       assertWithholdMRI(ambiguousReference);
       const upgraded = assertMRI5({ ...ambiguousReference, peritoneal: mriPositive }, false);

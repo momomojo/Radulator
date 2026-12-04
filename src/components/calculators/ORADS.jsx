@@ -14,6 +14,7 @@ const US_ALMOST_BENIGN = "O-RADS US 2 - Almost Certainly Benign";
 const US_LOW_RISK = "O-RADS US 3 - Low Risk";
 const US_INTERMEDIATE_RISK = "O-RADS US 4 - Intermediate Risk";
 const US_HIGH_RISK = "O-RADS US 5 - High Risk";
+const MRI_ORDERED_COMPARISONS = ["below", "equal", "above"];
 const MRI_HIGH_RISK = "O-RADS MRI 5 - High Risk";
 const MRI_POSITIVE_PERITONEUM = "Peritoneal disease is present (peritoneal, mesenteric or omental nodules or irregular thickening).";
 const MRI_FINDINGS_REQUIRING_TARGET = new Set(["unilocular_simple_no_solid", "unilocular_nonsimple_nonlipid", "paraovarian"]);
@@ -104,6 +105,7 @@ function hasTimedNonDCEPhase(vals) {
 }
 
 function hasMixedAcquisitions(vals) {
+  if (usesDCE(vals) && vals.mri_nondce_reference === "adequate_on_timed_phase") return true;
   const otherMethodFields = vals.mri_protocol === "acr_non_dce"
     ? [vals.mri_dce_interval_s, vals.mri_tic, vals.mri_tic_slope]
     : [vals.mri_nondce_delay_s, vals.mri_nondce_comparison];
@@ -654,25 +656,27 @@ Key concepts:
     }
 
     const peritoneal = peritonealAssessment(modality, vals.peritoneal);
+    const anatomyConflict = modality === "mri" ? mriReferenceAnatomyConflict(vals) : "";
     // Category 0: Incomplete
     if (study_complete === "no") {
       return {
         "O-RADS Category": `O-RADS ${modality.toUpperCase()} 0 - Incomplete`,
         Management: "Additional imaging required for complete evaluation",
         ...(modality === "mri" && peritoneal === "present" ? { "Peritoneal findings": MRI_POSITIVE_PERITONEUM } : {}),
+        ...(anatomyConflict && { "Enhancement findings": anatomyConflict }),
         _severity: "info",
       };
     }
 
     if (study_complete !== "yes") {
-      return assessmentError("Please select exam completeness.", modality, modality === "mri" ? peritoneal : "");
+      return assessmentError("Please select exam completeness.", modality, modality === "mri" ? peritoneal : "", anatomyConflict);
     }
 
     const findingId = `${modality}_finding`;
     const finding = vals[findingId];
     if (modality === "mri") {
       const scope = mriScopeError(vals, peritoneal);
-      if (scope) return assessmentError(scope, modality, peritoneal);
+      if (scope) return assessmentError(scope, modality, peritoneal, anatomyConflict);
     }
     const { opts } = ORADS.fields.find(({ id }) => id === findingId);
     if (modality === "us" && US_LEGACY_NORMAL.includes(finding)) {
@@ -687,10 +691,10 @@ Key concepts:
     if (!legacyUS && !opts.some(({ value }) => value === finding)) {
       const prompts = LEGACY_FINDING_PROMPTS[modality];
       const reason = Object.hasOwn(prompts, finding) ? prompts[finding] : `Please select the primary ${modality.toUpperCase()} finding.`;
-      return assessmentError(reason, modality, peritoneal);
+      return assessmentError(reason, modality, peritoneal, anatomyConflict);
     }
 
-    return modality === "us" ? assessUltrasound(vals, peritoneal) : reportMRIPPV(vals, assessMRI(vals, peritoneal));
+    return modality === "us" ? assessUltrasound(vals, peritoneal) : reportMRIPPV(vals, assessMRI(vals, peritoneal, anatomyConflict));
   },
 
   refs: [
@@ -747,7 +751,8 @@ function peritonealAssessment(modality, answer) {
   return "unconfirmed";
 }
 
-function assessmentError(reason, modality, peritoneal) {
+function assessmentError(reason, modality, peritoneal, discrepancy = "") {
+  if (discrepancy) reason = `${reason} ${discrepancy}`;
   if (modality === "mri" && peritoneal === "present") return { Error: `${MRI_POSITIVE_PERITONEUM} ${reason}` };
   if (modality === "us") {
     const observation = {
@@ -1036,24 +1041,44 @@ function mriWallConflict(vals) {
   return "";
 }
 
-function mriCurveConflict(vals) {
-  if (!usesMRITIC(vals)) return "";
-  const orderedComparison = ["below", "equal", "above"].includes(vals.mri_nondce_comparison);
-  const timedReference = vals.mri_nondce_reference;
-  const confirmedReference = timedReference === "adequate_on_timed_phase";
-  if (vals.mri_myometrial_reference === "uterus_absent" && (orderedComparison || confirmedReference)) {
+function hasComparedDCESlope(vals) {
+  // The former intermediate/high curve labels explicitly compared the slope
+  // with myometrium. The former low label described only a gradual rise.
+  return MRI_ORDERED_COMPARISONS.includes(vals.mri_tic_slope) || ["intermediate", "high"].includes(vals.mri_tic);
+}
+
+// A measured comparison to outer myometrium requires a uterus, irrespective
+// of lesion morphology, exam completeness or the selected grading method.
+function mriReferenceAnatomyConflict(vals) {
+  if (vals.mri_myometrial_reference !== "uterus_absent") return "";
+  if (vals.mri_nondce_reference === "adequate_on_timed_phase" || MRI_ORDERED_COMPARISONS.includes(vals.mri_nondce_comparison)) {
     return "Reconcile the myometrial reference. A non-DCE comparison or adequate timed-phase reference was recorded despite the recorded absence of the uterus.";
   }
-  // Historical ordered comparison choices explicitly required an adequate timed
-  // reference. An old unscoped unavailable answer conflicts until the phase is checked.
-  if (orderedComparison && !confirmedReference && (timedReference || vals.mri_myometrial_reference === "unavailable")) {
+  if (hasComparedDCESlope(vals)) {
+    return "Reconcile the myometrial reference. A measured DCE slope relative to the outer myometrium conflicts with the recorded absence of the uterus.";
+  }
+  return "";
+}
+
+function mriReferenceTechniqueConflict(vals) {
+  if (MRI_ORDERED_COMPARISONS.includes(vals.mri_nondce_comparison) && vals.mri_nondce_reference !== "adequate_on_timed_phase") {
     return "Reconcile the myometrial reference. Confirm an adequate outer myometrium reference on this timed non-DCE phase before grading tissue enhancement.";
   }
-  if (!usesDCE(vals)) return "";
-  const slope = vals.mri_tic_slope;
-  if (["unavailable", "dce_unavailable", "uterus_absent"].includes(vals.mri_myometrial_reference) && ["below", "equal", "above"].includes(slope)) {
+  if ((vals.mri_tic === "intermediate" && vals.mri_tic_slope === "above") ||
+      (vals.mri_tic === "high" && ["below", "equal"].includes(vals.mri_tic_slope))) {
+    return "Reconcile the enhancement slope. The earlier curve description and the recorded slope give opposing comparisons with the outer myometrium.";
+  }
+  if (["unavailable", "dce_unavailable"].includes(vals.mri_myometrial_reference) && hasComparedDCESlope(vals)) {
     return "Reconcile the myometrial reference. A relative enhancement slope was recorded despite an absent or inadequate outer myometrium reference.";
   }
+  return "";
+}
+
+function mriCurveConflict(vals, referenceConflict) {
+  if (!usesMRITIC(vals)) return "";
+  if (referenceConflict) return referenceConflict;
+  if (!usesDCE(vals)) return "";
+  const slope = vals.mri_tic_slope;
   if (vals.mri_tic === "gradual_no_shoulder" && ["equal", "above"].includes(slope)) {
     return "Reconcile the enhancement slope. A low-risk curve rises more slowly than the outer myometrium when a comparison is available.";
   }
@@ -1097,11 +1122,12 @@ function mriMorphologyConflict(vals) {
   return "";
 }
 
-function assessMRI(vals, peritoneal) {
+function assessMRI(vals, peritoneal, anatomyConflict) {
   const { mri_finding: finding } = vals;
   const morphologyConflict = mriMorphologyConflict(vals);
   const lesionConflict = [morphologyConflict, mriWallConflict(vals)].filter(Boolean).join(" ");
-  const curveConflict = mriCurveConflict(vals);
+  const referenceConflict = mriReferenceTechniqueConflict(vals);
+  const curveConflict = anatomyConflict || mriCurveConflict(vals, referenceConflict);
   const conflict = [lesionConflict, curveConflict].filter(Boolean).join(" ");
   if (finding === "no_lesion" || finding === "physiologic") {
     if (conflict) return assessmentError(conflict, "mri", peritoneal);
@@ -1125,7 +1151,7 @@ function assessMRI(vals, peritoneal) {
   if (peritoneal === "present") {
     const result = mriHighRisk({ "Critical Finding": "Peritoneal disease with a nonphysiologic adnexal lesion meets the MRI 5 criterion. Peritoneal, mesenteric or omental nodules or irregular thickening are present." });
     if (lesionConflict) result["Lesion morphology"] = lesionConflict;
-    if (curveConflict) result["Enhancement findings"] = curveConflict;
+    if (curveConflict || referenceConflict) result["Enhancement findings"] = curveConflict || referenceConflict;
     return result;
   }
   let baseline;
@@ -1142,6 +1168,7 @@ function assessMRI(vals, peritoneal) {
     baseline = computeORADSMRI(vals);
   }
   if (baseline.Error) return assessmentError(baseline.Error, "mri", peritoneal);
+  if (referenceConflict) baseline = { ...baseline, "Enhancement findings": referenceConflict };
   if (peritoneal === "none") return baseline;
   const qualifier = peritoneal === "uncertain" ? "Uncertain" : peritoneal === "unconfirmed" ? "Unconfirmed" : "Unassessed";
   if (baseline["O-RADS Category"] === MRI_HIGH_RISK) {
@@ -1547,7 +1574,7 @@ function classifyEnhancement(vals, lesionDesc) {
       return { Error: "The separate non-DCE tissue criterion requires a phase at 30–40 seconds after the end of injection." };
     }
     const comparison = vals.mri_nondce_comparison;
-    if (!["below", "equal", "above"].includes(comparison)) {
+    if (vals.mri_nondce_reference !== "adequate_on_timed_phase" || !MRI_ORDERED_COMPARISONS.includes(comparison)) {
       return { Error: "Confirm an adequate outer myometrium reference on the timed non-DCE phase and measure the tissue enhancement relative to it." };
     }
     const relative = { below: "less than", equal: "equal to", above: "greater than" }[comparison];

@@ -1620,50 +1620,121 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.locator("#mri_nondce_comparison-above")).toHaveCount(0);
     });
 
-    test("reconfirms a time-specific non-DCE reference when a retained reference was unavailable", async ({ page, context, browserName }) => {
-      test.skip(browserName !== "chromium", "Verifies clinical clipboard and printed results.");
+    for (const legacyReference of ["", "unavailable"]) {
+      test(`requires a confirmed timed-phase reference even with a ${legacyReference || "blank"} earlier reference`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Verifies clinical clipboard and printed results.");
+        await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+        const choose = (id) => page.locator(`label[for="${id}"]`).click();
+        const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+        const copy = page.getByRole("button", { name: "Copy results", exact: true });
+        const alert = page.getByRole("main").getByRole("alert");
+        await choose("modality-mri");
+        await choose("study_complete-yes");
+        await confirmMRIExam(page);
+        await chooseValidatedMRILesion(page, "nonlipid_solid_enhancing");
+        if (legacyReference) await replayRadioAnswer(page, "mri_myometrial_reference", legacyReference);
+        await retainExamAnswer(page, ["mri_protocol"], "mri_myometrial_reference");
+        await choose("mri_protocol-acr_non_dce");
+        await page.locator("#mri_nondce_delay_s").fill("35");
+        await retainExamAnswer(page, ["mri_nondce_reference"], "mri_nondce_comparison");
+        for (const [comparison, category] of [["below", 4], ["equal", 4], ["above", 5]]) {
+          await choose("mri_nondce_reference-adequate_on_timed_phase");
+          await choose(`mri_nondce_comparison-${comparison}`);
+          await choose("peritoneal-mri_no_nodules_or_thickening");
+          await calculate.click();
+          await copy.click();
+          const confirmed = await page.evaluate(() => navigator.clipboard.readText());
+          expect(confirmed).toContain(`O-RADS MRI ${category} -`);
+          expect(confirmed).toContain("35 seconds");
+          expect(confirmed).not.toMatch(/~(?:50|90)%/);
+          await replayRadioAnswer(page, "mri_nondce_reference", "");
+          await calculate.click();
+          await expect(alert).toContainText("Confirm an adequate outer myometrium reference on this timed non-DCE phase");
+          await expect(copy).toHaveCount(0);
+          await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+          expect(await printedReportText(page)).not.toMatch(/O-RADSMRI[45]-|~(?:50|90)%/);
+          await choose("peritoneal-mri_nodules_or_thickening");
+          await calculate.click();
+          await copy.click();
+          const high = await page.evaluate(() => navigator.clipboard.readText());
+          expect(high).toContain("O-RADS MRI 5 - High Risk");
+          expect(high).toContain("Reconcile the myometrial reference");
+          expect(high).not.toContain("~90%");
+          const printed = await printedReportText(page);
+          expect(printed).toContain("O-RADSMRI5-HighRisk");
+          expect(printed).toContain("Reconcilethemyometrialreference");
+          expect(printed).not.toContain("~90%");
+        }
+      });
+    }
+
+    test("a retained uterine reference on dark tissue withholds the lower report and annotates independent peritoneal MRI 5", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Verifies the clinical clipboard and printed PDF.");
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       const choose = (id) => page.locator(`label[for="${id}"]`).click();
       const calculate = page.getByRole("button", { name: "Calculate", exact: true });
       const copy = page.getByRole("button", { name: "Copy results", exact: true });
-      const alert = page.getByRole("main").getByRole("alert");
       await choose("modality-mri");
       await choose("study_complete-yes");
       await confirmMRIExam(page);
       await chooseValidatedMRILesion(page, "nonlipid_solid_enhancing");
-      await replayRadioAnswer(page, "mri_myometrial_reference", "unavailable");
-      await retainExamAnswer(page, ["mri_protocol"], "mri_myometrial_reference");
+      await choose("mri_myometrial_reference-uterus_absent");
+      await retainExamAnswer(page, ["mri_protocol", "mri_finding", "mri_dce_interval_s"], "mri_myometrial_reference");
       await choose("mri_protocol-acr_non_dce");
       await page.locator("#mri_nondce_delay_s").fill("35");
-      await retainExamAnswer(page, ["mri_nondce_reference"], "mri_nondce_comparison");
-      for (const [comparison, category] of [["below", 4], ["equal", 4], ["above", 5]]) {
-        await choose("mri_nondce_reference-adequate_on_timed_phase");
-        await choose(`mri_nondce_comparison-${comparison}`);
-        await choose("peritoneal-mri_no_nodules_or_thickening");
-        await calculate.click();
-        await copy.click();
-        const confirmed = await page.evaluate(() => navigator.clipboard.readText());
-        expect(confirmed).toContain(`O-RADS MRI ${category} -`);
-        expect(confirmed).toContain("35 seconds");
-        expect(confirmed).not.toMatch(/~(?:50|90)%/);
-        await replayRadioAnswer(page, "mri_nondce_reference", "");
-        await calculate.click();
-        await expect(alert).toContainText("Confirm an adequate outer myometrium reference on this timed non-DCE phase");
-        await expect(copy).toHaveCount(0);
-        await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
-        expect(await printedReportText(page)).not.toMatch(/O-RADSMRI[45]-|~(?:50|90)%/);
-        await choose("peritoneal-mri_nodules_or_thickening");
-        await calculate.click();
-        await copy.click();
-        const high = await page.evaluate(() => navigator.clipboard.readText());
-        expect(high).toContain("O-RADS MRI 5 - High Risk");
-        expect(high).toContain("Reconcile the myometrial reference");
-        expect(high).not.toContain("~90%");
-        const printed = await printedReportText(page);
-        expect(printed).toContain("O-RADSMRI5-HighRisk");
-        expect(printed).toContain("Reconcilethemyometrialreference");
-        expect(printed).not.toContain("~90%");
-      }
+      await choose("mri_nondce_reference-adequate_on_timed_phase");
+      await retainExamAnswer(page, ["mri_protocol", "mri_finding"], "mri_nondce_reference");
+      await choose("mri_protocol-acr_dce");
+      await page.locator("#mri_dce_interval_s").fill("14.99");
+      await chooseValidatedMRILesion(page, "nonlipid_enhancing_dark_t2_dwi");
+      await choose("peritoneal-mri_no_nodules_or_thickening");
+      await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+      await calculate.click();
+      await expect(page.getByRole("main").getByRole("alert")).toContainText("absence of the uterus");
+      await expect(copy).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+      const withheld = await printedReportText(page);
+      expect(withheld).toContain("absenceoftheuterus");
+      expect(withheld).not.toMatch(/O-RADSMRI[1-5]-|<0.5%|~90%/);
+
+      await choose("peritoneal-mri_nodules_or_thickening");
+      await calculate.click();
+      await copy.click();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      expect(copied).toContain("O-RADS MRI 5 - High Risk");
+      expect(copied).toContain("absence of the uterus");
+      expect(copied).not.toMatch(/<0.5%|~90%/);
+      const printed = await printedReportText(page);
+      expect(printed).toContain("O-RADSMRI5-HighRisk");
+      expect(printed).toContain("absenceoftheuterus");
+      expect(printed).not.toMatch(/<0.5%|~90%/);
+    });
+
+    test("independent dark morphology retains MRI 2 with a disputed DCE reference and omits the numeric PPV", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Verifies the clinical clipboard and printed PDF.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      await choose("modality-mri");
+      await choose("study_complete-yes");
+      await confirmMRIExam(page);
+      await chooseValidatedMRILesion(page, "nonlipid_solid_enhancing");
+      await chooseShoulderedCurve(page, "above");
+      await retainExamAnswer(page, ["mri_myometrial_reference", "mri_finding"], "mri_tic_slope");
+      await retainExamAnswer(page, ["mri_finding"], "mri_myometrial_reference");
+      await choose("mri_myometrial_reference-dce_unavailable");
+      await chooseValidatedMRILesion(page, "nonlipid_enhancing_dark_t2_dwi");
+      await choose("peritoneal-mri_no_nodules_or_thickening");
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await page.getByRole("button", { name: "Copy results", exact: true }).click();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      expect(copied).toContain("O-RADS MRI 2 - Almost Certainly Benign");
+      expect(copied).toContain("Reconcile the myometrial reference");
+      expect(copied).not.toContain("<0.5%");
+      const printed = await printedReportText(page);
+      expect(printed).toContain("O-RADSMRI2-AlmostCertainlyBenign");
+      expect(printed).toContain("Reconcilethemyometrialreference");
+      expect(printed).not.toContain("<0.5%");
     });
 
     test("peritoneal MRI 5 preserves protocol-qualified PPV reporting in the clipboard and PDF", async ({ page, context, browserName }) => {
