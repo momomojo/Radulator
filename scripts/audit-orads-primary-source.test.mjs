@@ -274,6 +274,16 @@ for (const morphology of [
 pageContains(us, "solid lesion = ≥80% solid", "Shadowing: must be diffuse or broad to qualify",
   "Solid lesion, ± shadowing, smooth, any size, CS = 1", "Solid lesion, shadowing, smooth, any size, CS 2–3",
   "Solid lesion, non-shadowing Smooth, any size, CS 2–3", "Solid lesion, ± shadowing, smooth, any size, CS 4");
+// Inner cyst wall and outer contour of a predominantly solid lesion describe
+// different primary morphologies. A no-solid-component cyst cannot use both.
+for (const us_finding of ["unilocular", "bilocular", "multilocular_3_plus"]) {
+  for (const us_solid_contour of ["smooth", "irregular"]) {
+    const crossed = compute({ modality: "us", study_complete: "yes", us_menopausal: "premenopausal",
+      us_finding, us_size: "2.8", us_solid_component: "none", us_inner_wall: "smooth",
+      us_solid_contour, us_color_score: "1", peritoneal: "none" });
+    assert.ok(crossed.Error && !crossed["O-RADS Category"] && !crossed.Management, us_finding);
+  }
+}
 const smoothSolid = { us_finding: "solid_80_percent", us_solid_contour: "smooth" };
 for (const shadow of ["", "no", "broad_diffuse"]) {
   assess("us", { ...smoothSolid, us_color_score: "1", us_shadowing: shadow }, 3);

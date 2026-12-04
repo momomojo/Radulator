@@ -661,6 +661,10 @@ Key concepts:
       u: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/O-RADS/Ultrasound",
     },
     {
+      t: "ACR O-RADS US v2022 lexicon. Cystic lesions, solid lesions and external contour.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Lexicon.pdf",
+    },
+    {
       t: "ACR O-RADS MRI assessment categories and non-DCE criteria.",
       u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-MRI-Risk-Score-Assessment.pdf",
     },
@@ -717,24 +721,33 @@ function assessUSFinding(vals, peritoneal) {
       us_finding === "classic_ovarian" && !(vals.us_menopausal === "postmenopausal" && vals.us_postmenopause_timing === "early_lt5"))) {
     return assessmentError(LEGACY_FINDING_PROMPTS.us[us_finding], "us", peritoneal);
   }
-  const hasSolidMorphology = ["nonpapillary", "papillary_1_3", "papillary_4_plus", "solid"].includes(vals.us_solid_component) ||
-    ["smooth", "irregular"].includes(vals.us_solid_contour);
+  const hasSolidContour = ["smooth", "irregular"].includes(vals.us_solid_contour);
+  const hasSolidMorphology = ["nonpapillary", "papillary_1_3", "papillary_4_plus", "solid"].includes(vals.us_solid_component) || hasSolidContour;
   if (US_FINDINGS_WITHOUT_SOLID_TISSUE.has(us_finding) && hasSolidMorphology) {
     return assessmentError("Recorded solid morphology conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.", "us", peritoneal);
   }
   if (vals.us_inner_wall === "irregular" && ["normal_ovary", "physiologic_follicle", "simple_ovarian_cyst", "typical_endometrioma"].includes(us_finding)) {
     return assessmentError("The recorded irregular inner wall conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.", "us", peritoneal);
   }
-  const baseline = us_finding === "simple_ovarian_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(vals);
+  const solidPrimary = us_finding === "solid_80_percent";
+  const disputedLesionType = vals.us_solid_component === "none" &&
+    (solidPrimary || (hasSolidContour && Object.hasOwn(US_CYST_LOCULE_LABELS, us_finding)));
+  const reconcileType = "Reconcile the primary lesion type. A cyst without a solid component and a primarily solid lesion were both described.";
+  // All primarily solid lesions qualify with unexplained peritoneal findings.
+  // If only the cyst's locularity is unknown, the unilocular row gives the lowest eligible category.
+  const cystOrSolid = disputedLesionType && solidPrimary ? { ...vals, us_finding: "unilocular" } : vals;
+  const baseline = us_finding === "simple_ovarian_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(cystOrSolid);
   const category = baseline["O-RADS Category"];
   const eligibleLesion = baseline.peritonealEligibleLesion ||
     ([US_LOW_RISK, US_INTERMEDIATE_RISK].includes(category) && baseline.Lesion);
   if (peritoneal === "present" && eligibleLesion) {
     return {
-      ...usMorphologyResult(US_HIGH_RISK, eligibleLesion),
+      ...usMorphologyResult(US_HIGH_RISK, disputedLesionType ? "Adnexal lesion" : eligibleLesion),
       "Critical Finding": "Peritoneal disease with a qualifying adnexal lesion.",
+      ...(disputedLesionType && { "Lesion morphology": reconcileType }),
     };
   }
+  if (disputedLesionType) return assessmentError(reconcileType, "us", peritoneal);
   if (baseline.Error) {
     const reason = peritoneal === "present" && baseline.onlyUS1Or2 ? US_CLARIFY_PERITONEAL_CAUSE : baseline.Error;
     return assessmentError(reason, "us", peritoneal);

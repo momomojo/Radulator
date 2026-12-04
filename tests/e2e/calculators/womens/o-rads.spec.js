@@ -488,6 +488,43 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("ACR US v2022 morphology and peritoneal findings", () => {
+    test("reconciles a retained solid-lesion outer contour with a cyst lacking solid tissue", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Uses Chromium clipboard and printed PDF.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const report = page.getByRole("status", { name: "Calculator results" });
+      await choose("modality-us");
+      await choose("study_complete-yes");
+      await choose("us_menopausal-premenopausal");
+      await choose("us_finding-solid_80_percent");
+      await choose("us_solid_contour-irregular");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(report).toContainText("O-RADS US 5");
+      await retainExamAnswer(page, ["us_finding"], "us_solid_contour");
+      await choose("us_finding-bilocular");
+      await choose("us_solid_component-none");
+      await choose("us_inner_wall-smooth");
+      await page.locator("#us_size").fill("2.8");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(page.getByRole("main").getByRole("alert")).toContainText("Reconcile the primary lesion type");
+      await expect(copy).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+      expect(await printedReportText(page)).not.toContain("Noroutineimagingfollow-up");
+
+      await page.locator("#us_size").fill("10");
+      await choose("peritoneal-us_unexplained_ascites_or_nodules");
+      await calculate.click();
+      await expect(report).toContainText("O-RADS US 5");
+      await expect(report).toContainText("Reconcile the primary lesion type");
+      await copy.click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Imaging per gynecologic oncology protocol");
+      expect(await printedReportText(page)).toContain("Reconcile the primary lesion type".replaceAll(" ", ""));
+    });
+
     test("conflicting menopause withholds the 3 cm cyst follow-up from the report, clipboard and printed page", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "This test exercises the real clipboard and printed PDF.");
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -2050,7 +2087,9 @@ test.describe("ACR O-RADS Calculator", () => {
       }
 
       const references = page.locator(".references-section");
-      await expect(references.getByRole("link")).toHaveCount(7);
+      await expect(references.getByRole("link")).toHaveCount(8);
+      await expect(references.getByRole("link", { name: /US v2022 lexicon/ }))
+        .toHaveAttribute("href", /O-RADS-Ultrasound-v2022-Lexicon\.pdf$/);
       await expect(references.getByRole("link", { name: /MRI assessment categories and non-DCE criteria/ }))
         .toHaveAttribute("href", "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-MRI-Risk-Score-Assessment.pdf");
     });

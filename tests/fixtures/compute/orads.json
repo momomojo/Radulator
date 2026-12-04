@@ -4,6 +4,66 @@
   "version": "us-v2022-simple-cyst-and-active-exam",
   "cases": [
     {
+      "id": "unilocular-no-solid-and-solid-lesion-contour",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.8", "us_solid_contour": "irregular"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "unilocular-no-solid-and-solid-lesion-contour-with-peritoneal-disease",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.8", "us_solid_contour": "irregular"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}, {"key": "Error", "includes": "Ascites or peritoneal nodules are present"}]}
+    },
+    {
+      "id": "bilocular-no-solid-and-solid-lesion-contour",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_finding": "bilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.8", "us_solid_contour": "smooth"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "bilocular-no-solid-and-solid-lesion-contour-with-peritoneal-disease",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "bilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.8", "us_solid_contour": "smooth"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}, {"key": "Error", "includes": "Ascites or peritoneal nodules are present"}]}
+    },
+    {
+      "id": "multilocular_3_plus-no-solid-and-solid-lesion-contour",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_finding": "multilocular_3_plus", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.8", "us_solid_contour": "irregular"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "multilocular_3_plus-no-solid-and-solid-lesion-contour-with-peritoneal-disease",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "multilocular_3_plus", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.8", "us_solid_contour": "irregular"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "solid-primary-with-recorded-cyst-without-solid-component",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_finding": "solid_80_percent", "us_solid_component": "none", "us_solid_contour": "irregular", "us_size": "9.99"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "solid-primary-with-cyst-9.99-and-peritoneal-disease",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "solid_80_percent", "us_solid_component": "none", "us_solid_contour": "irregular", "us_size": "9.99"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "solid-primary-with-cyst-10-and-peritoneal-disease",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "solid_80_percent", "us_solid_component": "none", "us_solid_contour": "irregular", "us_size": "10"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "solid-primary-with-irregular-cyst-wall-and-peritoneal-disease",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "solid_80_percent", "us_solid_component": "none", "us_solid_contour": "irregular", "us_size": "9.99", "us_inner_wall": "irregular"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "simple-morphology-inactive-color-shadow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_finding": "bilocular", "us_size": "2.8", "us_solid_component": "none", "us_inner_wall": "smooth", "us_color_score": "4", "us_shadowing": "broad_diffuse"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Management", "includes": "No routine imaging"}]}
+    },
+    {
+      "id": "solid-primary-with-irregular-contour-without-cyst-assertion",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_finding": "solid_80_percent", "us_solid_contour": "irregular"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}]}
+    },
+    {
       "id": "unilocular-2.99-premenopausal-late_ge5-none",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.99", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "none"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm menopausal status"}]}
