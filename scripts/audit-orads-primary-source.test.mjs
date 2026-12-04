@@ -68,8 +68,17 @@ const usPositive = "us_unexplained_ascites_or_nodules";
 const mriPositive = "mri_nodules_or_thickening";
 const mriNegative = "mri_no_nodules_or_thickening";
 
+// Unless overridden in an eligibility vector, the modeled MRI patient and
+// acquisition meet the population and technical prerequisites for published PPVs.
+function compute(inputs) {
+  const referenceMRI = inputs.modality === "mri"
+    ? { mri_population: "average_nonacute", mri_protocol: "acr_dce", mri_dce_interval_s: "15" }
+    : {};
+  return ORADS.compute({ ...referenceMRI, ...inputs });
+}
+
 function assess(modality, inputs, score) {
-  const result = ORADS.compute({ modality, study_complete: "yes", peritoneal: modality === "us" ? "none" : mriNegative, ...inputs });
+  const result = compute({ modality, study_complete: "yes", peritoneal: modality === "us" ? "none" : mriNegative, ...inputs });
   const category = `O-RADS ${modality.toUpperCase()} ${score} - `;
   assert.ok(result["O-RADS Category"]?.startsWith(category),
     `${JSON.stringify(inputs)} expected ${category} but received ${JSON.stringify(result)}`);
@@ -77,7 +86,7 @@ function assess(modality, inputs, score) {
 }
 
 function assertClarifyUS(inputs) {
-  const result = ORADS.compute({ modality: "us", study_complete: "yes", ...inputs });
+  const result = compute({ modality: "us", study_complete: "yes", ...inputs });
   assert.match(result.Error, /clarify/i);
   assert.ok(!Object.hasOwn(result, "O-RADS Category"));
   assert.ok(!Object.hasOwn(result, "Management"));
@@ -177,7 +186,7 @@ for (const cs of ["1", "2", "3", "4"]) {
   if (cs === "1" || cs === "2") assess("us", solid, 4);
   else assertUS5(solid);
 }
-const legacyLocules = ORADS.compute({ modality: "us", study_complete: "yes", peritoneal: "none",
+const legacyLocules = compute({ modality: "us", study_complete: "yes", peritoneal: "none",
   us_finding: "multilocular", us_inner_wall: "smooth", us_solid_component: "none", us_color_score: "1", us_size: "8" });
 assert.match(legacyLocules.Error, /confirm.*locules/i);
 assert.ok(!Object.hasOwn(legacyLocules, "O-RADS Category"));
@@ -205,7 +214,7 @@ for (const shadow of ["", "no", "broad_diffuse"]) {
 for (const cs of ["2", "3"]) {
   assess("us", { ...smoothSolid, us_color_score: cs, us_shadowing: "broad_diffuse" }, 3);
   assess("us", { ...smoothSolid, us_color_score: cs, us_shadowing: "no" }, 4);
-  const legacyShadow = ORADS.compute({ modality: "us", study_complete: "yes", peritoneal: "none",
+  const legacyShadow = compute({ modality: "us", study_complete: "yes", peritoneal: "none",
     ...smoothSolid, us_color_score: cs, us_shadowing: "yes" });
   assert.ok(legacyShadow.Error && !legacyShadow["O-RADS Category"]);
 }
@@ -242,9 +251,21 @@ for (const [finding, wall, fluid, score, ppv] of [
 pageContains(mri, "5 High Risk ~90%", "High risk time intensity curve on DCE MRI",
   "Peritoneal, mesenteric or omental nodularity or irregular thickening with or without ascites",
   "PPV provided applies to the score category overall");
-function assertMRI5(inputs) {
+function assertNoNumericPPV(result) {
+  assert.ok(!Object.hasOwn(result, "PPV") && !Object.hasOwn(result, "Category PPV"));
+  assert.doesNotMatch(Object.values(result).join(" "), /[0-9]+(?:\.[0-9]+)?%/);
+}
+function assertMRI5(inputs, numericPPV = true) {
   const result = assess("mri", inputs, 5);
-  assert.equal(result["Category PPV"], "~90%");
+  if (numericPPV) {
+    assert.equal(result["Category PPV"], "~90%");
+    assert.match(result["PPV context"], /categor/i);
+    assert.match(result["PPV context"], /borderline/i);
+    assert.match(result["PPV context"], /invasive/i);
+  } else {
+    assertNoNumericPPV(result);
+    assert.ok(result["PPV context"]);
+  }
   assert.ok(!Object.hasOwn(result, "Management"), "MRI 5 assessment provides category risk only");
 }
 const highCurve = { mri_dce_interval_s: "15", mri_tic: "shoulder_plateau",
@@ -259,7 +280,7 @@ pageContains(mriAlgorithm, "Peritoneal disease and adnexal lesion", "Lesion: Non
   "No lesion Physiologic cyst");
 pageContains(mri, "1 Normal Ovaries N/A No ovarian lesion");
 function assertPeritonealWithoutTarget(inputs) {
-  const result = ORADS.compute({ modality: "mri", study_complete: "yes", peritoneal: mriPositive, ...inputs });
+  const result = compute({ modality: "mri", study_complete: "yes", peritoneal: mriPositive, ...inputs });
   assert.match(result.Error, /peritoneal disease is present/i);
   assert.match(result.Error, /nonphysiologic adnexal lesion/i);
   for (const key of ["O-RADS Category", "PPV", "Category PPV"]) assert.ok(!Object.hasOwn(result, key));
@@ -269,7 +290,7 @@ for (const mri_finding of ["physiologic", "no_lesion"]) {
   assert.equal(negative.PPV, "N/A");
   assertPeritonealWithoutTarget({ mri_finding });
   for (const peritoneal of ["uncertain", ""]) {
-    const result = ORADS.compute({ modality: "mri", study_complete: "yes", mri_finding, peritoneal });
+    const result = compute({ modality: "mri", study_complete: "yes", mri_finding, peritoneal });
     assert.match(result.Error, /peritoneal/i);
     for (const key of ["O-RADS Category", "PPV", "Category PPV"]) assert.ok(!Object.hasOwn(result, key));
   }
@@ -311,7 +332,7 @@ for (const inputs of [
   { mri_finding: "unilocular_nonsimple_nonlipid", mri_solid_tissue: "none", mri_nonphysiologic_wall: "uncertain" },
   { mri_finding: "paraovarian", mri_extraovarian_pattern: "other" },
 ]) {
-  const result = ORADS.compute({ modality: "mri", study_complete: "yes", peritoneal: mriNegative, mri_target: "confirmed", ...inputs });
+  const result = compute({ modality: "mri", study_complete: "yes", peritoneal: mriNegative, mri_target: "confirmed", ...inputs });
   assert.ok(result.Error);
   for (const key of ["O-RADS Category", "PPV", "Category PPV"]) assert.ok(!Object.hasOwn(result, key));
 }
@@ -326,7 +347,7 @@ for (const mri_finding of ["unilocular_nonsimple_nonlipid", "multilocular_nonlip
   const dark = { ...lesion, mri_solid_tissue: "dark_t2_dwi" };
   assert.equal(assess("mri", dark, 2).PPV, "<0.5%");
   assertMRI5({ ...dark, peritoneal: mriPositive });
-  const legacy = ORADS.compute({ ...lesion, modality: "mri", study_complete: "yes", peritoneal: mriNegative, mri_solid_tissue: "present" });
+  const legacy = compute({ ...lesion, modality: "mri", study_complete: "yes", peritoneal: mriNegative, mri_solid_tissue: "present" });
   assert.ok(legacy.Error && !Object.hasOwn(legacy, "O-RADS Category"), "Legacy presence alone must not establish TIC eligibility");
 }
 // The US algorithm asks for consideration of other etiologies even with a US 1 ovary.
@@ -337,7 +358,7 @@ for (const finding of [
   assess("us", finding, 1);
   for (const peritoneal of [usPositive, "uncertain"]) {
     assertClarifyUS({ ...finding, peritoneal });
-    const result = ORADS.compute({ modality: "us", study_complete: "yes", ...finding, peritoneal });
+    const result = compute({ modality: "us", study_complete: "yes", ...finding, peritoneal });
     assert.match(result.Error, /other causes/i);
     assert.ok(!Object.hasOwn(result, "Management"));
   }
@@ -359,18 +380,18 @@ for (const [inputs, score] of [
 ]) {
   const result = assess("mri", inputs, score);
   assert.ok(!Object.hasOwn(result, "Management"));
-  const blank = ORADS.compute({ ...inputs, modality: "mri", study_complete: "yes", peritoneal: "" });
+  const blank = compute({ ...inputs, modality: "mri", study_complete: "yes", peritoneal: "" });
   assert.match(blank.Error, /peritoneal/i);
 }
 for (const descriptor of ["", "other"]) {
-  const result = ORADS.compute({ modality: "mri", study_complete: "yes", mri_finding: "multilocular_nonlipid",
+  const result = compute({ modality: "mri", study_complete: "yes", mri_finding: "multilocular_nonlipid",
     mri_solid_tissue: "none", mri_multilocular_pattern: descriptor, peritoneal: mriNegative });
   assert.ok(result.Error && !Object.hasOwn(result, "O-RADS Category"));
 }
 // MRI governing concepts page 1 restricts scoring to the nonacute setting.
 pageContains(mriGoverning, "assumes an average risk patient with no acute symptoms");
 for (const peritoneal of [mriNegative, mriPositive, "uncertain", "present"]) {
-  const acute = ORADS.compute({ modality: "mri", study_complete: "yes", mri_finding: "paraovarian",
+  const acute = compute({ modality: "mri", study_complete: "yes", mri_finding: "paraovarian",
     mri_target: "acute", mri_extraovarian_pattern: "tubal_simple_thin", peritoneal });
   assert.match(acute.Error, /acute symptoms/i);
   for (const key of ["O-RADS Category", "PPV", "Category PPV"]) assert.ok(!Object.hasOwn(acute, key));
@@ -408,7 +429,7 @@ assert.match(option("mri_finding", "nonlipid_enhancing_dark_t2_dwi").label, /dar
 assert.match([field("mri_dce_interval_s").label, field("mri_dce_interval_s").helpText].join(" "), /15/);
 
 function assertWithholdMRI(inputs) {
-  const result = ORADS.compute({ modality: "mri", study_complete: "yes", peritoneal: mriNegative, ...inputs });
+  const result = compute({ modality: "mri", study_complete: "yes", peritoneal: mriNegative, ...inputs });
   assert.ok(result.Error, JSON.stringify(inputs));
   for (const key of ["O-RADS Category", "PPV", "Category PPV"]) assert.ok(!Object.hasOwn(result, key));
 }
@@ -433,7 +454,7 @@ for (const lesion of ticLesions) {
   for (const interval of ["", "0", "-1", "15.01", "unknown"]) {
     const inputs = { ...lesion, ...highCurve, mri_dce_interval_s: interval };
     assertWithholdMRI(inputs);
-    assertMRI5({ ...inputs, peritoneal: mriPositive });
+    assertMRI5({ ...inputs, peritoneal: mriPositive }, false);
   }
   assertWithholdMRI({ ...lesion, ...highCurve, mri_tic_slope: "indeterminate" });
   assertWithholdMRI({ ...lesion, ...highCurve, mri_tic: "high" });
@@ -449,22 +470,58 @@ const clot = assess("mri", { mri_finding: "unilocular_nonsimple_nonlipid", mri_t
   mri_solid_tissue: "none", mri_nonphysiologic_wall: "smooth", mri_nonsimple_fluid: "proteinaceous_hemorrhagic_mucinous",
   ...highCurve }, 3);
 assert.equal(clot.PPV, "~5%");
+// Population (governing concepts item 1), reference technique (item 6), and the
+// assessment table's category-level PPV footnote apply independently of morphology.
+pageContains(mriGoverning, "the MRI protocol should contain the minimum technical requirements",
+  "differences in diagnostic performance of the O-RADS MRI risk score", "after the end of the contrast injection");
+pageContains(mri, "Decreased accuracy of O-RADS MRI score when DCE is not utilized",
+  "include both borderline tumors and invasive cancers", "enhancing ≤ myometrium", "enhancing > myometrium");
+const qualifyingMRI = { mri_finding: "multilocular_nonlipid", peritoneal: mriPositive };
+for (const population of ["", "unknown", "acute", "increased_risk"]) {
+  const outOfScope = compute({ modality: "mri", study_complete: "yes", ...qualifyingMRI, mri_population: population });
+  assert.ok(!outOfScope["O-RADS Category"]);
+  assertNoNumericPPV(outOfScope);
+  assert.match(Object.values(outOfScope).join(" "), /peritoneal/i);
+}
+assertWithholdMRI({ ...qualifyingMRI, mri_target: "acute" });
+assertWithholdMRI({ ...qualifyingMRI, mri_extraovarian_pattern: "acute_symptoms" });
+for (const protocol of ["", "unknown", "dce_other", "acr_non_dce"]) {
+  assertMRI5({ ...qualifyingMRI, mri_protocol: protocol, mri_nondce_delay_s: "35" }, false);
+  const low = assess("mri", { mri_finding: "nonlipid_enhancing_dark_t2_dwi", mri_protocol: protocol }, 2);
+  assertNoNumericPPV(low);
+}
+for (const interval of ["", "20"]) {
+  assertMRI5({ ...qualifyingMRI, mri_protocol: "acr_dce", mri_dce_interval_s: interval }, false);
+}
+for (const lesion of ticLesions) {
+  const protocol = { ...lesion, mri_protocol: "acr_non_dce", mri_dce_interval_s: "", mri_nondce_comparison: "above" };
+  for (const delay of ["30", "35", "40"]) {
+    for (const [comparison, score] of [["below", 4], ["equal", 4], ["above", 5]]) {
+      const result = assess("mri", { ...protocol, mri_nondce_delay_s: delay, mri_nondce_comparison: comparison }, score);
+      assertNoNumericPPV(result);
+    }
+  }
+  for (const delay of ["", "29.99", "40.01"]) assertWithholdMRI({ ...protocol, mri_nondce_delay_s: delay });
+  assertWithholdMRI({ ...protocol, mri_nondce_delay_s: "35", mri_nondce_comparison: "indeterminate" });
+  assertWithholdMRI({ ...protocol, mri_nondce_delay_s: "35", mri_protocol: "acr_dce", mri_dce_interval_s: "20" });
+}
+
 // The production form's shared positive meant ascites and/or nodularity. It cannot
 // establish either new observation. An independently established category 5 still stands.
 assess("us", { us_finding: "normal", us_menopausal: "premenopausal" }, 1);
 for (const menopause of ["", "postmenopausal"]) {
-  const oldNormal = ORADS.compute({ modality: "us", study_complete: "yes", us_finding: "normal",
+  const oldNormal = compute({ modality: "us", study_complete: "yes", us_finding: "normal",
     us_menopausal: menopause, peritoneal: "none" });
   assert.ok(oldNormal.Error && !oldNormal.Management);
 }
-const savedUS = ORADS.compute({ modality: "us", study_complete: "yes", us_finding: "simple_cyst",
+const savedUS = compute({ modality: "us", study_complete: "yes", us_finding: "simple_cyst",
   us_size: "10", us_menopausal: "premenopausal", peritoneal: "present" });
 assert.ok(savedUS.Error && !savedUS["O-RADS Category"] && !savedUS.Management);
 assertWithholdMRI({ mri_finding: "lipid", mri_lipid_solid: "none", peritoneal: "present" });
 const tenCm = { us_finding: "simple_ovarian_cyst", us_size: "10", us_menopausal: "premenopausal" };
 const fatty = { mri_finding: "macroscopic_lipid", mri_lipid_solid: "none_or_minimal_rokitansky" };
 for (const peritoneal of ["present", mriPositive]) {
-  const result = ORADS.compute({ modality: "us", study_complete: "yes", ...tenCm, peritoneal });
+  const result = compute({ modality: "us", study_complete: "yes", ...tenCm, peritoneal });
   assert.ok(result.Error && !result["O-RADS Category"] && !result.Management);
   assertUS5({ ...smoothSolid, us_color_score: "4", peritoneal });
 }
@@ -475,4 +532,81 @@ for (const peritoneal of ["present", usPositive, "none"]) {
 assertMRI5({ ...fatty, peritoneal: mriPositive });
 assertUS5({ ...tenCm, peritoneal: usPositive });
 assess("us", { ...tenCm, peritoneal: "other_cause" }, 3);
+// If every possible baseline category is 3, 4 or 5, the ACR peritoneal rule
+// yields US 5 even when a descriptor needed only to identify the baseline is missing.
+for (const lesion of [
+  { us_finding: "simple_ovarian_cyst", us_size: "10" },
+  { us_finding: "bilocular", us_solid_component: "solid" },
+  { us_finding: "multilocular_3_plus", us_solid_component: "solid" },
+  { us_finding: "solid_80_percent", us_solid_contour: "smooth" },
+]) {
+  assertUS5({ ...lesion, peritoneal: usPositive });
+}
+for (const size of ["5.01", "9.99"]) {
+  const cyst = { us_finding: "simple_ovarian_cyst", us_size: size };
+  for (const peritoneal of ["none", "other_cause"]) {
+    const result = assess("us", { ...cyst, peritoneal }, 2);
+    assert.match(result.Management, /12 months/i);
+  }
+}
+const fiveCm = compute({ modality: "us", study_complete: "yes", us_finding: "simple_ovarian_cyst", us_size: "5", peritoneal: "none" });
+assert.match(fiveCm.Error, /menopaus/i);
+for (const size of ["3", "5", "5.01", "9.99"]) {
+  const result = compute({ modality: "us", study_complete: "yes", us_finding: "simple_ovarian_cyst",
+    us_size: size, peritoneal: usPositive });
+  assert.match(result.Error, /other causes/i);
+  assert.doesNotMatch(result.Error, /menopaus/i);
+  assert.ok(!result.Management);
+}
+for (const lesion of [
+  { us_finding: "simple_ovarian_cyst", us_size: "9.99" },
+  { us_finding: "bilocular", us_size: "8" },
+]) {
+  const unresolved = compute({ modality: "us", study_complete: "yes", ...lesion, peritoneal: usPositive });
+  assert.ok(!unresolved["O-RADS Category"] && !unresolved.Management);
+  assert.match(Object.values(unresolved).join(" "), /(?:ascites|peritoneal)/i);
+}
+// Verify the final-result invariant over representative rows from the tables above.
+// A reachable partial description warrants US 5 exactly when all of its fully
+// described alternatives warrant US 5. Hidden stale fields are tested separately.
+function combinations(descriptors) {
+  let cases = [{}];
+  for (const [key, values] of Object.entries(descriptors)) {
+    cases = cases.flatMap((inputs) => values.map((value) => ({ ...inputs, [key]: value })));
+  }
+  return cases;
+}
+const sizes = ["2", "9.99", "10", "10.01"];
+const menopause = ["premenopausal", "postmenopausal"];
+const colors = ["1", "2", "3", "4"];
+const cyst = { us_size: sizes, us_menopausal: menopause };
+const complete = [
+  ...combinations({ us_finding: ["simple_ovarian_cyst"], ...cyst }),
+  ...combinations({ us_finding: ["unilocular", "bilocular"], ...cyst, us_solid_component: ["none"], us_inner_wall: ["smooth", "irregular"] }),
+  ...combinations({ us_finding: ["unilocular"], ...cyst, us_solid_component: ["nonpapillary", "papillary_1_3", "papillary_4_plus"] }),
+  ...combinations({ us_finding: ["bilocular", "multilocular_3_plus"], ...cyst, us_solid_component: ["solid"], us_color_score: colors }),
+  ...combinations({ us_finding: ["multilocular_3_plus"], ...cyst, us_solid_component: ["none"], us_inner_wall: ["irregular"] }),
+  ...combinations({ us_finding: ["multilocular_3_plus"], ...cyst, us_solid_component: ["none"], us_inner_wall: ["smooth"], us_color_score: colors }),
+  ...combinations({ us_finding: ["solid_80_percent"], us_solid_contour: ["smooth"], us_color_score: ["1", "4"] }),
+  ...combinations({ us_finding: ["solid_80_percent"], us_solid_contour: ["smooth"], us_color_score: ["2", "3"], us_shadowing: ["no", "broad_diffuse"] }),
+  { us_finding: "solid_80_percent", us_solid_contour: "irregular" },
+];
+const exam = { modality: "us", study_complete: "yes", peritoneal: usPositive };
+const givesUS5 = (lesion) => compute({ ...exam, ...lesion })["O-RADS Category"] === "O-RADS US 5 - High Risk";
+const possibleResults = new Map();
+for (const { us_finding, ...descriptors } of complete) {
+  const fullIsUS5 = givesUS5({ us_finding, ...descriptors });
+  let partials = [{ us_finding }];
+  for (const [key, value] of Object.entries(descriptors)) {
+    partials = partials.concat(partials.map((partial) => ({ ...partial, [key]: value })));
+  }
+  for (const partial of partials) {
+    const hidden = ORADS.fields.some((field) => Object.hasOwn(partial, field.id) && field.showIf && !field.showIf({ ...exam, ...partial }));
+    if (hidden) continue;
+    const key = JSON.stringify(partial);
+    possibleResults.set(key, (possibleResults.get(key) ?? true) && fullIsUS5);
+  }
+}
+for (const [key, allUS5] of possibleResults) assert.equal(givesUS5(JSON.parse(key)), allUS5, key);
+console.log(`US peritoneal classification: ${complete.length} full descriptions and ${possibleResults.size} reachable partial descriptions verified`);
 console.log("O-RADS primary-source audit passed: US assessment pp. 1–2, US algorithm and governing concepts, MRI assessment, algorithm, governing concepts p. 1, technical guidance p. 2 and lexicon p. 3; cyst morphology, management, curve eligibility, tissue and peritoneal criteria.");

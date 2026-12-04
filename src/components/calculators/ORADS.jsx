@@ -37,6 +37,7 @@ const MRI_EXTRAOVARIAN_PATTERNS = [
 ];
 const US_LOW_RISK_MANAGEMENT = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
 const US_HIGH_RISK_MANAGEMENT = "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.";
+const US_CLARIFY_PERITONEAL_CAUSE = "Clarify the peritoneal findings and consider other causes before assigning a category or follow-up.";
 const US_CYST_LOCULE_LABELS = {
   unilocular: "Unilocular",
   bilocular: "Bilocular",
@@ -44,8 +45,16 @@ const US_CYST_LOCULE_LABELS = {
 };
 const US_MANAGEMENT_CONTEXT = "Initial management guidance is for average-risk patients without acute symptoms.";
 const US_LESION_FIELDS = ["us_size", "us_solid_component", "us_inner_wall", "us_solid_contour", "us_color_score", "us_shadowing", "peritoneal"];
-const MRI_TIC_FIELDS = ["mri_dce_interval_s", "mri_tic", "mri_myometrial_reference", "mri_tic_slope"];
+const MRI_TIC_FIELDS = ["mri_tic", "mri_myometrial_reference", "mri_tic_slope", "mri_nondce_comparison"];
+const MRI_ACQUISITION_FIELDS = ["mri_dce_interval_s", "mri_nondce_delay_s", ...MRI_TIC_FIELDS];
+const MRI_EXAM_FIELDS = ["mri_population", "mri_protocol", ...MRI_ACQUISITION_FIELDS];
 const MRI_LESION_FIELDS = ["mri_solid_tissue", "mri_nonphysiologic_wall", "mri_nonsimple_fluid", "mri_multilocular_pattern", "mri_lipid_solid", "mri_extraovarian_pattern", ...MRI_TIC_FIELDS, "peritoneal"];
+const MRI_CATEGORY_PPVS = {
+  "O-RADS MRI 2 - Almost Certainly Benign": "<0.5%",
+  "O-RADS MRI 3 - Low Risk": "~5%",
+  "O-RADS MRI 4 - Intermediate Risk": "~50%",
+  [MRI_HIGH_RISK]: "~90%",
+};
 
 function hasMRITarget(vals) {
   return !MRI_FINDINGS_REQUIRING_TARGET.has(vals.mri_finding) || vals.mri_target === "confirmed";
@@ -61,8 +70,24 @@ function hasAdequateDCEInterval(vals) {
   return parsePositiveDecimal(vals.mri_dce_interval_s) <= 15;
 }
 
+function usesDCE(vals) {
+  return vals.mri_protocol === "acr_dce" || vals.mri_protocol === "dce_other";
+}
+
+function hasTimedNonDCEPhase(vals) {
+  const delay = parsePositiveDecimal(vals.mri_nondce_delay_s);
+  return delay >= 30 && delay <= 40;
+}
+
+function hasMixedAcquisitions(vals) {
+  const otherMethodFields = vals.mri_protocol === "acr_non_dce"
+    ? [vals.mri_dce_interval_s, vals.mri_tic, vals.mri_tic_slope, vals.mri_myometrial_reference]
+    : [vals.mri_nondce_delay_s, vals.mri_nondce_comparison];
+  return otherMethodFields.some((value) => value != null && value !== "");
+}
+
 function canCharacterizeMRICurve(vals) {
-  return usesMRITIC(vals) && hasAdequateDCEInterval(vals);
+  return usesMRITIC(vals) && usesDCE(vals) && hasAdequateDCEInterval(vals);
 }
 
 export const ORADS = {
@@ -90,15 +115,15 @@ ULTRASOUND (O-RADS US v2022):
 MRI (O-RADS MRI):
 • Category 0: Incomplete examination
 • Category 1: Normal ovaries or premenopausal physiologic finding
-• Category 2: Almost certainly benign (<0.5% PPV)
-• Category 3: Low risk (~5% PPV)
-• Category 4: Intermediate risk (~50% PPV)
-• Category 5: High risk (~90% PPV)
+• Category 2: Almost certainly benign
+• Category 3: Low risk
+• Category 4: Intermediate risk
+• Category 5: High risk
 
 Key concepts:
 • US uses color score (1-4) for vascularity assessment
 • MRI risk percentages are category-level positive predictive values
-• For eligible solid tissue this calculator uses dynamic contrast-enhanced MRI curves. Without a usable curve, consult the ACR table.
+• Eligible enhancing solid tissue can be assessed with a DCE curve or a separately acquired non-DCE phase at 30–40 seconds.
 • On MRI, solid tissue must be enhancing (not clot, fat, or debris)
 • Qualifying peritoneal findings can indicate category 5`,
     link: {
@@ -113,7 +138,7 @@ Key concepts:
       id: "modality",
       label: "Imaging Modality",
       type: "radio",
-      clearOnChange: ["us_finding", "mri_finding", "mri_target", ...US_LESION_FIELDS],
+      clearOnChange: ["us_finding", "mri_finding", "mri_target", ...US_LESION_FIELDS, ...MRI_EXAM_FIELDS],
       opts: [
         { value: "us", label: "Ultrasound (O-RADS US)" },
         { value: "mri", label: "MRI (O-RADS MRI)" },
@@ -125,7 +150,7 @@ Key concepts:
       id: "study_complete",
       label: "Study Complete/Diagnostic",
       type: "radio",
-      clearOnChange: ["mri_target", "peritoneal"],
+      clearOnChange: ["mri_target", "peritoneal", ...MRI_EXAM_FIELDS],
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
         { value: "no", label: "No - Incomplete (Category 0)" },
@@ -149,7 +174,7 @@ Key concepts:
     {
       id: "us_finding",
       label: "Primary US Finding",
-      helpText: "For a solid lesion, at least 80% of the lesion is solid. Exclude blood products and dermoid contents from the solid portion.",
+      helpText: "Choose the typical benign ovarian or extraovarian option when its classic features are present. Use the other cystic and solid lesion options for nonclassic lesions. For a solid lesion, at least 80% of the lesion is solid. Exclude blood products and dermoid contents from the solid portion.",
       type: "radio",
       clearOnChange: US_LESION_FIELDS,
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
@@ -266,6 +291,32 @@ Key concepts:
     },
 
     // ========== MRI FIELDS ==========
+    {
+      id: "mri_population",
+      label: "Clinical eligibility for O-RADS MRI",
+      type: "radio",
+      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes",
+      opts: [
+        { value: "average_nonacute", label: "Average risk for ovarian cancer and no acute symptoms" },
+        { value: "acute", label: "Acute symptoms are present" },
+        { value: "increased_risk", label: "Increased risk for ovarian cancer" },
+        { value: "unknown", label: "Risk or acute symptom status is unknown" },
+      ],
+    },
+    {
+      id: "mri_protocol",
+      label: "MRI acquisition protocol",
+      helpText: "Confirm lesion coverage, image quality, T2, T1 fat characterization, diffusion and contrast acquisitions against item 6 of the ACR MRI Governing Concepts.",
+      type: "radio",
+      clearOnChange: MRI_ACQUISITION_FIELDS,
+      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes",
+      opts: [
+        { value: "acr_dce", label: "DCE with the ACR minimum sequences and acquisition parameters confirmed; enter the temporal resolution" },
+        { value: "dce_other", label: "DCE acquired, but other minimum technical requirements are unmet or unverified" },
+        { value: "acr_non_dce", label: "Separate non-DCE matched pre- and postcontrast fat-suppressed 3D T1 acquisitions; enter the postcontrast phase time" },
+        { value: "unknown", label: "Other protocol or acquisition method unknown" },
+      ],
+    },
     // MRI FINDING TYPE
     {
       id: "mri_finding",
@@ -400,7 +451,27 @@ Key concepts:
       type: "number",
       step: "any",
       clearOnChange: ["mri_tic", "mri_myometrial_reference", "mri_tic_slope"],
-      showIf: usesMRITIC,
+      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && usesDCE(vals),
+    },
+    {
+      id: "mri_nondce_delay_s",
+      label: "Non-DCE phase time after the end of contrast injection (seconds)",
+      type: "number",
+      step: "any",
+      clearOnChange: ["mri_nondce_comparison"],
+      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && vals.mri_protocol === "acr_non_dce",
+    },
+    {
+      id: "mri_nondce_comparison",
+      label: "Enhancing solid tissue compared with outer myometrium on the timed non-DCE phase",
+      type: "radio",
+      showIf: (vals) => usesMRITIC(vals) && vals.mri_protocol === "acr_non_dce" && hasTimedNonDCEPhase(vals),
+      opts: [
+        { value: "below", label: "Less enhancement than the adequate outer myometrium reference" },
+        { value: "equal", label: "Equal enhancement to the adequate outer myometrium reference" },
+        { value: "above", label: "Greater enhancement than the adequate outer myometrium reference" },
+        { value: "indeterminate", label: "Comparison indeterminate or outer myometrium reference unavailable" },
+      ],
     },
     {
       id: "mri_tic",
@@ -514,6 +585,10 @@ Key concepts:
       ? { ...vals, us_finding: "normal_or_premenopausal_physiologic" } : vals;
     const finding = findings[findingId];
     const peritoneal = peritonealAssessment(modality, vals.peritoneal);
+    if (modality === "mri") {
+      const scope = mriScopeError(vals, peritoneal);
+      if (scope) return assessmentError(scope, modality, peritoneal);
+    }
     const { opts } = ORADS.fields.find(({ id }) => id === findingId);
     if (!opts.some(({ value }) => value === finding)) {
       const prompts = LEGACY_FINDING_PROMPTS[modality];
@@ -521,7 +596,7 @@ Key concepts:
       return assessmentError(reason, modality, peritoneal);
     }
 
-    return modality === "us" ? assessUltrasound(findings, peritoneal) : assessMRI(findings, peritoneal);
+    return modality === "us" ? assessUltrasound(findings, peritoneal) : reportMRIPPV(vals, assessMRI(findings, peritoneal));
   },
 
   refs: [
@@ -545,6 +620,10 @@ Key concepts:
       t: "ACR O-RADS MRI assessment categories and non-DCE criteria.",
       u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-MRI-Risk-Score-Assessment.pdf",
     },
+    {
+      t: "ACR O-RADS MRI Governing Concepts, items 1 and 6: clinical population and minimum technical requirements.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-MRI-Risk-Score-Governing-Concepts.pdf",
+    },
   ],
 };
 
@@ -563,6 +642,9 @@ function peritonealAssessment(modality, answer) {
 }
 
 function assessmentError(reason, modality, peritoneal) {
+  if (modality === "us" && peritoneal === "present") {
+    return { Error: `Ascites or peritoneal nodules are present. ${reason}` };
+  }
   if (peritoneal !== "unconfirmed") return { Error: reason };
   const prompt = `Reconfirm the peritoneal findings using the current ${modality.toUpperCase()} criteria.`;
   return { Error: reason ? `${reason} ${prompt}` : prompt };
@@ -571,13 +653,24 @@ function assessmentError(reason, modality, peritoneal) {
 function assessUltrasound(vals, peritoneal) {
   const { us_finding } = vals;
   const baseline = us_finding === "simple_ovarian_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(vals);
-  if (baseline.Error) return assessmentError(baseline.Error, "us", peritoneal);
+  const category = baseline["O-RADS Category"];
+  const eligibleLesion = baseline.peritonealEligibleLesion ||
+    ([US_LOW_RISK, US_INTERMEDIATE_RISK].includes(category) && baseline.Lesion);
+  if (peritoneal === "present" && eligibleLesion) {
+    return {
+      ...usMorphologyResult(US_HIGH_RISK, eligibleLesion),
+      "Critical Finding": "Peritoneal disease with a qualifying adnexal lesion.",
+    };
+  }
+  if (baseline.Error) {
+    const reason = peritoneal === "present" && baseline.onlyUS1Or2 ? US_CLARIFY_PERITONEAL_CAUSE : baseline.Error;
+    return assessmentError(reason, "us", peritoneal);
+  }
   if (peritoneal === "none") return baseline;
   if (peritoneal === "other_cause") {
     return { ...baseline, "Peritoneal findings": "Ascites or peritoneal nodules have a confirmed separate cause. Adnexal assessment is based on morphology." };
   }
 
-  const category = baseline["O-RADS Category"];
   if (category === US_HIGH_RISK) {
     if (peritoneal === "uncertain") {
       return { ...baseline, "Peritoneal findings": "Uncertain. The lesion independently meets category 5 criteria." };
@@ -585,21 +678,46 @@ function assessUltrasound(vals, peritoneal) {
     const observation = peritoneal === "present" ? "Present" : "Unconfirmed";
     return { ...baseline, "Peritoneal findings": `${observation}. The lesion independently meets US 5 criteria.` };
   }
-  if (peritoneal === "present" && (category === US_LOW_RISK || category === US_INTERMEDIATE_RISK)) {
-    return {
-      ...baseline,
-      "O-RADS Category": US_HIGH_RISK,
-      "Malignancy Risk": "≥50%",
-      Management: US_HIGH_RISK_MANAGEMENT,
-      "Critical Finding": "Peritoneal disease with a qualifying adnexal lesion.",
-      _severity: "danger",
-    };
-  }
   if (peritoneal !== "present" && peritoneal !== "uncertain") {
     return assessmentError(peritoneal === "unconfirmed" ? "" : "Select the peritoneal findings before assigning a category or follow-up.", "us", peritoneal);
   }
   const observation = peritoneal === "present" ? "Ascites or peritoneal nodules are present." : "The peritoneal findings are uncertain.";
-  return { Error: `${observation} Clarify the peritoneal findings and consider other causes before assigning a category or follow-up.` };
+  return { Error: `${observation} ${US_CLARIFY_PERITONEAL_CAUSE}` };
+}
+
+function mriScopeError(vals, peritoneal) {
+  const recordedAcute = vals.mri_target === "acute" || vals.mri_extraovarian_pattern === "acute_symptoms";
+  const observation = {
+    present: "Peritoneal disease is present. ",
+    none: "No qualifying nodules or irregular thickening were reported. ",
+    uncertain: "Peritoneal findings are uncertain. ",
+  }[peritoneal] || "";
+  if (vals.mri_population === "acute" || recordedAcute) {
+    const acuteFinding = peritoneal === "present" ? "Peritoneal disease is present with acute symptoms. " : observation;
+    const conflict = recordedAcute && vals.mri_population === "average_nonacute"
+      ? " Reconcile the recorded acute symptoms with the nonacute selection." : "";
+    return `${acuteFinding}Acute symptoms require clinical assessment outside O-RADS MRI scoring.${conflict}`;
+  }
+  if (vals.mri_population === "average_nonacute") return "";
+  return observation + (vals.mri_population === "increased_risk"
+    ? "Increased risk for ovarian cancer is outside the O-RADS MRI scoring population."
+    : "Confirm average risk for ovarian cancer and no acute symptoms before assigning an O-RADS MRI score.");
+}
+
+function reportMRIPPV(vals, result) {
+  const category = result["O-RADS Category"];
+  if (!Object.hasOwn(MRI_CATEGORY_PPVS, category)) return result;
+  if (vals.mri_protocol === "acr_dce" && hasAdequateDCEInterval(vals) && !hasMixedAcquisitions(vals)) {
+    return {
+      ...result,
+      [category === MRI_HIGH_RISK ? "Category PPV" : "PPV"]: MRI_CATEGORY_PPVS[category],
+      "PPV context": "Category-level estimate for borderline and invasive tumors in sonographically indeterminate adnexal masses, applied to average-risk patients without acute symptoms using a DCE protocol meeting ACR minimum technical requirements.",
+    };
+  }
+  const context = vals.mri_protocol === "acr_non_dce"
+    ? "The validated DCE category PPV is not reported for this non-DCE acquisition."
+    : "The ACR minimum DCE protocol and temporal resolution are unmet, unverified or inconsistent. The category PPV is not reported.";
+  return { ...result, "PPV context": context };
 }
 
 function assessMRI(vals, peritoneal) {
@@ -617,12 +735,6 @@ function assessMRI(vals, peritoneal) {
       PPV: "N/A",
       _severity: "success",
     };
-  }
-  if (finding === "paraovarian" && (vals.mri_target === "acute" || vals.mri_extraovarian_pattern === "acute_symptoms")) {
-    const reason = peritoneal === "present"
-      ? "Peritoneal disease is present with acute symptoms. Evaluate the acute process and peritoneal abnormality. An adnexal risk score cannot be assigned from these findings."
-      : "A dilated tube with acute symptoms requires clinical assessment outside O-RADS MRI scoring.";
-    return assessmentError(reason, "mri", peritoneal);
   }
   if (!hasMRITarget(vals)) {
     const observation = peritoneal === "present" ? "Peritoneal disease is present. " : "";
@@ -645,7 +757,6 @@ function assessMRI(vals, peritoneal) {
 function mriHighRisk(findings) {
   return {
     "O-RADS Category": MRI_HIGH_RISK,
-    "Category PPV": "~90%",
     ...findings,
     _severity: "danger",
   };
@@ -664,9 +775,10 @@ function computeUSSimpleCyst({ us_size, us_menopausal }) {
   if (!Number.isFinite(size)) {
     return { Error: "Enter a positive lesion size in cm." };
   }
+  if (size >= 10) return usMorphologyResult(US_LOW_RISK, `Simple ovarian cyst ${size} cm`);
   const isPremenopausal = us_menopausal === "premenopausal";
-  if (!isPremenopausal && us_menopausal !== "postmenopausal") {
-    return { Error: "Please select menopausal status." };
+  if (size <= 5 && !isPremenopausal && us_menopausal !== "postmenopausal") {
+    return { Error: "Please select menopausal status.", onlyUS1Or2: true };
   }
 
   const details = {
@@ -685,25 +797,20 @@ function computeUSSimpleCyst({ us_size, us_menopausal }) {
       _severity: "success",
     };
   }
-  if (size < 10) {
-    const needsFollowUp = size > (isPremenopausal ? 5 : 3);
-    return {
-      "O-RADS Category": US_ALMOST_BENIGN,
-      "Malignancy Risk": "<1%",
-      Management: needsFollowUp
-        ? "Follow-up ultrasound in 12 months"
-        : "No routine imaging follow-up",
-      ...details,
-      _severity: "success",
-    };
-  }
+  const needsFollowUp = size > 5 || (!isPremenopausal && size > 3);
   return {
-    "O-RADS Category": US_LOW_RISK,
-    "Malignancy Risk": "1% to <10%",
-    Management: US_LOW_RISK_MANAGEMENT,
+    "O-RADS Category": US_ALMOST_BENIGN,
+    "Malignancy Risk": "<1%",
+    Management: needsFollowUp ? "Follow-up ultrasound in 12 months" : "No routine imaging follow-up",
     ...details,
-    _severity: "warning",
+    _severity: "success",
   };
+}
+
+// Record a qualifying lesion only if every ACR row for the unanswered descriptor
+// is US 3, 4 or 5. Invalid or obsolete answers still require recharacterization.
+function pendingUSDescriptor(value, error, eligibleLesion) {
+  return { Error: error, peritonealEligibleLesion: (value == null || value === "") && eligibleLesion };
 }
 
 function computeORADSUS(vals) {
@@ -770,6 +877,8 @@ function computeORADSUS(vals) {
     const locularity = US_CYST_LOCULE_LABELS[us_finding];
     const unilocular = us_finding === "unilocular";
     const multilocular = us_finding === "multilocular_3_plus";
+    const cyst = `${locularity} cyst${Number.isFinite(size) ? `, ${size} cm` : ""}`;
+    const eligibleRegardlessOfWallOrSolid = (multilocular || size >= 10) && cyst;
     if (unilocular && us_solid_component === "papillary_4_plus") {
       return usMorphologyResult(US_HIGH_RISK, "Unilocular cyst with ≥4 papillary projections");
     }
@@ -780,24 +889,26 @@ function computeORADSUS(vals) {
       return usMorphologyResult(US_INTERMEDIATE_RISK, lesion);
     }
     if (!unilocular && ["solid", "papillary_1_3", "papillary_4_plus"].includes(us_solid_component)) {
-      if (!cs) return { Error: "Please select the Doppler color score." };
+      if (!cs) return pendingUSDescriptor(us_color_score, "Please select the Doppler color score.", `${locularity} cyst with a solid component`);
       return usMorphologyResult(cs >= 3 ? US_HIGH_RISK : US_INTERMEDIATE_RISK, `${locularity} cyst with a solid component, CS ${cs}`);
     }
     if (us_solid_component !== "none") {
-      return { Error: "Please characterize the solid component, including any papillary projections." };
+      return pendingUSDescriptor(us_solid_component, "Please characterize the solid component, including any papillary projections.", eligibleRegardlessOfWallOrSolid);
     }
     if (us_inner_wall === "irregular") {
       return usMorphologyResult(unilocular ? US_LOW_RISK : US_INTERMEDIATE_RISK,
         unilocular ? "Unilocular cyst with an irregular inner wall" : `${locularity} cyst with irregular wall or septation`);
     }
-    if (us_inner_wall !== "smooth") return { Error: "Please select inner wall or septation morphology." };
+    if (us_inner_wall !== "smooth") {
+      return pendingUSDescriptor(us_inner_wall, "Please select inner wall or septation morphology.", eligibleRegardlessOfWallOrSolid);
+    }
 
     if (multilocular && cs === 4) {
       return usMorphologyResult(US_INTERMEDIATE_RISK, "Smooth multilocular cyst with very strong flow (CS 4)");
     }
-    if (!Number.isFinite(size)) return { Error: "Enter a positive lesion size in cm." };
+    if (!Number.isFinite(size)) return pendingUSDescriptor(us_size, "Enter a positive lesion size in cm.", multilocular && "Smooth multilocular cyst");
     if (multilocular) {
-      if (size < 10 && !cs) return { Error: "Please select the Doppler color score." };
+      if (size < 10 && !cs) return pendingUSDescriptor(us_color_score, "Please select the Doppler color score.", `Smooth multilocular cyst, ${size} cm`);
       return usMorphologyResult(size >= 10 ? US_INTERMEDIATE_RISK : US_LOW_RISK,
         `Smooth multilocular cyst, ${size} cm${cs ? `, CS ${cs}` : ""}`);
     }
@@ -825,12 +936,14 @@ function computeORADSUS(vals) {
 
   if (us_finding === "solid_80_percent") {
     if (us_solid_contour === "irregular") return usMorphologyResult(US_HIGH_RISK, "Solid lesion with irregular contour");
-    if (us_solid_contour !== "smooth") return { Error: "Please select the solid lesion outer contour." };
-    if (!cs) return { Error: "Please select the Doppler color score." };
+    if (us_solid_contour !== "smooth") return pendingUSDescriptor(us_solid_contour, "Please select the solid lesion outer contour.", "Solid lesion (≥80% solid)");
+    if (!cs) return pendingUSDescriptor(us_color_score, "Please select the Doppler color score.", "Solid lesion with smooth contour");
     const lesion = `Solid smooth lesion, CS ${cs}`;
     if (cs === 4) return usMorphologyResult(US_HIGH_RISK, lesion);
     if (cs === 1) return usMorphologyResult(US_LOW_RISK, lesion, true);
-    if (!["broad_diffuse", "no"].includes(us_shadowing)) return { Error: "Please select whether broad or diffuse acoustic shadowing is present." };
+    if (!["broad_diffuse", "no"].includes(us_shadowing)) {
+      return pendingUSDescriptor(us_shadowing, "Please select whether broad or diffuse acoustic shadowing is present.", lesion);
+    }
     return usMorphologyResult(us_shadowing === "broad_diffuse" ? US_LOW_RISK : US_INTERMEDIATE_RISK,
       `${lesion}, ${us_shadowing === "broad_diffuse" ? "with" : "without"} shadowing`, true);
   }
@@ -866,7 +979,6 @@ function unilocularMRIWithoutSolid({ mri_finding, mri_nonphysiologic_wall, mri_n
   const lowRisk = needsFluidType && mri_nonsimple_fluid === "proteinaceous_hemorrhagic_mucinous";
   return {
     "O-RADS Category": lowRisk ? "O-RADS MRI 3 - Low Risk" : "O-RADS MRI 2 - Almost Certainly Benign",
-    PPV: lowRisk ? "~5%" : "<0.5%",
     Lesion: `Nonphysiologic unilocular cyst with ${mri_nonphysiologic_wall === "none" ? "no wall enhancement" : "smooth wall enhancement"} and no enhancing solid tissue`,
     _severity: lowRisk ? "warning" : "success",
   };
@@ -890,7 +1002,6 @@ function computeORADSMRI(vals) {
     }
     return {
       "O-RADS Category": pattern.score === 2 ? "O-RADS MRI 2 - Almost Certainly Benign" : "O-RADS MRI 3 - Low Risk",
-      PPV: pattern.score === 2 ? "<0.5%" : "~5%",
       Lesion: `${pattern.label}; no enhancing solid tissue`,
       _severity: pattern.score === 2 ? "success" : "warning",
     };
@@ -904,7 +1015,6 @@ function computeORADSMRI(vals) {
   if (mri_finding === "nonlipid_enhancing_dark_t2_dwi" || (cystic && mri_solid_tissue === "dark_t2_dwi")) {
     return {
       "O-RADS Category": "O-RADS MRI 2 - Almost Certainly Benign",
-      PPV: "<0.5%",
       Lesion: "All enhancing solid tissue is homogeneously dark on T2 and high-b-value DWI.",
       _severity: "success",
     };
@@ -918,8 +1028,7 @@ function computeORADSMRI(vals) {
     if (mri_solid_tissue === "none") {
       return unilocularMRIWithoutSolid(vals);
     }
-    // Has solid tissue - use TIC
-    return computeByTIC(vals, "Unilocular with solid tissue");
+    return classifyEnhancement(vals, "Unilocular with solid tissue");
   }
 
   // Multilocular
@@ -930,12 +1039,11 @@ function computeORADSMRI(vals) {
       }
       return {
         "O-RADS Category": "O-RADS MRI 3 - Low Risk",
-        PPV: "~5%",
         Lesion: "Multilocular cyst without lipid or enhancing solid tissue, with smooth enhancing wall and septa",
         _severity: "warning",
       };
     }
-    return computeByTIC(vals, "Multilocular with solid tissue");
+    return classifyEnhancement(vals, "Multilocular with solid tissue");
   }
 
   // Lipid-containing (dermoid)
@@ -943,7 +1051,6 @@ function computeORADSMRI(vals) {
     if (mri_lipid_solid === "none_or_minimal_rokitansky") {
       return {
         "O-RADS Category": "O-RADS MRI 2 - Almost Certainly Benign",
-        PPV: "<0.5%",
         Lesion: "Lipid-containing lesion without enhancing solid tissue or with only minimal Rokitansky nodule enhancement",
         _severity: "success",
       };
@@ -953,7 +1060,6 @@ function computeORADSMRI(vals) {
     }
     return {
       "O-RADS Category": "O-RADS MRI 4 - Intermediate Risk",
-      PPV: "~50%",
       Lesion: "Lipid-containing lesion with large-volume enhancing solid tissue",
       _severity: "danger",
     };
@@ -961,13 +1067,32 @@ function computeORADSMRI(vals) {
 
   // Enhancing solid tissue
   if (mri_finding === "nonlipid_solid_enhancing") {
-    return computeByTIC(vals, "Enhancing solid tissue");
+    return classifyEnhancement(vals, "Enhancing solid tissue");
   }
 
   return { Error: "Unable to classify MRI finding." };
 }
 
-function computeByTIC(vals, lesionDesc) {
+function classifyEnhancement(vals, lesionDesc) {
+  if (hasMixedAcquisitions(vals)) {
+    return { Error: "Reconcile the DCE and non-DCE acquisition data before grading enhancement." };
+  }
+  if (vals.mri_protocol === "acr_non_dce") {
+    if (!hasTimedNonDCEPhase(vals)) {
+      return { Error: "The separate non-DCE tissue criterion requires a phase at 30–40 seconds after the end of injection." };
+    }
+    const comparison = vals.mri_nondce_comparison;
+    if (!["below", "equal", "above"].includes(comparison)) {
+      return { Error: "Confirm the tissue enhancement relative to an adequate outer myometrium reference on the non-DCE phase." };
+    }
+    const relative = { below: "less than", equal: "equal to", above: "greater than" }[comparison];
+    const lesion = { Lesion: `${lesionDesc}, non-DCE enhancement ${relative} outer myometrium at ${vals.mri_nondce_delay_s} seconds` };
+    return comparison === "above" ? mriHighRisk(lesion)
+      : { "O-RADS Category": "O-RADS MRI 4 - Intermediate Risk", ...lesion, _severity: "danger" };
+  }
+  if (!usesDCE(vals)) {
+    return { Error: "Confirm DCE or the separate timed non-DCE acquisition before grading enhancing solid tissue." };
+  }
   const { mri_tic: tic, mri_myometrial_reference, mri_tic_slope } = vals;
   if (!hasAdequateDCEInterval(vals)) {
     return { Error: "TIC scoring requires a known DCE acquisition interval greater than zero and no more than 15 seconds. Consult the ACR MRI assessment table for the separate non-DCE criteria when applicable." };
@@ -982,7 +1107,6 @@ function computeByTIC(vals, lesionDesc) {
   if (tic === "gradual_no_shoulder") {
     return {
       "O-RADS Category": "O-RADS MRI 3 - Low Risk",
-      PPV: "~5%",
       Lesion: `${lesionDesc}, low-risk TIC`,
       _severity: "warning",
     };
@@ -996,7 +1120,6 @@ function computeByTIC(vals, lesionDesc) {
   if (mri_tic_slope !== "above") {
     return {
       "O-RADS Category": "O-RADS MRI 4 - Intermediate Risk",
-      PPV: "~50%",
       Lesion: `${lesionDesc}, intermediate-risk TIC`,
       _severity: "danger",
     };
