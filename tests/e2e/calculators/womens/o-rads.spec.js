@@ -379,6 +379,47 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.getByText("O-RADS US 5 - High Risk")).toBeVisible();
     });
 
+    test("US 4 from an irregular bilocular septum is preserved when ascites has a confirmed separate cause", async ({ page }) => {
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const result = page.getByRole("status", { name: "Calculator results" });
+      await choose("modality-us");
+      await choose("study_complete-yes");
+      await choose("us_finding-bilocular");
+      await choose("us_solid_component-none");
+      await choose("us_inner_wall-irregular");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(result).toContainText("O-RADS US 4 - Intermediate Risk");
+      await expect(result).toContainText("gynecologic oncology consultation");
+
+      await page.getByRole("radio", { name: "Ascites or peritoneal nodules with a confirmed separate cause", exact: true }).check();
+      await calculate.click();
+      await expect(result).toContainText("O-RADS US 4 - Intermediate Risk");
+      await expect(result).toContainText("gynecologic oncology consultation");
+      await expect(result).toContainText(/Peritoneal findings:.*confirmed separate cause/);
+      await expect(result).toContainText(/adnexal assessment is based on morphology/i);
+      await expect(result).not.toContainText("Imaging per gynecologic oncology protocol.");
+
+      await choose("peritoneal-present");
+      await calculate.click();
+      await expect(result).toContainText("O-RADS US 5 - High Risk");
+      await expect(result).toContainText("Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.");
+      await expect(result).not.toContainText("confirmed separate cause");
+
+      await choose("peritoneal-uncertain");
+      await calculate.click();
+      await expect(page.getByRole("main", { name: "ACR O-RADS" }).getByRole("alert")).toContainText("Clarify the peritoneal findings");
+      await expect(page.getByText(/O-RADS US [45] - /)).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Copy results", exact: true })).toHaveCount(0);
+
+      await choose("peritoneal-other_cause");
+      await choose("modality-mri");
+      await choose("mri_finding-no_lesion");
+      await expect(page.locator("#peritoneal-other_cause")).toHaveCount(0);
+      await expect(page.locator("#peritoneal-none")).not.toBeChecked();
+    });
+
     for (const route of ["qualifying peritoneal finding", "solid component with CS 3"]) {
       test(`US 5 clinical and imaging management survive copy and PDF for ${route}`, async ({ page, context, browserName }) => {
         test.skip(browserName !== "chromium", "This export check uses Chromium PDF generation and clipboard permissions.");
@@ -703,13 +744,22 @@ test.describe("ACR O-RADS Calculator", () => {
         ["paraovarian_thin_smooth", "O-RADS MRI 2 - Almost Certainly Benign"],
         ["tubal_simple_thin", "O-RADS MRI 2 - Almost Certainly Benign"],
         ["tubal_nonsimple_thin", "O-RADS MRI 3 - Low Risk"],
-        ["tubal_simple_thick", "O-RADS MRI 3 - Low Risk"],
       ]) {
         await choose(`mri_extraovarian_pattern-${pattern}`);
         await calculate.click();
         await expect(page.getByText(category)).toBeVisible();
       }
+      // The MRI 3 simple-fluid row requires a thick smooth wall/folds and no enhancing solid tissue.
+      const thickSmoothTube = page.getByRole("radio", { name: "Dilated tube, simple fluid, thick smooth wall or folds", exact: true });
+      await thickSmoothTube.check();
+      await calculate.click();
+      const report = page.getByRole("status", { name: "Calculator results" });
+      await expect(report).toContainText("O-RADS MRI 3 - Low Risk");
+      await expect(report).toContainText("PPV: ~5%");
+      await expect(report).toContainText(/simple fluid, thick smooth wall or folds.*no enhancing solid tissue/i);
+      await expect(report).not.toContainText(/enhancing wall|oncologist referral/i);
       await page.getByRole("radio", { name: /^enhancing solid tissue.*mural nodule/i }).check();
+      await expect(thickSmoothTube).not.toBeChecked();
       await calculate.click();
       await expect(page.getByText(/Confirm an eligible paraovarian or tubal pattern/)).toBeVisible();
       await expect(page.getByText(/O-RADS MRI [2-5] - /)).toHaveCount(0);
@@ -733,6 +783,7 @@ test.describe("ACR O-RADS Calculator", () => {
 
       await choose("mri_target-confirmed");
       await expect(page.locator("#mri_extraovarian_pattern-other")).not.toBeChecked();
+      await expect(thickSmoothTube).not.toBeChecked();
     });
 
     test("simple nonphysiologic cysts with absent or smooth wall enhancement both give MRI 2", async ({ page }) => {

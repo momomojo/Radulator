@@ -41,7 +41,7 @@ async function assessmentPages(filename, length, sha256, pageNumbers = [1]) {
   }
 }
 
-const [[us, classicBenign], [usAlgorithm], [governing], [mri], [mriAlgorithm]] = await Promise.all([
+const [[us, classicBenign], [usAlgorithm], [governing], [mri], [mriAlgorithm], [mriTechnique], [mriLexicon]] = await Promise.all([
   assessmentPages("O-RADS--Ultrasound-v2022-Assessment-Categories.pdf", 260436,
     "bf1bb1ef9c181db59357bd0ecb0c0f3c4d65886618ffb49755fafef613df2ddb", [1, 2]),
   assessmentPages("O-RADS-Ultrasound-v2022-Assessment-Categories-Algorithm.pdf", 172542,
@@ -52,6 +52,10 @@ const [[us, classicBenign], [usAlgorithm], [governing], [mri], [mriAlgorithm]] =
     "9e17398b75cbbc1a525232732fab981dc62dfef15fe60c1237215859c8a42771"),
   assessmentPages("O-RADS-MRI-Assessment-Categories-Algorithm.pdf", 132688,
     "458aa40a425bf71cd47200ff204c59b7e41b171913d9ddc9d03ea74391a0611c"),
+  assessmentPages("O-RADS-MRI-Technical-Guidance.pdf", 316052,
+    "474513f4e4e6cfe7e86037fc581b6e819e37f12fe3dd7d6faa1de83f406e9e48", [2]),
+  assessmentPages("O-RADS-MRI-Lexicon.pdf", 265753,
+    "132c5625d571bdb6e9923482810df0e770825306ba85b9b9a3c8b7502724d11a", [3]),
 ]);
 
 function pageContains(page, ...phrases) {
@@ -153,6 +157,15 @@ assess("us", { ...eightCm, us_finding: "multilocular_3_plus" }, 3);
 const irregular = { ...bilocular, us_solid_component: "none", us_inner_wall: "irregular" };
 assess("us", irregular, 4);
 assertUS5({ ...irregular, peritoneal: "present" });
+pageContains(us, "Not due to other malignant or non-malignant etiologies");
+pageContains(usAlgorithm, "not due to other malignant or non-malignant etiologies upgrades O-RADS 3 and 4");
+const us4 = assess("us", irregular, 4);
+const separateCause = assess("us", { ...irregular, peritoneal: "other_cause" }, 4);
+assert.equal(separateCause.Management, us4.Management);
+assert.equal(separateCause["Malignancy Risk"], us4["Malignancy Risk"]);
+assert.match(separateCause.Management, /gynecologic oncology consultation/i);
+assert.match(separateCause["Peritoneal findings"], /confirmed separate cause/i);
+assertClarifyUS({ ...irregular, peritoneal: "uncertain" });
 for (const cs of ["1", "2", "3", "4"]) {
   const solid = { ...bilocular, us_solid_component: "solid", us_color_score: cs };
   if (cs === "1" || cs === "2") assess("us", solid, 4);
@@ -334,6 +347,20 @@ pageContains(mri, "Low risk time intensity curve on DCE MRI", "Intermediate risk
 
 const field = (id) => ORADS.fields.find((item) => item.id === id);
 const option = (id, value) => field(id).opts.find((item) => item.value === value);
+// In an eligible nonacute tube the MRI 3 simple-fluid row specifies thick and
+// smooth walls/folds and excludes enhancing solid tissue. MRI 2 has a different wall criterion.
+const thickTube = option("mri_extraovarian_pattern", "tubal_simple_thick");
+assert.match(thickTube.label, /simple fluid.*thick smooth wall or folds/i);
+assert.doesNotMatch(thickTube.label, /enhanc/i);
+assert.match(option("mri_extraovarian_pattern", "tubal_simple_thin").label, /enhanc/i);
+const tube = { mri_finding: "paraovarian", mri_target: "confirmed", mri_extraovarian_pattern: thickTube.value };
+assert.match(assess("mri", tube, 3).Lesion, /no enhancing solid tissue/i);
+assertWithholdMRI({ ...tube, mri_extraovarian_pattern: "other" });
+pageContains(mriLexicon, "no well-defined shoulder and no plateau",
+  "initial slope less than or equal to the myometrium", "moderate increase in signal intensity with a plateau",
+  "initial slope greater than the myometrium", "marked increase in signal intensity with a plateau");
+pageContains(mriTechnique, "For patients without a uterus",
+  "low-risk TICs do not have a plateau", "Intermediate and high-risk curves cannot be differentiated from one another in patients without a uterus");
 const lowLabel = option("mri_tic", "low").label;
 assert.match(lowLabel, /(?:gradual|steady)/i);
 assert.match(lowLabel, /(?:without|no) (?:a )?shoulder/i);
@@ -385,4 +412,4 @@ const clot = assess("mri", { mri_finding: "unilocular_nonsimple_nonlipid", mri_t
   mri_solid_tissue: "none", mri_nonphysiologic_wall: "smooth", mri_nonsimple_fluid: "proteinaceous_hemorrhagic_mucinous",
   ...highCurve }, 3);
 assert.equal(clot.PPV, "~5%");
-console.log("O-RADS primary-source audit passed: US assessment pp. 1–2, US algorithm and governing concepts, MRI assessment and algorithm; cyst morphology, management, tissue and peritoneal criteria.");
+console.log("O-RADS primary-source audit passed: US assessment pp. 1–2, US algorithm and governing concepts, MRI assessment, algorithm, technical guidance p. 2 and lexicon p. 3; cyst morphology, management, curve eligibility, tissue and peritoneal criteria.");

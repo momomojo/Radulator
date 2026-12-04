@@ -21,7 +21,7 @@ const MRI_EXTRAOVARIAN_PATTERNS = [
   { value: "paraovarian_thin_smooth", label: "Paraovarian cyst, any fluid, thin smooth wall with or without enhancement", score: 2 },
   { value: "tubal_simple_thin", label: "Dilated tube, simple fluid, thin smooth enhancing wall or endosalpingeal folds", score: 2 },
   { value: "tubal_nonsimple_thin", label: "Dilated tube, non-simple fluid, thin wall or folds", score: 3 },
-  { value: "tubal_simple_thick", label: "Dilated tube, simple fluid, thick smooth enhancing wall or folds", score: 3 },
+  { value: "tubal_simple_thick", label: "Dilated tube, simple fluid, thick smooth wall or folds", score: 3 },
 ];
 const US_LOW_RISK_MANAGEMENT = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
 const US_HIGH_RISK_MANAGEMENT = "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.";
@@ -376,7 +376,7 @@ Key concepts:
       showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && vals.mri_finding === "paraovarian" && hasMRITarget(vals),
       opts: [
         ...MRI_EXTRAOVARIAN_PATTERNS,
-        { value: "other", label: "Enhancing solid tissue (e.g., a mural nodule), other morphology, or indeterminate features" },
+        { value: "other", label: "Enhancing solid tissue (e.g., a mural nodule), other morphology (e.g., a thick irregular wall), or indeterminate features" },
       ],
     },
 
@@ -440,7 +440,12 @@ Key concepts:
         ((vals.modality === "us" && vals.us_finding) ||
           (vals.modality === "mri" && vals.mri_finding && vals.mri_finding !== "normal")),
       opts: [
-        { value: "none", label: "None" },
+        { value: "none", label: "No ascites or peritoneal nodules", showIf: ({ modality }) => modality === "us" },
+        {
+          value: "none",
+          label: "No peritoneal, mesenteric, or omental nodules or irregular thickening (includes isolated ascites)",
+          showIf: ({ modality }) => modality === "mri",
+        },
         {
           value: "present",
           label: "Ascites or peritoneal nodules with no other identified cause",
@@ -451,7 +456,21 @@ Key concepts:
           label: "Peritoneal, mesenteric, or omental nodules or irregular thickening, with or without ascites",
           showIf: ({ modality }) => modality === "mri",
         },
-        { value: "uncertain", label: "Uncertain or another cause is possible" },
+        {
+          value: "other_cause",
+          label: "Ascites or peritoneal nodules with a confirmed separate cause",
+          showIf: ({ modality }) => modality === "us",
+        },
+        {
+          value: "uncertain",
+          label: "Findings or cause are uncertain",
+          showIf: ({ modality }) => modality === "us",
+        },
+        {
+          value: "uncertain",
+          label: "Uncertain whether qualifying nodules or irregular thickening are present",
+          showIf: ({ modality }) => modality === "mri",
+        },
       ],
     },
   ],
@@ -517,6 +536,9 @@ function assessUltrasound(vals) {
   const { us_finding, peritoneal } = vals;
   const baseline = us_finding === "simple_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(vals);
   if (baseline.Error || peritoneal === "none") return baseline;
+  if (peritoneal === "other_cause") {
+    return { ...baseline, "Peritoneal findings": "Ascites or peritoneal nodules have a confirmed separate cause. Adnexal assessment is based on morphology." };
+  }
 
   const category = baseline["O-RADS Category"];
   if (category === US_HIGH_RISK) {

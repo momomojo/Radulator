@@ -334,6 +334,41 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Management", "equals": "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol."}]}
     },
     {
+      "id": "separately-attributed-ascites-preserves-us-1",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "other_cause", "us_finding": "normal"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 1 - Normal/Physiologic"}, {"key": "Management", "includes": "No routine imaging follow-up"}, {"key": "Peritoneal findings", "includes": "confirmed separate cause"}]}
+    },
+    {
+      "id": "separately-attributed-ascites-preserves-us-2",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "other_cause", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "8"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "includes": "Follow-up ultrasound in 12 months"}, {"key": "Peritoneal findings", "includes": "confirmed separate cause"}]}
+    },
+    {
+      "id": "separately-attributed-ascites-preserves-us-3",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "other_cause", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "10"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk"}, {"key": "Management", "includes": "Gynecologist evaluation"}, {"key": "Peritoneal findings", "includes": "confirmed separate cause"}]}
+    },
+    {
+      "id": "separately-attributed-ascites-preserves-us-4",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "other_cause", "us_finding": "bilocular", "us_inner_wall": "irregular", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 4 - Intermediate Risk"}, {"key": "Management", "includes": "gynecologic oncology consultation"}, {"key": "Peritoneal findings", "includes": "confirmed separate cause"}, {"key": "Lesion", "equals": "Bilocular cyst with irregular wall or septation"}]}
+    },
+    {
+      "id": "separately-attributed-ascites-preserves-us-5",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "other_cause", "us_finding": "solid", "us_solid_contour": "irregular"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Management", "includes": "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol."}, {"key": "Peritoneal findings", "includes": "confirmed separate cause"}]}
+    },
+    {
+      "id": "bilocular-irregular-with-unresolved-peritoneal-findings",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "uncertain", "us_finding": "bilocular", "us_inner_wall": "irregular", "us_solid_component": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "The peritoneal findings are uncertain."}]}
+    },
+    {
+      "id": "alternate-cause-cannot-complete-missing-us-morphology",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "other_cause", "us_finding": "bilocular", "us_solid_component": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "select inner wall or septation"}]}
+    },
+    {
       "id": "bilocular-irregular-without-solid-any-size-and-color",
       "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "bilocular", "us_inner_wall": "irregular", "us_solid_component": "none"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 4 - Intermediate Risk"}, {"key": "Management", "includes": "gynecologic oncology consultation"}, {"key": "Lesion", "includes": "Bilocular"}]}
@@ -814,9 +849,19 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 3 - Low Risk"}, {"key": "PPV", "equals": "~5%"}]}
     },
     {
+      "id": "us-alternate-cause-does-not-resolve-mri-peritoneal-findings",
+      "inputs": {"modality": "mri", "study_complete": "yes", "peritoneal": "other_cause", "mri_finding": "paraovarian", "mri_target": "confirmed", "mri_extraovarian_pattern": "tubal_simple_thick"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Unassessed peritoneal findings"}]}
+    },
+    {
+      "id": "independent-high-mri-curve-with-stale-us-peritoneal-answer",
+      "inputs": {"modality": "mri", "study_complete": "yes", "peritoneal": "other_cause", "mri_finding": "nonlipid_solid_enhancing", "mri_dce_interval_s": "15", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Peritoneal findings", "includes": "Unassessed"}]}
+    },
+    {
       "id": "mri-tubal-simple-fluid-thick-smooth-wall",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "tubal_simple_thick", "mri_target": "confirmed"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 3 - Low Risk"}, {"key": "PPV", "equals": "~5%"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 3 - Low Risk"}, {"key": "PPV", "equals": "~5%"}, {"key": "Lesion", "equals": "Dilated tube, simple fluid, thick smooth wall or folds; no enhancing solid tissue"}]}
     },
     {
       "id": "mri-acute-symptomatic-dilated-tube",
