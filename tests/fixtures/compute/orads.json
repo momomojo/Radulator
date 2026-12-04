@@ -424,9 +424,9 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
     },
     {
-      "id": "unilocular-irregular-wall-unknown-component-and-solid-contour-with-nodules",
+      "id": "unilocular-hidden-wall-and-solid-contour-with-nodules-remains-unresolved",
       "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_inner_wall": "irregular", "us_solid_contour": "smooth"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "Confirm whether a solid component is present before using the retained inner wall"}]}
     },
     {
       "id": "solid-primary-four-papillae-cs2-unknown-locularity",
@@ -444,9 +444,9 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
     },
     {
-      "id": "solid-primary-cyst-wall-unknown-component-qualifies-with-nodules",
+      "id": "solid-primary-hidden-cyst-wall-with-nodules-remains-unresolved",
       "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "solid_80_percent", "us_inner_wall": "irregular"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "Confirm whether a solid component is present before using the retained inner wall"}]}
     },
     {
       "id": "simple_ovarian_cyst-ten-cm-contour-and-nodules",
@@ -852,6 +852,101 @@
       "id": "simple-cyst-10-unknown-menopause-negative-peritoneum",
       "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "simple_ovarian_cyst", "us_size": "10.00"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk"}, {"key": "Management", "includes": "within 6 months"}]}
+    },
+    {
+      "id": "retained-wall-unilocular-component-missing-contour-absent",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_size": 8, "us_inner_wall": "irregular", "us_solid_contour": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "characterize the solid component"}]}
+    },
+    {
+      "id": "current-wall-unilocular-component-absent-contour-absent",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_size": 8, "us_inner_wall": "irregular", "us_solid_contour": "", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "retained-wall-unilocular-component-missing-contour-smooth",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_size": 8, "us_inner_wall": "irregular", "us_solid_contour": "smooth"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "Confirm whether a solid component is present before using the retained inner wall"}]}
+    },
+    {
+      "id": "current-wall-unilocular-component-absent-contour-smooth",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_size": 8, "us_inner_wall": "irregular", "us_solid_contour": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "retained-wall-unilocular-at-ten-contour-smooth",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_size": 10, "us_inner_wall": "irregular", "us_solid_contour": "smooth"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "retained-wall-unilocular-component-missing-contour-irregular",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_size": 8, "us_inner_wall": "irregular", "us_solid_contour": "irregular"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "Confirm whether a solid component is present before using the retained inner wall"}]}
+    },
+    {
+      "id": "current-wall-unilocular-component-absent-contour-irregular",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_size": 8, "us_inner_wall": "irregular", "us_solid_contour": "irregular", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "retained-wall-unilocular-at-ten-contour-irregular",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_size": 10, "us_inner_wall": "irregular", "us_solid_contour": "irregular"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "smooth-wall-unilocular-possible-low-baseline",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "unilocular", "us_size": 8, "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Management", "includes": "6 months"}]}
+    },
+    {
+      "id": "current-wall-bilocular-component-absent-contour-absent",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "bilocular", "us_size": 9.99, "us_inner_wall": "irregular", "us_solid_contour": "", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "retained-wall-bilocular-component-missing-contour-smooth",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "bilocular", "us_size": 9.99, "us_inner_wall": "irregular", "us_solid_contour": "smooth"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "Confirm whether a solid component is present before using the retained inner wall"}]}
+    },
+    {
+      "id": "current-wall-bilocular-component-absent-contour-smooth",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "bilocular", "us_size": 9.99, "us_inner_wall": "irregular", "us_solid_contour": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "retained-wall-bilocular-at-ten-contour-smooth",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "bilocular", "us_size": 10, "us_inner_wall": "irregular", "us_solid_contour": "smooth"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "retained-wall-bilocular-component-missing-contour-irregular",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "bilocular", "us_size": 9.99, "us_inner_wall": "irregular", "us_solid_contour": "irregular"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "Confirm whether a solid component is present before using the retained inner wall"}]}
+    },
+    {
+      "id": "current-wall-bilocular-component-absent-contour-irregular",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "bilocular", "us_size": 9.99, "us_inner_wall": "irregular", "us_solid_contour": "irregular", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "retained-wall-bilocular-at-ten-contour-irregular",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "bilocular", "us_size": 10, "us_inner_wall": "irregular", "us_solid_contour": "irregular"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "smooth-wall-bilocular-possible-low-baseline",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "bilocular", "us_size": 9.99, "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Management", "includes": "6 months"}]}
+    },
+    {
+      "id": "retained-wall-multilocular_3_plus-independent-peritoneal-high",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "multilocular_3_plus", "us_size": 8, "us_inner_wall": "irregular", "us_solid_contour": "smooth"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "retained-wall-solid_80_percent-independent-peritoneal-high",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "solid_80_percent", "us_size": 10, "us_inner_wall": "irregular", "us_solid_contour": "smooth"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
     },
     {
       "id": "small-bilocular-with-unanswered-component-ignores-hidden-irregular-wall",

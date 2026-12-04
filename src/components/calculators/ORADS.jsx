@@ -806,7 +806,11 @@ function assessUSFinding(vals, peritoneal) {
 
 function reconcileUSLesionType(vals, peritoneal) {
   const warning = "Reconcile the primary lesion type. Recharacterize the lesion because the recorded solid morphology conflicts with the other description.";
-  const unresolved = assessmentError(warning, "us", peritoneal);
+  const conditionalWall = (Object.hasOwn(US_CYST_LOCULE_LABELS, vals.us_finding) || vals.us_finding === "solid_80_percent") &&
+    Boolean(vals.us_inner_wall) && (!vals.us_solid_component || unresolvedUSComponent(vals.us_solid_component));
+  const unresolved = assessmentError(conditionalWall
+    ? `${warning} Confirm whether a solid component is present before using the retained inner wall or septation.`
+    : warning, "us", peritoneal);
   // A predominantly solid lesion has its own outer contour. A cystic projection
   // has no such descriptor in the US lexicon. Evaluate each plausible row separately.
   const contours = vals.us_solid_contour ? [vals.us_solid_contour] : ["smooth", "irregular"];
@@ -825,21 +829,16 @@ function reconcileUSLesionType(vals, peritoneal) {
   let reportedCyst;
   let cystMorphologyWarning;
   for (const finding of findings) {
-    // Older forms used the same component answers at different locule counts.
+    // Only the recorded absence of a cystic solid component makes its wall
+    // eligible. Let the ordinary cyst assessment handle unanswered descriptors.
     const genericCyst = Object.hasOwn(US_CYST_LOCULE_LABELS, finding);
-    const component = vals.us_solid_component;
-    const unilocular = finding === "unilocular";
-    let components = [component];
-    if (!genericCyst) components = [""];
-    else if (!component) components = unilocular ? ["none", "nonpapillary", "papillary_1_3", "papillary_4_plus"] : ["none", "solid"];
-    for (const value of components) {
-      const innerWall = atypicalOvarian && finding === vals.us_finding ? "smooth" : vals.us_inner_wall;
-      const cyst = assessCoherentUSFinding({ ...vals, us_finding: finding, us_solid_contour: "", us_inner_wall: innerWall, us_solid_component: value }, peritoneal);
-      if (cyst["O-RADS Category"] !== US_HIGH_RISK) return unresolved;
-      if (findings.length === 1 && components.length === 1) reportedCyst = cyst.Lesion;
-      if (cyst["Lesion morphology"]) cystMorphologyWarning = cyst["Lesion morphology"];
-      if (cyst["Doppler findings"]) dopplerWarning = cyst["Doppler findings"];
-    }
+    const innerWall = atypicalOvarian && finding === vals.us_finding ? "smooth" : vals.us_inner_wall;
+    const cyst = assessCoherentUSFinding({ ...vals, us_finding: finding, us_solid_contour: "",
+      us_inner_wall: innerWall, us_solid_component: genericCyst ? vals.us_solid_component : "" }, peritoneal);
+    if (cyst["O-RADS Category"] !== US_HIGH_RISK) return unresolved;
+    if (findings.length === 1) reportedCyst = cyst.Lesion;
+    if (cyst["Lesion morphology"]) cystMorphologyWarning = cyst["Lesion morphology"];
+    if (cyst["Doppler findings"]) dopplerWarning = cyst["Doppler findings"];
   }
   const lesion = reportedCyst ? `Reported cystic finding (${reportedCyst}) with a competing primarily solid description.` : "Adnexal lesion with competing cystic and primarily solid descriptions";
   const result = { ...usMorphologyResult(US_HIGH_RISK, lesion), "Lesion morphology": cystMorphologyWarning ? `${warning} ${cystMorphologyWarning}` : warning };

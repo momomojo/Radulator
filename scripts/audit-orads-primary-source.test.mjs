@@ -983,6 +983,32 @@ for (const lesion of [
   assert.ok(!unresolved["O-RADS Category"] && !unresolved.Management);
   assert.match(Object.values(unresolved).join(" "), /(?:ascites|peritoneal)/i);
 }
+// A generic cyst's inner-wall control requires an observed absence of a
+// solid component. Adding a competing solid contour cannot make a retained
+// wall current. Size and locule count can still independently establish US 5.
+for (const finding of ["unilocular", "bilocular", "multilocular_3_plus"]) {
+  for (const size of ["8", "9.99", "10"]) {
+    for (const wall of ["", "smooth", "irregular", "other"]) {
+      const lesion = { us_finding: finding, us_size: size, us_inner_wall: wall,
+        us_menopausal: "premenopausal", peritoneal: usPositive };
+      for (const contour of ["", "smooth", "irregular"]) {
+        const disputed = { ...lesion, us_solid_contour: contour };
+        if (finding === "multilocular_3_plus" || size === "10") {
+          assertUS5(disputed);
+        } else {
+          const report = compute({ modality: "us", study_complete: "yes", ...disputed });
+          assert.match(report.Error ?? "", /ascites|peritoneal/i, JSON.stringify(disputed));
+          assert.ok(!report.Management && !report["O-RADS Category"]);
+        }
+      }
+    }
+  }
+}
+for (const finding of ["unilocular", "bilocular"]) {
+  const observed = { us_finding: finding, us_size: "9.99", us_solid_component: "none", peritoneal: usPositive };
+  assertUS5({ ...observed, us_inner_wall: "irregular" });
+  assertClarifyUS({ ...observed, us_inner_wall: "smooth" });
+}
 // Verify the final-result invariant over representative rows from the tables above.
 // A reachable partial description warrants US 5 exactly when all of its fully
 // described alternatives warrant US 5. Hidden stale fields are tested separately.

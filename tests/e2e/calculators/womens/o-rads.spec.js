@@ -804,6 +804,67 @@ test.describe("ACR O-RADS Calculator", () => {
       }
     });
 
+    for (const [finding, size] of [["unilocular", "8"], ["bilocular", "9.99"]]) {
+      for (const contour of ["", "smooth", "irregular"]) {
+        test(`a retained irregular wall on a ${size} cm ${finding} cyst with ${contour || "no"} solid contour needs a confirmed component answer`, async ({ page, context, browserName }) => {
+          test.skip(browserName !== "chromium", "Verifies the system clipboard and printed clinical report.");
+          await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+          const choose = (id) => page.locator(`label[for="${id}"]`).click();
+          const calc = page.getByRole("button", { name: "Calculate", exact: true });
+          const copy = page.getByRole("button", { name: "Copy results", exact: true });
+          const alert = page.getByRole("main").getByRole("alert");
+          await choose("modality-us");
+          await choose("study_complete-yes");
+          await choose("us_menopausal-premenopausal");
+          if (contour) {
+            await choose("us_finding-solid_80_percent");
+            await choose(`us_solid_contour-${contour}`);
+            await retainExamAnswer(page, ["us_finding"], "us_solid_contour");
+          }
+          await choose("us_finding-typical_endometrioma");
+          await choose("us_inner_wall-irregular");
+          await retainExamAnswer(page, ["us_finding"], "us_inner_wall");
+          await choose(`us_finding-${finding}`);
+          await page.locator("#us_size").fill(size);
+          await choose("peritoneal-us_unexplained_ascites_or_nodules");
+          await expect(page.locator("#us_solid_component-none")).not.toBeChecked();
+          await expect(page.locator("#us_inner_wall-irregular")).toHaveCount(0);
+          await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+          await calc.click();
+          await expect(alert).toContainText("Ascites or peritoneal nodules are present");
+          await expect(alert).toContainText(/solid component/i);
+          await expect(copy).toHaveCount(0);
+          await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+          expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+          const deferred = await printedReportText(page);
+          expect(deferred).toContain("Ascitesorperitonealnodulesarepresent");
+          expect(deferred).not.toMatch(/O-RADSUS[1-5]-|Referraltogynecologiconcologist/);
+
+          await choose("us_solid_component-none");
+          await expect(page.locator("#us_inner_wall-irregular")).not.toBeChecked();
+          await choose("us_inner_wall-smooth");
+          await choose("peritoneal-us_unexplained_ascites_or_nodules");
+          await calc.click();
+          await expect(alert).toContainText("Ascites or peritoneal nodules are present");
+          await expect(copy).toHaveCount(0);
+          if (!contour) {
+            await choose("peritoneal-none");
+            await calc.click();
+            await expect(page.getByRole("status", { name: "Calculator results" })).toContainText("O-RADS US 2");
+          }
+          await choose("us_inner_wall-irregular");
+          await choose("peritoneal-us_unexplained_ascites_or_nodules");
+          await calc.click();
+          await copy.click();
+          const confirmed = await page.evaluate(() => navigator.clipboard.readText());
+          expect(confirmed).toContain("O-RADS US 5");
+          expect(confirmed).toContain("Referral to gynecologic oncologist");
+          expect(confirmed).toContain("Imaging per gynecologic oncology protocol");
+          expect(await printedReportText(page)).toContain("Referraltogynecologiconcologist");
+        });
+      }
+    }
+
     test("reconciles a retained solid-lesion outer contour with a cyst lacking solid tissue", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Uses Chromium clipboard and printed PDF.");
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
