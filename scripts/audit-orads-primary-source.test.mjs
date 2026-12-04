@@ -163,7 +163,8 @@ pageContains(classicBenign, "Typical Hemorrhagic Cyst", ">5 cm but <10 cm: Follo
   "Early postmenopausal (<5 years)", "Late postmenopausal (≥5 years)", "recategorize using other lexicon descriptors",
   "Typical Dermoid Cyst", "≤3 cm: May consider follow-up US in 12 months",
   "Typical Endometrioma", "Typical Paraovarian Cyst Simple cyst separate from the ovary Imaging: None Clinical: Gynecologist",
-  "As needed for management of clinical issues");
+  "Fluid collection with ovary at margin or suspended within that conforms to adjacent pelvic organs",
+  "Anechoic, fluid – filled tubular structure", "As needed for management of clinical issues");
 const hemorrhagic = { us_finding: "typical_hemorrhagic_cyst" };
 for (const [finding, status, size, timing, management] of [
   ["typical_hemorrhagic_cyst", "premenopausal", "5", "", /no routine imaging/i],
@@ -174,7 +175,8 @@ for (const [finding, status, size, timing, management] of [
   ["typical_endometrioma", "premenopausal", "9.99", "", /if not surgically excised.*12 months/i],
   ["typical_endometrioma", "postmenopausal", "9.99", "", /confirm.*2–3 months.*12 months/i],
 ]) {
-  const result = assess("us", { us_finding: finding, us_menopausal: status, us_size: size, us_postmenopause_timing: timing }, 2);
+  const result = assess("us", { us_finding: finding, us_menopausal: status, us_size: size, us_postmenopause_timing: timing,
+    ...(finding === "typical_endometrioma" && { us_inner_wall: "smooth" }) }, 2);
   assert.match(result.Management, management);
 }
 for (const size of ["5", "10"]) {
@@ -214,7 +216,8 @@ for (const finding of ["normal", "normal_or_premenopausal_physiologic", "normal_
   withholdUS({ us_finding: finding, us_color_score: "4" });
 }
 for (const finding of ["typical_hemorrhagic_cyst", "typical_dermoid", "typical_endometrioma"]) {
-  const lesion = { us_finding: finding, us_menopausal: "premenopausal", us_size: "8" };
+  const lesion = { us_finding: finding, us_menopausal: "premenopausal", us_size: "8",
+    ...(finding === "typical_endometrioma" && { us_inner_wall: "smooth" }) };
   assess("us", { ...lesion, us_color_score: "1", us_flow_location: "none" }, 2);
   for (const color of ["2", "3", "4"]) {
     for (const location of ["", "none", "internal", "uncertain"]) {
@@ -225,6 +228,26 @@ for (const finding of ["typical_hemorrhagic_cyst", "typical_dermoid", "typical_e
     if (finding === "typical_hemorrhagic_cyst") withholdUS(septal);
     else assess("us", septal, 2);
   }
+}
+// The classic endometrioma row requires smooth inner walls and all septa.
+pageContains(classicBenign, "smooth inner walls/septation(s)");
+const endometrioma = { us_finding: "typical_endometrioma", us_size: "4", us_menopausal: "premenopausal",
+  us_color_score: "4", us_flow_location: "septa" };
+for (const wall of ["", "irregular", "uncertain"]) withholdUS({ ...endometrioma, us_inner_wall: wall });
+assess("us", { ...endometrioma, us_inner_wall: "smooth" }, 2);
+assess("us", { ...endometrioma, us_finding: "bilocular", us_solid_component: "none", us_inner_wall: "irregular" }, 4);
+
+// An isolated color score can be inactive for a smooth bilocular cyst. An
+// explicit flow observation that directly contradicts it still needs reconciliation.
+const smoothBilocular = { us_finding: "bilocular", us_size: "8", us_menopausal: "premenopausal",
+  us_inner_wall: "smooth", us_solid_component: "none" };
+for (const score of ["2", "3", "4"]) {
+  withholdUS({ ...smoothBilocular, us_color_score: score, us_flow_location: "none" });
+  assess("us", { ...smoothBilocular, us_color_score: score }, 2);
+  assess("us", { ...smoothBilocular, us_color_score: score, us_flow_location: "septa" }, 2);
+}
+for (const location of ["wall_peripheral", "septa", "internal", "uncertain"]) {
+  withholdUS({ ...smoothBilocular, us_color_score: "1", us_flow_location: location });
 }
 // Late postmenopause precludes the typical hemorrhagic subtype. An ovarian
 // lesion of this size with qualifying peritoneal disease still meets US 5.
@@ -244,14 +267,27 @@ for (const finding of ["unilocular", "bilocular"]) {
     us_size: "8", us_color_score: "4", us_flow_location: "internal" });
 }
 assess("us", { ...hemorrhagic, us_menopausal: "premenopausal", us_size: "10" }, 3);
-const extraovarian = assess("us", { us_finding: "classic_extraovarian", us_size: "10" }, 2);
-assert.match(extraovarian.Management, /no routine imaging follow-up.*gynecologist.*as clinically needed/i);
+// The old ovarian group established origin, but did not confirm the morphology
+// of the inner walls and septa. Ten cm with qualifying peritoneum independently
+// meets US 5. A historical group that included extraovarian lesions lacks that premise.
+const oldOvarian = { us_finding: "classic_ovarian", us_menopausal: "premenopausal", us_size: "10", us_inner_wall: "irregular" };
+withholdUS(oldOvarian);
+assertUS5({ ...oldOvarian, peritoneal: usPositive });
+withholdUS({ ...oldOvarian, us_finding: "classic_benign", peritoneal: usPositive });
+for (const finding of ["simple_paraovarian", "peritoneal_inclusion", "hydrosalpinx"]) {
+  const result = assess("us", { us_finding: finding, us_size: "10" }, 2);
+  assert.match(result.Management, /no routine imaging follow-up.*gynecologist.*as clinically needed/i);
+}
+for (const finding of ["classic_extraovarian", "extraovarian_other"]) withholdUS({ us_finding: finding, us_size: "10" });
+for (const location of ["septa", "internal"]) {
+  withholdUS({ us_finding: "simple_paraovarian", us_size: "10", us_color_score: "3", us_flow_location: location });
+}
 
 // The US algorithm's caveat limits automatic upgrades to baseline US 3 or 4.
 pageContains(usAlgorithm, "upgrades O-RADS 3 and 4 lesions to O-RADS 5",
   "consider other etiologies of ascites in O-RADS categories 1 and 2");
 assertUS5({ us_finding: "typical_dermoid", us_size: "10", peritoneal: usPositive });
-assertClarifyUS({ us_finding: "classic_extraovarian", us_size: "10", peritoneal: usPositive });
+assertClarifyUS({ us_finding: "peritoneal_inclusion", us_size: "10", peritoneal: usPositive });
 assertClarifyUS({ us_finding: "simple_ovarian_cyst", us_menopausal: "premenopausal", us_size: "8", peritoneal: "uncertain" });
 
 // US page 1: smooth non-simple unilocular and smooth bilocular cysts without solid components share these rows.
@@ -778,7 +814,6 @@ assertMRI5({ ...disputedLocules, mri_solid_tissue: "enhancing_non_dark", ...high
 
 pageContains(us, "Unilocular cyst, ≥4 pps", "solid component = protrudes ≥3 mm");
 pageContains(usLexicon, "Simple cyst (unilocular, anechoic, smooth)", "crenulated inner walls");
-pageContains(classicBenign, "smooth inner walls/septation(s)");
 for (const us_finding of ["simple_ovarian_cyst", "physiologic_follicle", "typical_endometrioma"]) {
   const inputs = { us_finding, us_menopausal: "premenopausal", us_size: "2", us_inner_wall: "irregular" };
   const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", ...inputs });
@@ -867,7 +902,8 @@ const menopause = ["premenopausal", "postmenopausal"];
 const colors = ["1", "2", "3", "4"];
 const cyst = { us_size: sizes, us_menopausal: menopause };
 const complete = [
-  ...combinations({ us_finding: ["simple_ovarian_cyst", "typical_dermoid", "typical_endometrioma"], ...cyst }),
+  ...combinations({ us_finding: ["simple_ovarian_cyst", "typical_dermoid"], ...cyst }),
+  ...combinations({ us_finding: ["typical_endometrioma"], ...cyst, us_inner_wall: ["smooth"] }),
   ...combinations({ us_finding: ["typical_hemorrhagic_cyst"], us_menopausal: ["premenopausal"], us_size: sizes }),
   ...combinations({ us_finding: ["typical_hemorrhagic_cyst"], us_menopausal: ["postmenopausal"],
     us_postmenopause_timing: ["early_lt5", "late_ge5"], us_size: sizes }),
@@ -880,6 +916,27 @@ const complete = [
   ...combinations({ us_finding: ["solid_80_percent"], us_solid_contour: ["smooth"], us_color_score: ["2", "3"], us_shadowing: ["no", "broad_diffuse"] }),
   { us_finding: "solid_80_percent", us_solid_contour: "irregular" },
 ];
+// A pair of opposed observations is clinically different from an isolated
+// color score. Check every table row, including rows that do not use color
+// score. Only an independent US 5 result may retain management, with a warning.
+let opposedFlowCases = 0;
+for (const lesion of complete) {
+  for (const peritoneal of ["none", usPositive]) {
+    for (const [score, location] of [["1", "wall_peripheral"], ["1", "septa"], ["1", "internal"],
+      ["1", "uncertain"], ["2", "none"], ["3", "none"], ["4", "none"]]) {
+      const inputs = { ...lesion, peritoneal, us_color_score: score, us_flow_location: location };
+      const result = compute({ modality: "us", study_complete: "yes", ...inputs });
+      if (result["O-RADS Category"]) {
+        assert.match(result["O-RADS Category"], /^O-RADS US 5/, JSON.stringify(inputs));
+        assert.match(result["Doppler findings"] ?? "", /flow|Doppler/i, JSON.stringify(inputs));
+      } else {
+        assert.ok(result.Error && !result.Management, JSON.stringify(inputs));
+      }
+      opposedFlowCases++;
+    }
+  }
+}
+console.log(`US Doppler reconciliation: ${opposedFlowCases} opposed observations across source-table rows`);
 // With contradictory menopause data, any management we report must be valid under
 // both documented possibilities. Compare the pre- and postmenopausal rows for each
 // supported morphology, including the <=3 cm smooth unilocular and bilocular rows.

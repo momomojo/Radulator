@@ -4,6 +4,81 @@
   "version": "us-v2022-simple-cyst-and-active-exam",
   "cases": [
     {
+      "id": "bilocular-eight-cm-opposed-flow-observations",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_menopausal": "premenopausal", "peritoneal": "none", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "8", "us_color_score": "4", "us_flow_location": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Both flow and no flow"}]}
+    },
+    {
+      "id": "bilocular-eight-cm-true-wall-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_menopausal": "premenopausal", "peritoneal": "none", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "8", "us_color_score": "4", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Management", "includes": "6 months"}]}
+    },
+    {
+      "id": "bilocular-ten-cm-flow-conflict-and-peritoneal-disease",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "10", "us_color_score": "4", "us_flow_location": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Doppler findings", "includes": "Both flow and no flow"}]}
+    },
+    {
+      "id": "unilocular-cyst-with-conflicting-no-flow-and-wall-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_menopausal": "premenopausal", "peritoneal": "none", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "8", "us_color_score": "1", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Both flow and no flow"}]}
+    },
+    {
+      "id": "endometrioma-with-vascular-septa-requires-wall-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "4", "us_color_score": "3", "us_flow_location": "septa"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "all inner walls and septations are smooth"}]}
+    },
+    {
+      "id": "endometrioma-with-irregular-vascular-septum-needs-locularity",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "4", "us_inner_wall": "irregular", "us_flow_location": "septa", "us_color_score": "3"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "locule count and solid component status"}]}
+    },
+    {
+      "id": "bilocular-irregular-septum-without-solid-tissue",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "4", "us_solid_component": "none", "us_inner_wall": "irregular", "us_flow_location": "septa", "us_color_score": "3"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4"}, {"key": "Management", "includes": "gynecologic oncology consultation"}]}
+    },
+    {
+      "id": "simple-paraovarian-vascular-septa-recharacterize",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_paraovarian", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "4", "us_flow_location": "septa", "us_color_score": "2"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "true intervening septum"}]}
+    },
+    {
+      "id": "true-tubal-folds-versus-retained-intervening-septa",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "hydrosalpinx", "us_menopausal": "premenopausal", "peritoneal": "none", "us_flow_location": "septa", "us_color_score": "2"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "endosalpingeal fold"}]}
+    },
+    {
+      "id": "typical-hydrosalpinx-anechoic-fluid-filled-tube",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "hydrosalpinx", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "12"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}]}
+    },
+    {
+      "id": "inclusion-cyst-flow-confined-to-septa",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "peritoneal_inclusion", "us_menopausal": "premenopausal", "peritoneal": "none", "us_flow_location": "septa", "us_color_score": "3"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}]}
+    },
+    {
+      "id": "atypical-extraovarian-pattern-is-ungraded",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "extraovarian_other", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_size": "11"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "atypical or uncertain pattern"}]}
+    },
+    {
+      "id": "historical-extraovarian-subtype-missing",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_extraovarian", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_size": "15"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "specific extraovarian pattern"}]}
+    },
+    {
+      "id": "historical-ovarian-subtype-required-at-10",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_ovarian", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "10", "us_inner_wall": "irregular"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "typical ovarian lesion subtype"}]}
+    },
+    {
+      "id": "ten-cm-atypical-endometrioma-with-solid-tissue-and-peritoneal-disease",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_size": "10", "us_solid_component": "nonpapillary"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Lesion morphology", "includes": "Recharacterize"}]}
+    },
+    {
       "id": "corpus-luteum-atypical-3.01",
       "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_size": "3.01", "us_flow_location": "wall_peripheral"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "slightly larger"}]}
@@ -90,17 +165,17 @@
     },
     {
       "id": "endometrioma-color-3-and-no-flow-is-contradictory",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_endometrioma", "peritoneal": "none", "us_size": "4", "us_color_score": "3", "us_flow_location": "none"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_endometrioma", "us_inner_wall": "smooth", "peritoneal": "none", "us_size": "4", "us_color_score": "3", "us_flow_location": "none"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Both flow and no flow"}]}
     },
     {
       "id": "typical_endometrioma-septal-flow",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_endometrioma", "peritoneal": "none", "us_size": "4", "us_color_score": "3", "us_flow_location": "septa"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_endometrioma", "us_inner_wall": "smooth", "peritoneal": "none", "us_size": "4", "us_color_score": "3", "us_flow_location": "septa"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}]}
     },
     {
       "id": "typical_endometrioma-uncertain-flow",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_endometrioma", "peritoneal": "none", "us_size": "4", "us_color_score": "2", "us_flow_location": "uncertain"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_endometrioma", "us_inner_wall": "smooth", "peritoneal": "none", "us_size": "4", "us_color_score": "2", "us_flow_location": "uncertain"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm the Doppler flow location"}]}
     },
     {
@@ -140,7 +215,7 @@
     },
     {
       "id": "extraovarian-fluid-collection-with-internal-doppler",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_extraovarian", "us_size": "11", "us_color_score": "4", "us_flow_location": "internal", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "peritoneal_inclusion", "us_size": "11", "us_color_score": "4", "us_flow_location": "internal", "peritoneal": "us_unexplained_ascites_or_nodules"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "normal ovarian tissue within a peritoneal inclusion cyst"}, {"key": "Error", "includes": "Ascites or peritoneal nodules are present"}]}
     },
     {
@@ -400,7 +475,7 @@
     },
     {
       "id": "typical-endometrioma-with-documented-papillary-tissue-and-ascites",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "us_unexplained_ascites_or_nodules", "us_solid_component": "papillary_4_plus"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_inner_wall": "smooth", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "us_unexplained_ascites_or_nodules", "us_solid_component": "papillary_4_plus"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid morphology conflicts"}, {"key": "Error", "includes": "Recharacterize"}, {"key": "Error", "includes": "Ascites or peritoneal nodules are present."}]}
     },
     {
@@ -410,7 +485,7 @@
     },
     {
       "id": "typical-extraovarian-with-solid-lesion-contour",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_extraovarian", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "none", "us_solid_contour": "irregular"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_paraovarian", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "none", "us_solid_contour": "irregular"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid morphology conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
     },
     {
@@ -430,12 +505,12 @@
     },
     {
       "id": "endometrioma-under-10-conflicting-menopause-matters-for-surveillance",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_size": "4", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "none"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_inner_wall": "smooth", "us_size": "4", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "none"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "conflicts with premenopause"}]}
     },
     {
       "id": "endometrioma-at-10-positive-peritoneum-independent-of-conflicting-menopause",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_size": "10", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_inner_wall": "smooth", "us_size": "10", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "us_unexplained_ascites_or_nodules"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 5"}, {"key": "Management", "equals": "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol."}]}
     },
     {
@@ -535,28 +610,28 @@
     },
     {
       "id": "endometrioma-before-menopause",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_size": "9.99", "us_menopausal": "premenopausal", "peritoneal": "none"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_inner_wall": "smooth", "us_size": "9.99", "us_menopausal": "premenopausal", "peritoneal": "none"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 2 -"}, {"key": "Management", "includes": "If not surgically excised, follow-up ultrasound in 12 months"}]}
     },
     {
       "id": "endometrioma-after-menopause",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_size": "4", "us_menopausal": "postmenopausal", "peritoneal": "none"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_inner_wall": "smooth", "us_size": "4", "us_menopausal": "postmenopausal", "peritoneal": "none"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 2 -"}, {"key": "Management", "includes": "initial postmenopausal exam"}, {"key": "Management", "includes": "ultrasound in 2–3 months"}, {"key": "Management", "includes": "follow-up ultrasound in 12 months"}]}
     },
     {
       "id": "endometrioma-missing-menopause-with-nodules",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_size": "4", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_inner_wall": "smooth", "us_size": "4", "peritoneal": "us_unexplained_ascites_or_nodules"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "consider other causes"}]}
     },
     {
       "id": "endometrioma-at-10-unknown-menopause",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_size": "10", "peritoneal": "none"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_inner_wall": "smooth", "us_size": "10", "peritoneal": "none"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 3 -"}, {"key": "Management", "includes": "within 6 months"}]}
     },
     {
       "id": "legacy-ovarian-subtype-late-postmenopause",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_ovarian", "us_size": "10", "us_menopausal": "postmenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "us_unexplained_ascites_or_nodules"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "Select the typical ovarian lesion subtype"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Lesion morphology", "includes": "Select the typical ovarian lesion subtype"}]}
     },
     {
       "id": "legacy-ovarian-subtype-unknown-premenopausal-follow-up",
@@ -2145,18 +2220,18 @@
     },
     {
       "id": "classic-extraovarian-lesion-over-10cm-is-us2",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_extraovarian", "us_size": "12", "peritoneal": "none"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_paraovarian", "us_size": "12", "peritoneal": "none"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "includes": "No routine imaging follow-up"}]}
     },
     {
       "id": "large-classic-extraovarian-lesion-with-peritoneal-findings-requires-review",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_extraovarian", "us_size": "12", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_paraovarian", "us_size": "12", "peritoneal": "us_unexplained_ascites_or_nodules"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "consider other causes"}]}
     },
     {
       "id": "peritoneal-finding-with-classic-ovarian-us2-requires-review",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_ovarian", "us_size": "4", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "consider other causes"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present"}, {"key": "Error", "includes": "Select the typical ovarian lesion subtype"}]}
     },
     {
       "id": "qualifying-peritoneal-finding-with-classic-ovarian-us3",

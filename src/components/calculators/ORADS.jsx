@@ -22,6 +22,7 @@ const LEGACY_FINDING_PROMPTS = {
     normal: "Confirm a normal ovary or a physiologic finding in a premenopausal patient.",
     normal_or_premenopausal_physiologic: "Confirm a normal ovary or a physiologic finding in a premenopausal patient.",
     classic_ovarian: "Select the typical ovarian lesion subtype (hemorrhagic cyst, dermoid or endometrioma).",
+    classic_extraovarian: "Select the specific extraovarian pattern and confirm its anatomy before assigning a category or follow-up.",
     simple_cyst: "Confirm the simple cyst is ovarian in origin or select the corresponding extraovarian finding.",
     solid: "Confirm the lesion is at least 80% solid or select its cystic morphology.",
     multilocular: "Confirm the number of locules. Select bilocular (2) or multilocular (3 or more).",
@@ -46,7 +47,7 @@ const US_CYST_LOCULE_LABELS = {
   multilocular_3_plus: "Multilocular",
 };
 const US_POSITIVE_CYST_COMPONENTS = ["nonpapillary", "papillary_1_3", "papillary_4_plus", "solid"];
-const US_EXCLUDES_IRREGULAR_WALL = new Set(["normal_ovary", "physiologic_follicle", "simple_ovarian_cyst", "typical_endometrioma"]);
+const US_EXCLUDES_IRREGULAR_WALL = new Set(["normal_ovary", "physiologic_follicle", "simple_ovarian_cyst", "simple_paraovarian", "typical_endometrioma"]);
 const US_MANAGEMENT_CONTEXT = "Initial management guidance is for average-risk patients without acute symptoms.";
 const US_LESION_FIELDS = ["us_size", "us_postmenopause_timing", "us_solid_component", "us_inner_wall", "us_solid_contour", "us_color_score", "us_flow_location", "us_shadowing", "peritoneal"];
 const US_PHYSIOLOGIC = ["physiologic_follicle", "physiologic_corpus_luteum"];
@@ -56,11 +57,17 @@ const US_CLASSIC_OVARIAN = {
   typical_dermoid: "Typical dermoid cyst",
   typical_endometrioma: "Typical endometrioma",
 };
-const US_FLOW_LOCATION_FINDINGS = new Set([...US_PHYSIOLOGIC, "simple_ovarian_cyst", ...Object.keys(US_CLASSIC_OVARIAN), "classic_ovarian", "classic_extraovarian"]);
+const US_EXTRAOVARIAN_PATTERNS = [
+  { value: "simple_paraovarian", label: "Simple paraovarian cyst separate from the ovary (unilocular, anechoic and smooth)" },
+  { value: "peritoneal_inclusion", label: "Peritoneal inclusion cyst conforming to adjacent pelvic organs, with the ovary at its margin or suspended within it" },
+  { value: "hydrosalpinx", label: "Hydrosalpinx with an anechoic, fluid-filled tubular shape, with or without incomplete septa or endosalpingeal folds" },
+];
+const US_EXTRAOVARIAN_FINDINGS = US_EXTRAOVARIAN_PATTERNS.map(({ value }) => value);
+const US_FLOW_LOCATION_FINDINGS = new Set([...US_PHYSIOLOGIC, "simple_ovarian_cyst", ...Object.keys(US_CLASSIC_OVARIAN), "classic_ovarian", ...US_EXTRAOVARIAN_FINDINGS]);
 const US_POSITIVE_FLOW_LOCATIONS = ["wall_peripheral", "septa", "internal", "uncertain"];
 const US_FINDINGS_WITHOUT_SOLID_TISSUE = new Set([
   "normal_ovary", ...US_PHYSIOLOGIC, ...US_LEGACY_NORMAL, "simple_ovarian_cyst",
-  ...Object.keys(US_CLASSIC_OVARIAN), "classic_ovarian", "classic_extraovarian",
+  ...Object.keys(US_CLASSIC_OVARIAN), "classic_ovarian", ...US_EXTRAOVARIAN_FINDINGS,
 ]);
 const MRI_TIC_FIELDS = ["mri_tic", "mri_myometrial_reference", "mri_tic_slope", "mri_nondce_comparison"];
 const MRI_ACQUISITION_FIELDS = ["mri_dce_interval_s", "mri_nondce_delay_s", ...MRI_TIC_FIELDS];
@@ -205,20 +212,17 @@ Key concepts:
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
       opts: [
         { value: "normal_ovary", label: "Normal ovary, no focal lesion" },
-        { value: "physiologic_follicle", label: "Physiologic follicle (≤3 cm, premenopausal)" },
+        { value: "physiologic_follicle", label: "Physiologic follicle (simple unilocular, anechoic, smooth cyst ≤3 cm in premenopause)" },
         { value: "physiologic_corpus_luteum", label: "Physiologic corpus luteum (thick-walled or solid-appearing, peripheral flow without internal flow, typically ≤3 cm, premenopausal)" },
         {
           value: "simple_ovarian_cyst",
           label: "Simple ovarian cyst (unilocular, anechoic, smooth thin wall)",
         },
-        { value: "typical_hemorrhagic_cyst", label: "Typical hemorrhagic cyst pattern (unilocular, no internal flow, reticular fibrin strands or retractile clot)" },
-        { value: "typical_dermoid", label: "Typical ovarian dermoid (≤3 locules, no internal flow, shadowing echogenic material, lines and dots, or floating echogenic spheres)" },
-        { value: "typical_endometrioma", label: "Typical ovarian endometrioma (≤3 locules, smooth walls, homogeneous ground-glass echoes, no internal flow)" },
-        {
-          value: "classic_extraovarian",
-          label:
-            "Typical benign extraovarian lesion (simple paraovarian cyst, peritoneal inclusion cyst, or hydrosalpinx)",
-        },
+        { value: "typical_hemorrhagic_cyst", label: "Typical hemorrhagic cyst (unilocular, no internal flow, fine intersecting fibrin strands or an avascular retractile clot with straight, concave or angular margins)" },
+        { value: "typical_dermoid", label: "Typical ovarian dermoid (≤3 locules, no internal flow, with shadowing hyperechoic material, hyperechoic lines and dots, or floating echogenic spheres)" },
+        { value: "typical_endometrioma", label: "Typical ovarian endometrioma (≤3 locules, homogeneous ground-glass echoes, no internal flow, all inner walls and septations smooth)" },
+        ...US_EXTRAOVARIAN_PATTERNS,
+        { value: "extraovarian_other", label: "Other or uncertain extraovarian morphology" },
         { value: "unilocular", label: "Unilocular non-simple cyst (one locule)" },
         { value: "bilocular", label: "Bilocular cyst (2 locules)" },
         { value: "multilocular_3_plus", label: "Multilocular cyst (≥3 locules)" },
@@ -258,7 +262,7 @@ Key concepts:
       label: "Solid Component (≥3 mm)",
       helpText: "Exclude blood products and dermoid contents. A papillary projection is surrounded by fluid on three sides.",
       type: "radio",
-      clearOnChange: ["us_inner_wall", "us_color_score", "peritoneal"],
+      clearOnChange: ["us_inner_wall", "us_color_score", "us_flow_location", "peritoneal"],
       showIf: ({ modality, study_complete, us_finding }) =>
         modality === "us" && study_complete === "yes" && Object.hasOwn(US_CYST_LOCULE_LABELS, us_finding),
       opts: [
@@ -272,21 +276,23 @@ Key concepts:
     {
       id: "us_inner_wall",
       label: "Inner Wall/Septation Morphology",
+      helpText: "Assess all inner walls and every septum. A typical endometrioma requires smooth inner walls and smooth septations. For atypical morphology select the actual locule count and characterize any solid component under Primary US Finding.",
       type: "radio",
-      clearOnChange: ["us_color_score", "peritoneal"],
+      clearOnChange: ({ us_finding }) => us_finding === "typical_endometrioma" ? ["peritoneal"] : ["us_color_score", "us_flow_location", "peritoneal"],
       showIf: ({ modality, study_complete, us_finding, us_solid_component }) =>
         modality === "us" && study_complete === "yes" &&
-        Object.hasOwn(US_CYST_LOCULE_LABELS, us_finding) && us_solid_component === "none",
+        (us_finding === "typical_endometrioma" || (Object.hasOwn(US_CYST_LOCULE_LABELS, us_finding) && us_solid_component === "none")),
       opts: [
         { value: "smooth", label: "Smooth" },
         { value: "irregular", label: "Irregular (<3 mm in height)" },
+        { value: "other", label: "Other, uncertain or a protrusion ≥3 mm", showIf: ({ us_finding }) => us_finding === "typical_endometrioma" },
       ],
     },
     {
       id: "us_solid_contour",
       label: "Solid Lesion Outer Contour",
       type: "radio",
-      clearOnChange: ["us_color_score", "us_shadowing", "peritoneal"],
+      clearOnChange: ["us_color_score", "us_flow_location", "us_shadowing", "peritoneal"],
       showIf: ({ modality, study_complete, us_finding }) =>
         modality === "us" && study_complete === "yes" && us_finding === "solid_80_percent",
       opts: [
@@ -301,7 +307,7 @@ Key concepts:
       type: "radio",
       clearOnChange: ["us_flow_location", "us_shadowing", "peritoneal"],
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes" &&
-        (US_FLOW_LOCATION_FINDINGS.has(vals.us_finding) || usUsesColorScore(vals) ||
+        (US_FLOW_LOCATION_FINDINGS.has(vals.us_finding) || usUsesColorScore(vals) || (vals.us_color_score && vals.us_flow_location) ||
           ((vals.us_finding === "normal_ovary" || US_LEGACY_NORMAL.includes(vals.us_finding)) && (vals.us_color_score || vals.us_flow_location))),
       opts: [
         { value: "1", label: "CS 1 - No flow" },
@@ -762,6 +768,7 @@ function reconcileUSLesionType(vals, peritoneal) {
   const findings = vals.us_finding === "solid_80_percent" ? Object.keys(US_CYST_LOCULE_LABELS) : [vals.us_finding];
   if (atypicalOvarian) findings.push(...Object.keys(US_CYST_LOCULE_LABELS));
   let reportedCyst;
+  let cystMorphologyWarning;
   for (const finding of findings) {
     // Older forms used the same component answers at different locule counts.
     const genericCyst = Object.hasOwn(US_CYST_LOCULE_LABELS, finding);
@@ -771,15 +778,16 @@ function reconcileUSLesionType(vals, peritoneal) {
     if (!genericCyst) components = [""];
     else if (!component) components = unilocular ? ["none", "nonpapillary", "papillary_1_3", "papillary_4_plus"] : ["none", "solid"];
     for (const value of components) {
-      const innerWall = atypicalOvarian && finding === vals.us_finding ? "" : vals.us_inner_wall;
+      const innerWall = atypicalOvarian && finding === vals.us_finding ? "smooth" : vals.us_inner_wall;
       const cyst = assessCoherentUSFinding({ ...vals, us_finding: finding, us_solid_contour: "", us_inner_wall: innerWall, us_solid_component: value }, peritoneal);
       if (cyst["O-RADS Category"] !== US_HIGH_RISK) return unresolved;
       if (findings.length === 1 && components.length === 1) reportedCyst = cyst.Lesion;
+      if (cyst["Lesion morphology"]) cystMorphologyWarning = cyst["Lesion morphology"];
       if (cyst["Doppler findings"]) dopplerWarning = cyst["Doppler findings"];
     }
   }
   const lesion = reportedCyst ? `Reported cystic finding (${reportedCyst}) with a competing primarily solid description.` : "Adnexal lesion with competing cystic and primarily solid descriptions";
-  const result = { ...usMorphologyResult(US_HIGH_RISK, lesion), "Lesion morphology": warning };
+  const result = { ...usMorphologyResult(US_HIGH_RISK, lesion), "Lesion morphology": cystMorphologyWarning ? `${warning} ${cystMorphologyWarning}` : warning };
   if (dopplerWarning) result["Doppler findings"] = dopplerWarning;
   return peritoneal === "present"
     ? { ...result, "Critical Finding": "Peritoneal disease with a qualifying adnexal lesion." }
@@ -788,21 +796,26 @@ function reconcileUSLesionType(vals, peritoneal) {
 
 function assessCoherentUSFinding(vals, peritoneal) {
   const { us_finding } = vals;
-  if (vals.us_menopausal !== "premenopausal" && (US_LEGACY_NORMAL.includes(us_finding) ||
-      us_finding === "classic_ovarian" && !(vals.us_menopausal === "postmenopausal" && vals.us_postmenopause_timing === "early_lt5"))) {
+  if (vals.us_menopausal !== "premenopausal" && US_LEGACY_NORMAL.includes(us_finding)) {
     return assessmentError(LEGACY_FINDING_PROMPTS.us[us_finding], "us", peritoneal);
   }
+  let discrepancy;
   if (US_FINDINGS_WITHOUT_SOLID_TISSUE.has(us_finding) && US_POSITIVE_CYST_COMPONENTS.includes(vals.us_solid_component)) {
-    return assessmentError("Recorded solid morphology conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.", "us", peritoneal);
+    discrepancy = "Recorded solid morphology conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.";
+  } else if (us_finding !== "typical_endometrioma" && vals.us_inner_wall === "irregular" && US_EXCLUDES_IRREGULAR_WALL.has(us_finding)) {
+    discrepancy = "The recorded irregular inner wall conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.";
   }
-  if (vals.us_inner_wall === "irregular" && US_EXCLUDES_IRREGULAR_WALL.has(us_finding)) {
-    return assessmentError("The recorded irregular inner wall conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.", "us", peritoneal);
+  let baseline;
+  if (discrepancy) {
+    const ovarian = us_finding === "simple_ovarian_cyst" || us_finding === "classic_ovarian" || Object.hasOwn(US_CLASSIC_OVARIAN, us_finding);
+    baseline = ovarian ? unresolvedOvarianPattern(discrepancy, parsePositiveDecimal(vals.us_size)) : { Error: discrepancy };
+  } else {
+    baseline = us_finding === "simple_ovarian_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(vals);
   }
-  const baseline = us_finding === "simple_ovarian_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(vals);
   const result = applyUSPeritoneal(baseline, peritoneal);
-  if (baseline.Error && result.Error) return result;
   const flow = usFlowClarification(vals, baseline["O-RADS Category"]);
   if (!flow) return result;
+  if (baseline.Error && result.Error) return { Error: `${result.Error} ${flow}` };
   if (result["O-RADS Category"] !== US_HIGH_RISK) return assessmentError(flow, "us", peritoneal);
   // A valid peritoneal criterion is independent of the exact color score on
   // US 3–5 rows. With no such criterion, confirm that every competing CS gives US 5.
@@ -826,6 +839,9 @@ function usFlowClarification(vals, category) {
   const score = String(us_color_score ?? "");
   const positiveScore = ["2", "3", "4"].includes(score);
   const knownFlow = US_POSITIVE_FLOW_LOCATIONS.includes(location);
+  if ((score === "1" && knownFlow) || (positiveScore && location === "none")) {
+    return "Reconcile the Doppler color score and flow location. Both flow and no flow were recorded in the lesion.";
+  }
   if (finding === "normal_ovary" || US_LEGACY_NORMAL.includes(finding)) {
     return positiveScore || knownFlow
       ? "Reconcile the recorded lesion flow with the normal or combined ovarian finding. Identify the lesion or correct the Doppler observation. Surrounding ovarian perfusion is excluded from the lesion color score." : "";
@@ -838,17 +854,20 @@ function usFlowClarification(vals, category) {
   if ((score && !["1", "2", "3", "4"].includes(score)) || (location && !knownFlow && location !== "none")) {
     return "Reconfirm the Doppler color score and flow location using the current choices.";
   }
-  if ((score === "1" && knownFlow) || (positiveScore && location === "none")) {
-    return "Reconcile the Doppler color score and flow location. Both flow and no flow were recorded in the lesion.";
-  }
   if (!named) return "";
-  if (finding === "classic_extraovarian" && (location === "internal" || location === "uncertain" || (positiveScore && !location))) {
+  if (US_EXTRAOVARIAN_FINDINGS.includes(finding) && (location === "internal" || location === "uncertain" || (positiveScore && !location))) {
     return "Recharacterize the extraovarian finding. Confirm whether Doppler flow is confined to the wall, septa, or normal ovarian tissue within a peritoneal inclusion cyst, or arises in vascular lesion tissue.";
+  }
+  if (finding === "hydrosalpinx" && location === "septa") {
+    return "Recharacterize the tubular finding. Confirm whether the recorded vascular structure is an endosalpingeal fold or a true intervening septum.";
+  }
+  if (finding === "simple_paraovarian" && location === "septa") {
+    return "Recharacterize the extraovarian finding. A simple paraovarian cyst cannot contain a true intervening septum with flow.";
   }
   if ((positiveScore && !location) || location === "uncertain") {
     return "Confirm the Doppler flow location before using the selected ovarian finding. Exclude flow in surrounding ovarian tissue.";
   }
-  if (location === "internal" || (location === "septa" && !["typical_dermoid", "typical_endometrioma", "classic_extraovarian"].includes(finding))) {
+  if (location === "internal" || (location === "septa" && !["typical_dermoid", "typical_endometrioma", "peritoneal_inclusion"].includes(finding))) {
     return "The recorded Doppler flow location is incompatible with the selected ovarian finding. Recharacterize the lesion using its current morphology.";
   }
   if (finding === "physiologic_corpus_luteum" && location !== "wall_peripheral") {
@@ -1124,25 +1143,33 @@ function pendingUSDescriptor(value, error, eligibleLesion) {
   return { Error: error, peritonealEligibleLesion: (value == null || value === "") && eligibleLesion };
 }
 
-function classicOvarianUS({ us_finding, us_menopausal, us_postmenopause_timing }, size) {
+// A confirmed ovarian lesion ≥10 cm qualifies with peritoneal disease even
+// when its exact morphology is unresolved. The uncertain subtype adds no reassurance.
+function unresolvedOvarianPattern(reason, size) {
+  return { Error: reason, morphologyWarning: reason, peritonealEligibleLesion: size >= 10 && `Ovarian lesion ${size} cm` };
+}
+
+function classicOvarianUS({ us_finding, us_menopausal, us_postmenopause_timing, us_inner_wall }, size) {
   const pre = us_menopausal === "premenopausal";
   const post = us_menopausal === "postmenopausal";
   const hemorrhagic = us_finding === "typical_hemorrhagic_cyst";
+  if (us_finding === "classic_ovarian") return unresolvedOvarianPattern(LEGACY_FINDING_PROMPTS.us.classic_ovarian, size);
+  if (us_finding === "typical_endometrioma" && us_inner_wall !== "smooth") {
+    const reason = us_inner_wall === "irregular"
+      ? "The recorded irregular inner wall conflicts with a typical endometrioma. Recharacterize the cyst under Primary US Finding using its observed locule count and solid component status."
+      : "Confirm that all inner walls and septations are smooth before using the typical endometrioma pathway. For other or uncertain morphology, select the observed locule count and characterize any solid component.";
+    return unresolvedOvarianPattern(reason, size);
+  }
   if (hemorrhagic && !pre) {
     let reason;
     if (!post) reason = "Confirm menopausal status before using the typical hemorrhagic cyst pathway, or recharacterize the lesion with other O-RADS descriptors.";
     else if (us_postmenopause_timing === "late_ge5") reason = "A typical hemorrhagic cyst is not expected in late postmenopause. Recharacterize the lesion using other O-RADS descriptors.";
     else if (us_postmenopause_timing !== "early_lt5") reason = "Confirm early postmenopause (<5 years) before using the typical hemorrhagic cyst pathway, or recharacterize the lesion with other O-RADS descriptors.";
-    if (reason) {
-      // A measured ovarian lesion ≥10 cm still meets at least US 3 on the
-      // nonclassic rows. The uncertain hemorrhagic diagnosis adds no reassurance.
-      return { Error: reason, morphologyWarning: reason, peritonealEligibleLesion: size >= 10 && `Ovarian lesion ${size} cm` };
-    }
+    if (reason) return unresolvedOvarianPattern(reason, size);
   }
   if (!Number.isFinite(size)) return { Error: "Enter a positive lesion size in cm." };
-  const lesion = `${US_CLASSIC_OVARIAN[us_finding] ?? "Typical benign ovarian lesion"} ${size} cm`;
+  const lesion = `${US_CLASSIC_OVARIAN[us_finding]} ${size} cm`;
   if (size >= 10) return usMorphologyResult(US_LOW_RISK, lesion);
-  if (us_finding === "classic_ovarian") return { Error: LEGACY_FINDING_PROMPTS.us.classic_ovarian, onlyUS1Or2: true };
   if (us_finding === "typical_endometrioma" && !pre && !post) {
     return { Error: "Confirm menopausal status to select the initial imaging follow-up for a typical endometrioma.", onlyUS1Or2: true };
   }
@@ -1214,12 +1241,13 @@ function computeORADSUS(vals) {
 
   // ACR O-RADS US v2022, Classic Benign Lesions: the 10 cm boundary is ovarian only.
   if (Object.hasOwn(US_CLASSIC_OVARIAN, us_finding) || us_finding === "classic_ovarian") return classicOvarianUS(vals, size);
-  if (us_finding === "classic_extraovarian") {
+  if (us_finding === "extraovarian_other") return { Error: "Recharacterize the extraovarian finding. An atypical or uncertain pattern cannot receive a classic benign assessment." };
+  if (US_EXTRAOVARIAN_FINDINGS.includes(us_finding)) {
     const hasSize = us_size != null && String(us_size).trim() !== "";
     if (!Number.isFinite(size) && hasSize) {
       return { Error: "Enter a positive lesion size in cm." };
     }
-    const lesion = "Typical benign extraovarian lesion";
+    const lesion = US_EXTRAOVARIAN_PATTERNS.find(({ value }) => value === us_finding).label;
     const details = {
       Lesion: hasSize ? `${lesion} ${size} cm` : lesion,
       Guideline: "ACR O-RADS US v2022",
