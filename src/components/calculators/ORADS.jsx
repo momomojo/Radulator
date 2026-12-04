@@ -45,6 +45,8 @@ const US_CYST_LOCULE_LABELS = {
   bilocular: "Bilocular",
   multilocular_3_plus: "Multilocular",
 };
+const US_POSITIVE_CYST_COMPONENTS = ["nonpapillary", "papillary_1_3", "papillary_4_plus", "solid"];
+const US_EXCLUDES_IRREGULAR_WALL = new Set(["normal_ovary", "physiologic_follicle", "simple_ovarian_cyst", "typical_endometrioma"]);
 const US_MANAGEMENT_CONTEXT = "Initial management guidance is for average-risk patients without acute symptoms.";
 const US_LESION_FIELDS = ["us_size", "us_postmenopause_timing", "us_solid_component", "us_inner_wall", "us_solid_contour", "us_color_score", "us_shadowing", "peritoneal"];
 const US_PHYSIOLOGIC = ["physiologic_follicle", "physiologic_corpus_luteum"];
@@ -716,38 +718,79 @@ function assessUltrasound(vals, peritoneal) {
 }
 
 function assessUSFinding(vals, peritoneal) {
+  const hasSolidContour = ["smooth", "irregular"].includes(vals.us_solid_contour);
+  const hasCystDescriptor = ["none", ...US_POSITIVE_CYST_COMPONENTS].includes(vals.us_solid_component) ||
+    ["smooth", "irregular"].includes(vals.us_inner_wall);
+  const solidPrimary = vals.us_finding === "solid_80_percent";
+  if (solidPrimary ? hasCystDescriptor : hasSolidContour) return reconcileUSLesionType(vals, peritoneal);
+  return assessCoherentUSFinding(vals, peritoneal);
+}
+
+function reconcileUSLesionType(vals, peritoneal) {
+  const warning = "Reconcile the primary lesion type. Recharacterize the lesion because the recorded solid morphology conflicts with the other description.";
+  const unresolved = assessmentError(warning, "us", peritoneal);
+  // A predominantly solid lesion has its own outer contour. A cystic projection
+  // has no such descriptor in the US lexicon. Evaluate each plausible row separately.
+  const contours = vals.us_solid_contour ? [vals.us_solid_contour] : ["smooth", "irregular"];
+  for (const contour of contours) {
+    const solid = assessCoherentUSFinding({ ...vals, us_finding: "solid_80_percent", us_solid_contour: contour,
+      us_solid_component: "", us_inner_wall: "" }, peritoneal);
+    if (solid["O-RADS Category"] !== US_HIGH_RISK) return unresolved;
+  }
+  const namedOvarian = vals.us_finding === "simple_ovarian_cyst" || Object.hasOwn(US_CLASSIC_OVARIAN, vals.us_finding);
+  const atypicalOvarian = namedOvarian && (US_POSITIVE_CYST_COMPONENTS.includes(vals.us_solid_component) ||
+    (vals.us_inner_wall === "irregular" && US_EXCLUDES_IRREGULAR_WALL.has(vals.us_finding)));
+  const findings = vals.us_finding === "solid_80_percent" ? Object.keys(US_CYST_LOCULE_LABELS) : [vals.us_finding];
+  if (atypicalOvarian) findings.push(...Object.keys(US_CYST_LOCULE_LABELS));
+  let reportedCyst;
+  for (const finding of findings) {
+    // Older forms used the same component answers at different locule counts.
+    const genericCyst = Object.hasOwn(US_CYST_LOCULE_LABELS, finding);
+    const component = vals.us_solid_component;
+    const unilocular = finding === "unilocular";
+    let components = [component];
+    if (!genericCyst) components = [""];
+    else if (!component) components = unilocular ? ["none", "nonpapillary", "papillary_1_3", "papillary_4_plus"] : ["none", "solid"];
+    for (const value of components) {
+      const innerWall = atypicalOvarian && finding === vals.us_finding ? "" : vals.us_inner_wall;
+      const cyst = assessCoherentUSFinding({ ...vals, us_finding: finding, us_solid_contour: "", us_inner_wall: innerWall, us_solid_component: value }, peritoneal);
+      if (cyst["O-RADS Category"] !== US_HIGH_RISK) return unresolved;
+      if (findings.length === 1 && components.length === 1) reportedCyst = cyst.Lesion;
+    }
+  }
+  const lesion = reportedCyst ? `Reported cystic finding (${reportedCyst}) with a competing primarily solid description.` : "Adnexal lesion with competing cystic and primarily solid descriptions";
+  const result = { ...usMorphologyResult(US_HIGH_RISK, lesion), "Lesion morphology": warning };
+  return peritoneal === "present"
+    ? { ...result, "Critical Finding": "Peritoneal disease with a qualifying adnexal lesion." }
+    : applyUSPeritoneal(result, peritoneal);
+}
+
+function assessCoherentUSFinding(vals, peritoneal) {
   const { us_finding } = vals;
   if (vals.us_menopausal !== "premenopausal" && (US_LEGACY_NORMAL.includes(us_finding) ||
       us_finding === "classic_ovarian" && !(vals.us_menopausal === "postmenopausal" && vals.us_postmenopause_timing === "early_lt5"))) {
     return assessmentError(LEGACY_FINDING_PROMPTS.us[us_finding], "us", peritoneal);
   }
-  const hasSolidContour = ["smooth", "irregular"].includes(vals.us_solid_contour);
-  const hasSolidMorphology = ["nonpapillary", "papillary_1_3", "papillary_4_plus", "solid"].includes(vals.us_solid_component) || hasSolidContour;
-  if (US_FINDINGS_WITHOUT_SOLID_TISSUE.has(us_finding) && hasSolidMorphology) {
+  if (US_FINDINGS_WITHOUT_SOLID_TISSUE.has(us_finding) && US_POSITIVE_CYST_COMPONENTS.includes(vals.us_solid_component)) {
     return assessmentError("Recorded solid morphology conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.", "us", peritoneal);
   }
-  if (vals.us_inner_wall === "irregular" && ["normal_ovary", "physiologic_follicle", "simple_ovarian_cyst", "typical_endometrioma"].includes(us_finding)) {
+  if (vals.us_inner_wall === "irregular" && US_EXCLUDES_IRREGULAR_WALL.has(us_finding)) {
     return assessmentError("The recorded irregular inner wall conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.", "us", peritoneal);
   }
-  const solidPrimary = us_finding === "solid_80_percent";
-  const disputedLesionType = vals.us_solid_component === "none" &&
-    (solidPrimary || (hasSolidContour && Object.hasOwn(US_CYST_LOCULE_LABELS, us_finding)));
-  const reconcileType = "Reconcile the primary lesion type. A cyst without a solid component and a primarily solid lesion were both described.";
-  // All primarily solid lesions qualify with unexplained peritoneal findings.
-  // If only the cyst's locularity is unknown, the unilocular row gives the lowest eligible category.
-  const cystOrSolid = disputedLesionType && solidPrimary ? { ...vals, us_finding: "unilocular" } : vals;
-  const baseline = us_finding === "simple_ovarian_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(cystOrSolid);
+  const baseline = us_finding === "simple_ovarian_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(vals);
+  return applyUSPeritoneal(baseline, peritoneal);
+}
+
+function applyUSPeritoneal(baseline, peritoneal) {
   const category = baseline["O-RADS Category"];
   const eligibleLesion = baseline.peritonealEligibleLesion ||
     ([US_LOW_RISK, US_INTERMEDIATE_RISK].includes(category) && baseline.Lesion);
   if (peritoneal === "present" && eligibleLesion) {
     return {
-      ...usMorphologyResult(US_HIGH_RISK, disputedLesionType ? "Adnexal lesion" : eligibleLesion),
+      ...usMorphologyResult(US_HIGH_RISK, eligibleLesion),
       "Critical Finding": "Peritoneal disease with a qualifying adnexal lesion.",
-      ...(disputedLesionType && { "Lesion morphology": reconcileType }),
     };
   }
-  if (disputedLesionType) return assessmentError(reconcileType, "us", peritoneal);
   if (baseline.Error) {
     const reason = peritoneal === "present" && baseline.onlyUS1Or2 ? US_CLARIFY_PERITONEAL_CAUSE : baseline.Error;
     return assessmentError(reason, "us", peritoneal);
@@ -1123,7 +1166,11 @@ function computeORADSUS(vals) {
         : "Unilocular cyst with 1–3 papillary projections";
       return usMorphologyResult(US_INTERMEDIATE_RISK, lesion);
     }
-    if (!unilocular && ["solid", "papillary_1_3", "papillary_4_plus"].includes(us_solid_component)) {
+    if (unilocular && us_solid_component === "solid") {
+      return { Error: "Please characterize the solid component, including the number of papillary projections.",
+        peritonealEligibleLesion: "Unilocular cyst with a confirmed solid component" };
+    }
+    if (!unilocular && US_POSITIVE_CYST_COMPONENTS.includes(us_solid_component)) {
       if (!cs) return pendingUSDescriptor(us_color_score, "Please select the Doppler color score.", `${locularity} cyst with a solid component`);
       return usMorphologyResult(cs >= 3 ? US_HIGH_RISK : US_INTERMEDIATE_RISK, `${locularity} cyst with a solid component, CS ${cs}`);
     }
@@ -1177,7 +1224,8 @@ function computeORADSUS(vals) {
     if (cs === 4) return usMorphologyResult(US_HIGH_RISK, lesion);
     if (cs === 1) return usMorphologyResult(US_LOW_RISK, lesion, true);
     if (!["broad_diffuse", "no"].includes(us_shadowing)) {
-      return pendingUSDescriptor(us_shadowing, "Please select whether broad or diffuse acoustic shadowing is present.", lesion);
+      const shadowing = us_shadowing === "yes" ? "" : us_shadowing;
+      return pendingUSDescriptor(shadowing, "Please select whether broad or diffuse acoustic shadowing is present.", lesion);
     }
     return usMorphologyResult(us_shadowing === "broad_diffuse" ? US_LOW_RISK : US_INTERMEDIATE_RISK,
       `${lesion}, ${us_shadowing === "broad_diffuse" ? "with" : "without"} shadowing`, true);

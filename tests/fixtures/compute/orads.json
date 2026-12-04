@@ -4,6 +4,81 @@
   "version": "us-v2022-simple-cyst-and-active-exam",
   "cases": [
     {
+      "id": "bilocular-solid-component-irregular-solid-contour-cs1",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "bilocular", "us_solid_component": "solid", "us_solid_contour": "irregular", "us_color_score": "1"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "bilocular-solid-component-irregular-solid-contour-cs2",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "bilocular", "us_solid_component": "solid", "us_solid_contour": "irregular", "us_color_score": "2"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "bilocular-solid-component-irregular-solid-contour-cs3",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "bilocular", "us_solid_component": "solid", "us_solid_contour": "irregular", "us_color_score": "3"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "bilocular-solid-component-irregular-solid-contour-cs4",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "bilocular", "us_solid_component": "solid", "us_solid_contour": "irregular", "us_color_score": "4"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "bilocular-solid-component-cs3-smooth-contour",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "bilocular", "us_solid_component": "solid", "us_solid_contour": "smooth", "us_color_score": "3", "us_shadowing": "no"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "multilocular-nonpapillary-solid-component-cs1-irregular-contour-with-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "multilocular_3_plus", "us_solid_component": "nonpapillary", "us_solid_contour": "irregular", "us_color_score": "1"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "multilocular-nonpapillary-solid-component-cs1-clean",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "multilocular_3_plus", "us_solid_component": "nonpapillary", "us_color_score": "1"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4"}]}
+    },
+    {
+      "id": "unilocular-component-generic-with-solid-contour-and-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_solid_component": "solid", "us_solid_contour": "smooth"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "unilocular-irregular-wall-unknown-component-and-solid-contour-with-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "unilocular", "us_inner_wall": "irregular", "us_solid_contour": "smooth"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "solid-primary-four-papillae-cs2-unknown-locularity",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "solid_80_percent", "us_solid_component": "papillary_4_plus", "us_solid_contour": "irregular", "us_color_score": "2"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "solid-primary-four-papillae-cs3-unknown-locularity",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "uncertain", "us_finding": "solid_80_percent", "us_solid_component": "papillary_4_plus", "us_solid_contour": "irregular", "us_color_score": "3"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "solid-primary-four-papillae-cs4-unknown-contour",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "none", "us_finding": "solid_80_percent", "us_solid_component": "papillary_4_plus", "us_color_score": "4"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "solid-primary-cyst-wall-unknown-component-qualifies-with-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "solid_80_percent", "us_inner_wall": "irregular"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "simple_ovarian_cyst-ten-cm-contour-and-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "simple_ovarian_cyst", "us_solid_contour": "irregular", "us_size": "10"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "typical_dermoid-ten-cm-contour-and-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "peritoneal": "us_unexplained_ascites_or_nodules", "us_finding": "typical_dermoid", "us_solid_contour": "irregular", "us_size": "10"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
       "id": "unilocular-no-solid-and-solid-lesion-contour",
       "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.8", "us_solid_contour": "irregular"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}]}
@@ -705,8 +780,28 @@
     },
     {
       "id": "unilocular-old-generic-solid-cannot-establish-count",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "solid", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "solid", "peritoneal": "none"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "characterize the solid component"}]}
+    },
+    {
+      "id": "unilocular-old-generic-solid-establishes-eligibility-with-peritoneal-disease",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "solid", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}]}
+    },
+    {
+      "id": "solid-lesion-legacy-shadowing-and-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_80_percent", "us_solid_contour": "smooth", "us_color_score": "2", "us_shadowing": "yes", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}]}
+    },
+    {
+      "id": "three-ovarian-descriptions-ten-cm-and-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_size": "10", "us_inner_wall": "irregular", "us_solid_contour": "irregular", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "three-ovarian-descriptions-below-ten-cm-and-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "9.99", "us_inner_wall": "irregular", "us_solid_contour": "irregular", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the primary lesion type"}, {"key": "Error", "includes": "Ascites or peritoneal nodules are present"}]}
     },
     {
       "id": "unanswered-component-cannot-establish-unilocular-low-risk",

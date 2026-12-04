@@ -488,6 +488,55 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("ACR US v2022 morphology and peritoneal findings", () => {
+    test("exports a crossed bilocular and solid-lesion record only when both support US 5", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Uses Chromium clipboard and printed PDF.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const print = page.getByRole("button", { name: "Print Results", exact: true });
+      const report = page.getByRole("status", { name: "Calculator results" });
+      const alert = page.getByRole("main").getByRole("alert");
+      await choose("modality-us");
+      await choose("study_complete-yes");
+      await choose("us_finding-bilocular");
+      await choose("us_solid_component-solid");
+      await choose("us_color_score-1");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(report).toContainText("O-RADS US 4");
+      await expect(report).toContainText("gynecologic oncology consultation");
+
+      await choose("us_finding-solid_80_percent");
+      await choose("us_solid_contour-irregular");
+      await retainExamAnswer(page, ["us_finding"], "us_solid_contour");
+      await choose("us_finding-bilocular");
+      await choose("us_solid_component-solid");
+      await page.evaluate(() => navigator.clipboard.writeText("previous clipboard"));
+      for (const cs of [1, 2, 3, 4]) {
+        await choose(`us_color_score-${cs}`);
+        await choose("peritoneal-none");
+        await calculate.click();
+        const pdf = await printedReportText(page);
+        if (cs <= 2) {
+          await expect(alert).toContainText("Reconcile the primary lesion type");
+          await expect(copy).toHaveCount(0);
+          await expect(print).toHaveCount(0);
+          expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("previous clipboard");
+          expect(pdf).not.toContain("gynecologiconcologyconsultation");
+          continue;
+        }
+        await expect(report).toContainText("O-RADS US 5");
+        await expect(report).toContainText("Reconcile the primary lesion type");
+        await copy.click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        for (const line of ["Referral to gynecologic oncologist", "Imaging per gynecologic oncology protocol", "Reconcile the primary lesion type"]) {
+          expect(copied).toContain(line);
+          expect(pdf).toContain(line.replaceAll(" ", ""));
+        }
+      }
+    });
+
     test("reconciles a retained solid-lesion outer contour with a cyst lacking solid tissue", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Uses Chromium clipboard and printed PDF.");
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);

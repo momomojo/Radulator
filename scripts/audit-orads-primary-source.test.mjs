@@ -284,6 +284,52 @@ for (const us_finding of ["unilocular", "bilocular", "multilocular_3_plus"]) {
     assert.ok(crossed.Error && !crossed["O-RADS Category"] && !crossed.Management, us_finding);
   }
 }
+// A cyst's solid component is not the outer contour of a primarily solid lesion.
+// The two independent table rows must both warrant US 5 to export it with a discrepancy.
+for (const finding of ["unilocular", "bilocular", "multilocular_3_plus"]) {
+  const components = finding === "unilocular" ? ["nonpapillary", "papillary_1_3", "papillary_4_plus"] : ["solid"];
+  for (const component of components) {
+    for (const color of [1, 2, 3, 4]) {
+      for (const contour of ["smooth", "irregular"]) {
+        for (const peritoneal of ["none", "other_cause", "uncertain", usPositive]) {
+          const description = { us_finding: finding, us_solid_component: component, us_color_score: String(color),
+            us_solid_contour: contour, us_shadowing: "no", peritoneal };
+          const cystHigh = finding === "unilocular" ? component === "papillary_4_plus" : color >= 3;
+          const solidHigh = contour === "irregular" || color === 4;
+          if (peritoneal === usPositive || (cystHigh && solidHigh)) {
+            assert.match(assertUS5(description)["Lesion morphology"], /reconcil|conflict/i);
+          } else {
+            const report = compute({ modality: "us", study_complete: "yes", ...description });
+            assert.ok(report.Error && !report["O-RADS Category"] && !report.Management, JSON.stringify(description));
+          }
+        }
+      }
+    }
+  }
+}
+// The old solid-primary response did not capture the locule count of any competing
+// cyst. Four papillae establish the unilocular row but the multilocular row still
+// requires color score 3–4. Both interpretations and the solid row must support 5.
+for (const color of [1, 2, 3, 4]) {
+  for (const contour of ["smooth", "irregular"]) {
+    const crossed = { us_finding: "solid_80_percent", us_solid_component: "papillary_4_plus",
+      us_solid_contour: contour, us_color_score: String(color), us_shadowing: "no" };
+    assert.match(assertUS5({ ...crossed, peritoneal: usPositive })["Lesion morphology"], /reconcil|conflict/i);
+    if (color >= 3 && (contour === "irregular" || color === 4)) {
+      assert.match(assertUS5(crossed)["Lesion morphology"], /reconcil|conflict/i);
+    } else {
+      const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", ...crossed });
+      assert.ok(result.Error && !result.Management && !result["O-RADS Category"]);
+    }
+  }
+}
+for (const us_finding of ["simple_ovarian_cyst", "typical_endometrioma"]) {
+  const descriptions = { us_finding, us_inner_wall: "irregular", us_solid_contour: "irregular",
+    us_menopausal: "premenopausal", peritoneal: usPositive };
+  assert.match(assertUS5({ ...descriptions, us_size: "10" })["Lesion morphology"], /reconcil|conflict/i);
+  const below = compute({ modality: "us", study_complete: "yes", ...descriptions, us_size: "9.99" });
+  assert.ok(below.Error && !below.Management && !below["O-RADS Category"]);
+}
 const smoothSolid = { us_finding: "solid_80_percent", us_solid_contour: "smooth" };
 for (const shadow of ["", "no", "broad_diffuse"]) {
   assess("us", { ...smoothSolid, us_color_score: "1", us_shadowing: shadow }, 3);
@@ -295,6 +341,7 @@ for (const cs of ["2", "3"]) {
   const legacyShadow = compute({ modality: "us", study_complete: "yes", peritoneal: "none",
     ...smoothSolid, us_color_score: cs, us_shadowing: "yes" });
   assert.ok(legacyShadow.Error && !legacyShadow["O-RADS Category"]);
+  assertUS5({ ...smoothSolid, us_color_score: cs, us_shadowing: "yes", peritoneal: usPositive });
 }
 pageContains(us, "Unilocular cyst, irregular, any size", "<4 pps or solid component(s) not considered a pp",
   "Smooth, ≥10 cm, CS <4", "Smooth, any size, CS 4");
