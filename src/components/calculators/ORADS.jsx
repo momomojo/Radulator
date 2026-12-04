@@ -68,7 +68,7 @@ const US_FINDINGS_WITHOUT_SOLID_TISSUE = new Set([
   "normal_ovary", ...US_PHYSIOLOGIC, "simple_ovarian_cyst",
   ...Object.keys(US_CLASSIC_OVARIAN), "classic_ovarian", ...US_EXTRAOVARIAN_FINDINGS,
 ]);
-const MRI_TIC_FIELDS = ["mri_tic", "mri_myometrial_reference", "mri_tic_slope", "mri_nondce_comparison"];
+const MRI_TIC_FIELDS = ["mri_tic", "mri_myometrial_reference", "mri_tic_slope", "mri_nondce_reference", "mri_nondce_comparison"];
 const MRI_ACQUISITION_FIELDS = ["mri_dce_interval_s", "mri_nondce_delay_s", ...MRI_TIC_FIELDS];
 const MRI_EXAM_FIELDS = ["mri_population", "mri_protocol", "mri_prior_us", ...MRI_ACQUISITION_FIELDS];
 const MRI_WALL_FIELDS = ["mri_nonphysiologic_wall", "mri_wall_enhancement"];
@@ -281,13 +281,14 @@ Key concepts:
       helpText: "Assess all inner walls and every septum. A typical endometrioma requires smooth inner walls and smooth septations. For atypical morphology select the actual locule count and characterize any solid component under Primary US Finding.",
       type: "radio",
       clearOnChange: ({ us_finding }) => us_finding === "typical_endometrioma" ? ["peritoneal"] : ["us_color_score", "us_flow_location", "peritoneal"],
-      showIf: ({ modality, study_complete, us_finding, us_solid_component }) =>
+      showIf: ({ modality, study_complete, us_finding, us_solid_component, us_inner_wall }) =>
         modality === "us" && study_complete === "yes" &&
-        (us_finding === "typical_endometrioma" || (Object.hasOwn(US_CYST_LOCULE_LABELS, us_finding) && us_solid_component === "none")),
+        (us_finding === "typical_endometrioma" || (US_FINDINGS_WITHOUT_SOLID_TISSUE.has(us_finding) && unresolvedUSWall(us_inner_wall)) ||
+          (Object.hasOwn(US_CYST_LOCULE_LABELS, us_finding) && us_solid_component === "none")),
       opts: [
         { value: "smooth", label: "Smooth" },
         { value: "irregular", label: "Irregular (<3 mm in height)" },
-        { value: "other", label: "Other, uncertain or a protrusion ≥3 mm", showIf: ({ us_finding }) => us_finding === "typical_endometrioma" },
+        { value: "other", label: "Other, uncertain or a protrusion ≥3 mm" },
       ],
     },
     {
@@ -532,14 +533,27 @@ Key concepts:
       label: "Non-DCE phase time after the end of contrast injection (seconds)",
       type: "number",
       step: "any",
-      clearOnChange: ["mri_nondce_comparison"],
+      clearOnChange: ["mri_nondce_reference", "mri_nondce_comparison"],
       showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && vals.mri_protocol === "acr_non_dce",
+    },
+    {
+      id: "mri_nondce_reference",
+      label: "Is the outer myometrium an adequate reference on this timed non-DCE phase?",
+      helpText: "Confirm the reference on this acquisition. Resolve any earlier unavailable reference by checking whether it concerned a different acquisition or needs correction.",
+      type: "radio",
+      clearOnChange: ["mri_nondce_comparison"],
+      showIf: (vals) => usesMRITIC(vals) && vals.mri_protocol === "acr_non_dce" && hasTimedNonDCEPhase(vals),
+      opts: [
+        { value: "adequate_on_timed_phase", label: "Adequate outer myometrium confirmed on this timed non-DCE phase" },
+        { value: "inadequate_or_uncertain", label: "Timed-phase reference inadequate, absent or uncertain" },
+      ],
     },
     {
       id: "mri_nondce_comparison",
       label: "Enhancing solid tissue compared with outer myometrium on the timed non-DCE phase",
       type: "radio",
-      showIf: (vals) => usesMRITIC(vals) && vals.mri_protocol === "acr_non_dce" && hasTimedNonDCEPhase(vals),
+      showIf: (vals) => usesMRITIC(vals) && vals.mri_protocol === "acr_non_dce" && hasTimedNonDCEPhase(vals) &&
+        vals.mri_nondce_reference === "adequate_on_timed_phase",
       opts: [
         { value: "below", label: "Less enhancement than the adequate outer myometrium reference" },
         { value: "equal", label: "Equal enhancement to the adequate outer myometrium reference" },
@@ -562,7 +576,7 @@ Key concepts:
     },
     {
       id: "mri_myometrial_reference",
-      label: "Is an adequate outer myometrium reference available?",
+      label: "Is an adequate outer myometrium reference available for DCE curve analysis?",
       helpText: "Compare the initial slope with the outer myometrium when available. After hysterectomy, a gradual steady rise without a shoulder or plateau can identify low risk. A shoulder and plateau cannot distinguish intermediate from high risk without a reference.",
       type: "radio",
       clearOnChange: ["mri_tic_slope"],
@@ -570,7 +584,7 @@ Key concepts:
       opts: [
         { value: "available", label: "Adequate outer myometrium reference available" },
         { value: "uterus_absent", label: "Uterus absent (after hysterectomy)" },
-        { value: "unavailable", label: "Reference inadequate or unavailable for another or unknown reason" },
+        { value: "dce_unavailable", label: "DCE curve reference inadequate or unavailable for another or unknown reason" },
       ],
     },
     {
@@ -761,13 +775,28 @@ function assessUltrasound(vals, peritoneal) {
   return assessmentError("Reconfirm menopausal status: a postmenopausal interval conflicts with premenopause.", "us", peritoneal);
 }
 
+function unresolvedUSWall(wall) {
+  return wall != null && wall !== "" && !["smooth", "irregular"].includes(wall);
+}
+
+function unresolvedUSComponent(component) {
+  return component != null && component !== "" && component !== "none" && !US_POSITIVE_CYST_COMPONENTS.includes(component);
+}
+
 function assessUSFinding(vals, peritoneal) {
   const hasSolidContour = ["smooth", "irregular"].includes(vals.us_solid_contour);
   const hasCystDescriptor = ["none", ...US_POSITIVE_CYST_COMPONENTS].includes(vals.us_solid_component) ||
-    ["smooth", "irregular"].includes(vals.us_inner_wall);
+    (vals.us_inner_wall != null && vals.us_inner_wall !== "");
   const solidPrimary = vals.us_finding === "solid_80_percent";
   if (solidPrimary ? hasCystDescriptor : hasSolidContour) return reconcileUSLesionType(vals, peritoneal);
-  return assessCoherentUSFinding(vals, peritoneal);
+  const result = assessCoherentUSFinding(vals, peritoneal);
+  if (solidPrimary && unresolvedUSComponent(vals.us_solid_component)) {
+    const reason = "Clarify the recorded solid component status. Its meaning and any cystic architecture are unconfirmed.";
+    return result["O-RADS Category"] === US_HIGH_RISK
+      ? { ...result, "Lesion morphology": reason }
+      : assessmentError(reason, "us", peritoneal);
+  }
+  return result;
 }
 
 function reconcileUSLesionType(vals, peritoneal) {
@@ -820,6 +849,10 @@ function assessCoherentUSFinding(vals, peritoneal) {
   let discrepancy;
   if (US_FINDINGS_WITHOUT_SOLID_TISSUE.has(us_finding) && US_POSITIVE_CYST_COMPONENTS.includes(vals.us_solid_component)) {
     discrepancy = "Recorded solid morphology conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.";
+  } else if (US_FINDINGS_WITHOUT_SOLID_TISSUE.has(us_finding) && unresolvedUSComponent(vals.us_solid_component)) {
+    discrepancy = "Clarify the recorded solid component status before using the selected US finding. Recharacterize any true tissue using current descriptors.";
+  } else if (us_finding !== "typical_endometrioma" && US_FINDINGS_WITHOUT_SOLID_TISSUE.has(us_finding) && unresolvedUSWall(vals.us_inner_wall)) {
+    discrepancy = "Clarify the recorded inner wall or septation before using the selected US finding. Determine whether there is a protrusion, measure its height and characterize any solid component.";
   } else if (us_finding === "normal_ovary" && vals.us_inner_wall === "smooth") {
     discrepancy = "A recorded smooth cyst wall conflicts with a normal ovary without a focal lesion. Reconfirm the current finding.";
   } else if (vals.us_shadowing === "broad_diffuse" && ["normal_ovary", ...US_PHYSIOLOGIC, "simple_ovarian_cyst", "simple_paraovarian"].includes(us_finding)) {
@@ -1005,13 +1038,20 @@ function mriWallConflict(vals) {
 
 function mriCurveConflict(vals) {
   if (!usesMRITIC(vals)) return "";
-  if (vals.mri_myometrial_reference === "uterus_absent" &&
-      ["below", "equal", "above"].includes(vals.mri_nondce_comparison)) {
-    return "Reconcile the myometrial reference. A non-DCE comparison to the outer myometrium was recorded despite the recorded absence of the uterus.";
+  const orderedComparison = ["below", "equal", "above"].includes(vals.mri_nondce_comparison);
+  const timedReference = vals.mri_nondce_reference;
+  const confirmedReference = timedReference === "adequate_on_timed_phase";
+  if (vals.mri_myometrial_reference === "uterus_absent" && (orderedComparison || confirmedReference)) {
+    return "Reconcile the myometrial reference. A non-DCE comparison or adequate timed-phase reference was recorded despite the recorded absence of the uterus.";
+  }
+  // Historical ordered comparison choices explicitly required an adequate timed
+  // reference. An old unscoped unavailable answer conflicts until the phase is checked.
+  if (orderedComparison && !confirmedReference && (timedReference || vals.mri_myometrial_reference === "unavailable")) {
+    return "Reconcile the myometrial reference. Confirm an adequate outer myometrium reference on this timed non-DCE phase before grading tissue enhancement.";
   }
   if (!usesDCE(vals)) return "";
   const slope = vals.mri_tic_slope;
-  if (["unavailable", "uterus_absent"].includes(vals.mri_myometrial_reference) && ["below", "equal", "above"].includes(slope)) {
+  if (["unavailable", "dce_unavailable", "uterus_absent"].includes(vals.mri_myometrial_reference) && ["below", "equal", "above"].includes(slope)) {
     return "Reconcile the myometrial reference. A relative enhancement slope was recorded despite an absent or inadequate outer myometrium reference.";
   }
   if (vals.mri_tic === "gradual_no_shoulder" && ["equal", "above"].includes(slope)) {
@@ -1312,14 +1352,19 @@ function computeORADSUS(vals) {
       return usMorphologyResult(cs >= 3 ? US_HIGH_RISK : US_INTERMEDIATE_RISK, `${locularity} cyst with a solid component, CS ${cs}`);
     }
     if (us_solid_component !== "none") {
-      return pendingUSDescriptor(us_solid_component, "Please characterize the solid component, including any papillary projections.", eligibleRegardlessOfWallOrSolid);
+      const reason = "Please characterize the solid component, including any papillary projections.";
+      return { Error: reason, ...(unresolvedUSComponent(us_solid_component) && { morphologyWarning: reason }),
+        peritonealEligibleLesion: eligibleRegardlessOfWallOrSolid };
     }
     if (us_inner_wall === "irregular") {
       return usMorphologyResult(unilocular ? US_LOW_RISK : US_INTERMEDIATE_RISK,
         unilocular ? "Unilocular cyst with an irregular inner wall" : `${locularity} cyst with irregular wall or septation`);
     }
     if (us_inner_wall !== "smooth") {
-      return pendingUSDescriptor(us_inner_wall, "Please select inner wall or septation morphology.", eligibleRegardlessOfWallOrSolid);
+      const reason = unresolvedUSWall(us_inner_wall)
+        ? "Clarify the recorded inner wall or septation. If there is a protrusion, measure its height and characterize any solid component."
+        : "Please select inner wall or septation morphology.";
+      return { Error: reason, morphologyWarning: reason, peritonealEligibleLesion: eligibleRegardlessOfWallOrSolid };
     }
 
     if (multilocular && cs === 4) {
@@ -1503,7 +1548,7 @@ function classifyEnhancement(vals, lesionDesc) {
     }
     const comparison = vals.mri_nondce_comparison;
     if (!["below", "equal", "above"].includes(comparison)) {
-      return { Error: "Confirm the tissue enhancement relative to an adequate outer myometrium reference on the non-DCE phase." };
+      return { Error: "Confirm an adequate outer myometrium reference on the timed non-DCE phase and measure the tissue enhancement relative to it." };
     }
     const relative = { below: "less than", equal: "equal to", above: "greater than" }[comparison];
     const lesion = { Lesion: `${lesionDesc}, non-DCE enhancement ${relative} outer myometrium at ${vals.mri_nondce_delay_s} seconds` };

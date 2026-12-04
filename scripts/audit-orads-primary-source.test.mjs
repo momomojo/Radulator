@@ -490,6 +490,7 @@ function assertMRI5(inputs, numericPPV = true) {
     assert.ok(result["PPV context"]);
   }
   assert.ok(!Object.hasOwn(result, "Management"), "MRI 5 assessment provides category risk only");
+  return result;
 }
 const highCurve = { mri_dce_interval_s: "14.99", mri_tic: "shoulder_plateau",
   mri_myometrial_reference: "available", mri_tic_slope: "above" };
@@ -817,6 +818,12 @@ for (const lesion of ticLesions) {
     for (const [comparison, score] of [["below", 4], ["equal", 4], ["above", 5]]) {
       const timed = { ...protocol, mri_nondce_delay_s: delay, mri_nondce_comparison: comparison };
       assertNoNumericPPV(assess("mri", timed, score));
+      const ambiguousReference = { ...timed, mri_myometrial_reference: "unavailable" };
+      assertWithholdMRI(ambiguousReference);
+      const upgraded = assertMRI5({ ...ambiguousReference, peritoneal: mriPositive }, false);
+      assert.match(upgraded["Enhancement findings"] ?? "", /reference|myometri/i);
+      assertNoNumericPPV(assess("mri", { ...ambiguousReference, mri_nondce_reference: "adequate_on_timed_phase" }, score));
+      assertWithholdMRI({ ...timed, mri_nondce_reference: "inadequate_or_uncertain" });
       const noUterus = { ...timed, mri_myometrial_reference: "uterus_absent" };
       assertWithholdMRI(noUterus);
       assertMRI5({ ...noUterus, peritoneal: mriPositive }, false);
@@ -862,11 +869,27 @@ assertMRI5({ ...disputedLocules, mri_solid_tissue: "enhancing_non_dark", ...high
 
 pageContains(us, "Unilocular cyst, ≥4 pps", "solid component = protrudes ≥3 mm");
 pageContains(usLexicon, "Simple cyst (unilocular, anechoic, smooth)", "crenulated inner walls");
-for (const us_finding of ["simple_ovarian_cyst", "physiologic_follicle", "typical_endometrioma"]) {
-  const inputs = { us_finding, us_menopausal: "premenopausal", us_size: "2", us_inner_wall: "irregular" };
-  const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", ...inputs });
-  assert.ok(result.Error && !result["O-RADS Category"] && !result.Management, us_finding);
+for (const finding of ["simple_ovarian_cyst", "physiologic_follicle", "physiologic_corpus_luteum", "simple_paraovarian", "typical_endometrioma"]) {
+  for (const wall of ["irregular", "other", "unrecognized"]) {
+    withholdUS({ us_finding: finding, us_menopausal: "premenopausal", us_size: "2.9", us_inner_wall: wall,
+      ...(finding === "physiologic_corpus_luteum" && { us_flow_location: "circumferential_peripheral" }) });
+  }
 }
+withholdUS({ us_finding: "simple_ovarian_cyst", us_size: "8", us_inner_wall: "other" });
+// An explicit unknown descriptor is not an observation that there is no
+// component. This applies to historic records even for otherwise classic forms.
+for (const finding of ["normal_ovary", "physiologic_follicle", "physiologic_corpus_luteum", "simple_ovarian_cyst",
+  "typical_hemorrhagic_cyst", "typical_dermoid", "typical_endometrioma", "simple_paraovarian", "peritoneal_inclusion", "hydrosalpinx"]) {
+  const target = { us_finding: finding, us_menopausal: "premenopausal",
+    ...(finding !== "normal_ovary" && { us_size: "2.9" }),
+    ...(finding === "physiologic_corpus_luteum" && { us_flow_location: "circumferential_peripheral" }),
+    ...(finding === "typical_endometrioma" && { us_inner_wall: "smooth" }) };
+  for (const observation of [{ us_inner_wall: "other" }, { us_inner_wall: "unknown" },
+    { us_solid_component: "other" }, { us_solid_component: "unknown" }]) {
+    withholdUS({ ...target, ...observation });
+  }
+}
+
 // This saved answer records focal thickening <3 mm rather than physiologic wall crenulation.
 withholdUS({ ...corpus, us_size: "2", us_inner_wall: "irregular" });
 assess("us", { ...corpus, us_size: "2", us_inner_wall: "smooth" }, 1);

@@ -4,6 +4,111 @@
   "version": "us-v2022-simple-cyst-and-active-exam",
   "cases": [
     {
+      "id": "uncertain-wall-competes-with-simple_ovarian_cyst",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "other", "us_finding": "simple_ovarian_cyst", "us_size": "8"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded inner wall"}]}
+    },
+    {
+      "id": "uncertain-wall-competes-with-physiologic_follicle",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "other", "us_finding": "physiologic_follicle", "us_size": "2.9"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded inner wall"}]}
+    },
+    {
+      "id": "uncertain-wall-competes-with-physiologic_corpus_luteum",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "other", "us_finding": "physiologic_corpus_luteum", "us_size": "2.9", "us_flow_location": "circumferential_peripheral"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded inner wall"}]}
+    },
+    {
+      "id": "uncertain-wall-competes-with-normal_ovary",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "other", "us_finding": "normal_ovary", "us_size": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded inner wall"}]}
+    },
+    {
+      "id": "uncertain-wall-competes-with-simple_paraovarian",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "other", "us_finding": "simple_paraovarian", "us_size": "8"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded inner wall"}]}
+    },
+    {
+      "id": "uncertain-wall-competes-with-typical_hemorrhagic_cyst",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "other", "us_finding": "typical_hemorrhagic_cyst", "us_size": "4"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded inner wall"}]}
+    },
+    {
+      "id": "uncertain-wall-competes-with-typical_dermoid",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "other", "us_finding": "typical_dermoid", "us_size": "4"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded inner wall"}]}
+    },
+    {
+      "id": "uncertain-wall-competes-with-peritoneal_inclusion",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "other", "us_finding": "peritoneal_inclusion", "us_size": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded inner wall"}]}
+    },
+    {
+      "id": "uncertain-wall-competes-with-hydrosalpinx",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "other", "us_finding": "hydrosalpinx", "us_size": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded inner wall"}]}
+    },
+    {
+      "id": "unrecognized-wall-on-simple-cyst",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "unrecognized", "us_finding": "simple_ovarian_cyst", "us_size": 8},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded inner wall"}]}
+    },
+    {
+      "id": "unknown-component-on-simple-cyst",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "", "us_finding": "simple_ovarian_cyst", "us_size": 8, "us_solid_component": "unknown"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded solid component"}]}
+    },
+    {
+      "id": "unresolved-wall-independent-peritoneal-simple_ovarian_cyst",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_inner_wall": "other", "us_finding": "simple_ovarian_cyst", "us_size": 10},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "unresolved-wall-independent-peritoneal-typical_dermoid",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_inner_wall": "other", "us_finding": "typical_dermoid", "us_size": 10},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "unresolved-wall-independent-peritoneal-bilocular",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_inner_wall": "other", "us_finding": "bilocular", "us_size": 10, "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "unresolved-wall-independent-peritoneal-multilocular_3_plus",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_inner_wall": "other", "us_finding": "multilocular_3_plus", "us_size": 8, "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "unresolved-wall-independent-peritoneal-solid_80_percent",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_inner_wall": "other", "us_finding": "solid_80_percent", "us_size": 10, "us_solid_contour": "irregular"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "unknown-component-unilocular-10",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_size": 10, "us_solid_component": "unknown", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Lesion morphology", "includes": "solid component"}]}
+    },
+    {
+      "id": "unknown-component-bilocular-9.99",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_size": 9.99, "us_solid_component": "unknown", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid component"}]}
+    },
+    {
+      "id": "unknown-component-multilocular_3_plus-4",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular_3_plus", "us_size": 4, "us_solid_component": "unknown", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Lesion morphology", "includes": "solid component"}]}
+    },
+    {
+      "id": "unknown-component-solid_80_percent-irregular",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_80_percent", "us_size": 8, "us_solid_component": "unknown", "peritoneal": "none", "us_solid_contour": "irregular"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Lesion morphology", "includes": "solid component"}]}
+    },
+    {
+      "id": "unknown-component-solid_80_percent-smooth",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_80_percent", "us_size": 8, "us_solid_component": "unknown", "peritoneal": "none", "us_solid_contour": "smooth", "us_color_score": "1"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid component"}]}
+    },
+    {
       "id": "corpus-luteum-focal-wall-signal-at-2.9",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "2.9", "us_color_score": "2", "us_flow_location": "wall_peripheral"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm circumferential peripheral flow"}]}
@@ -1449,6 +1554,81 @@
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the myometrial reference"}]}
     },
     {
+      "id": "non-dce-unavailable-legacy-below-positive",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "unavailable", "peritoneal": "mri_nodules_or_thickening", "mri_nondce_reference": "", "mri_nondce_comparison": "below"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 5"}, {"key": "Enhancement findings", "includes": "Confirm an adequate outer myometrium reference on this timed non-DCE phase"}, {"key": "PPV context", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "non-dce-unavailable-adequate_on_timed_phase-below-negative",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "unavailable", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "adequate_on_timed_phase", "mri_nondce_comparison": "below"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 4"}, {"key": "PPV context", "includes": "non-DCE"}]}
+    },
+    {
+      "id": "non-dce-dce_unavailable-legacy-below-negative",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "dce_unavailable", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "", "mri_nondce_comparison": "below"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 4"}, {"key": "PPV context", "includes": "non-DCE"}]}
+    },
+    {
+      "id": "non-dce-available-inadequate_or_uncertain-below-negative",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "available", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "inadequate_or_uncertain", "mri_nondce_comparison": "below"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm an adequate outer myometrium reference on this timed non-DCE phase"}]}
+    },
+    {
+      "id": "non-dce-unavailable-legacy-equal-positive",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "unavailable", "peritoneal": "mri_nodules_or_thickening", "mri_nondce_reference": "", "mri_nondce_comparison": "equal"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 5"}, {"key": "Enhancement findings", "includes": "Confirm an adequate outer myometrium reference on this timed non-DCE phase"}, {"key": "PPV context", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "non-dce-unavailable-adequate_on_timed_phase-equal-negative",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "unavailable", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "adequate_on_timed_phase", "mri_nondce_comparison": "equal"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 4"}, {"key": "PPV context", "includes": "non-DCE"}]}
+    },
+    {
+      "id": "non-dce-dce_unavailable-legacy-equal-negative",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "dce_unavailable", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "", "mri_nondce_comparison": "equal"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 4"}, {"key": "PPV context", "includes": "non-DCE"}]}
+    },
+    {
+      "id": "non-dce-available-inadequate_or_uncertain-equal-negative",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "available", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "inadequate_or_uncertain", "mri_nondce_comparison": "equal"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm an adequate outer myometrium reference on this timed non-DCE phase"}]}
+    },
+    {
+      "id": "non-dce-unavailable-legacy-equal-negative",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "unavailable", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "", "mri_nondce_comparison": "equal"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm an adequate outer myometrium reference on this timed non-DCE phase"}]}
+    },
+    {
+      "id": "non-dce-unavailable-legacy-above-positive",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "unavailable", "peritoneal": "mri_nodules_or_thickening", "mri_nondce_reference": "", "mri_nondce_comparison": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 5"}, {"key": "Enhancement findings", "includes": "Confirm an adequate outer myometrium reference on this timed non-DCE phase"}, {"key": "PPV context", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "non-dce-unavailable-adequate_on_timed_phase-above-negative",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "unavailable", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "adequate_on_timed_phase", "mri_nondce_comparison": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 5"}, {"key": "PPV context", "includes": "non-DCE"}]}
+    },
+    {
+      "id": "non-dce-dce_unavailable-legacy-above-negative",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "dce_unavailable", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "", "mri_nondce_comparison": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 5"}, {"key": "PPV context", "includes": "non-DCE"}]}
+    },
+    {
+      "id": "non-dce-available-inadequate_or_uncertain-above-negative",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "available", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "inadequate_or_uncertain", "mri_nondce_comparison": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm an adequate outer myometrium reference on this timed non-DCE phase"}]}
+    },
+    {
+      "id": "non-dce-unavailable-legacy-above-negative",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "unavailable", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "", "mri_nondce_comparison": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm an adequate outer myometrium reference on this timed non-DCE phase"}]}
+    },
+    {
+      "id": "absent-uterus-with-confirmed-timed-reference-no-comparison",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "uterus_absent", "peritoneal": "mri_no_nodules_or_thickening", "mri_nondce_reference": "adequate_on_timed_phase"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "absence of the uterus"}]}
+    },
+    {
       "id": "mri-untimed-reference-uterus_absent-below-mri_no_nodules_or_thickening",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_myometrial_reference": "uterus_absent", "mri_nondce_comparison": "below", "peritoneal": "mri_no_nodules_or_thickening"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "non-DCE comparison"}]}
@@ -1476,7 +1656,7 @@
     {
       "id": "mri-timed-reference-unavailable-below-mri_no_nodules_or_thickening",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_finding": "nonlipid_solid_enhancing", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_myometrial_reference": "unavailable", "mri_nondce_comparison": "below", "peritoneal": "mri_no_nodules_or_thickening"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 4"}, {"key": "Lesion", "includes": "less than outer myometrium"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm an adequate outer myometrium reference on this timed non-DCE phase"}]}
     },
     {
       "id": "mri-gradual-absent-uterus-no-shoulder",

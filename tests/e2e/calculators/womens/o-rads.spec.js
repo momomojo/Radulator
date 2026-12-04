@@ -491,6 +491,38 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("ACR US v2022 morphology and peritoneal findings", () => {
+    test("reconciles a retained possible wall protrusion before simple cyst follow-up or physiologic reassurance", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Verifies clinical clipboard and printed results.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      await choose("modality-us");
+      await choose("study_complete-yes");
+      await choose("us_menopausal-premenopausal");
+      await retainExamAnswer(page, ["us_finding"], "us_inner_wall");
+      for (const [finding, size, score] of [["simple_ovarian_cyst", "8", 2], ["physiologic_follicle", "2.9", 1]]) {
+        await choose("us_finding-typical_endometrioma");
+        await choose("us_inner_wall-other");
+        await choose(`us_finding-${finding}`);
+        await page.locator("#us_size").fill(size);
+        await choose("peritoneal-none");
+        await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+        await calculate.click();
+        await expect(page.getByRole("main").getByRole("alert")).toContainText("Clarify the recorded inner wall or septation");
+        await expect(copy).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+        expect(await printedReportText(page)).not.toMatch(/O-RADSUS[12]-|[Ff]ollow-upultrasoundin12months|Noroutineimagingfollow-up/);
+
+        await choose("us_inner_wall-smooth");
+        await choose("peritoneal-none");
+        await calculate.click();
+        await copy.click();
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(`O-RADS US ${score} -`);
+      }
+    });
+
     test("reconciles retained opposing Doppler answers before exporting bilocular surveillance", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Verifies clipboard and printed PDF.");
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -1387,7 +1419,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose("mri_tic-gradual_no_shoulder");
       for (const [reference, warning] of [
         ["available", "Reconcile the enhancement slope"],
-        ["unavailable", "Reconcile the myometrial reference"],
+        ["dce_unavailable", "Reconcile the myometrial reference"],
       ]) {
         await choose(`mri_myometrial_reference-${reference}`);
         await choose("peritoneal-mri_no_nodules_or_thickening");
@@ -1567,7 +1599,12 @@ test.describe("ACR O-RADS Calculator", () => {
       for (const [delay, comparison, score] of [["29.99", "", 0], ["30", "below", 4],
         ["35", "equal", 4], ["40", "above", 5], ["40.01", "", 0], ["35", "indeterminate", 0]]) {
         await page.locator("#mri_nondce_delay_s").fill(delay);
-        if (comparison) await choose(`mri_nondce_comparison-${comparison}`);
+        if (comparison) {
+          await expect(page.locator("#mri_nondce_reference-adequate_on_timed_phase")).not.toBeChecked();
+          await expect(page.locator("#mri_nondce_comparison-above")).toHaveCount(0);
+          await choose("mri_nondce_reference-adequate_on_timed_phase");
+          await choose(`mri_nondce_comparison-${comparison}`);
+        }
         await calculate.click();
         if (score) {
           await expect(result).toContainText(`O-RADS MRI ${score} -`);
@@ -1581,6 +1618,52 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose("mri_protocol-acr_dce");
       await expect(page.locator("#mri_dce_interval_s")).toHaveValue("");
       await expect(page.locator("#mri_nondce_comparison-above")).toHaveCount(0);
+    });
+
+    test("reconfirms a time-specific non-DCE reference when a retained reference was unavailable", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Verifies clinical clipboard and printed results.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const alert = page.getByRole("main").getByRole("alert");
+      await choose("modality-mri");
+      await choose("study_complete-yes");
+      await confirmMRIExam(page);
+      await chooseValidatedMRILesion(page, "nonlipid_solid_enhancing");
+      await replayRadioAnswer(page, "mri_myometrial_reference", "unavailable");
+      await retainExamAnswer(page, ["mri_protocol"], "mri_myometrial_reference");
+      await choose("mri_protocol-acr_non_dce");
+      await page.locator("#mri_nondce_delay_s").fill("35");
+      await retainExamAnswer(page, ["mri_nondce_reference"], "mri_nondce_comparison");
+      for (const [comparison, category] of [["below", 4], ["equal", 4], ["above", 5]]) {
+        await choose("mri_nondce_reference-adequate_on_timed_phase");
+        await choose(`mri_nondce_comparison-${comparison}`);
+        await choose("peritoneal-mri_no_nodules_or_thickening");
+        await calculate.click();
+        await copy.click();
+        const confirmed = await page.evaluate(() => navigator.clipboard.readText());
+        expect(confirmed).toContain(`O-RADS MRI ${category} -`);
+        expect(confirmed).toContain("35 seconds");
+        expect(confirmed).not.toMatch(/~(?:50|90)%/);
+        await replayRadioAnswer(page, "mri_nondce_reference", "");
+        await calculate.click();
+        await expect(alert).toContainText("Confirm an adequate outer myometrium reference on this timed non-DCE phase");
+        await expect(copy).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+        expect(await printedReportText(page)).not.toMatch(/O-RADSMRI[45]-|~(?:50|90)%/);
+        await choose("peritoneal-mri_nodules_or_thickening");
+        await calculate.click();
+        await copy.click();
+        const high = await page.evaluate(() => navigator.clipboard.readText());
+        expect(high).toContain("O-RADS MRI 5 - High Risk");
+        expect(high).toContain("Reconcile the myometrial reference");
+        expect(high).not.toContain("~90%");
+        const printed = await printedReportText(page);
+        expect(printed).toContain("O-RADSMRI5-HighRisk");
+        expect(printed).toContain("Reconcilethemyometrialreference");
+        expect(printed).not.toContain("~90%");
+      }
     });
 
     test("peritoneal MRI 5 preserves protocol-qualified PPV reporting in the clipboard and PDF", async ({ page, context, browserName }) => {
@@ -1940,7 +2023,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await chooseValidatedMRILesion(page, "nonlipid_solid_enhancing");
       await choose("peritoneal-mri_no_nodules_or_thickening");
       await choose("mri_tic-gradual_no_shoulder");
-      for (const reference of ["", "unavailable", "available"]) {
+      for (const reference of ["", "dce_unavailable", "available"]) {
         if (reference) await choose(`mri_myometrial_reference-${reference}`);
         await calculate.click();
         await expect(alert).toContainText(reference === "available" ? "initial enhancement slope" : "Confirm an adequate outer myometrium reference");
@@ -2065,7 +2148,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose("mri_finding-nonlipid_solid_enhancing");
       await page.locator("#mri_dce_interval_s").fill("15");
       await choose("mri_tic-shoulder_plateau");
-      await choose("mri_myometrial_reference-unavailable");
+      await choose("mri_myometrial_reference-dce_unavailable");
       await choose("peritoneal-mri_no_nodules_or_thickening");
       await calculate.click();
       await expect(page.getByRole("main", { name: "ACR O-RADS" }).getByRole("alert")).toContainText(/outer myometrium/i);
@@ -2082,7 +2165,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await calculate.click();
         await expect(page.getByText(category)).toBeVisible();
       }
-      await choose("mri_myometrial_reference-unavailable");
+      await choose("mri_myometrial_reference-dce_unavailable");
       await calculate.click();
       await expect(page.getByRole("main", { name: "ACR O-RADS" }).getByRole("alert")).toContainText(/outer myometrium/i);
       await expect(page.getByText("O-RADS MRI 5 - High Risk")).toHaveCount(0);
