@@ -33,7 +33,7 @@ const LEGACY_FINDING_PROMPTS = {
 };
 const MRI_EXTRAOVARIAN_PATTERNS = [
   { value: "paraovarian_thin_smooth", label: "Paraovarian cyst, any fluid, thin smooth wall with or without enhancement", score: 2 },
-  { value: "tubal_simple_thin", label: "Dilated tube, simple fluid, thin smooth enhancing wall or endosalpingeal folds", score: 2 },
+  { value: "tubal_simple_thin", label: "Dilated tube, simple fluid, enhancement of the thin smooth wall or endosalpingeal folds", score: 2 },
   { value: "tubal_nonsimple_thin", label: "Dilated tube, non-simple fluid, thin wall or folds", score: 3 },
   { value: "tubal_simple_thick", label: "Dilated tube, simple fluid, thick smooth wall or folds", score: 3 },
 ];
@@ -61,7 +61,8 @@ const US_FINDINGS_WITHOUT_SOLID_TISSUE = new Set([
 const MRI_TIC_FIELDS = ["mri_tic", "mri_myometrial_reference", "mri_tic_slope", "mri_nondce_comparison"];
 const MRI_ACQUISITION_FIELDS = ["mri_dce_interval_s", "mri_nondce_delay_s", ...MRI_TIC_FIELDS];
 const MRI_EXAM_FIELDS = ["mri_population", "mri_protocol", "mri_prior_us", ...MRI_ACQUISITION_FIELDS];
-const MRI_LESION_FIELDS = ["mri_solid_tissue", "mri_nonphysiologic_wall", "mri_nonsimple_fluid", "mri_multilocular_pattern", "mri_lipid_solid", "mri_extraovarian_pattern", ...MRI_TIC_FIELDS, "peritoneal"];
+const MRI_WALL_FIELDS = ["mri_nonphysiologic_wall", "mri_wall_enhancement"];
+const MRI_LESION_FIELDS = ["mri_solid_tissue", ...MRI_WALL_FIELDS, "mri_nonsimple_fluid", "mri_multilocular_pattern", "mri_lipid_solid", "mri_extraovarian_pattern", ...MRI_TIC_FIELDS, "peritoneal"];
 const MRI_CATEGORY_PPVS = {
   "O-RADS MRI 2 - Almost Certainly Benign": "<0.5%",
   "O-RADS MRI 3 - Low Risk": "~5%",
@@ -410,7 +411,7 @@ Key concepts:
       label: "Enhancing Solid Tissue",
       helpText: "Solid tissue enhances and has the morphology of a papillary projection, mural nodule, irregular septum or wall, or a larger solid portion. Nonenhancing clot or debris is cyst content. Select None if there is no enhancing solid tissue.",
       type: "radio",
-      clearOnChange: [...MRI_TIC_FIELDS, "mri_nonphysiologic_wall", "mri_nonsimple_fluid", "mri_multilocular_pattern"],
+      clearOnChange: [...MRI_TIC_FIELDS, ...MRI_WALL_FIELDS, "mri_nonsimple_fluid", "mri_multilocular_pattern"],
       showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" &&
         MRI_CYSTIC_SOLID_TISSUE_FINDINGS.has(vals.mri_finding) && hasMRITarget(vals),
       opts: [
@@ -430,7 +431,7 @@ Key concepts:
       id: "mri_nonphysiologic_wall",
       label: "Wall enhancement of the cyst without enhancing solid tissue",
       type: "radio",
-      clearOnChange: ["mri_nonsimple_fluid"],
+      clearOnChange: ["mri_wall_enhancement", "mri_nonsimple_fluid"],
       showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && hasMRITarget(vals) &&
         (vals.mri_finding === "unilocular_simple_no_solid" ||
           (vals.mri_finding === "unilocular_nonsimple_nonlipid" && vals.mri_solid_tissue === "none")),
@@ -521,7 +522,7 @@ Key concepts:
     {
       id: "mri_tic",
       label: "Enhancement pattern on the time-intensity curve (TIC)",
-      helpText: "A gradual, steady rise without a shoulder or plateau can identify a low-risk curve even after hysterectomy.",
+      helpText: "A low-risk curve rises gradually without a shoulder or plateau, slower than the outer myometrium when a reference is available. A steady rise without a shoulder or plateau can identify low risk after hysterectomy.",
       type: "radio",
       clearOnChange: ["mri_tic_slope"],
       showIf: canCharacterizeMRICurve,
@@ -780,7 +781,7 @@ function reportMRIPPV(vals, result) {
   const category = result["O-RADS Category"];
   if (!Object.hasOwn(MRI_CATEGORY_PPVS, category)) return result;
   const limitations = [];
-  if (result["Lesion morphology"]) {
+  if (result["Lesion morphology"] || result["Enhancement findings"]) {
     limitations.push("The lesion observations conflict. Reconcile them before applying a numeric category PPV.");
   }
   if (vals.mri_prior_us !== "indeterminate") {
@@ -811,6 +812,32 @@ function reportMRIPPV(vals, result) {
 
 const MRI_LOCULE_CONFLICT = "Reconcile the unilocular and multilocular observations.";
 
+// The retired wall control expressed the same yes/no observations. It can
+// reveal a discrepancy, but cannot establish the current score's prerequisites.
+function mriWallConflict(vals) {
+  const walls = MRI_WALL_FIELDS.map((id) => vals[id]);
+  if (!walls.includes("none")) return "";
+  if (walls.includes("smooth") || vals.mri_multilocular_pattern === "nonlipid_smooth_enhancing") {
+    return "Reconcile the wall enhancement. Both absent wall enhancement and an enhancing wall were recorded.";
+  }
+  if (vals.mri_extraovarian_pattern === "tubal_simple_thin") {
+    return "Reconcile the wall enhancement. No wall enhancement was recorded. Confirm whether enhancement is confined to the endosalpingeal folds.";
+  }
+  return "";
+}
+
+function mriCurveConflict(vals) {
+  if (!usesMRITIC(vals) || !usesDCE(vals)) return "";
+  const slope = vals.mri_tic_slope;
+  if (vals.mri_myometrial_reference === "unavailable" && ["below", "equal", "above"].includes(slope)) {
+    return "Reconcile the myometrial reference. A relative enhancement slope was recorded despite an absent or inadequate outer myometrium reference.";
+  }
+  if (vals.mri_tic === "gradual_no_shoulder" && ["equal", "above"].includes(slope)) {
+    return "Reconcile the enhancement slope. A low-risk curve rises more slowly than the outer myometrium when a comparison is available.";
+  }
+  return "";
+}
+
 // Compare actual lesion observations. Exam technique, prior ultrasound, and a
 // stored curve alone cannot establish a nonphysiologic target or solid tissue.
 function mriMorphologyConflict(vals) {
@@ -821,7 +848,7 @@ function mriMorphologyConflict(vals) {
   const multilocular = vals.mri_multilocular_pattern === "nonlipid_smooth_enhancing";
   const nonsimpleFluid = ["endometriotic", "proteinaceous_hemorrhagic_mucinous"].includes(vals.mri_nonsimple_fluid);
   if (finding === "no_lesion" || finding === "physiologic") {
-    const describedCyst = ["none", "smooth"].includes(vals.mri_nonphysiologic_wall) || nonsimpleFluid;
+    const describedCyst = MRI_WALL_FIELDS.some((id) => ["none", "smooth"].includes(vals[id])) || nonsimpleFluid;
     if (["confirmed", "uncertain"].includes(vals.mri_target) || observedTissue || fattyPattern || extraovarian || multilocular ||
         vals.mri_nonsimple_fluid === "endometriotic" || (finding === "no_lesion" && describedCyst)) {
       return "Reconcile the normal or physiologic finding with the recorded adnexal lesion observations.";
@@ -850,7 +877,10 @@ function mriMorphologyConflict(vals) {
 
 function assessMRI(vals, peritoneal) {
   const { mri_finding: finding } = vals;
-  const conflict = mriMorphologyConflict(vals);
+  const morphologyConflict = mriMorphologyConflict(vals);
+  const lesionConflict = [morphologyConflict, mriWallConflict(vals)].filter(Boolean).join(" ");
+  const curveConflict = mriCurveConflict(vals);
+  const conflict = [lesionConflict, curveConflict].filter(Boolean).join(" ");
   if (finding === "no_lesion" || finding === "physiologic") {
     if (conflict) {
       const observation = peritoneal === "present" ? "Peritoneal disease is present. " : "";
@@ -876,13 +906,18 @@ function assessMRI(vals, peritoneal) {
   }
   if (peritoneal === "present") {
     const result = mriHighRisk({ "Critical Finding": "Peritoneal disease with a nonphysiologic adnexal lesion meets the MRI 5 criterion." });
-    return conflict ? { ...result, "Lesion morphology": conflict } : result;
+    if (lesionConflict) result["Lesion morphology"] = lesionConflict;
+    if (curveConflict) result["Enhancement findings"] = curveConflict;
+    return result;
   }
   let baseline;
   if (conflict) {
-    const onlyLocularityDisputed = conflict === MRI_LOCULE_CONFLICT && finding === "unilocular_nonsimple_nonlipid" &&
-      vals.mri_solid_tissue === "enhancing_non_dark";
-    const enhancement = onlyLocularityDisputed ? classifyEnhancement(vals, "Nonlipid cyst with enhancing solid tissue") : null;
+    // Wall enhancement and locule count do not define the signal or enhancement
+    // of a separately established solid component. Its high-risk criterion can stand.
+    if (curveConflict) return assessmentError(conflict, "mri", peritoneal);
+    const tissueUncontested = !morphologyConflict || morphologyConflict === MRI_LOCULE_CONFLICT;
+    const lesion = MRI_CYSTIC_SOLID_TISSUE_FINDINGS.has(finding) ? "Nonlipid cyst with enhancing solid tissue" : "Enhancing solid tissue";
+    const enhancement = tissueUncontested && usesMRITIC(vals) ? classifyEnhancement(vals, lesion) : null;
     if (enhancement?.["O-RADS Category"] !== MRI_HIGH_RISK) return assessmentError(conflict, "mri", peritoneal);
     baseline = { ...enhancement, "Lesion morphology": conflict };
   } else {

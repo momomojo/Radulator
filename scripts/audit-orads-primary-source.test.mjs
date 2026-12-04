@@ -456,6 +456,33 @@ for (const descriptor of ["", "other"]) {
     mri_solid_tissue: "none", mri_multilocular_pattern: descriptor, peritoneal: mriNegative });
   assert.ok(result.Error && !Object.hasOwn(result, "O-RADS Category"));
 }
+// The assessment table distinguishes required wall enhancement from rows where
+// enhancement is optional or unspecified. Compare the literal observations before
+// reporting morphology or applying the validation cohort's category PPV.
+pageContains(mri, "Thin, smooth wall +/- enhancement", "No enhancing solid tissue");
+const wallDependent = [
+  [{ mri_finding: "multilocular_nonlipid", mri_solid_tissue: "none", mri_multilocular_pattern: "nonlipid_smooth_enhancing" }, 3],
+  [{ mri_finding: "paraovarian", mri_target: "confirmed", mri_extraovarian_pattern: "tubal_simple_thin" }, 2],
+];
+for (const [lesion, score] of wallDependent) {
+  for (const wall of ["", "smooth"]) {
+    const result = assess("mri", { ...lesion, mri_nonphysiologic_wall: wall }, score);
+    assert.equal(result.PPV, score === 3 ? "~5%" : "<0.5%");
+  }
+  for (const absentWall of [{ mri_nonphysiologic_wall: "none" }, { mri_wall_enhancement: "none" }]) {
+    const conflict = { ...lesion, ...absentWall };
+    assertWithholdMRI(conflict);
+    const positive = assess("mri", { ...conflict, peritoneal: mriPositive }, 5);
+    assert.match(positive["Lesion morphology"], /reconcil|conflict/i);
+    assertNoNumericPPV(positive);
+  }
+}
+for (const [pattern, score] of [["paraovarian_thin_smooth", 2], ["tubal_simple_thick", 3], ["tubal_nonsimple_thin", 3]]) {
+  for (const wall of ["none", "smooth"]) {
+    assess("mri", { mri_finding: "paraovarian", mri_target: "confirmed", mri_extraovarian_pattern: pattern,
+      mri_nonphysiologic_wall: wall }, score);
+  }
+}
 // MRI governing concepts page 1 restricts scoring to the nonacute setting.
 pageContains(mriGoverning, "assumes an average risk patient with no acute symptoms");
 for (const peritoneal of [mriNegative, mriPositive, "uncertain", "present"]) {
@@ -529,6 +556,20 @@ for (const lesion of ticLesions) {
   const high = assess("mri", { ...lesion, ...highCurve, peritoneal: "" }, 5);
   assert.match(high["Peritoneal findings"], /unassessed/i);
   assertWithholdMRI({ ...lesion, ...highCurve, mri_tic_slope: "equal", peritoneal: "" });
+}
+// Committee guide, Figure 2, and the lexicon: an observed ordered comparison
+// requires a reference. An explicitly equal or faster slope contradicts a low curve.
+for (const lesion of ticLesions) {
+  for (const facts of [
+    { mri_tic: "gradual_no_shoulder", mri_myometrial_reference: "available", mri_tic_slope: "equal" },
+    { mri_tic: "gradual_no_shoulder", mri_myometrial_reference: "available", mri_tic_slope: "above" },
+    { mri_tic: "shoulder_plateau", mri_myometrial_reference: "unavailable", mri_tic_slope: "below" },
+  ]) {
+    const crossed = { ...lesion, ...facts };
+    assertWithholdMRI(crossed);
+    assertMRI5({ ...crossed, peritoneal: mriPositive }, false);
+  }
+  assess("mri", { ...lesion, mri_tic: "gradual_no_shoulder", mri_myometrial_reference: "unavailable" }, 3);
 }
 // The historic shortcut never affirmed enhancement. A nonenhancing blood clot is
 // assessed under the cyst's wall and fluid criteria, even when it appears dark.

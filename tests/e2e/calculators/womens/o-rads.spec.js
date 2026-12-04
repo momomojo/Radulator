@@ -19,6 +19,21 @@ async function chooseShoulderedCurve(page, slope) {
   await page.locator(`label[for="mri_tic_slope-${slope}"]`).click();
 }
 
+async function printedReportText(page) {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdf = await getDocument({ data: new Uint8Array(await page.pdf()), useSystemFonts: true }).promise;
+  try {
+    const pages = [];
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const content = await (await pdf.getPage(n)).getTextContent();
+      pages.push(content.items.map((item) => item.str).join(""));
+    }
+    return pages.join("").replace(/\s+/g, "");
+  } finally {
+    await pdf.destroy();
+  }
+}
+
 // Submit a raw radio value from an earlier form through the current form's change handler.
 async function replayRadioAnswer(page, field, answer) {
   const input = page.locator(`input[type="radio"][name="${field}"]:not(:checked)`).first();
@@ -973,6 +988,110 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("O-RADS MRI eligibility and protocol", () => {
+    test("reconciles retained absent wall enhancement in the result, clipboard and printed report", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Requires the system clipboard and Chromium PDF generation.");
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const output = page.getByRole("status", { name: "Calculator results" });
+      const alert = page.getByRole("main", { name: "ACR O-RADS" }).getByRole("alert");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await choose("modality-mri");
+      await choose("study_complete-yes");
+      await confirmMRIExam(page);
+
+      for (const retained of [false, true]) {
+        if (retained) {
+          await chooseValidatedMRILesion(page, "unilocular_simple_no_solid");
+          await choose("mri_target-confirmed");
+          await choose("mri_nonphysiologic_wall-none");
+          await retainExamAnswer(page, ["mri_finding", "mri_target", "mri_solid_tissue"], "mri_nonphysiologic_wall");
+        }
+        for (const tube of [false, true]) {
+          await chooseValidatedMRILesion(page, tube ? "paraovarian" : "multilocular_nonlipid");
+          if (tube) {
+            await choose("mri_target-confirmed");
+            await choose("mri_extraovarian_pattern-tubal_simple_thin");
+          } else {
+            await choose("mri_solid_tissue-none");
+            await choose("mri_multilocular_pattern-nonlipid_smooth_enhancing");
+          }
+          for (const positive of [false, true]) {
+            await choose(positive ? "peritoneal-mri_nodules_or_thickening" : "peritoneal-mri_no_nodules_or_thickening");
+            await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+            await calculate.click();
+            const grade = positive ? "O-RADS MRI 5 - High Risk" : tube ? "O-RADS MRI 2 - Almost Certainly Benign" : "O-RADS MRI 3 - Low Risk";
+            const ppv = positive ? "~90%" : tube ? "<0.5%" : "~5%";
+            const printed = await printedReportText(page);
+            const warning = tube ? "enhancement is confined to the endosalpingeal folds" : "Both absent wall enhancement and an enhancing wall";
+            if (retained) {
+              await expect(positive ? output : alert).toContainText(warning);
+              expect(printed).toContain(warning.replace(/\s+/g, ""));
+              expect(printed).not.toMatch(/<0\.5%|~(?:5|50|90)%/);
+            }
+            if (retained && !positive) {
+              await expect(copy).toHaveCount(0);
+              expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+              expect(printed).not.toMatch(/O-RADSMRI[1-5]-/);
+              continue;
+            }
+            await expect(output).toContainText(grade);
+            await copy.click();
+            const copied = await page.evaluate(() => navigator.clipboard.readText());
+            expect(copied).toContain(grade);
+            expect(printed).toContain(grade.replace(/\s+/g, ""));
+            if (retained) {
+              expect(copied).toContain(warning);
+              expect(copied).not.toMatch(/<0\.5%|~(?:5|50|90)%/);
+            } else {
+              await expect(output).toContainText(ppv);
+              expect(copied).toContain(ppv);
+              expect(printed).toContain(ppv);
+            }
+          }
+        }
+      }
+    });
+
+    test("reconciles a retained relative slope with an incompatible curve or unavailable reference", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Requires the system clipboard and Chromium PDF generation.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      await choose("modality-mri");
+      await choose("study_complete-yes");
+      await confirmMRIExam(page);
+      await chooseValidatedMRILesion(page, "nonlipid_solid_enhancing");
+      await chooseShoulderedCurve(page, "above");
+      await retainExamAnswer(page, ["mri_tic", "mri_myometrial_reference"], "mri_tic_slope");
+      await choose("mri_tic-gradual_no_shoulder");
+      for (const [reference, warning] of [
+        ["available", "Reconcile the enhancement slope"],
+        ["unavailable", "Reconcile the myometrial reference"],
+      ]) {
+        await choose(`mri_myometrial_reference-${reference}`);
+        await choose("peritoneal-mri_no_nodules_or_thickening");
+        await page.getByRole("button", { name: "Calculate", exact: true }).click();
+        await expect(page.getByRole("main", { name: "ACR O-RADS" }).getByRole("alert")).toContainText(warning);
+        const copy = page.getByRole("button", { name: "Copy results", exact: true });
+        await expect(copy).toHaveCount(0);
+        const withheld = await printedReportText(page);
+        expect(withheld).toContain(warning.replace(/\s+/g, ""));
+        expect(withheld).not.toMatch(/O-RADSMRI[1-5]-|~5%/);
+
+        await choose("peritoneal-mri_nodules_or_thickening");
+        await page.getByRole("button", { name: "Calculate", exact: true }).click();
+        await copy.click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copied).toContain("O-RADS MRI 5 - High Risk");
+        expect(copied).toContain(warning);
+        expect(copied).not.toContain("~90%");
+        const printed = await printedReportText(page);
+        expect(printed).toContain("O-RADSMRI5-HighRisk");
+        expect(printed).toContain(warning.replace(/\s+/g, ""));
+        expect(printed).not.toContain("~90%");
+      }
+    });
+
     test("retained conflicting locularity withholds lower results and numerical PPVs in rendered and exported reports", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "This test verifies the real clipboard and printed PDF.");
       const choose = (id) => page.locator(`label[for="${id}"]`).click();
@@ -991,7 +1110,6 @@ test.describe("ACR O-RADS Calculator", () => {
 
       await chooseValidatedMRILesion(page, "unilocular_nonsimple_nonlipid");
       await choose("mri_target-confirmed");
-      const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
       for (const [tissue, curve, slope, peritoneal] of [
         ["dark_t2_dwi", "", "", "mri_no_nodules_or_thickening"],
         ["enhancing_non_dark", "gradual_no_shoulder", "", "mri_no_nodules_or_thickening"],
@@ -1020,20 +1138,10 @@ test.describe("ACR O-RADS Calculator", () => {
           await expect(copy).toHaveCount(0);
           expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("previous clipboard");
         }
-        const pdf = await getDocument({ data: new Uint8Array(await page.pdf()), useSystemFonts: true }).promise;
-        try {
-          const pages = [];
-          for (let n = 1; n <= pdf.numPages; n++) {
-            const text = await (await pdf.getPage(n)).getTextContent();
-            pages.push(text.items.map((item) => item.str).join(""));
-          }
-          const printed = pages.join("").replace(/\s+/g, "");
-          expect(printed).toContain("Reconciletheunilocularandmultilocularobservations");
-          expect(printed).not.toMatch(/O-RADSMRI[234]-|<0\.5%|~(?:5|50|90)%/);
-          expect(printed.includes("O-RADSMRI5-HighRisk")).toBe(independent);
-        } finally {
-          await pdf.destroy();
-        }
+        const printed = await printedReportText(page);
+        expect(printed).toContain("Reconciletheunilocularandmultilocularobservations");
+        expect(printed).not.toMatch(/O-RADSMRI[234]-|<0\.5%|~(?:5|50|90)%/);
+        expect(printed.includes("O-RADSMRI5-HighRisk")).toBe(independent);
       }
     });
 
