@@ -129,6 +129,36 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 0 - Incomplete"}]}
     },
     {
+      "id": "irregular-solid-us5-with-uncertain-peritoneum",
+      "inputs": {"study_complete": "yes", "modality": "us", "us_finding": "solid", "us_solid_contour": "irregular", "peritoneal": "uncertain"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Management", "includes": "oncologist"}, {"key": "Peritoneal findings", "includes": "Uncertain"}]}
+    },
+    {
+      "id": "four-papillary-projections-us5-with-uncertain-peritoneum",
+      "inputs": {"study_complete": "yes", "modality": "us", "us_finding": "unilocular", "us_solid_contour": "irregular", "peritoneal": "uncertain", "us_solid_component": "papillary_4_plus"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Lesion", "includes": "≥4 papillary projections"}]}
+    },
+    {
+      "id": "high-risk-curve-mri5-with-uncertain-peritoneum",
+      "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "solid_enhancing", "mri_tic": "high", "peritoneal": "uncertain"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "PPV", "equals": "~90%"}, {"key": "Peritoneal findings", "includes": "Uncertain"}]}
+    },
+    {
+      "id": "qualifying-peritoneal-mri5-independent-of-curve",
+      "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "solid_enhancing", "mri_tic": "", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "unrecognized-curve-cannot-establish-mri5",
+      "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "solid_enhancing", "mri_tic": "other", "peritoneal": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "time-intensity curve"}]}
+    },
+    {
+      "id": "hidden-curve-cannot-establish-mri5",
+      "inputs": {"study_complete": "yes", "modality": "mri", "mri_finding": "multilocular", "mri_tic": "high", "peritoneal": "uncertain", "mri_solid_tissue": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "enhancing solid tissue"}]}
+    },
+    {
       "id": "qualifying-peritoneal-finding-on-active-us-branch",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "12", "peritoneal": "present"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Lesion", "equals": "Simple ovarian cyst 12 cm"}, {"key": "Guideline", "equals": "ACR O-RADS US v2022"}, {"key": "Management context", "includes": "average-risk patients without acute symptoms"}]}
@@ -139,13 +169,33 @@
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the peritoneal findings"}]}
     },
     {
-      "id": "peritoneal-finding-with-classic-benign-us2-requires-review",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_benign", "us_size": "4", "us_menopausal": "premenopausal", "peritoneal": "present"},
+      "id": "legacy-classic-benign-without-origin-cannot-be-upgraded",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_benign", "us_size": "10", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "primary US finding"}]}
+    },
+    {
+      "id": "classic-ovarian-without-size-cannot-be-upgraded",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_ovarian", "us_size": "", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "positive lesion size"}]}
+    },
+    {
+      "id": "classic-extraovarian-lesion-over-10cm-is-us2",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_extraovarian", "us_size": "12", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "includes": "No routine imaging follow-up"}]}
+    },
+    {
+      "id": "large-classic-extraovarian-lesion-with-peritoneal-findings-requires-review",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_extraovarian", "us_size": "12", "peritoneal": "present"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "consider other causes"}]}
     },
     {
-      "id": "qualifying-peritoneal-finding-with-classic-benign-us3",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_benign", "us_size": "10", "us_menopausal": "premenopausal", "peritoneal": "present"},
+      "id": "peritoneal-finding-with-classic-ovarian-us2-requires-review",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_ovarian", "us_size": "4", "us_menopausal": "premenopausal", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "consider other causes"}]}
+    },
+    {
+      "id": "qualifying-peritoneal-finding-with-classic-ovarian-us3",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_ovarian", "us_size": "10", "us_menopausal": "premenopausal", "peritoneal": "present"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Management", "includes": "gynecologic oncologist"}]}
     }
   ]

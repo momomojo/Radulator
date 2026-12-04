@@ -145,13 +145,13 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.getByRole("button", { name: "Print Results" })).toHaveCount(0);
     });
 
-    test("should return Category 2 for classic benign lesion <10cm", async ({
+    test("should return Category 2 with lesion-specific management for a typical benign ovarian lesion under 10 cm", async ({
       page,
     }) => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-classic_benign"]').click();
+      await page.locator('label[for="us_finding-classic_ovarian"]').click();
       await page.fill('input[id="us_size"]', "4");
       await page.locator('label[for="peritoneal-none"]').click();
 
@@ -161,6 +161,7 @@ test.describe("ACR O-RADS Calculator", () => {
         page.locator("text=O-RADS US 2 - Almost Certainly Benign"),
       ).toBeVisible();
       await expect(page.getByText("Malignancy Risk: <1%")).toBeVisible();
+      await expect(page.getByText(/follow-up specific to lesion type/)).toBeVisible();
     });
 
     test("should return Category 2 for unilocular cyst with smooth wall", async ({
@@ -201,20 +202,36 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.getByText(/consider follow-up ultrasound within 6 months/)).toBeVisible();
     });
 
-    test("should return Category 3 for classic benign >=10cm", async ({
+    test("distinguishes typical benign ovarian and extraovarian lesions at 10 cm", async ({
       page,
     }) => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-classic_benign"]').click();
-      await page.fill('input[id="us_size"]', "11");
+      await page.locator('label[for="us_finding-classic_ovarian"]').click();
+      const diameter = page.getByRole("spinbutton", { name: "Lesion Size (cm)" });
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      await diameter.fill("10");
       await page.locator('label[for="peritoneal-none"]').click();
 
-      await page.click('button:has-text("Calculate")');
-
+      await calculate.click();
       await expect(page.locator("text=O-RADS US 3 - Low Risk")).toBeVisible();
-      await expect(page.getByText("Malignancy Risk: 1-10%")).toBeVisible();
+      await expect(page.getByText("Malignancy Risk: 1% to <10%")).toBeVisible();
+      await expect(page.getByText(/consider follow-up ultrasound within 6 months/)).toBeVisible();
+
+      await page.locator('label[for="us_finding-classic_extraovarian"]').click();
+      await expect(diameter).toHaveValue("");
+      await expect(page.locator("#peritoneal-none")).not.toBeChecked();
+      await diameter.fill("10");
+      await page.locator('label[for="peritoneal-none"]').click();
+      await calculate.click();
+      await expect(page.getByText("O-RADS US 2 - Almost Certainly Benign")).toBeVisible();
+      await expect(page.getByText(/Gynecologist evaluation as clinically needed/)).toBeVisible();
+
+      await page.locator('label[for="peritoneal-present"]').click();
+      await calculate.click();
+      await expect(page.getByText(/Clarify the peritoneal findings and consider other causes/)).toBeVisible();
+      await expect(page.getByText("O-RADS US 5 - High Risk")).toHaveCount(0);
     });
 
     test("should return Category 3 for unilocular cyst with irregular wall", async ({
@@ -422,6 +439,12 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(
         page.locator("text=Gynecologic oncologist referral"),
       ).toBeVisible();
+
+      await page.locator('label[for="peritoneal-uncertain"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(page.getByText("O-RADS US 5 - High Risk")).toBeVisible();
+      await expect(page.getByText("Gynecologic oncologist referral")).toBeVisible();
+      await expect(page.getByText(/Uncertain. The lesion independently/)).toBeVisible();
     });
 
     test("should return Category 5 for solid smooth lesion with CS 4", async ({
@@ -681,9 +704,13 @@ test.describe("ACR O-RADS Calculator", () => {
 
       await expect(page.locator("text=O-RADS MRI 5 - High Risk")).toBeVisible();
       await expect(page.getByText("PPV: ~90%")).toBeVisible();
-      await expect(
-        page.locator("text=Gynecologic oncologist referral"),
-      ).toBeVisible();
+      await expect(page.getByText(/oncologist referral/i)).toHaveCount(0);
+
+      await page.locator('label[for="peritoneal-uncertain"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(page.getByText("O-RADS MRI 5 - High Risk")).toBeVisible();
+      await expect(page.getByText("PPV: ~90%")).toBeVisible();
+      await expect(page.getByText(/Uncertain. The lesion independently/)).toBeVisible();
     });
 
     test("should return Category 5 for multilocular with solid tissue and high-risk TIC", async ({
@@ -759,7 +786,8 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       await expect(page.locator("text=O-RADS MRI 5 - High Risk")).toBeVisible();
-      await expect(page.getByText("Malignancy Risk: ~90%")).toBeVisible();
+      await expect(page.getByText("PPV: ~90%")).toBeVisible();
+      await expect(page.getByText(/oncologist referral/i)).toHaveCount(0);
       await expect(page.locator("text=Peritoneal disease")).toBeVisible();
     });
   });

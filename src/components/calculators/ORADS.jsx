@@ -6,13 +6,14 @@
  *
  * Primary Sources:
  * - Andreotti RF, et al. Radiology. 2020 (O-RADS US)
- * - Thomassin-Naggara I, et al. Radiology. 2022 (O-RADS MRI)
+ * - Sadowski EA, et al. Radiology. 2022 (O-RADS MRI)
  * - ACR O-RADS Resources
  */
 
 const US_LOW_RISK = "O-RADS US 3 - Low Risk";
 const US_INTERMEDIATE_RISK = "O-RADS US 4 - Intermediate Risk";
 const US_HIGH_RISK = "O-RADS US 5 - High Risk";
+const MRI_HIGH_RISK = "O-RADS MRI 5 - High Risk";
 // ACR O-RADS US v2022, Figure 18: qualifying peritoneal findings upgrade baseline US 3–5.
 const US_PERITONEAL_UPGRADE_CATEGORIES = new Set([US_LOW_RISK, US_INTERMEDIATE_RISK, US_HIGH_RISK]);
 
@@ -112,9 +113,14 @@ Key concepts:
           label: "Simple ovarian cyst (unilocular, anechoic, smooth thin wall)",
         },
         {
-          value: "classic_benign",
+          value: "classic_ovarian",
           label:
-            "Classic benign (hemorrhagic cyst, dermoid, endometrioma, hydrosalpinx)",
+            "Typical benign ovarian lesion (dermoid, endometrioma, or hemorrhagic cyst before menopause or <5 years after menopause)",
+        },
+        {
+          value: "classic_extraovarian",
+          label:
+            "Typical benign extraovarian lesion (simple paraovarian cyst, peritoneal inclusion cyst, or hydrosalpinx)",
         },
         { value: "unilocular", label: "Unilocular non-simple cyst" },
         { value: "multilocular", label: "Multilocular cyst" },
@@ -218,7 +224,7 @@ Key concepts:
       id: "mri_finding",
       label: "Primary MRI Finding",
       type: "radio",
-      clearOnChange: ["peritoneal"],
+      clearOnChange: ["mri_solid_tissue", "mri_wall_enhancement", "mri_lipid_solid", "mri_tic", "peritoneal"],
       showIf: (vals) =>
         vals.modality === "mri" && vals.study_complete === "yes",
       opts: [
@@ -233,9 +239,9 @@ Key concepts:
         { value: "lipid", label: "Lipid-containing (dermoid)" },
         {
           value: "dark_t2_dwi",
-          label: "T2 dark/DWI dark solid (fibroma-type)",
+          label: "Homogeneously dark on T2 and high-b-value DWI (fibrous solid tissue)",
         },
-        { value: "solid_enhancing", label: "Enhancing solid tissue" },
+        { value: "solid_enhancing", label: "Enhancing solid tissue (excluding homogeneously dark T2/dark DWI tissue)" },
         { value: "paraovarian", label: "Paraovarian cyst / hydrosalpinx" },
       ],
     },
@@ -260,6 +266,7 @@ Key concepts:
       id: "mri_solid_tissue",
       label: "Enhancing Solid Tissue",
       type: "radio",
+      clearOnChange: ["mri_tic"],
       showIf: (vals) =>
         vals.modality === "mri" &&
         (vals.mri_finding === "unilocular_nonsimple" ||
@@ -293,9 +300,8 @@ Key concepts:
       type: "radio",
       showIf: (vals) =>
         vals.modality === "mri" &&
-        (vals.mri_solid_tissue === "present" ||
-          vals.mri_finding === "solid_enhancing" ||
-          vals.mri_finding === "dark_t2_dwi"),
+        (vals.mri_finding === "solid_enhancing" ||
+          (["unilocular_nonsimple", "multilocular"].includes(vals.mri_finding) && vals.mri_solid_tissue === "present")),
       opts: [
         { value: "low", label: "Low-risk TIC (gradual, no plateau)" },
         {
@@ -366,26 +372,34 @@ Key concepts:
       return { Error: `Please select the primary ${modality.toUpperCase()} finding.` };
     }
 
-    if (modality === "us") {
-      const baseline = finding === "simple_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(vals);
-      if (baseline.Error || finding === "normal" || peritoneal === "none") return baseline;
-      if (peritoneal === "present" && US_PERITONEAL_UPGRADE_CATEGORIES.has(baseline["O-RADS Category"])) {
-        return { ...baseline, ...peritonealHighRisk("us") };
-      }
-      if (finding === "simple_cyst" || peritoneal) {
-        return { Error: "Clarify the peritoneal findings and consider other causes before assigning a category or follow-up." };
-      }
-      return baseline;
+    const isUS = modality === "us";
+    if (!isUS && finding !== "normal" && peritoneal === "present") {
+      return mriHighRisk({ "Critical Finding": "Peritoneal disease meets the MRI 5 imaging criterion." });
     }
 
-    if (finding !== "normal") {
-      if (peritoneal === "uncertain") {
-        return { Error: "Clarify the peritoneal findings before assigning a category." };
-      }
-      if (peritoneal === "present") return peritonealHighRisk(modality);
-    }
+    const baseline = isUS
+      ? (finding === "simple_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(vals))
+      : computeORADSMRI(vals);
+    if (baseline.Error || finding === "normal" || peritoneal === "none") return baseline;
 
-    return computeORADSMRI(vals);
+    const category = baseline["O-RADS Category"];
+    if (peritoneal === "uncertain" && (category === US_HIGH_RISK || category === MRI_HIGH_RISK)) {
+      return { ...baseline, "Peritoneal findings": "Uncertain. The lesion independently meets category 5 criteria." };
+    }
+    if (isUS && peritoneal === "present" && US_PERITONEAL_UPGRADE_CATEGORIES.has(category)) {
+      return {
+        ...baseline,
+        "O-RADS Category": US_HIGH_RISK,
+        "Malignancy Risk": "≥50%",
+        Management: "Referral to gynecologic oncologist",
+        "Critical Finding": "Peritoneal disease with a qualifying adnexal lesion.",
+        _severity: "danger",
+      };
+    }
+    if (peritoneal === "uncertain" || (isUS && (finding === "simple_cyst" || peritoneal))) {
+      return { Error: "Clarify the peritoneal findings and consider other causes before assigning a category or follow-up." };
+    }
+    return baseline;
   },
 
   refs: [
@@ -398,7 +412,7 @@ Key concepts:
       u: "https://pubmed.ncbi.nlm.nih.gov/37698472/",
     },
     {
-      t: "Thomassin-Naggara I, Rockall A, Glanc P, et al. O-RADS MRI Risk Stratification System. Radiology. 2022;303(1):35-47.",
+      t: "Sadowski EA, Thomassin-Naggara I, Rockall A, et al. O-RADS MRI Risk Stratification System. Radiology. 2022;303(1):35-47.",
       u: "https://pubmed.ncbi.nlm.nih.gov/35040672/",
     },
     {
@@ -412,22 +426,26 @@ Key concepts:
   ],
 };
 
-function peritonealHighRisk(modality) {
+function mriHighRisk(findings) {
   return {
-    "O-RADS Category": `O-RADS ${modality.toUpperCase()} 5 - High Risk`,
-    "Malignancy Risk": modality === "us" ? "≥50%" : "~90%",
-    Management: "Referral to gynecologic oncologist",
-    "Critical Finding": "Peritoneal disease indicates high malignancy risk",
+    "O-RADS Category": MRI_HIGH_RISK,
+    PPV: "~90%",
+    ...findings,
     _severity: "danger",
   };
 }
 
-function computeUSSimpleCyst({ us_size, us_menopausal }) {
-  const rawSize = typeof us_size === "string" ? us_size.trim() : us_size;
+function parseUSSize(value) {
+  const rawSize = typeof value === "string" ? value.trim() : value;
   const validDecimal = typeof rawSize === "number" ||
     (typeof rawSize === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(rawSize));
   const size = validDecimal ? Number(rawSize) : NaN;
-  if (!Number.isFinite(size) || size <= 0) {
+  return Number.isFinite(size) && size > 0 ? size : NaN;
+}
+
+function computeUSSimpleCyst({ us_size, us_menopausal }) {
+  const size = parseUSSize(us_size);
+  if (!Number.isFinite(size)) {
     return { Error: "Enter a positive lesion size in cm." };
   }
   const isPremenopausal = us_menopausal === "premenopausal";
@@ -496,25 +514,38 @@ function computeORADSUS(vals) {
     };
   }
 
-  // Classic benign
-  if (us_finding === "classic_benign") {
-    if (size < 10) {
-      return {
-        "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
-        "Malignancy Risk": "<1%",
-        Management: "Symptomatic management; no imaging follow-up needed",
-        Lesion: `Classic benign lesion ${size}cm`,
-        _severity: "success",
-      };
-    } else {
+  // ACR O-RADS US v2022, Classic Benign Lesions: the 10 cm boundary is ovarian only.
+  if (us_finding === "classic_ovarian" || us_finding === "classic_extraovarian") {
+    const ovarian = us_finding === "classic_ovarian";
+    const diameter = parseUSSize(us_size);
+    const hasSize = us_size != null && String(us_size).trim() !== "";
+    if (!Number.isFinite(diameter) && (ovarian || hasSize)) {
+      return { Error: "Enter a positive lesion size in cm." };
+    }
+    const lesion = ovarian ? "Typical benign ovarian lesion" : "Typical benign extraovarian lesion";
+    const details = {
+      Lesion: hasSize ? `${lesion} ${diameter} cm` : lesion,
+      Guideline: "ACR O-RADS US v2022",
+      "Management context": "Initial management guidance is for average-risk patients without acute symptoms.",
+    };
+    if (ovarian && diameter >= 10) {
       return {
         "O-RADS Category": US_LOW_RISK,
-        "Malignancy Risk": "1-10%",
-        Management: "Gynecologist evaluation due to size",
-        Lesion: `Classic benign lesion ${size}cm (large)`,
+        "Malignancy Risk": "1% to <10%",
+        Management: "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.",
+        ...details,
         _severity: "warning",
       };
     }
+    return {
+      "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
+      "Malignancy Risk": "<1%",
+      Management: ovarian
+        ? "Use the ACR O-RADS US v2022 Classic Benign Lesions table for follow-up specific to lesion type, size, and menopausal status."
+        : "No routine imaging follow-up. Gynecologist evaluation as clinically needed.",
+      ...details,
+      _severity: "success",
+    };
   }
 
   // Unilocular non-simple
@@ -692,6 +723,11 @@ function computeORADSMRI(vals) {
     };
   }
 
+  if (["unilocular_nonsimple", "multilocular"].includes(mri_finding) &&
+      !["none", "present"].includes(mri_solid_tissue)) {
+    return { Error: "Please indicate whether enhancing solid tissue is present." };
+  }
+
   // Unilocular non-simple
   if (mri_finding === "unilocular_nonsimple") {
     if (mri_solid_tissue === "none") {
@@ -763,13 +799,8 @@ function computeORADSMRI(vals) {
 }
 
 function computeByTIC(tic, lesionDesc) {
-  if (!tic) {
-    return {
-      "O-RADS Category": "O-RADS MRI 4 or 5 - TIC Needed",
-      Management: "TIC analysis required for definitive categorization",
-      Lesion: lesionDesc,
-      _severity: "danger",
-    };
+  if (!["low", "intermediate", "high"].includes(tic)) {
+    return { Error: "Select the time-intensity curve for the enhancing solid tissue." };
   }
 
   if (tic === "low") {
@@ -790,11 +821,5 @@ function computeByTIC(tic, lesionDesc) {
       _severity: "danger",
     };
   }
-  return {
-    "O-RADS Category": "O-RADS MRI 5 - High Risk",
-    PPV: "~90%",
-    Management: "Gynecologic oncologist referral",
-    Lesion: `${lesionDesc}, high-risk TIC`,
-    _severity: "danger",
-  };
+  return mriHighRisk({ Lesion: `${lesionDesc}, high-risk TIC` });
 }
