@@ -1,14 +1,19 @@
 import { test, expect } from "@playwright/test";
 import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
 
-async function confirmMRIExam(page, interval = "15") {
+async function confirmMRIExam(page, interval = "14.99") {
   await page.locator('label[for="mri_population-average_nonacute"]').click();
   await page.locator('label[for="mri_protocol-acr_dce"]').click();
   if (interval) await page.locator("#mri_dce_interval_s").fill(interval);
 }
 
+async function chooseValidatedMRILesion(page, finding) {
+  await page.locator(`label[for="mri_finding-${finding}"]`).click();
+  await page.locator('label[for="mri_prior_us-indeterminate"]').click();
+}
+
 async function chooseShoulderedCurve(page, slope) {
-  await page.locator("#mri_dce_interval_s").fill("15");
+  await page.locator("#mri_dce_interval_s").fill("14.99");
   await page.locator('label[for="mri_tic-shoulder_plateau"]').click();
   await page.locator('label[for="mri_myometrial_reference-available"]').click();
   await page.locator(`label[for="mri_tic_slope-${slope}"]`).click();
@@ -115,8 +120,8 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      const normal = page.locator('label[for="us_finding-normal_or_premenopausal_physiologic"]');
-      await expect(normal).toHaveText("Normal ovary, or premenopausal follicle ≤3 cm or corpus luteum (typically ≤3 cm)");
+      const normal = page.locator('label[for="us_finding-normal_ovary"]');
+      await expect(normal).toHaveText("Normal ovary, no focal lesion");
       await normal.click();
       await page.locator('label[for="peritoneal-none"]').click();
 
@@ -129,7 +134,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.getByText(/No routine imaging follow-up for the normal or physiologic ovarian finding/)).toBeVisible();
     });
 
-    test("a prior normal or physiologic response needs confirmation after menopause", async ({ page }) => {
+    test("US rejects stale physiologic findings after menopause and preserves a truly normal ovary", async ({ page }) => {
       const choose = (id) => page.locator(`label[for="${id}"]`).click();
       const calculate = page.getByRole("button", { name: "Calculate", exact: true });
       const result = page.getByRole("status", { name: "Calculator results" });
@@ -143,21 +148,93 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result).not.toContainText("O-RADS US 1 - Normal/Physiologic");
 
       await choose("us_menopausal-premenopausal");
-      await calculate.click();
-      await expect(result).toContainText("O-RADS US 1 - Normal/Physiologic");
-      await choose("us_menopausal-postmenopausal");
-      await calculate.click();
-      await expect(alert).toContainText(/normal|physiologic/i);
-      await expect(result).not.toContainText(/O-RADS US 1 -|No routine imaging follow-up/);
-
-      await page.getByRole("radio", { name: /^Normal ovary, or premenopausal follicle/ }).check();
+      await choose("us_finding-physiologic_follicle");
       await choose("peritoneal-none");
       await calculate.click();
       await expect(result).toContainText("O-RADS US 1 - Normal/Physiologic");
+      await choose("us_menopausal-postmenopausal");
+      await expect(page.locator("#us_finding-physiologic_follicle")).not.toBeChecked();
+      await calculate.click();
+      await expect(alert).toContainText("primary US finding");
+      await expect(result).not.toContainText(/O-RADS US 1 -|No routine imaging follow-up/);
+
+      await replayRadioAnswer(page, "us_finding", "normal_or_premenopausal_physiologic");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(alert).toContainText("Confirm a normal ovary");
+      await choose("us_finding-physiologic_corpus_luteum");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(alert).toContainText("requires confirmed premenopause");
+
+      await page.getByRole("radio", { name: "Normal ovary, no focal lesion", exact: true }).check();
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(result).toContainText("O-RADS US 1 - Normal/Physiologic");
+      await expect(result).toContainText("No focal ovarian lesion");
     });
   });
 
   test.describe("O-RADS US Category 2 - Almost Certainly Benign", () => {
+    test("US hemorrhagic, dermoid and endometrioma recommendations follow the current menopausal history", async ({ page }) => {
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const result = page.getByRole("status", { name: "Calculator results" });
+      const alert = page.getByRole("main", { name: "ACR O-RADS" }).getByRole("alert");
+      const size = page.locator("#us_size");
+      await choose("modality-us");
+      await choose("study_complete-yes");
+      await choose("us_menopausal-premenopausal");
+      await choose("us_finding-typical_hemorrhagic_cyst");
+      await size.fill("5.01");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(result).toContainText("Follow-up ultrasound in 2–3 months");
+      await choose("us_menopausal-postmenopausal");
+      await expect(page.getByRole("button", { name: "Copy Results" })).toHaveCount(0);
+      await calculate.click();
+      await expect(alert).toContainText("Confirm early postmenopause");
+      await choose("us_postmenopause_timing-early_lt5");
+      await calculate.click();
+      await expect(result).toContainText("O-RADS US 2 - Almost Certainly Benign");
+      await expect(result).toContainText("specialist ultrasound, or MRI");
+      await size.fill("10");
+      await choose("peritoneal-us_unexplained_ascites_or_nodules");
+      await calculate.click();
+      await expect(result).toContainText("O-RADS US 5 - High Risk");
+      await choose("us_postmenopause_timing-late_ge5");
+      await calculate.click();
+      await expect(alert).toContainText("Ascites or peritoneal nodules are present.");
+      await expect(alert).toContainText("Recharacterize");
+      await expect(result).not.toContainText(/O-RADS US [1-5] -|routine imaging follow-up/);
+
+      await choose("us_finding-typical_endometrioma");
+      await expect(page.locator("#us_postmenopause_timing-late_ge5")).toHaveCount(0);
+      await expect(size).toHaveValue("");
+      await size.fill("4");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(result).toContainText("initial postmenopausal exam");
+      await expect(result).toContainText("ultrasound in 2–3 months");
+      await expect(result).toContainText("follow-up ultrasound in 12 months");
+      await choose("us_finding-typical_dermoid");
+      await size.fill("3.00");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(result).toContainText("May consider follow-up ultrasound in 12 months");
+      await expect(result).not.toContainText("2–3 months");
+      await choose("us_finding-typical_hemorrhagic_cyst");
+      await expect(page.locator("#us_postmenopause_timing-late_ge5")).not.toBeChecked();
+      await choose("us_postmenopause_timing-unknown");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(alert).toContainText("recharacterize");
+      await choose("modality-mri");
+      await choose("modality-us");
+      await expect(page.locator("#us_menopausal-postmenopausal")).not.toBeChecked();
+      await expect(page.locator("#us_finding-typical_hemorrhagic_cyst")).not.toBeChecked();
+    });
+
     test("should return Category 2 with no routine imaging for a 5 cm premenopausal simple cyst", async ({
       page,
     }) => {
@@ -206,7 +283,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-classic_ovarian"]').click();
+      await page.locator('label[for="us_finding-typical_dermoid"]').click();
       await page.fill('input[id="us_size"]', "4");
       await page.locator('label[for="peritoneal-none"]').click();
 
@@ -216,7 +293,7 @@ test.describe("ACR O-RADS Calculator", () => {
         page.locator("text=O-RADS US 2 - Almost Certainly Benign"),
       ).toBeVisible();
       await expect(page.getByText("Malignancy Risk: <1%")).toBeVisible();
-      await expect(page.getByText(/follow-up specific to lesion type/)).toBeVisible();
+      await expect(page.getByText(/If not surgically excised, follow-up ultrasound in 12 months/)).toBeVisible();
     });
 
     test("should return Category 2 for unilocular cyst with smooth wall", async ({
@@ -263,7 +340,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-classic_ovarian"]').click();
+      await page.locator('label[for="us_finding-typical_endometrioma"]').click();
       const diameter = page.getByRole("spinbutton", { name: "Lesion Size (cm)" });
       const calculate = page.getByRole("button", { name: "Calculate", exact: true });
       await diameter.fill("10");
@@ -859,9 +936,27 @@ test.describe("ACR O-RADS Calculator", () => {
       await confirmMRIExam(page);
       await choose("mri_finding-multilocular_nonlipid");
       await choose("peritoneal-mri_nodules_or_thickening");
-      for (const seconds of ["15", "20"]) {
+      for (const [seconds, cohort, explanation] of [
+        ["14.99", "", "prior ultrasound or patient eligibility is unconfirmed"],
+        ["14.99", "indeterminate", ""],
+        ["15.00", "indeterminate", "At exactly 15 seconds"],
+        ["15.01", "indeterminate", "minimum DCE protocol"],
+        ["14.99", "first_mri", "first detected on MRI"],
+        ["14.99", "characterized", "did not classify this lesion as indeterminate"],
+        ["14.99", "outside_cohort", "outside the age"],
+        ["14.99", "unknown", "prior ultrasound or patient eligibility is unconfirmed"],
+      ]) {
+        if (cohort) await choose(`mri_prior_us-${cohort}`);
         await page.locator("#mri_dce_interval_s").fill(seconds);
         await page.getByRole("button", { name: "Calculate", exact: true }).click();
+        const visible = page.getByRole("status", { name: "Calculator results" });
+        await expect(visible).toContainText("O-RADS MRI 5 - High Risk");
+        if (explanation) {
+          await expect(visible).toContainText(explanation, { ignoreCase: true });
+          await expect(visible).not.toContainText("~90%");
+        } else {
+          await expect(visible).toContainText("Category PPV: ~90%");
+        }
         await page.getByRole("button", { name: "Copy results", exact: true }).click();
         const copied = await page.evaluate(() => navigator.clipboard.readText());
         const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -876,20 +971,25 @@ test.describe("ACR O-RADS Calculator", () => {
           for (const report of [copied, pages.join("")]) {
             const compact = report.replace(/\s+/g, "");
             expect(compact).toContain("O-RADSMRI5-HighRisk");
-            if (seconds === "15") {
+            if (!explanation) {
               expect(compact).toContain("~90%");
               expect(compact).toContain("borderlineandinvasivetumors");
               expect(compact).toContain("average-riskpatientswithoutacutesymptoms");
               expect(compact).toContain("ACRminimumtechnicalrequirements");
             } else {
               expect(compact).not.toContain("90%");
-              expect(compact).toContain("categoryPPVisnotreported");
+              expect(compact.toLowerCase()).toContain(explanation.toLowerCase().replace(/\s+/g, ""));
+              if (seconds === "15.00") expect(compact).toContain("lessthan15secondsinitstechnicaltable");
             }
           }
         } finally {
           await pdf.destroy();
         }
       }
+
+      await choose("mri_finding-nonlipid_solid_enhancing");
+      await expect(page.locator("#mri_prior_us-indeterminate")).not.toBeChecked();
+      await expect(page.locator("#mri_prior_us-unknown")).not.toBeChecked();
     });
   });
 
@@ -954,7 +1054,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose("modality-mri");
       await choose("study_complete-yes");
       await confirmMRIExam(page);
-      await choose("mri_finding-paraovarian");
+      await chooseValidatedMRILesion(page, "paraovarian");
       await choose("mri_target-confirmed");
       await choose("peritoneal-mri_no_nodules_or_thickening");
       await calculate.click();
@@ -1010,7 +1110,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose("modality-mri");
       await choose("study_complete-yes");
       await confirmMRIExam(page);
-      await choose("mri_finding-unilocular_simple_no_solid");
+      await chooseValidatedMRILesion(page, "unilocular_simple_no_solid");
       await choose("mri_target-confirmed");
       await choose("peritoneal-mri_no_nodules_or_thickening");
       await choose("mri_nonphysiologic_wall-uncertain");
@@ -1052,13 +1152,14 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(darkLabel).toContainText(/enhancing solid tissue/i);
       await expect(darkLabel).toContainText(/homogeneously dark.*T2.*high-b-value DWI/i);
       await darkLabel.click();
+      await choose("mri_prior_us-indeterminate");
       await choose("peritoneal-mri_no_nodules_or_thickening");
       await calculate.click();
       await expect(page.getByText("O-RADS MRI 2 - Almost Certainly Benign")).toBeVisible();
       await expect(page.getByText("PPV: <0.5%")).toBeVisible();
       await expect(page.getByText("All enhancing solid tissue is homogeneously dark on T2 and high-b-value DWI.", { exact: true })).toBeVisible();
 
-      await choose("mri_finding-unilocular_nonsimple_nonlipid");
+      await chooseValidatedMRILesion(page, "unilocular_nonsimple_nonlipid");
       await expect(page.locator("#mri_finding-nonlipid_enhancing_dark_t2_dwi")).not.toBeChecked();
       await choose("mri_target-confirmed");
       await expect(page.getByRole("button", { name: "Help for Enhancing Solid Tissue", exact: true })).toHaveAttribute("title", /Nonenhancing clot or debris is cyst content/i);
@@ -1080,7 +1181,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose("modality-mri");
       await choose("study_complete-yes");
       await confirmMRIExam(page);
-      await choose("mri_finding-unilocular_nonsimple_nonlipid");
+      await chooseValidatedMRILesion(page, "unilocular_nonsimple_nonlipid");
       await choose("mri_target-confirmed");
       await choose("mri_solid_tissue-none");
       await choose("peritoneal-mri_no_nodules_or_thickening");
@@ -1108,7 +1209,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose("modality-mri");
       await choose("study_complete-yes");
       await confirmMRIExam(page);
-      await choose("mri_finding-multilocular_nonlipid");
+      await chooseValidatedMRILesion(page, "multilocular_nonlipid");
       await choose("mri_solid_tissue-none");
       await choose("peritoneal-mri_no_nodules_or_thickening");
       await calculate.click();
@@ -1135,7 +1236,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose("modality-mri");
       await choose("study_complete-yes");
       await confirmMRIExam(page, "");
-      await choose("mri_finding-nonlipid_solid_enhancing");
+      await chooseValidatedMRILesion(page, "nonlipid_solid_enhancing");
       await choose("peritoneal-mri_no_nodules_or_thickening");
       await expect(interval).toHaveValue("");
       await expect(low).toHaveCount(0);
@@ -1151,7 +1252,12 @@ test.describe("ACR O-RADS Calculator", () => {
         await choose("mri_myometrial_reference-unavailable");
         await calculate.click();
         await expect(page.getByText("O-RADS MRI 3 - Low Risk")).toBeVisible();
-        await expect(page.getByText("PPV: ~5%")).toBeVisible();
+        if (seconds === "14.99") {
+          await expect(page.getByText("PPV: ~5%")).toBeVisible();
+        } else {
+          await expect(page.getByText("PPV: ~5%")).toHaveCount(0);
+          await expect(page.getByRole("status", { name: "Calculator results" })).toContainText("At exactly 15 seconds");
+        }
       }
 
       await interval.fill("15.01");
@@ -1179,7 +1285,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-mri"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await confirmMRIExam(page);
-      await page.locator('label[for="mri_finding-macroscopic_lipid"]').click();
+      await chooseValidatedMRILesion(page, "macroscopic_lipid");
       await page.locator('label[for="mri_lipid_solid-present"]').click();
       await page.locator('label[for="peritoneal-mri_no_nodules_or_thickening"]').click();
 
@@ -1281,7 +1387,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-mri"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await confirmMRIExam(page);
-      await page.locator('label[for="mri_finding-nonlipid_solid_enhancing"]').click();
+      await chooseValidatedMRILesion(page, "nonlipid_solid_enhancing");
       await chooseShoulderedCurve(page, "above");
       await page.locator('label[for="peritoneal-mri_no_nodules_or_thickening"]').click();
 
@@ -1305,7 +1411,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await choose("modality-mri");
         await choose("study_complete-yes");
         await confirmMRIExam(page);
-        await choose(`mri_finding-${finding}`);
+        await chooseValidatedMRILesion(page, finding);
         if (finding === "unilocular_nonsimple_nonlipid") await choose("mri_target-confirmed");
         await choose("mri_solid_tissue-enhancing_non_dark");
         await chooseShoulderedCurve(page, "above");
@@ -1315,7 +1421,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await expect(page.getByText("Category PPV: ~90%")).toBeVisible();
 
         await choose("mri_solid_tissue-dark_t2_dwi");
-        await expect(page.locator("#mri_dce_interval_s")).toHaveValue("15");
+        await expect(page.locator("#mri_dce_interval_s")).toHaveValue("14.99");
         await choose("peritoneal-mri_no_nodules_or_thickening");
         await calculate.click();
         await expect(page.getByText("O-RADS MRI 2 - Almost Certainly Benign")).toBeVisible();
@@ -1325,7 +1431,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await expect(page.getByText("O-RADS MRI 5 - High Risk")).toBeVisible();
         await choose("peritoneal-mri_no_nodules_or_thickening");
         await choose("mri_solid_tissue-enhancing_non_dark");
-        await expect(page.locator("#mri_dce_interval_s")).toHaveValue("15");
+        await expect(page.locator("#mri_dce_interval_s")).toHaveValue("14.99");
         await expect(page.locator("#mri_tic-shoulder_plateau")).not.toBeChecked();
         await calculate.click();
         await expect(page.getByRole("main", { name: "ACR O-RADS" }).getByRole("alert")).toContainText(/select the time-intensity curve/i);
@@ -1337,7 +1443,7 @@ test.describe("ACR O-RADS Calculator", () => {
           await choose("mri_target-confirmed");
         }
         await expect(page.locator("#mri_solid_tissue-enhancing_non_dark")).not.toBeChecked();
-        await expect(page.locator("#mri_dce_interval_s")).toHaveValue("15");
+        await expect(page.locator("#mri_dce_interval_s")).toHaveValue("14.99");
       });
     }
 
@@ -1347,7 +1453,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-mri"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await confirmMRIExam(page);
-      await page.locator('label[for="mri_finding-multilocular_nonlipid"]').click();
+      await chooseValidatedMRILesion(page, "multilocular_nonlipid");
       await page.locator('label[for="mri_solid_tissue-enhancing_non_dark"]').click();
       await chooseShoulderedCurve(page, "above");
       await page.locator('label[for="peritoneal-mri_no_nodules_or_thickening"]').click();
@@ -1417,7 +1523,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(alert).toContainText(/peritoneal findings/i);
       await expect(result).not.toContainText(/O-RADS MRI [1-5] -|Category PPV/);
 
-      await choose("mri_finding-macroscopic_lipid");
+      await chooseValidatedMRILesion(page, "macroscopic_lipid");
       await replayRadioAnswer(page, "mri_lipid_solid", "none");
       await replayRadioAnswer(page, "peritoneal", "present");
       await calculate.click();
@@ -1439,7 +1545,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result).toContainText("O-RADS MRI 5 - High Risk");
       await expect(result).toContainText("Category PPV: ~90%");
 
-      await choose("mri_finding-nonlipid_solid_enhancing");
+      await chooseValidatedMRILesion(page, "nonlipid_solid_enhancing");
       await chooseShoulderedCurve(page, "above");
       for (const oldAnswer of ["present", "us_unexplained_ascites_or_nodules"]) {
         await replayRadioAnswer(page, "peritoneal", oldAnswer);
@@ -1477,7 +1583,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate.click();
       await expect(page.getByText("O-RADS US 5 - High Risk")).toBeVisible();
 
-      await page.locator('label[for="us_finding-normal_or_premenopausal_physiologic"]').click();
+      await page.locator('label[for="us_finding-normal_ovary"]').click();
       await expect(page.locator("#peritoneal-us_unexplained_ascites_or_nodules")).toBeVisible();
       await expect(page.locator("#peritoneal-us_unexplained_ascites_or_nodules")).not.toBeChecked();
       await calculate.click();
@@ -1515,7 +1621,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await choose("modality-mri");
         await choose("study_complete-yes");
         await confirmMRIExam(page);
-        await choose(`mri_finding-${finding}`);
+        await chooseValidatedMRILesion(page, finding);
         for (const target of ["unanswered", "uncertain"]) {
           if (target === "uncertain") await choose("mri_target-uncertain");
           await choose("peritoneal-mri_nodules_or_thickening");
@@ -1608,7 +1714,7 @@ test.describe("ACR O-RADS Calculator", () => {
       }
 
       const references = page.locator(".references-section");
-      await expect(references.getByRole("link")).toHaveCount(6);
+      await expect(references.getByRole("link")).toHaveCount(7);
       await expect(references.getByRole("link", { name: /MRI assessment categories and non-DCE criteria/ }))
         .toHaveAttribute("href", "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-MRI-Risk-Score-Assessment.pdf");
     });

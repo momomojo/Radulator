@@ -20,6 +20,8 @@ const MRI_CYSTIC_SOLID_TISSUE_FINDINGS = new Set(["unilocular_nonsimple_nonlipid
 const LEGACY_FINDING_PROMPTS = {
   us: {
     normal: "Confirm a normal ovary or a physiologic finding in a premenopausal patient.",
+    normal_or_premenopausal_physiologic: "Confirm a normal ovary or a physiologic finding in a premenopausal patient.",
+    classic_ovarian: "Select the typical ovarian lesion subtype (hemorrhagic cyst, dermoid or endometrioma).",
     simple_cyst: "Confirm the simple cyst is ovarian in origin or select the corresponding extraovarian finding.",
     solid: "Confirm the lesion is at least 80% solid or select its cystic morphology.",
     multilocular: "Confirm the number of locules. Select bilocular (2) or multilocular (3 or more).",
@@ -44,10 +46,17 @@ const US_CYST_LOCULE_LABELS = {
   multilocular_3_plus: "Multilocular",
 };
 const US_MANAGEMENT_CONTEXT = "Initial management guidance is for average-risk patients without acute symptoms.";
-const US_LESION_FIELDS = ["us_size", "us_solid_component", "us_inner_wall", "us_solid_contour", "us_color_score", "us_shadowing", "peritoneal"];
+const US_LESION_FIELDS = ["us_size", "us_postmenopause_timing", "us_solid_component", "us_inner_wall", "us_solid_contour", "us_color_score", "us_shadowing", "peritoneal"];
+const US_PHYSIOLOGIC = ["physiologic_follicle", "physiologic_corpus_luteum"];
+const US_LEGACY_NORMAL = ["normal", "normal_or_premenopausal_physiologic"];
+const US_CLASSIC_OVARIAN = {
+  typical_hemorrhagic_cyst: "Typical hemorrhagic cyst",
+  typical_dermoid: "Typical dermoid cyst",
+  typical_endometrioma: "Typical endometrioma",
+};
 const MRI_TIC_FIELDS = ["mri_tic", "mri_myometrial_reference", "mri_tic_slope", "mri_nondce_comparison"];
 const MRI_ACQUISITION_FIELDS = ["mri_dce_interval_s", "mri_nondce_delay_s", ...MRI_TIC_FIELDS];
-const MRI_EXAM_FIELDS = ["mri_population", "mri_protocol", ...MRI_ACQUISITION_FIELDS];
+const MRI_EXAM_FIELDS = ["mri_population", "mri_protocol", "mri_prior_us", ...MRI_ACQUISITION_FIELDS];
 const MRI_LESION_FIELDS = ["mri_solid_tissue", "mri_nonphysiologic_wall", "mri_nonsimple_fluid", "mri_multilocular_pattern", "mri_lipid_solid", "mri_extraovarian_pattern", ...MRI_TIC_FIELDS, "peritoneal"];
 const MRI_CATEGORY_PPVS = {
   "O-RADS MRI 2 - Almost Certainly Benign": "<0.5%",
@@ -138,7 +147,7 @@ Key concepts:
       id: "modality",
       label: "Imaging Modality",
       type: "radio",
-      clearOnChange: ["us_finding", "mri_finding", "mri_target", ...US_LESION_FIELDS, ...MRI_EXAM_FIELDS],
+      clearOnChange: ["us_finding", "us_menopausal", "mri_finding", "mri_target", ...US_LESION_FIELDS, ...MRI_EXAM_FIELDS],
       opts: [
         { value: "us", label: "Ultrasound (O-RADS US)" },
         { value: "mri", label: "MRI (O-RADS MRI)" },
@@ -163,6 +172,13 @@ Key concepts:
       id: "us_menopausal",
       label: "Menopausal Status",
       type: "radio",
+      clearOnChange: ({ us_finding, us_menopausal }, next) => {
+        const confirmsFirstSelection = !us_menopausal && next === "premenopausal" && US_PHYSIOLOGIC.includes(us_finding);
+        if (!confirmsFirstSelection && [...US_PHYSIOLOGIC, ...US_LEGACY_NORMAL, "classic_ovarian"].includes(us_finding)) {
+          return ["us_finding", ...US_LESION_FIELDS];
+        }
+        return ["us_postmenopause_timing"];
+      },
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
       opts: [
         { value: "premenopausal", label: "Premenopausal" },
@@ -179,19 +195,16 @@ Key concepts:
       clearOnChange: US_LESION_FIELDS,
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
       opts: [
-        {
-          value: "normal_or_premenopausal_physiologic",
-          label: "Normal ovary, or premenopausal follicle ≤3 cm or corpus luteum (typically ≤3 cm)",
-        },
+        { value: "normal_ovary", label: "Normal ovary, no focal lesion" },
+        { value: "physiologic_follicle", label: "Physiologic follicle (≤3 cm, premenopausal)" },
+        { value: "physiologic_corpus_luteum", label: "Physiologic corpus luteum (typically ≤3 cm, premenopausal)" },
         {
           value: "simple_ovarian_cyst",
           label: "Simple ovarian cyst (unilocular, anechoic, smooth thin wall)",
         },
-        {
-          value: "classic_ovarian",
-          label:
-            "Typical benign ovarian lesion (dermoid, endometrioma, or hemorrhagic cyst before menopause or <5 years after menopause)",
-        },
+        { value: "typical_hemorrhagic_cyst", label: "Typical hemorrhagic cyst pattern (unilocular, no internal flow, reticular fibrin strands or retractile clot)" },
+        { value: "typical_dermoid", label: "Typical ovarian dermoid (≤3 locules, no internal flow, shadowing echogenic material, lines and dots, or floating echogenic spheres)" },
+        { value: "typical_endometrioma", label: "Typical ovarian endometrioma (≤3 locules, smooth walls, homogeneous ground-glass echoes, no internal flow)" },
         {
           value: "classic_extraovarian",
           label:
@@ -214,7 +227,20 @@ Key concepts:
         vals.modality === "us" &&
         vals.study_complete === "yes" &&
         vals.us_finding &&
-        vals.us_finding !== "normal_or_premenopausal_physiologic",
+        vals.us_finding !== "normal_ovary" && !US_LEGACY_NORMAL.includes(vals.us_finding),
+    },
+    {
+      id: "us_postmenopause_timing",
+      label: "Time since menopause for the hemorrhagic cyst pattern",
+      helpText: "Postmenopause begins after 1 year of amenorrhea. If timing is uncertain or the uterus is surgically absent, ACR uses age >50 and <55 years for early postmenopause and age ≥55 years for late postmenopause.",
+      type: "radio",
+      showIf: ({ modality, study_complete, us_finding, us_menopausal }) =>
+        modality === "us" && study_complete === "yes" && us_finding === "typical_hemorrhagic_cyst" && us_menopausal === "postmenopausal",
+      opts: [
+        { value: "early_lt5", label: "Early postmenopause (<5 years)" },
+        { value: "late_ge5", label: "Late postmenopause (≥5 years)" },
+        { value: "unknown", label: "Timing cannot be established" },
+      ],
     },
 
     // US CYST MORPHOLOGY
@@ -323,7 +349,7 @@ Key concepts:
       label: "Primary MRI Finding",
       helpText: "O-RADS MRI assesses adnexal findings in average-risk patients without acute symptoms. Choose the lipid-containing pathway for macroscopic fat. Nonenhancing clot or debris is cyst content. Assess the underlying cyst when there is no enhancing solid tissue.",
       type: "radio",
-      clearOnChange: ["mri_target", ...MRI_LESION_FIELDS],
+      clearOnChange: ["mri_target", "mri_prior_us", ...MRI_LESION_FIELDS],
       showIf: (vals) =>
         vals.modality === "mri" && vals.study_complete === "yes",
       opts: [
@@ -342,6 +368,21 @@ Key concepts:
         },
         { value: "nonlipid_solid_enhancing", label: "Adnexal lesion with enhancing solid tissue and no macroscopic lipid, with a portion that is not homogeneously dark on both T2 and high-b-value DWI" },
         { value: "paraovarian", label: "Paraovarian cyst or dilated fallopian tube" },
+      ],
+    },
+    {
+      id: "mri_prior_us",
+      label: "Does this lesion match the population studied for the category PPV?",
+      helpText: "The validation cohort comprised women older than 18 referred for MRI to characterize a sonographically indeterminate adnexal mass. Pregnancy and contraindications to MRI were excluded. This answer affects the numeric estimate only.",
+      type: "radio",
+      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && vals.mri_finding &&
+        !["no_lesion", "physiologic", "normal"].includes(vals.mri_finding),
+      opts: [
+        { value: "indeterminate", label: "This same mass was indeterminate on preceding ultrasound and prompted MRI referral (age over 18, not pregnant, no MRI contraindication)" },
+        { value: "first_mri", label: "First detected on MRI or no preceding ultrasound of this mass" },
+        { value: "characterized", label: "Prior ultrasound did not classify this mass as indeterminate" },
+        { value: "outside_cohort", label: "Outside the studied population (age 18 or younger, pregnancy, or MRI contraindication)" },
+        { value: "unknown", label: "Prior ultrasound findings or cohort eligibility unknown" },
       ],
     },
     {
@@ -447,7 +488,7 @@ Key concepts:
     {
       id: "mri_dce_interval_s",
       label: "DCE acquisition interval (seconds)",
-      helpText: "Enter the time between successive dynamic contrast-enhanced acquisitions. TIC scoring requires a temporal resolution of 15 seconds or less.",
+      helpText: "Enter the time between successive dynamic contrast-enhanced acquisitions. TIC scoring permits 15 seconds or less. Numeric category PPVs use the stricter interval below 15 seconds in the ACR Governing Concepts technical table.",
       type: "number",
       step: "any",
       clearOnChange: ["mri_tic", "mri_myometrial_reference", "mri_tic_slope"],
@@ -581,22 +622,23 @@ Key concepts:
 
     const findingId = `${modality}_finding`;
     // Every prior "normal" US option is compatible if premenopause was documented.
-    const findings = modality === "us" && vals.us_finding === "normal" && vals.us_menopausal === "premenopausal"
-      ? { ...vals, us_finding: "normal_or_premenopausal_physiologic" } : vals;
-    const finding = findings[findingId];
+    const finding = vals[findingId];
     const peritoneal = peritonealAssessment(modality, vals.peritoneal);
     if (modality === "mri") {
       const scope = mriScopeError(vals, peritoneal);
       if (scope) return assessmentError(scope, modality, peritoneal);
     }
     const { opts } = ORADS.fields.find(({ id }) => id === findingId);
-    if (!opts.some(({ value }) => value === finding)) {
+    const compatibleLegacyUS = modality === "us" && (US_LEGACY_NORMAL.includes(finding) && vals.us_menopausal === "premenopausal" ||
+      finding === "classic_ovarian" && (vals.us_menopausal === "premenopausal" ||
+        vals.us_menopausal === "postmenopausal" && vals.us_postmenopause_timing === "early_lt5"));
+    if (!compatibleLegacyUS && !opts.some(({ value }) => value === finding)) {
       const prompts = LEGACY_FINDING_PROMPTS[modality];
       const reason = Object.hasOwn(prompts, finding) ? prompts[finding] : `Please select the primary ${modality.toUpperCase()} finding.`;
       return assessmentError(reason, modality, peritoneal);
     }
 
-    return modality === "us" ? assessUltrasound(findings, peritoneal) : reportMRIPPV(vals, assessMRI(findings, peritoneal));
+    return modality === "us" ? assessUltrasound(vals, peritoneal) : reportMRIPPV(vals, assessMRI(vals, peritoneal));
   },
 
   refs: [
@@ -624,6 +666,10 @@ Key concepts:
       t: "ACR O-RADS MRI Governing Concepts, items 1 and 6: clinical population and minimum technical requirements.",
       u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-MRI-Risk-Score-Governing-Concepts.pdf",
     },
+    {
+      t: "Thomassin-Naggara I, et al. Prospective O-RADS MRI validation in sonographically indeterminate adnexal masses. JAMA Network Open. 2020;3(1):e1919896.",
+      u: "https://pubmed.ncbi.nlm.nih.gov/31977064/",
+    },
   ],
 };
 
@@ -650,8 +696,19 @@ function assessmentError(reason, modality, peritoneal) {
   return { Error: reason ? `${reason} ${prompt}` : prompt };
 }
 
+function conflictingUSMenopause({ us_menopausal, us_postmenopause_timing, us_finding, us_size }, peritoneal) {
+  if (us_menopausal !== "premenopausal" || !us_postmenopause_timing) return false;
+  if ([...US_PHYSIOLOGIC, ...US_LEGACY_NORMAL, "typical_hemorrhagic_cyst", "classic_ovarian"].includes(us_finding)) return true;
+  if (peritoneal === "present") return false;
+  const size = parsePositiveDecimal(us_size);
+  return (us_finding === "typical_endometrioma" && size < 10) || (us_finding === "simple_ovarian_cyst" && size <= 5);
+}
+
 function assessUltrasound(vals, peritoneal) {
   const { us_finding } = vals;
+  if (conflictingUSMenopause(vals, peritoneal)) {
+    return assessmentError("Reconfirm menopausal status: a postmenopausal interval conflicts with premenopause.", "us", peritoneal);
+  }
   const baseline = us_finding === "simple_ovarian_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(vals);
   const category = baseline["O-RADS Category"];
   const eligibleLesion = baseline.peritonealEligibleLesion ||
@@ -707,17 +764,31 @@ function mriScopeError(vals, peritoneal) {
 function reportMRIPPV(vals, result) {
   const category = result["O-RADS Category"];
   if (!Object.hasOwn(MRI_CATEGORY_PPVS, category)) return result;
-  if (vals.mri_protocol === "acr_dce" && hasAdequateDCEInterval(vals) && !hasMixedAcquisitions(vals)) {
-    return {
-      ...result,
-      [category === MRI_HIGH_RISK ? "Category PPV" : "PPV"]: MRI_CATEGORY_PPVS[category],
-      "PPV context": "Category-level estimate for borderline and invasive tumors in sonographically indeterminate adnexal masses, applied to average-risk patients without acute symptoms using a DCE protocol meeting ACR minimum technical requirements.",
+  const limitations = [];
+  if (vals.mri_prior_us !== "indeterminate") {
+    const reason = {
+      first_mri: "The lesion was first detected on MRI or had no preceding ultrasound.",
+      characterized: "The prior ultrasound did not classify this lesion as indeterminate.",
+      outside_cohort: "The patient is outside the age, pregnancy or MRI eligibility criteria of the validation study.",
     };
+    const observation = Object.hasOwn(reason, vals.mri_prior_us) ? reason[vals.mri_prior_us] : "The prior ultrasound or patient eligibility is unconfirmed.";
+    limitations.push(`${observation} The sonographically indeterminate cohort PPV is not reported.`);
   }
-  const context = vals.mri_protocol === "acr_non_dce"
-    ? "The validated DCE category PPV is not reported for this non-DCE acquisition."
-    : "The ACR minimum DCE protocol and temporal resolution are unmet, unverified or inconsistent. The category PPV is not reported.";
-  return { ...result, "PPV context": context };
+  const seconds = parsePositiveDecimal(vals.mri_dce_interval_s);
+  if (usesDCE(vals) && seconds === 15) {
+    limitations.push("At exactly 15 seconds a DCE curve can be scored. ACR Governing Concepts item 6 permits 15 seconds in its text but specifies less than 15 seconds in its technical table. The numeric category PPV is not reported at this boundary.");
+  }
+  if (vals.mri_protocol === "acr_non_dce") {
+    limitations.push("The validated DCE category PPV is not reported for this non-DCE acquisition.");
+  } else if (vals.mri_protocol !== "acr_dce" || !hasAdequateDCEInterval(vals) || hasMixedAcquisitions(vals)) {
+    limitations.push("The ACR minimum DCE protocol and temporal resolution are unmet, unverified or inconsistent. The category PPV is not reported.");
+  }
+  if (limitations.length) return { ...result, "PPV context": limitations.join(" ") };
+  return {
+    ...result,
+    [category === MRI_HIGH_RISK ? "Category PPV" : "PPV"]: MRI_CATEGORY_PPVS[category],
+    "PPV context": "Category-level estimate for borderline and invasive tumors in sonographically indeterminate adnexal masses, applied to average-risk patients without acute symptoms in the confirmed validation cohort using a DCE protocol meeting ACR minimum technical requirements.",
+  };
 }
 
 function assessMRI(vals, peritoneal) {
@@ -813,6 +884,48 @@ function pendingUSDescriptor(value, error, eligibleLesion) {
   return { Error: error, peritonealEligibleLesion: (value == null || value === "") && eligibleLesion };
 }
 
+function classicOvarianUS({ us_finding, us_menopausal, us_postmenopause_timing }, size) {
+  const pre = us_menopausal === "premenopausal";
+  const post = us_menopausal === "postmenopausal";
+  const hemorrhagic = us_finding === "typical_hemorrhagic_cyst";
+  if (hemorrhagic && !pre) {
+    if (!post) return { Error: "Confirm menopausal status before using the typical hemorrhagic cyst pathway, or recharacterize the lesion with other O-RADS descriptors." };
+    if (us_postmenopause_timing === "late_ge5") {
+      return { Error: "A typical hemorrhagic cyst is not expected in late postmenopause. Recharacterize the lesion using other O-RADS descriptors." };
+    }
+    if (us_postmenopause_timing !== "early_lt5") {
+      return { Error: "Confirm early postmenopause (<5 years) before using the typical hemorrhagic cyst pathway, or recharacterize the lesion with other O-RADS descriptors." };
+    }
+  }
+  if (!Number.isFinite(size)) return { Error: "Enter a positive lesion size in cm." };
+  const lesion = `${US_CLASSIC_OVARIAN[us_finding] ?? "Typical benign ovarian lesion"} ${size} cm`;
+  if (size >= 10) return usMorphologyResult(US_LOW_RISK, lesion);
+  if (us_finding === "classic_ovarian") return { Error: LEGACY_FINDING_PROMPTS.us.classic_ovarian, onlyUS1Or2: true };
+  if (us_finding === "typical_endometrioma" && !pre && !post) {
+    return { Error: "Confirm menopausal status to select the initial imaging follow-up for a typical endometrioma.", onlyUS1Or2: true };
+  }
+  const confirm = "Options to confirm the diagnosis include ultrasound in 2–3 months, specialist ultrasound, or MRI with O-RADS MRI scoring.";
+  const annual = "If not surgically excised, follow-up ultrasound in 12 months.";
+  let management = annual;
+  if (hemorrhagic) {
+    management = size <= 5 ? "No routine imaging follow-up." : "Follow-up ultrasound in 2–3 months.";
+    if (post) management = confirm;
+  } else if (us_finding === "typical_dermoid" && size <= 3) {
+    management = "May consider follow-up ultrasound in 12 months.";
+  } else if (us_finding === "typical_endometrioma" && post) {
+    management = "For an initial postmenopausal exam, confirm the diagnosis with ultrasound in 2–3 months, specialist ultrasound, or MRI with O-RADS MRI scoring. Once confirmed, if not surgically excised, follow-up ultrasound in 12 months.";
+  }
+  return {
+    "O-RADS Category": US_ALMOST_BENIGN,
+    "Malignancy Risk": "<1%",
+    Management: `${management} Gynecologist evaluation as clinically needed.`,
+    Lesion: lesion,
+    Guideline: "ACR O-RADS US v2022",
+    "Management context": US_MANAGEMENT_CONTEXT,
+    _severity: "success",
+  };
+}
+
 function computeORADSUS(vals) {
   const {
     us_finding = "",
@@ -828,10 +941,26 @@ function computeORADSUS(vals) {
   const cs = ["1", "2", "3", "4"].includes(String(us_color_score)) ? Number(us_color_score) : null;
 
   // Category 1: Normal
-  if (us_finding === "normal_or_premenopausal_physiologic") {
+  if (us_finding === "normal_ovary" || US_PHYSIOLOGIC.includes(us_finding) || US_LEGACY_NORMAL.includes(us_finding)) {
+    const physiologic = US_PHYSIOLOGIC.includes(us_finding);
+    if (us_finding === "normal_ovary" && us_size != null && us_size !== "") return { Error: "A recorded lesion size conflicts with a normal ovary without a focal lesion. Reconfirm the US finding." };
+    if (us_finding === "normal_ovary" && (us_solid_contour || us_solid_component && us_solid_component !== "none")) {
+      return { Error: "Recorded solid morphology conflicts with a normal ovary without a focal lesion. Reconfirm the US finding." };
+    }
+    if (physiologic && vals.us_menopausal !== "premenopausal") {
+      return { Error: "A physiologic follicle or corpus luteum requires confirmed premenopause. Select the lesion's current morphology." };
+    }
+    if (physiologic && us_size !== "" && us_size != null && !Number.isFinite(size)) return { Error: "Enter a positive lesion size in cm." };
+    if (us_finding === "physiologic_follicle" && size > 3) return { Error: "A physiologic follicle is ≤3 cm. Select the lesion's current morphology." };
+    const lesion = {
+      normal_ovary: "No focal ovarian lesion",
+      physiologic_follicle: "Physiologic follicle",
+      physiologic_corpus_luteum: "Physiologic corpus luteum",
+    }[us_finding] ?? "Normal or physiologic ovarian finding";
     return {
       "O-RADS Category": "O-RADS US 1 - Normal/Physiologic",
       "Malignancy Risk": "N/A",
+      Lesion: lesion,
       Management: "No routine imaging follow-up for the normal or physiologic ovarian finding.",
       Guideline: "ACR O-RADS US v2022",
       "Management context": US_MANAGEMENT_CONTEXT,
@@ -840,33 +969,22 @@ function computeORADSUS(vals) {
   }
 
   // ACR O-RADS US v2022, Classic Benign Lesions: the 10 cm boundary is ovarian only.
-  if (us_finding === "classic_ovarian" || us_finding === "classic_extraovarian") {
-    const ovarian = us_finding === "classic_ovarian";
+  if (Object.hasOwn(US_CLASSIC_OVARIAN, us_finding) || us_finding === "classic_ovarian") return classicOvarianUS(vals, size);
+  if (us_finding === "classic_extraovarian") {
     const hasSize = us_size != null && String(us_size).trim() !== "";
-    if (!Number.isFinite(size) && (ovarian || hasSize)) {
+    if (!Number.isFinite(size) && hasSize) {
       return { Error: "Enter a positive lesion size in cm." };
     }
-    const lesion = ovarian ? "Typical benign ovarian lesion" : "Typical benign extraovarian lesion";
+    const lesion = "Typical benign extraovarian lesion";
     const details = {
       Lesion: hasSize ? `${lesion} ${size} cm` : lesion,
       Guideline: "ACR O-RADS US v2022",
       "Management context": US_MANAGEMENT_CONTEXT,
     };
-    if (ovarian && size >= 10) {
-      return {
-        "O-RADS Category": US_LOW_RISK,
-        "Malignancy Risk": "1% to <10%",
-        Management: US_LOW_RISK_MANAGEMENT,
-        ...details,
-        _severity: "warning",
-      };
-    }
     return {
       "O-RADS Category": US_ALMOST_BENIGN,
       "Malignancy Risk": "<1%",
-      Management: ovarian
-        ? "Use the ACR O-RADS US v2022 Classic Benign Lesions table for follow-up specific to lesion type, size, and menopausal status."
-        : "No routine imaging follow-up. Gynecologist evaluation as clinically needed.",
+      Management: "No routine imaging follow-up. Gynecologist evaluation as clinically needed.",
       ...details,
       _severity: "success",
     };

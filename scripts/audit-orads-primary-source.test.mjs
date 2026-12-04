@@ -16,15 +16,20 @@ console.log(`O-RADS source parser: pdfjs-dist@${pdfjsVersion} (verified against 
 
 // Pin the complete ACR file. Check short phrases on the reviewed assessment page
 // without depending on PDF coordinates, font runs or column alignment.
-async function assessmentPages(filename, length, sha256, pageNumbers = [1]) {
-  const url = directory + filename;
+async function verifiedBytes(url, contentType, length, sha256) {
   const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) });
   assert.equal(response.status, 200, url);
   assert.equal(response.url, url);
-  assert.equal(response.headers.get("content-type")?.split(";")[0].trim().toLowerCase(), "application/pdf", url);
+  assert.equal(response.headers.get("content-type")?.split(";")[0].trim().toLowerCase(), contentType, url);
   const bytes = new Uint8Array(await response.arrayBuffer());
-  assert.equal(bytes.length, length, filename);
-  assert.equal(createHash("sha256").update(bytes).digest("hex"), sha256, filename);
+  assert.equal(bytes.length, length, url);
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), sha256, url);
+  return bytes;
+}
+
+async function assessmentPages(filename, length, sha256, pageNumbers = [1]) {
+  const url = directory + filename;
+  const bytes = await verifiedBytes(url, "application/pdf", length, sha256);
   const task = getDocument({ data: bytes, useSystemFonts: true, isEvalSupported: false, verbosity: VerbosityLevel.ERRORS });
   try {
     const pdf = await task.promise;
@@ -60,8 +65,18 @@ const [[us, classicBenign], [usAlgorithm], [governing], [mri], [mriAlgorithm], [
     "4fd1286d718ad2a22ffeeed092c327e52cf89b3ab7a1bc7b4074e932c9861067"),
 ]);
 
+// Versioned full text of the original prospective multicentre validation study.
+const studyURL = "https://pmc-oa-opendata.s3.amazonaws.com/PMC6991280.1/PMC6991280.1.txt";
+const study = new TextDecoder("utf-8", { fatal: true }).decode(await verifiedBytes(studyURL, "binary/octet-stream",
+  53839, "216f2c998eae44b199cae099920ff874563ac3c2f4cdab9785251366fefecb57"));
+assert.ok(study.includes("10.1001/jamanetworkopen.2019.19896"));
+const population = study.match(/\nStudy Population\n([\s\S]+?)\nMRI Acquisition and Analysis\n/);
+assert.ok(population, "The study must identify its enrolled population");
+pageContains(compact(population[1]), "older than 18 years", "sonographically indeterminate adnexal mass",
+  "Exclusion criteria were pregnancy or any contraindication to MRI");
+
 function pageContains(page, ...phrases) {
-  for (const phrase of phrases) assert.ok(page.includes(compact(phrase)), `Missing ACR passage: ${phrase}`);
+  for (const phrase of phrases) assert.ok(page.includes(compact(phrase)), `Missing source passage: ${phrase}`);
 }
 
 const usPositive = "us_unexplained_ascites_or_nodules";
@@ -72,7 +87,7 @@ const mriNegative = "mri_no_nodules_or_thickening";
 // acquisition meet the population and technical prerequisites for published PPVs.
 function compute(inputs) {
   const referenceMRI = inputs.modality === "mri"
-    ? { mri_population: "average_nonacute", mri_protocol: "acr_dce", mri_dce_interval_s: "15" }
+    ? { mri_population: "average_nonacute", mri_protocol: "acr_dce", mri_prior_us: "indeterminate", mri_dce_interval_s: "14.99" }
     : {};
   return ORADS.compute({ ...referenceMRI, ...inputs });
 }
@@ -123,19 +138,50 @@ for (const [status, cm, score, followUp] of [
 pageContains(us, "Typical benign extraovarian lesion (see “Classic Benign Lesions” table) Any size",
   "Typical benign ovarian lesion (see “Classic Benign Lesions” table), ≥10 cm");
 pageContains(classicBenign, "Typical Hemorrhagic Cyst", ">5 cm but <10 cm: Follow-up US in 2–3 months",
-  "Early postmenopausal (<5 years)", "Typical Dermoid Cyst", "≤3 cm: May consider follow-up US in 12 months",
+  "Early postmenopausal (<5 years)", "Late postmenopausal (≥5 years)", "recategorize using other lexicon descriptors",
+  "Typical Dermoid Cyst", "≤3 cm: May consider follow-up US in 12 months",
   "Typical Endometrioma", "Typical Paraovarian Cyst Simple cyst separate from the ovary Imaging: None Clinical: Gynecologist",
   "As needed for management of clinical issues");
-const ovarian = assess("us", { us_finding: "classic_ovarian", us_size: "9.99" }, 2);
-assert.match(ovarian.Management, /Classic Benign Lesions table.*lesion type, size, and menopausal status/i);
-assess("us", { us_finding: "classic_ovarian", us_size: "10" }, 3);
+const hemorrhagic = { us_finding: "typical_hemorrhagic_cyst" };
+for (const [finding, status, size, timing, management] of [
+  ["typical_hemorrhagic_cyst", "premenopausal", "5", "", /no routine imaging/i],
+  ["typical_hemorrhagic_cyst", "premenopausal", "5.01", "", /2–3 months/],
+  ["typical_hemorrhagic_cyst", "postmenopausal", "5", "early_lt5", /specialist ultrasound.*MRI/],
+  ["typical_dermoid", "postmenopausal", "3", "", /may consider.*12 months/i],
+  ["typical_dermoid", "premenopausal", "3.01", "", /if not surgically excised.*12 months/i],
+  ["typical_endometrioma", "premenopausal", "9.99", "", /if not surgically excised.*12 months/i],
+  ["typical_endometrioma", "postmenopausal", "9.99", "", /confirm.*2–3 months.*12 months/i],
+]) {
+  const result = assess("us", { us_finding: finding, us_menopausal: status, us_size: size, us_postmenopause_timing: timing }, 2);
+  assert.match(result.Management, management);
+}
+for (const size of ["5", "10"]) {
+  for (const timing of ["", "unknown", "late_ge5"]) {
+    const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", ...hemorrhagic,
+      us_size: size, us_menopausal: "postmenopausal", us_postmenopause_timing: timing });
+    assert.match(result.Error, /recharacterize/i);
+    assert.ok(!result["O-RADS Category"] && !result.Management);
+  }
+}
+for (const status of ["premenopausal", "postmenopausal", ""]) {
+  assess("us", { us_finding: "normal_ovary", us_menopausal: status }, 1);
+  for (const us_finding of ["physiologic_follicle", "physiologic_corpus_luteum"]) {
+    const fields = { us_finding, us_menopausal: status };
+    if (status === "premenopausal") assess("us", fields, 1);
+    else {
+      const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", ...fields });
+      assert.ok(result.Error && !result["O-RADS Category"] && !result.Management);
+    }
+  }
+}
+assess("us", { ...hemorrhagic, us_menopausal: "premenopausal", us_size: "10" }, 3);
 const extraovarian = assess("us", { us_finding: "classic_extraovarian", us_size: "10" }, 2);
 assert.match(extraovarian.Management, /no routine imaging follow-up.*gynecologist.*as clinically needed/i);
 
 // The US algorithm's caveat limits automatic upgrades to baseline US 3 or 4.
 pageContains(usAlgorithm, "upgrades O-RADS 3 and 4 lesions to O-RADS 5",
   "consider other etiologies of ascites in O-RADS categories 1 and 2");
-assertUS5({ us_finding: "classic_ovarian", us_size: "10", peritoneal: usPositive });
+assertUS5({ us_finding: "typical_dermoid", us_size: "10", peritoneal: usPositive });
 assertClarifyUS({ us_finding: "classic_extraovarian", us_size: "10", peritoneal: usPositive });
 assertClarifyUS({ us_finding: "simple_ovarian_cyst", us_menopausal: "premenopausal", us_size: "8", peritoneal: "uncertain" });
 
@@ -268,7 +314,7 @@ function assertMRI5(inputs, numericPPV = true) {
   }
   assert.ok(!Object.hasOwn(result, "Management"), "MRI 5 assessment provides category risk only");
 }
-const highCurve = { mri_dce_interval_s: "15", mri_tic: "shoulder_plateau",
+const highCurve = { mri_dce_interval_s: "14.99", mri_tic: "shoulder_plateau",
   mri_myometrial_reference: "available", mri_tic_slope: "above" };
 assertMRI5({ mri_finding: "nonlipid_solid_enhancing", ...highCurve, peritoneal: "uncertain" });
 assertMRI5({ mri_finding: "nonlipid_solid_enhancing", peritoneal: mriPositive });
@@ -352,7 +398,7 @@ for (const mri_finding of ["unilocular_nonsimple_nonlipid", "multilocular_nonlip
 }
 // The US algorithm asks for consideration of other etiologies even with a US 1 ovary.
 for (const finding of [
-  { us_finding: "normal_or_premenopausal_physiologic" },
+  { us_finding: "normal_ovary" },
   { us_finding: "simple_ovarian_cyst", us_menopausal: "premenopausal", us_size: "3" },
 ]) {
   assess("us", finding, 1);
@@ -472,11 +518,35 @@ const clot = assess("mri", { mri_finding: "unilocular_nonsimple_nonlipid", mri_t
 assert.equal(clot.PPV, "~5%");
 // Population (governing concepts item 1), reference technique (item 6), and the
 // assessment table's category-level PPV footnote apply independently of morphology.
-pageContains(mriGoverning, "the MRI protocol should contain the minimum technical requirements",
+pageContains(mriGoverning, "DCE time resolution should be of 15 seconds or less", "Minimal temporal resolution < 15 seconds",
+  "the MRI protocol should contain the minimum technical requirements",
   "differences in diagnostic performance of the O-RADS MRI risk score", "after the end of the contrast injection");
 pageContains(mri, "Decreased accuracy of O-RADS MRI score when DCE is not utilized",
   "include both borderline tumors and invasive cancers", "enhancing ≤ myometrium", "enhancing > myometrium");
 const qualifyingMRI = { mri_finding: "multilocular_nonlipid", peritoneal: mriPositive };
+const priorUS = field("mri_prior_us");
+const cohortText = [priorUS.label, priorUS.helpText, ...priorUS.opts.map(({ label }) => label)].join(" ");
+for (const fact of [/indeterminate/i, /18/, /pregnan/i, /contraindication/i]) assert.match(cohortText, fact);
+for (const [lesion, score, ppv] of [
+  [{ mri_finding: "nonlipid_enhancing_dark_t2_dwi" }, 2, "<0.5%"],
+  [{ mri_finding: "macroscopic_lipid", mri_lipid_solid: "none_or_minimal_rokitansky" }, 2, "<0.5%"],
+  [{ mri_finding: "nonlipid_solid_enhancing", mri_tic: "gradual_no_shoulder" }, 3, "~5%"],
+  [{ mri_finding: "nonlipid_solid_enhancing", ...highCurve, mri_tic_slope: "equal" }, 4, "~50%"],
+  [qualifyingMRI, 5, "~90%"],
+]) {
+  for (const prior of ["indeterminate", "first_mri", "characterized", "outside_cohort", "unknown", ""]) {
+    for (const seconds of ["14.99", "15", "15.01"]) {
+      const scan = { ...lesion, mri_prior_us: prior, mri_dce_interval_s: seconds };
+      if (seconds === "15.01" && lesion.mri_tic) {
+        assertWithholdMRI(scan);
+        continue;
+      }
+      const result = assess("mri", scan, score);
+      if (prior === "indeterminate" && seconds === "14.99") assert.equal(result.PPV ?? result["Category PPV"], ppv);
+      else assertNoNumericPPV(result);
+    }
+  }
+}
 for (const population of ["", "unknown", "acute", "increased_risk"]) {
   const outOfScope = compute({ modality: "mri", study_complete: "yes", ...qualifyingMRI, mri_population: population });
   assert.ok(!outOfScope["O-RADS Category"]);
@@ -581,7 +651,10 @@ const menopause = ["premenopausal", "postmenopausal"];
 const colors = ["1", "2", "3", "4"];
 const cyst = { us_size: sizes, us_menopausal: menopause };
 const complete = [
-  ...combinations({ us_finding: ["simple_ovarian_cyst"], ...cyst }),
+  ...combinations({ us_finding: ["simple_ovarian_cyst", "typical_dermoid", "typical_endometrioma"], ...cyst }),
+  ...combinations({ us_finding: ["typical_hemorrhagic_cyst"], us_menopausal: ["premenopausal"], us_size: sizes }),
+  ...combinations({ us_finding: ["typical_hemorrhagic_cyst"], us_menopausal: ["postmenopausal"],
+    us_postmenopause_timing: ["early_lt5", "late_ge5"], us_size: sizes }),
   ...combinations({ us_finding: ["unilocular", "bilocular"], ...cyst, us_solid_component: ["none"], us_inner_wall: ["smooth", "irregular"] }),
   ...combinations({ us_finding: ["unilocular"], ...cyst, us_solid_component: ["nonpapillary", "papillary_1_3", "papillary_4_plus"] }),
   ...combinations({ us_finding: ["bilocular", "multilocular_3_plus"], ...cyst, us_solid_component: ["solid"], us_color_score: colors }),
@@ -609,4 +682,4 @@ for (const { us_finding, ...descriptors } of complete) {
 }
 for (const [key, allUS5] of possibleResults) assert.equal(givesUS5(JSON.parse(key)), allUS5, key);
 console.log(`US peritoneal classification: ${complete.length} full descriptions and ${possibleResults.size} reachable partial descriptions verified`);
-console.log("O-RADS primary-source audit passed: US assessment pp. 1–2, US algorithm and governing concepts, MRI assessment, algorithm, governing concepts p. 1, technical guidance p. 2 and lexicon p. 3; cyst morphology, management, curve eligibility, tissue and peritoneal criteria.");
+console.log("O-RADS primary-source audit passed: US assessment pp. 1–2, US algorithm and governing concepts, MRI assessment, algorithm, governing concepts p. 1, technical guidance p. 2, lexicon p. 3 and the original MRI validation cohort; cyst morphology, management, curve eligibility, tissue and peritoneal criteria.");
