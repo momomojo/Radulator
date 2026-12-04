@@ -20,7 +20,7 @@
     },
     "compute": {
       "fixtureFiles": 13,
-      "cases": 608
+      "cases": 640
     },
     "browser": {
       "allSpecFiles": 48,
@@ -1507,7 +1507,7 @@
             "authority": "American College of Radiology",
             "title": "O-RADS Ultrasound",
             "role": "official-authority",
-            "url": "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS/Ultrasound"
+            "url": "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/O-RADS/Ultrasound"
           }
         ],
         "implementationEvidence": null
@@ -1516,7 +1516,7 @@
         "fixturePaths": [
           "tests/fixtures/compute/orads.json"
         ],
-        "caseCount": 295
+        "caseCount": 327
       },
       "browser": {
         "specPaths": [

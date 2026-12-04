@@ -46,13 +46,15 @@ async function assessmentPages(filename, length, sha256, pageNumbers = [1]) {
   }
 }
 
-const [[us, classicBenign], [usAlgorithm], [governing], [mri], [mriAlgorithm], [mriTechnique], [mriLexicon], [mriGoverning]] = await Promise.all([
+const [[us, classicBenign], [usAlgorithm], [governing], [usLexicon], [mri], [mriAlgorithm], [mriTechnique], [mriLexicon], [mriGoverning]] = await Promise.all([
   assessmentPages("O-RADS--Ultrasound-v2022-Assessment-Categories.pdf", 260436,
     "bf1bb1ef9c181db59357bd0ecb0c0f3c4d65886618ffb49755fafef613df2ddb", [1, 2]),
   assessmentPages("O-RADS-Ultrasound-v2022-Assessment-Categories-Algorithm.pdf", 172542,
     "7a734e1894f70424e576078674869989d959075d7a6ba904bcc25010e52d2836"),
   assessmentPages("O-RADS-Ultrasound-v2022-Governing-Concepts.pdf", 152505,
     "93f746a69e0fcfc960af1afa8facff5da21cc9760bbfde496109baf57353738d"),
+  assessmentPages("O-RADS-Ultrasound-v2022-Lexicon.pdf", 226627,
+    "965f0bc8f92fb71968b55c042e7f7494b8baa507bbc3558ecfc834c0fbc593d9"),
   assessmentPages("O-RADS-MRI-Risk-Score-Assessment.pdf", 179507,
     "9e17398b75cbbc1a525232732fab981dc62dfef15fe60c1237215859c8a42771"),
   assessmentPages("O-RADS-MRI-Assessment-Categories-Algorithm.pdf", 132688,
@@ -112,6 +114,26 @@ function assertUS5(inputs) {
   assert.match(result.Management, /referral to gynecologic oncologist/i);
   assert.match(result.Management, /imaging per gynecologic oncology protocol/i);
   return result;
+}
+
+// Completeness is an observation for a specific exam. Changing modalities must
+// clear the old response even when both exams concern the same adnexal lesion.
+pageContains(us, "0 Incomplete Evaluation", "Repeat US study or MRI");
+pageContains(mri, "0 Incomplete Evaluation");
+const modalityField = ORADS.fields.find(({ id }) => id === "modality");
+const newExam = { modality: "us", study_complete: "yes" };
+const clearedExamFields = typeof modalityField.clearOnChange === "function"
+  ? modalityField.clearOnChange(newExam, "mri") : modalityField.clearOnChange;
+for (const { id } of ORADS.fields) {
+  if (id !== "modality") assert.ok(clearedExamFields.includes(id), `An exam change must clear ${id}`);
+}
+for (const modality of ["us", "mri"]) {
+  const exam = modality === "mri"
+    ? { modality, mri_finding: "no_lesion", peritoneal: mriNegative }
+    : { modality, us_finding: "normal_ovary", peritoneal: "none" };
+  assert.match(compute(exam).Error, /exam completeness/i);
+  assert.equal(compute({ ...exam, study_complete: "no" })["O-RADS Category"], `O-RADS ${modality.toUpperCase()} 0 - Incomplete`);
+  assess(modality, exam, 1);
 }
 
 // US page 1, simple cyst rows and the smooth cyst >=10 cm entry.
@@ -576,6 +598,40 @@ for (const lesion of ticLesions) {
   assertWithholdMRI({ ...protocol, mri_nondce_delay_s: "35", mri_protocol: "acr_dce", mri_dce_interval_s: "20" });
 }
 
+// An explicit current observation of enhancing tissue cannot coexist with a
+// no-solid-tissue row. A curve without qualifying tissue alone is insufficient.
+pageContains(mri, "Smooth enhancing wall ▪ No enhancing solid tissue", "No ovarian lesion");
+for (const mri_finding of ["no_lesion", "physiologic"]) {
+  for (const conflict of [{ mri_target: "confirmed" }, { mri_solid_tissue: "enhancing_non_dark" }]) {
+    for (const peritoneal of [mriNegative, mriPositive]) {
+      assertWithholdMRI({ mri_finding, ...conflict, peritoneal });
+    }
+  }
+}
+for (const finding of [
+  { mri_finding: "unilocular_simple_no_solid", mri_nonphysiologic_wall: "smooth" },
+  { mri_finding: "paraovarian", mri_extraovarian_pattern: "tubal_simple_thin" },
+]) {
+  const conflict = { ...finding, ...highCurve, mri_target: "confirmed", mri_solid_tissue: "enhancing_non_dark" };
+  assertWithholdMRI(conflict);
+  assertMRI5({ ...conflict, peritoneal: mriPositive });
+}
+pageContains(us, "Unilocular cyst, ≥4 pps", "solid component = protrudes ≥3 mm");
+pageContains(usLexicon, "Simple cyst (unilocular, anechoic, smooth)", "crenulated inner walls");
+pageContains(classicBenign, "smooth inner walls/septation(s)");
+for (const us_finding of ["simple_ovarian_cyst", "physiologic_follicle", "typical_endometrioma"]) {
+  const inputs = { us_finding, us_menopausal: "premenopausal", us_size: "2", us_inner_wall: "irregular" };
+  const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", ...inputs });
+  assert.ok(result.Error && !result["O-RADS Category"] && !result.Management, us_finding);
+}
+assess("us", { us_finding: "physiologic_corpus_luteum", us_menopausal: "premenopausal",
+  us_size: "2", us_inner_wall: "irregular" }, 1);
+for (const us_finding of ["simple_ovarian_cyst", "physiologic_follicle", "typical_hemorrhagic_cyst", "typical_endometrioma"]) {
+  const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", us_finding,
+    us_menopausal: "premenopausal", us_size: "2", us_solid_component: "papillary_4_plus" });
+  assert.ok(result.Error && !result["O-RADS Category"] && !result.Management, us_finding);
+}
+
 // The production form's shared positive meant ascites and/or nodularity. It cannot
 // establish either new observation. An independently established category 5 still stands.
 assess("us", { us_finding: "normal", us_menopausal: "premenopausal" }, 1);
@@ -682,4 +738,4 @@ for (const { us_finding, ...descriptors } of complete) {
 }
 for (const [key, allUS5] of possibleResults) assert.equal(givesUS5(JSON.parse(key)), allUS5, key);
 console.log(`US peritoneal classification: ${complete.length} full descriptions and ${possibleResults.size} reachable partial descriptions verified`);
-console.log("O-RADS primary-source audit passed: US assessment pp. 1–2, US algorithm and governing concepts, MRI assessment, algorithm, governing concepts p. 1, technical guidance p. 2, lexicon p. 3 and the original MRI validation cohort; cyst morphology, management, curve eligibility, tissue and peritoneal criteria.");
+console.log("O-RADS primary-source audit passed: US assessment pp. 1–2, US algorithm, lexicon and governing concepts, MRI assessment, algorithm, governing concepts p. 1, technical guidance p. 2, lexicon p. 3 and the original MRI validation cohort; cyst morphology, management, curve eligibility, tissue and peritoneal criteria.");

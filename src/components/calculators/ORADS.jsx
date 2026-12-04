@@ -54,6 +54,10 @@ const US_CLASSIC_OVARIAN = {
   typical_dermoid: "Typical dermoid cyst",
   typical_endometrioma: "Typical endometrioma",
 };
+const US_FINDINGS_WITHOUT_SOLID_TISSUE = new Set([
+  "normal_ovary", ...US_PHYSIOLOGIC, ...US_LEGACY_NORMAL, "simple_ovarian_cyst",
+  ...Object.keys(US_CLASSIC_OVARIAN), "classic_ovarian", "classic_extraovarian",
+]);
 const MRI_TIC_FIELDS = ["mri_tic", "mri_myometrial_reference", "mri_tic_slope", "mri_nondce_comparison"];
 const MRI_ACQUISITION_FIELDS = ["mri_dce_interval_s", "mri_nondce_delay_s", ...MRI_TIC_FIELDS];
 const MRI_EXAM_FIELDS = ["mri_population", "mri_protocol", "mri_prior_us", ...MRI_ACQUISITION_FIELDS];
@@ -137,7 +141,7 @@ Key concepts:
 • Qualifying peritoneal findings can indicate category 5`,
     link: {
       label: "View ACR O-RADS Resources",
-      url: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS",
+      url: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/O-RADS",
     },
   },
 
@@ -147,7 +151,7 @@ Key concepts:
       id: "modality",
       label: "Imaging Modality",
       type: "radio",
-      clearOnChange: ["us_finding", "us_menopausal", "mri_finding", "mri_target", ...US_LESION_FIELDS, ...MRI_EXAM_FIELDS],
+      clearOnChange: () => ORADS.fields.map(({ id }) => id).filter((id) => id !== "modality"),
       opts: [
         { value: "us", label: "Ultrasound (O-RADS US)" },
         { value: "mri", label: "MRI (O-RADS MRI)" },
@@ -656,7 +660,7 @@ Key concepts:
     },
     {
       t: "ACR O-RADS Ultrasound Resources.",
-      u: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS/Ultrasound",
+      u: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/O-RADS/Ultrasound",
     },
     {
       t: "ACR O-RADS MRI assessment categories and non-DCE criteria.",
@@ -706,6 +710,14 @@ function conflictingUSMenopause({ us_menopausal, us_postmenopause_timing, us_fin
 
 function assessUltrasound(vals, peritoneal) {
   const { us_finding } = vals;
+  const hasSolidMorphology = ["nonpapillary", "papillary_1_3", "papillary_4_plus", "solid"].includes(vals.us_solid_component) ||
+    ["smooth", "irregular"].includes(vals.us_solid_contour);
+  if (US_FINDINGS_WITHOUT_SOLID_TISSUE.has(us_finding) && hasSolidMorphology) {
+    return assessmentError("Recorded solid morphology conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.", "us", peritoneal);
+  }
+  if (vals.us_inner_wall === "irregular" && ["normal_ovary", "physiologic_follicle", "simple_ovarian_cyst", "typical_endometrioma"].includes(us_finding)) {
+    return assessmentError("The recorded irregular inner wall conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.", "us", peritoneal);
+  }
   if (conflictingUSMenopause(vals, peritoneal)) {
     return assessmentError("Reconfirm menopausal status: a postmenopausal interval conflicts with premenopause.", "us", peritoneal);
   }
@@ -791,9 +803,53 @@ function reportMRIPPV(vals, result) {
   };
 }
 
+const MRI_LOCULE_CONFLICT = "Reconcile the unilocular and multilocular observations.";
+
+// Compare actual lesion observations. Exam technique, prior ultrasound, and a
+// stored curve alone cannot establish a nonphysiologic target or solid tissue.
+function mriMorphologyConflict(vals) {
+  const { mri_finding: finding, mri_solid_tissue: tissue, mri_lipid_solid: lipid } = vals;
+  const observedTissue = ["dark_t2_dwi", "enhancing_non_dark", "present"].includes(tissue);
+  const fattyPattern = ["none_or_minimal_rokitansky", "present"].includes(lipid);
+  const extraovarian = MRI_EXTRAOVARIAN_PATTERNS.some(({ value }) => value === vals.mri_extraovarian_pattern);
+  const multilocular = vals.mri_multilocular_pattern === "nonlipid_smooth_enhancing";
+  const nonsimpleFluid = ["endometriotic", "proteinaceous_hemorrhagic_mucinous"].includes(vals.mri_nonsimple_fluid);
+  if (finding === "no_lesion" || finding === "physiologic") {
+    const describedCyst = ["none", "smooth"].includes(vals.mri_nonphysiologic_wall) || nonsimpleFluid;
+    if (["confirmed", "uncertain"].includes(vals.mri_target) || observedTissue || fattyPattern || extraovarian || multilocular ||
+        vals.mri_nonsimple_fluid === "endometriotic" || (finding === "no_lesion" && describedCyst)) {
+      return "Reconcile the normal or physiologic finding with the recorded adnexal lesion observations.";
+    }
+    return "";
+  }
+  const simple = finding === "unilocular_simple_no_solid";
+  const dark = finding === "nonlipid_enhancing_dark_t2_dwi";
+  const nonDark = finding === "nonlipid_solid_enhancing";
+  const excludesTissue = simple || extraovarian || lipid === "none_or_minimal_rokitansky";
+  if ((excludesTissue && (observedTissue || dark || nonDark || lipid === "present")) ||
+      (tissue === "none" && (dark || nonDark || lipid === "present")) ||
+      (dark && tissue === "enhancing_non_dark") || (nonDark && tissue === "dark_t2_dwi")) {
+    return "Reconcile the conflicting observations about enhancing solid tissue in this lesion.";
+  }
+  if ((fattyPattern && finding !== "macroscopic_lipid") || (multilocular && finding === "macroscopic_lipid") ||
+      (extraovarian && finding !== "paraovarian")) {
+    return "Reconcile the recorded lesion type, origin or lipid content with the selected MRI finding.";
+  }
+  if ((simple || vals.mri_extraovarian_pattern === "tubal_simple_thin" || vals.mri_extraovarian_pattern === "tubal_simple_thick") && nonsimpleFluid) {
+    return "Reconcile the simple and non-simple fluid observations.";
+  }
+  if (multilocular && (simple || finding === "unilocular_nonsimple_nonlipid")) return MRI_LOCULE_CONFLICT;
+  return "";
+}
+
 function assessMRI(vals, peritoneal) {
   const { mri_finding: finding } = vals;
+  const conflict = mriMorphologyConflict(vals);
   if (finding === "no_lesion" || finding === "physiologic") {
+    if (conflict) {
+      const observation = peritoneal === "present" ? "Peritoneal disease is present. " : "";
+      return assessmentError(observation + conflict, "mri", peritoneal);
+    }
     if (peritoneal === "present") {
       return { Error: "Peritoneal disease is present without an identified nonphysiologic adnexal lesion. Evaluate the peritoneal abnormality and its origin. An adnexal risk score cannot be assigned." };
     }
@@ -807,15 +863,22 @@ function assessMRI(vals, peritoneal) {
       _severity: "success",
     };
   }
-  if (!hasMRITarget(vals)) {
+  if (!hasMRITarget(vals) || vals.mri_target === "uncertain") {
     const observation = peritoneal === "present" ? "Peritoneal disease is present. " : "";
-    return assessmentError(`${observation}Confirm a nonphysiologic adnexal lesion before assigning its MRI risk score.`, "mri", peritoneal);
+    const reason = `${observation}Confirm a nonphysiologic adnexal lesion before assigning its MRI risk score.`;
+    return assessmentError(conflict ? `${reason} ${conflict}` : reason, "mri", peritoneal);
   }
   if (peritoneal === "present") {
-    return mriHighRisk({ "Critical Finding": "Peritoneal disease with a nonphysiologic adnexal lesion meets the MRI 5 criterion." });
+    const result = mriHighRisk({ "Critical Finding": "Peritoneal disease with a nonphysiologic adnexal lesion meets the MRI 5 criterion." });
+    return conflict ? { ...result, "Lesion morphology": conflict } : result;
   }
+  const independentTissue = conflict === MRI_LOCULE_CONFLICT && finding === "unilocular_nonsimple_nonlipid" &&
+    ["enhancing_non_dark", "dark_t2_dwi"].includes(vals.mri_solid_tissue);
+  if (conflict && !independentTissue) return assessmentError(conflict, "mri", peritoneal);
 
-  const baseline = computeORADSMRI(vals);
+  const result = independentTissue && vals.mri_solid_tissue === "enhancing_non_dark"
+    ? classifyEnhancement(vals, "Nonlipid cyst with enhancing solid tissue") : computeORADSMRI(vals);
+  const baseline = independentTissue ? { ...result, "Lesion morphology": conflict } : result;
   if (baseline.Error) return assessmentError(baseline.Error, "mri", peritoneal);
   if (peritoneal === "none") return baseline;
   const qualifier = peritoneal === "uncertain" ? "Uncertain" : peritoneal === "unconfirmed" ? "Unconfirmed" : "Unassessed";
@@ -944,9 +1007,6 @@ function computeORADSUS(vals) {
   if (us_finding === "normal_ovary" || US_PHYSIOLOGIC.includes(us_finding) || US_LEGACY_NORMAL.includes(us_finding)) {
     const physiologic = US_PHYSIOLOGIC.includes(us_finding);
     if (us_finding === "normal_ovary" && us_size != null && us_size !== "") return { Error: "A recorded lesion size conflicts with a normal ovary without a focal lesion. Reconfirm the US finding." };
-    if (us_finding === "normal_ovary" && (us_solid_contour || us_solid_component && us_solid_component !== "none")) {
-      return { Error: "Recorded solid morphology conflicts with a normal ovary without a focal lesion. Reconfirm the US finding." };
-    }
     if (physiologic && vals.us_menopausal !== "premenopausal") {
       return { Error: "A physiologic follicle or corpus luteum requires confirmed premenopause. Select the lesion's current morphology." };
     }

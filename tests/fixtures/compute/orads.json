@@ -4,6 +4,81 @@
   "version": "us-v2022-simple-cyst-and-active-exam",
   "cases": [
     {
+      "id": "simple-ovarian-cyst-with-recorded-irregular-inner-wall",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "4", "us_inner_wall": "irregular", "us_solid_component": "none", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "irregular inner wall conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "typical-endometrioma-with-recorded-irregular-inner-wall",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_menopausal": "premenopausal", "us_size": "4", "us_inner_wall": "irregular", "us_solid_component": "none", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "irregular inner wall conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "physiologic-follicle-with-recorded-irregular-inner-wall",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_follicle", "us_menopausal": "premenopausal", "us_size": "2", "us_inner_wall": "irregular", "us_solid_component": "none", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "irregular inner wall conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "normal-ovary-with-recorded-irregular-inner-wall",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal_ovary", "us_menopausal": "premenopausal", "us_inner_wall": "irregular", "us_solid_component": "none", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "irregular inner wall conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "typical-hemorrhagic-cyst-with-recorded-irregular-inner-wall",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_hemorrhagic_cyst", "us_menopausal": "premenopausal", "us_size": "4", "us_inner_wall": "irregular", "us_solid_component": "none", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 2 -"}]}
+    },
+    {
+      "id": "physiologic-corpus-luteum-with-recorded-irregular-inner-wall",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_menopausal": "premenopausal", "us_size": "2", "us_inner_wall": "irregular", "us_solid_component": "none", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 1 -"}]}
+    },
+    {
+      "id": "simple-ovarian-cyst-with-retained-papillary-tissue",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "none", "us_solid_component": "papillary_4_plus"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid morphology conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "physiologic-follicle-with-retained-papillary-tissue",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_follicle", "us_menopausal": "premenopausal", "us_size": "2", "peritoneal": "none", "us_solid_component": "papillary_4_plus"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid morphology conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "corpus-luteum-with-retained-nonpapillary-solid-component",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_menopausal": "premenopausal", "us_size": "2", "peritoneal": "none", "us_solid_component": "nonpapillary"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid morphology conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "typical-hemorrhagic-with-documented-papillary-tissue",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_hemorrhagic_cyst", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "none", "us_solid_component": "papillary_4_plus"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid morphology conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "typical-endometrioma-with-documented-papillary-tissue-and-ascites",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_endometrioma", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "us_unexplained_ascites_or_nodules", "us_solid_component": "papillary_4_plus"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid morphology conflicts"}, {"key": "Error", "includes": "Recharacterize"}, {"key": "Error", "includes": "Ascites or peritoneal nodules are present."}]}
+    },
+    {
+      "id": "typical-dermoid-with-true-tissue-excluding-dermoid-contents",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_dermoid", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "none", "us_solid_component": "papillary_1_3"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid morphology conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "typical-extraovarian-with-solid-lesion-contour",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_extraovarian", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "none", "us_solid_contour": "irregular"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid morphology conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "recorded-dermoid-contents-or-flow-alone-retain-typical-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_dermoid", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "none", "us_solid_component": "none", "us_color_score": "2", "mri_solid_tissue": "enhancing_non_dark"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 2 -"}]}
+    },
+    {
+      "id": "unilocular-with-confirmed-papillary-tissue-retains-independent-us5",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_menopausal": "premenopausal", "us_size": "4", "peritoneal": "none", "us_solid_component": "papillary_4_plus", "us_inner_wall": "smooth", "mri_solid_tissue": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 5 -"}, {"key": "Management", "equals": "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol."}]}
+    },
+    {
       "id": "normal-ovary-contradicts-a-recorded-solid-lesion",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal_ovary", "us_solid_component": "papillary_4_plus", "peritoneal": "none"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "solid morphology conflicts"}]}
@@ -972,6 +1047,91 @@
       "id": "mri5-prior-ultrasound-absent",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_finding": "multilocular_nonlipid", "peritoneal": "mri_nodules_or_thickening", "mri_dce_interval_s": "14.99"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS MRI 5 -"}, {"key": "PPV context", "includes": "unconfirmed"}]}
+    },
+    {
+      "id": "mri-no_lesion-conflicts-with-mri_target",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "no_lesion", "mri_target": "confirmed"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the normal or physiologic finding"}]}
+    },
+    {
+      "id": "mri-no_lesion-conflicts-with-mri_solid_tissue",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "no_lesion", "mri_solid_tissue": "enhancing_non_dark"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the normal or physiologic finding"}]}
+    },
+    {
+      "id": "mri-no_lesion-conflicted-target-and-peritoneal-disease",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_nodules_or_thickening", "mri_finding": "no_lesion", "mri_target": "confirmed"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Peritoneal disease is present"}, {"key": "Error", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-physiologic-conflicts-with-mri_target",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "physiologic", "mri_target": "confirmed"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the normal or physiologic finding"}]}
+    },
+    {
+      "id": "mri-physiologic-conflicts-with-mri_solid_tissue",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "physiologic", "mri_solid_tissue": "enhancing_non_dark"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the normal or physiologic finding"}]}
+    },
+    {
+      "id": "mri-physiologic-conflicted-target-and-peritoneal-disease",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_nodules_or_thickening", "mri_finding": "physiologic", "mri_target": "confirmed"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Peritoneal disease is present"}, {"key": "Error", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-simple-no-solid-opposed-by-enhancing-tissue-and-high-curve",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_solid_tissue": "enhancing_non_dark", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "conflicting observations about enhancing solid tissue"}]}
+    },
+    {
+      "id": "mri-known-cyst-peritoneal-disease-independent-of-disputed-tissue",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_nodules_or_thickening", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_solid_tissue": "enhancing_non_dark", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS MRI 5"}, {"key": "Category PPV", "includes": "~90%"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "Lesion morphology", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-conflict-dark-primary-nondark-component",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "nonlipid_enhancing_dark_t2_dwi", "mri_solid_tissue": "enhancing_non_dark"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-conflict-solid-primary-explicitly-absent-tissue",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "nonlipid_solid_enhancing", "mri_solid_tissue": "none", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-conflict-tubal-no-solid-opposed-by-explicit-tissue",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "paraovarian", "mri_target": "confirmed", "mri_extraovarian_pattern": "tubal_simple_thin", "mri_solid_tissue": "dark_t2_dwi"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-conflict-dermoid-minimal-rokitansky-opposed-by-qualifying-tissue",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "macroscopic_lipid", "mri_lipid_solid": "none_or_minimal_rokitansky", "mri_solid_tissue": "enhancing_non_dark"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-conflict-simple-fluid-opposed-by-endometriotic-fluid",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "endometriotic"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-conflict-no-lesion-opposed-by-documented-tubal-lesion",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "no_lesion", "mri_extraovarian_pattern": "tubal_simple_thick"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-conflict-nonlipid-opposed-by-confirmed-fatty-pattern",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "nonlipid_solid_enhancing", "mri_lipid_solid": "present", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-high-curve-independent-of-conflicting-locule-count",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_target": "confirmed", "mri_solid_tissue": "enhancing_non_dark", "mri_multilocular_pattern": "nonlipid_smooth_enhancing", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS MRI 5"}, {"key": "Lesion", "includes": "Nonlipid cyst with enhancing solid tissue"}, {"key": "Lesion morphology", "includes": "Reconcile the unilocular and multilocular observations"}]}
+    },
+    {
+      "id": "mri-unconfirmed-target-opposes-otherwise-defined-peritoneal-route",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_nodules_or_thickening", "mri_finding": "multilocular_nonlipid", "mri_target": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Peritoneal disease is present"}, {"key": "Error", "includes": "Confirm a nonphysiologic adnexal lesion"}]}
     },
     {
       "id": "verified-dce-peritoneal-ppv-context",
