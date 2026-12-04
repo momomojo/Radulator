@@ -191,7 +191,7 @@ for (const status of ["premenopausal", "postmenopausal", ""]) {
   assess("us", { us_finding: "normal_ovary", us_menopausal: status }, 1);
   for (const us_finding of ["physiologic_follicle", "physiologic_corpus_luteum"]) {
     const fields = { us_finding, us_menopausal: status, us_size: "2.5",
-      us_flow_location: us_finding === "physiologic_corpus_luteum" ? "wall_peripheral" : "none" };
+      us_flow_location: us_finding === "physiologic_corpus_luteum" ? "circumferential_peripheral" : "none" };
     if (status === "premenopausal") assess("us", fields, 1);
     else {
       const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", ...fields });
@@ -202,19 +202,29 @@ for (const status of ["premenopausal", "postmenopausal", ""]) {
 // A diameter above the usual corpus-luteum range prompts characterization. It is
 // not a diagnostic cutoff. The legacy choice could mean normal ovary or physiology.
 pageContains(usLexicon, "Thick-walled cyst typically ≤ 3 cm", "No internal flow");
-pageContains(usDoppler, "May have peripheral flow in wall or surrounding ovarian tissue",
+pageContains(usDoppler, "Circumferential flow on color or power Doppler", "May have peripheral flow in wall or surrounding ovarian tissue",
   "May have flow in walls or intervening septa", "Does not include flow in surrounding ovarian parenchyma");
 function withholdUS(fields) {
   const report = compute({ modality: "us", study_complete: "yes", us_menopausal: "premenopausal", peritoneal: "none", ...fields });
   assert.ok(report.Error && !report.Management && !report["O-RADS Category"], JSON.stringify(fields));
 }
-const corpus = { us_finding: "physiologic_corpus_luteum", us_menopausal: "premenopausal", us_flow_location: "wall_peripheral" };
+const corpus = { us_finding: "physiologic_corpus_luteum", us_menopausal: "premenopausal", us_flow_location: "circumferential_peripheral" };
+for (const flow of ["", "none", "wall_peripheral", "septa", "internal", "uncertain"]) {
+  withholdUS({ ...corpus, us_size: "2.9", us_color_score: "2", us_flow_location: flow });
+}
+assess("us", { ...corpus, us_size: "2.9", us_color_score: "2" }, 1);
+withholdUS({ ...corpus, us_size: "2.9", us_color_score: "1" });
 assess("us", { ...corpus, us_size: "3" }, 1);
 for (const size of ["", "3.01", "12"]) withholdUS({ ...corpus, us_size: size });
 for (const finding of ["normal", "normal_or_premenopausal_physiologic", "normal_ovary"]) {
   for (const size of ["2", "12"]) withholdUS({ us_finding: finding, us_size: size });
   withholdUS({ us_finding: finding, us_color_score: "4" });
 }
+for (const observation of [{ us_inner_wall: "smooth" }, { us_inner_wall: "irregular" },
+  { us_shadowing: "broad_diffuse" }, { us_solid_contour: "smooth" }, { us_flow_location: "circumferential_peripheral" }]) {
+  withholdUS({ us_finding: "normal_ovary", ...observation });
+}
+assess("us", { us_finding: "normal_ovary", us_solid_component: "none", us_color_score: "1", us_flow_location: "none" }, 1);
 for (const finding of ["typical_hemorrhagic_cyst", "typical_dermoid", "typical_endometrioma"]) {
   const lesion = { us_finding: finding, us_menopausal: "premenopausal", us_size: "8",
     ...(finding === "typical_endometrioma" && { us_inner_wall: "smooth" }) };
@@ -223,7 +233,9 @@ for (const finding of ["typical_hemorrhagic_cyst", "typical_dermoid", "typical_e
     for (const location of ["", "none", "internal", "uncertain"]) {
       withholdUS({ ...lesion, us_color_score: color, us_flow_location: location });
     }
-    assess("us", { ...lesion, us_color_score: color, us_flow_location: "wall_peripheral" }, 2);
+    for (const location of ["wall_peripheral", "circumferential_peripheral"]) {
+      assess("us", { ...lesion, us_color_score: color, us_flow_location: location }, 2);
+    }
     const septal = { ...lesion, us_color_score: color, us_flow_location: "septa" };
     if (finding === "typical_hemorrhagic_cyst") withholdUS(septal);
     else assess("us", septal, 2);
@@ -819,8 +831,9 @@ for (const us_finding of ["simple_ovarian_cyst", "physiologic_follicle", "typica
   const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", ...inputs });
   assert.ok(result.Error && !result["O-RADS Category"] && !result.Management, us_finding);
 }
-assess("us", { us_finding: "physiologic_corpus_luteum", us_menopausal: "premenopausal",
-  us_size: "2", us_inner_wall: "irregular", us_flow_location: "wall_peripheral" }, 1);
+// This saved answer records focal thickening <3 mm rather than physiologic wall crenulation.
+withholdUS({ ...corpus, us_size: "2", us_inner_wall: "irregular" });
+assess("us", { ...corpus, us_size: "2", us_inner_wall: "smooth" }, 1);
 for (const us_finding of ["simple_ovarian_cyst", "physiologic_follicle", "typical_hemorrhagic_cyst", "typical_endometrioma"]) {
   const result = compute({ modality: "us", study_complete: "yes", peritoneal: "none", us_finding,
     us_menopausal: "premenopausal", us_size: "2", us_solid_component: "papillary_4_plus" });
@@ -829,11 +842,12 @@ for (const us_finding of ["simple_ovarian_cyst", "physiologic_follicle", "typica
 
 // The production form's shared positive meant ascites and/or nodularity. It cannot
 // establish either new observation. An independently established category 5 still stands.
-assess("us", { us_finding: "normal", us_menopausal: "premenopausal" }, 1);
-for (const menopause of ["", "postmenopausal"]) {
-  const oldNormal = compute({ modality: "us", study_complete: "yes", us_finding: "normal",
-    us_menopausal: menopause, peritoneal: "none" });
-  assert.ok(oldNormal.Error && !oldNormal.Management);
+for (const finding of ["normal", "normal_or_premenopausal_physiologic"]) {
+  for (const menopause of ["", "premenopausal", "postmenopausal"]) {
+    for (const peritoneal of ["none", "other_cause", "uncertain", usPositive]) {
+      withholdUS({ us_finding: finding, us_menopausal: menopause, peritoneal });
+    }
+  }
 }
 const savedUS = compute({ modality: "us", study_complete: "yes", us_finding: "simple_cyst",
   us_size: "10", us_menopausal: "premenopausal", peritoneal: "present" });
@@ -922,7 +936,7 @@ const complete = [
 let opposedFlowCases = 0;
 for (const lesion of complete) {
   for (const peritoneal of ["none", usPositive]) {
-    for (const [score, location] of [["1", "wall_peripheral"], ["1", "septa"], ["1", "internal"],
+    for (const [score, location] of [["1", "wall_peripheral"], ["1", "circumferential_peripheral"], ["1", "septa"], ["1", "internal"],
       ["1", "uncertain"], ["2", "none"], ["3", "none"], ["4", "none"]]) {
       const inputs = { ...lesion, peritoneal, us_color_score: score, us_flow_location: location };
       const result = compute({ modality: "us", study_complete: "yes", ...inputs });

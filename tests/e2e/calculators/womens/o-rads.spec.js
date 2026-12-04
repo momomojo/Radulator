@@ -185,7 +185,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
       const normal = page.locator('label[for="us_finding-normal_ovary"]');
-      await expect(normal).toHaveText("Normal ovary, no focal lesion");
+      await expect(normal).toHaveText("Visualized normal ovary, no focal lesion");
       await normal.click();
       await page.locator('label[for="peritoneal-none"]').click();
 
@@ -232,7 +232,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate.click();
       await expect(alert).toContainText("requires confirmed premenopause");
 
-      await page.getByRole("radio", { name: "Normal ovary, no focal lesion", exact: true }).check();
+      await page.getByRole("radio", { name: "Visualized normal ovary, no focal lesion", exact: true }).check();
       await choose("peritoneal-none");
       await calculate.click();
       await expect(result).toContainText("O-RADS US 1 - Normal/Physiologic");
@@ -592,7 +592,7 @@ test.describe("ACR O-RADS Calculator", () => {
       }
     });
 
-    test("a measured 12 cm corpus luteum or retained combined normal answer cannot export US 1", async ({ page, context, browserName }) => {
+    test("corpus luteum exports require circumferential flow and typical size", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Verifies the real clipboard and print layout.");
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       const choose = (id) => page.locator(`label[for="${id}"]`).click();
@@ -604,10 +604,26 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose("study_complete-yes");
       await choose("us_menopausal-premenopausal");
       await choose("us_finding-physiologic_corpus_luteum");
+      await choose("us_color_score-2");
       await choose("us_flow_location-wall_peripheral");
       await choose("peritoneal-none");
       await calculate.click();
       await expect(alert).toContainText("positive lesion size");
+      await page.locator("#us_size").fill("2.9");
+      await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+      await calculate.click();
+      await expect(alert).toContainText("Confirm circumferential peripheral flow");
+      await expect(copy).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+      expect(await printedReportText(page)).not.toContain("Noroutineimagingfollow-upforthe");
+      await choose("us_flow_location-circumferential_peripheral");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await expect(report).toContainText("O-RADS US 1");
+      await copy.click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("circumferential peripheral flow on color or power Doppler and no internal flow");
+      expect(await printedReportText(page)).toContain("circumferentialperipheralflowoncolororpowerDopplerandnointernalflow");
       await page.locator("#us_size").fill("3");
       await calculate.click();
       await expect(report).toContainText("O-RADS US 1");
@@ -628,6 +644,37 @@ test.describe("ACR O-RADS Calculator", () => {
         expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
         expect(await printedReportText(page)).not.toContain("Noroutineimagingfollow-upforthe");
       }
+    });
+
+    test("both combined normal answers without a measurement require reselection before export", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Verifies the real clipboard and print layout.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const alert = page.getByRole("main").getByRole("alert");
+      await choose("modality-us");
+      await choose("study_complete-yes");
+      await choose("us_menopausal-premenopausal");
+      await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+      for (const legacy of ["normal", "normal_or_premenopausal_physiologic"]) {
+        await replayRadioAnswer(page, "us_finding", legacy);
+        for (const peritoneal of ["none", "us_unexplained_ascites_or_nodules"]) {
+          await choose(`peritoneal-${peritoneal}`);
+          await calculate.click();
+          await expect(alert).toContainText("combined normal or physiologic answer");
+          if (peritoneal !== "none") await expect(alert).toContainText("Ascites or peritoneal nodules are present.");
+          await expect(copy).toHaveCount(0);
+          await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+          expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+          expect(await printedReportText(page)).not.toContain("Noroutineimagingfollow-upforthe");
+        }
+      }
+      await choose("us_finding-normal_ovary");
+      await choose("peritoneal-none");
+      await calculate.click();
+      await copy.click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("No focal ovarian lesion");
     });
 
     test("locates retained color flow before exporting classic ovarian surveillance", async ({ page, context, browserName }) => {

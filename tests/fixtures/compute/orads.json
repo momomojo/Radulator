@@ -4,6 +4,66 @@
   "version": "us-v2022-simple-cyst-and-active-exam",
   "cases": [
     {
+      "id": "corpus-luteum-focal-wall-signal-at-2.9",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "2.9", "us_color_score": "2", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm circumferential peripheral flow"}]}
+    },
+    {
+      "id": "corpus-luteum-circumferential-flow-at-2.9",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "2.9", "us_color_score": "2", "us_flow_location": "circumferential_peripheral"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 1"}, {"key": "Lesion", "includes": "circumferential peripheral flow on color or power Doppler and no internal flow"}]}
+    },
+    {
+      "id": "corpus-luteum-circumferential-flow-with-CS1",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "3", "us_color_score": "1", "us_flow_location": "circumferential_peripheral"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Both flow and no flow"}]}
+    },
+    {
+      "id": "old-normal-still-needs-reselection-with-circumferential-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal", "us_menopausal": "premenopausal", "peritoneal": "us_unexplained_ascites_or_nodules", "us_flow_location": "circumferential_peripheral"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "combined normal or physiologic answer"}, {"key": "Error", "includes": "Ascites or peritoneal nodules are present"}]}
+    },
+    {
+      "id": "old-physiologic-uncertain-peritoneal-findings",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal_or_premenopausal_physiologic", "us_menopausal": "premenopausal", "peritoneal": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "peritoneal findings are uncertain"}]}
+    },
+    {
+      "id": "normal-ovary-with-recorded-smooth-cyst-wall",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal_ovary", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "smooth"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "smooth cyst wall conflicts"}]}
+    },
+    {
+      "id": "normal-ovary-with-lesion-shadow-and-explained-peritoneal-findings",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal_ovary", "us_menopausal": "premenopausal", "peritoneal": "other_cause", "us_shadowing": "broad_diffuse"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "broad or diffuse shadowing"}, {"key": "Error", "includes": "confirmed separate cause"}]}
+    },
+    {
+      "id": "follicle-with-recorded-lesion-shadow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_follicle", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "3", "us_shadowing": "broad_diffuse"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "broad or diffuse shadowing"}]}
+    },
+    {
+      "id": "suspected-corpus-luteum-with-lesion-shadow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "3", "us_flow_location": "circumferential_peripheral", "us_shadowing": "broad_diffuse"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "broad or diffuse shadowing"}]}
+    },
+    {
+      "id": "follicle-without-broad-shadow-and-no-flow",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_follicle", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "3", "us_shadowing": "no", "us_color_score": "1", "us_flow_location": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 1"}]}
+    },
+    {
+      "id": "typical-hemorrhagic-cyst-with-circumferential_peripheral",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_hemorrhagic_cyst", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "8", "us_color_score": "2", "us_flow_location": "circumferential_peripheral"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Management", "includes": "2–3 months"}]}
+    },
+    {
+      "id": "typical-hemorrhagic-cyst-with-wall_peripheral",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_hemorrhagic_cyst", "us_menopausal": "premenopausal", "peritoneal": "none", "us_size": "8", "us_color_score": "2", "us_flow_location": "wall_peripheral"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Management", "includes": "2–3 months"}]}
+    },
+    {
       "id": "bilocular-eight-cm-opposed-flow-observations",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_menopausal": "premenopausal", "peritoneal": "none", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "8", "us_color_score": "4", "us_flow_location": "none"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Both flow and no flow"}]}
@@ -80,28 +140,28 @@
     },
     {
       "id": "corpus-luteum-atypical-3.01",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_size": "3.01", "us_flow_location": "wall_peripheral"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_size": "3.01", "us_flow_location": "circumferential_peripheral"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "slightly larger"}]}
     },
     {
       "id": "corpus-luteum-atypical-12",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_size": "12", "us_flow_location": "wall_peripheral"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_size": "12", "us_flow_location": "circumferential_peripheral"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "slightly larger"}]}
     },
     {
       "id": "corpus-luteum-measurement-missing",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_flow_location": "wall_peripheral"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_flow_location": "circumferential_peripheral"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "positive lesion size"}]}
     },
     {
       "id": "corpus-luteum-flow-missing",
       "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_size": "2.9"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm peripheral flow"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm circumferential peripheral flow"}]}
     },
     {
       "id": "corpus-luteum-no-lesional-flow",
       "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "physiologic_corpus_luteum", "peritoneal": "none", "us_size": "2.9", "us_color_score": "1", "us_flow_location": "none"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm peripheral flow"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm circumferential peripheral flow"}]}
     },
     {
       "id": "normal-measured-12",
@@ -450,8 +510,8 @@
     },
     {
       "id": "physiologic-corpus-luteum-with-recorded-irregular-inner-wall",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_menopausal": "premenopausal", "us_size": "2", "us_inner_wall": "irregular", "us_solid_component": "none", "us_flow_location": "wall_peripheral", "peritoneal": "none"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 1 -"}]}
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_menopausal": "premenopausal", "us_size": "2", "us_inner_wall": "irregular", "us_solid_component": "none", "us_flow_location": "circumferential_peripheral", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Distinguish physiologic crenulation from focal wall or septal thickening"}]}
     },
     {
       "id": "simple-ovarian-cyst-with-retained-papillary-tissue",
@@ -535,7 +595,7 @@
     },
     {
       "id": "physiologic-corpus-luteum-before-menopause",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_size": "3", "us_menopausal": "premenopausal", "us_flow_location": "wall_peripheral", "peritoneal": "none"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic_corpus_luteum", "us_size": "3", "us_menopausal": "premenopausal", "us_flow_location": "circumferential_peripheral", "peritoneal": "none"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 1 -"}]}
     },
     {
@@ -546,7 +606,7 @@
     {
       "id": "combined-normal-legacy-before-menopause",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal_or_premenopausal_physiologic", "us_menopausal": "premenopausal", "peritoneal": "none"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 1 -"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "combined normal or physiologic answer"}]}
     },
     {
       "id": "combined-normal-legacy-after-menopause",
@@ -1156,7 +1216,7 @@
     {
       "id": "legacy-physiologic-us-finding-in-confirmed-premenopause",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal", "us_menopausal": "premenopausal", "peritoneal": "none"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 1"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "combined normal or physiologic answer"}]}
     },
     {
       "id": "legacy-physiologic-us-finding-in-unknown-menopause",
