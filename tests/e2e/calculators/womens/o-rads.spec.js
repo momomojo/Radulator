@@ -33,6 +33,24 @@ async function replayRadioAnswer(page, field, answer) {
   }, answer);
 }
 
+// Reproduce a former client's retained answer without changing the calculator,
+// results view, clipboard handler or print layout in the isolated browser.
+async function retainExamAnswer(page, parents, answer) {
+  await page.evaluate(async ({ parents, answer }) => {
+    const asset = performance.getEntriesByType("resource").findLast(({ name }) =>
+      /\/ORADS(?:\.jsx|-[\w-]+\.js)$/.test(new URL(name).pathname));
+    if (!asset) throw new Error("Loaded O-RADS calculator module not found");
+    const mod = await import(asset.name);
+    const calculator = Object.values(mod).find((value) => value?.id === "orads");
+    for (const id of parents) {
+      const field = calculator.fields.find((item) => item.id === id);
+      const reset = field.clearOnChange;
+      field.clearOnChange = (vals, next) =>
+        (typeof reset === "function" ? reset(vals, next) : reset).filter((key) => key !== answer);
+    }
+  }, { parents, answer });
+}
+
 /**
  * E2E Tests for ACR O-RADS Calculator
  * Ovarian-Adnexal Reporting and Data System for US and MRI
@@ -455,6 +473,62 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("ACR US v2022 morphology and peritoneal findings", () => {
+    test("conflicting menopause withholds the 3 cm cyst follow-up from the report, clipboard and printed page", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "This test exercises the real clipboard and printed PDF.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const print = page.getByRole("button", { name: "Print Results", exact: true });
+      const report = page.getByRole("status", { name: "Calculator results" });
+      const alert = page.getByRole("main", { name: "ACR O-RADS" }).getByRole("alert");
+      const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+      await choose("modality-us");
+      await choose("study_complete-yes");
+      await choose("us_menopausal-postmenopausal");
+      await choose("us_finding-typical_hemorrhagic_cyst");
+      await choose("us_postmenopause_timing-late_ge5");
+      await retainExamAnswer(page, ["us_finding", "us_menopausal"], "us_postmenopause_timing");
+
+      for (const finding of ["unilocular", "bilocular"]) {
+        await choose("us_menopausal-postmenopausal");
+        await choose(`us_finding-${finding}`);
+        await choose("us_solid_component-none");
+        await choose("us_inner_wall-smooth");
+        await page.locator("#us_size").fill("3.00");
+        await choose("peritoneal-none");
+        await calculate.click();
+        await expect(report).toContainText("Follow-up ultrasound in 12 months");
+        await expect(print).toBeVisible();
+        await choose("us_menopausal-premenopausal");
+        await page.evaluate(() => navigator.clipboard.writeText("previous clipboard"));
+        await calculate.click();
+        await expect(alert).toContainText("Reconfirm menopausal status");
+        await expect(report).not.toContainText(/No routine imaging follow-up|Follow-up ultrasound in 12 months/);
+        await expect(copy).toHaveCount(0);
+        await expect(print).toHaveCount(0);
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("previous clipboard");
+        const pdf = await getDocument({ data: new Uint8Array(await page.pdf()), useSystemFonts: true }).promise;
+        try {
+          const parts = [];
+          for (let n = 1; n <= pdf.numPages; n++) {
+            const { items } = await (await pdf.getPage(n)).getTextContent();
+            parts.push(...items.map(({ str }) => str));
+          }
+          const printed = parts.join("").replace(/\s+/g, "");
+          expect(printed).toContain("Reconfirmmenopausalstatus");
+          expect(printed).not.toMatch(/Noroutineimagingfollow-up|Follow-upultrasoundin12months|O-RADSUS2-AlmostCertainlyBenign/i);
+        } finally {
+          await pdf.destroy();
+        }
+        await page.locator("#us_size").fill("3.01");
+        await calculate.click();
+        await expect(report).toContainText("Follow-up ultrasound in 6 months");
+        await copy.click();
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Follow-up ultrasound in 6 months");
+      }
+    });
+
     test("qualifying US peritoneal findings determine US 5 when every remaining descriptor gives the same final score", async ({ page }) => {
       const choose = (id) => page.locator(`label[for="${id}"]`).click();
       const calculate = page.getByRole("button", { name: "Calculate", exact: true });
@@ -899,6 +973,70 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("O-RADS MRI eligibility and protocol", () => {
+    test("retained conflicting locularity withholds lower results and numerical PPVs in rendered and exported reports", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "This test verifies the real clipboard and printed PDF.");
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const output = page.getByRole("status", { name: "Calculator results" });
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await choose("modality-mri");
+      await choose("study_complete-yes");
+      await confirmMRIExam(page);
+      await choose("mri_finding-multilocular_nonlipid");
+      await choose("mri_solid_tissue-none");
+      await choose("mri_multilocular_pattern-nonlipid_smooth_enhancing");
+
+      await retainExamAnswer(page, ["mri_finding", "mri_target", "mri_solid_tissue"], "mri_multilocular_pattern");
+
+      await chooseValidatedMRILesion(page, "unilocular_nonsimple_nonlipid");
+      await choose("mri_target-confirmed");
+      const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+      for (const [tissue, curve, slope, peritoneal] of [
+        ["dark_t2_dwi", "", "", "mri_no_nodules_or_thickening"],
+        ["enhancing_non_dark", "gradual_no_shoulder", "", "mri_no_nodules_or_thickening"],
+        ["enhancing_non_dark", "shoulder_plateau", "equal", "mri_no_nodules_or_thickening"],
+        ["enhancing_non_dark", "shoulder_plateau", "above", "mri_no_nodules_or_thickening"],
+        ["dark_t2_dwi", "", "", "mri_nodules_or_thickening"],
+      ]) {
+        await choose(`mri_solid_tissue-${tissue}`);
+        if (slope) await chooseShoulderedCurve(page, slope);
+        else if (curve) await choose(`mri_tic-${curve}`);
+        await choose(`peritoneal-${peritoneal}`);
+        await page.evaluate(() => navigator.clipboard.writeText("previous clipboard"));
+        await calculate.click();
+        const independent = slope === "above" || peritoneal === "mri_nodules_or_thickening";
+        if (independent) {
+          await expect(output).toContainText("O-RADS MRI 5 - High Risk");
+          await expect(output).toContainText("Reconcile the unilocular and multilocular observations");
+          await copy.click();
+          const copied = await page.evaluate(() => navigator.clipboard.readText());
+          expect(copied).toContain("O-RADS MRI 5 - High Risk");
+          expect(copied).toContain("Reconcile the unilocular and multilocular observations");
+          expect(copied).not.toContain("~90%");
+        } else {
+          await expect(page.getByRole("main", { name: "ACR O-RADS" }).getByRole("alert")).toContainText("Reconcile the unilocular and multilocular observations");
+          await expect(output).not.toContainText(/O-RADS MRI [1-5] -/);
+          await expect(copy).toHaveCount(0);
+          expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("previous clipboard");
+        }
+        const pdf = await getDocument({ data: new Uint8Array(await page.pdf()), useSystemFonts: true }).promise;
+        try {
+          const pages = [];
+          for (let n = 1; n <= pdf.numPages; n++) {
+            const text = await (await pdf.getPage(n)).getTextContent();
+            pages.push(text.items.map((item) => item.str).join(""));
+          }
+          const printed = pages.join("").replace(/\s+/g, "");
+          expect(printed).toContain("Reconciletheunilocularandmultilocularobservations");
+          expect(printed).not.toMatch(/O-RADSMRI[234]-|<0\.5%|~(?:5|50|90)%/);
+          expect(printed.includes("O-RADSMRI5-HighRisk")).toBe(independent);
+        } finally {
+          await pdf.destroy();
+        }
+      }
+    });
+
     test("reconciles retained MRI observations before reporting normal adnexa or a no-solid cyst", async ({ page }) => {
       const choose = (id) => page.locator(`label[for="${id}"]`).click();
       await choose("modality-mri");

@@ -4,6 +4,76 @@
   "version": "us-v2022-simple-cyst-and-active-exam",
   "cases": [
     {
+      "id": "unilocular-2.99-premenopausal-late_ge5-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.99", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm menopausal status"}]}
+    },
+    {
+      "id": "unilocular-3.00-premenopausal-late_ge5-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.00", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm menopausal status"}]}
+    },
+    {
+      "id": "unilocular-3.00-premenopausal-without-postmenopausal-timing-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.00", "us_menopausal": "premenopausal", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "equals": "No routine imaging follow-up"}]}
+    },
+    {
+      "id": "unilocular-3.00-postmenopausal-late_ge5-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.00", "us_menopausal": "postmenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "equals": "Follow-up ultrasound in 12 months"}]}
+    },
+    {
+      "id": "unilocular-3.00-premenopausal-early_lt5-other_cause",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.00", "us_menopausal": "premenopausal", "us_postmenopause_timing": "early_lt5", "peritoneal": "other_cause"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm menopausal status"}]}
+    },
+    {
+      "id": "unilocular-3.00-premenopausal-late_ge5-us_unexplained_ascites_or_nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.00", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "consider other causes"}]}
+    },
+    {
+      "id": "unilocular-3.01-premenopausal-late_ge5-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.01", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "equals": "Follow-up ultrasound in 6 months"}]}
+    },
+    {
+      "id": "bilocular-2.99-premenopausal-late_ge5-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "2.99", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm menopausal status"}]}
+    },
+    {
+      "id": "bilocular-3.00-premenopausal-late_ge5-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.00", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm menopausal status"}]}
+    },
+    {
+      "id": "bilocular-3.00-premenopausal-without-postmenopausal-timing-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.00", "us_menopausal": "premenopausal", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "equals": "No routine imaging follow-up"}]}
+    },
+    {
+      "id": "bilocular-3.00-postmenopausal-late_ge5-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.00", "us_menopausal": "postmenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "equals": "Follow-up ultrasound in 12 months"}]}
+    },
+    {
+      "id": "bilocular-3.00-premenopausal-early_lt5-other_cause",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.00", "us_menopausal": "premenopausal", "us_postmenopause_timing": "early_lt5", "peritoneal": "other_cause"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm menopausal status"}]}
+    },
+    {
+      "id": "bilocular-3.00-premenopausal-late_ge5-us_unexplained_ascites_or_nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.00", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present."}, {"key": "Error", "includes": "consider other causes"}]}
+    },
+    {
+      "id": "bilocular-3.01-premenopausal-late_ge5-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_solid_component": "none", "us_inner_wall": "smooth", "us_size": "3.01", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Management", "equals": "Follow-up ultrasound in 6 months"}]}
+    },
+    {
       "id": "simple-ovarian-cyst-with-recorded-irregular-inner-wall",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "4", "us_inner_wall": "irregular", "us_solid_component": "none", "peritoneal": "none"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "irregular inner wall conflicts"}, {"key": "Error", "includes": "Recharacterize"}]}
@@ -1086,7 +1156,7 @@
     {
       "id": "mri-known-cyst-peritoneal-disease-independent-of-disputed-tissue",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_nodules_or_thickening", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_solid_tissue": "enhancing_non_dark", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS MRI 5"}, {"key": "Category PPV", "includes": "~90%"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "Lesion morphology", "includes": "Reconcile"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS MRI 5"}, {"key": "PPV context", "includes": "lesion observations conflict"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "Lesion morphology", "includes": "Reconcile"}]}
     },
     {
       "id": "mri-conflict-dark-primary-nondark-component",
@@ -1124,9 +1194,49 @@
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile"}]}
     },
     {
+      "id": "mri-conflicting-locule-count-withholds-dark",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_target": "confirmed", "mri_solid_tissue": "dark_t2_dwi", "mri_multilocular_pattern": "nonlipid_smooth_enhancing", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the unilocular and multilocular observations"}]}
+    },
+    {
+      "id": "mri-conflicting-locule-count-withholds-gradual",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_target": "confirmed", "mri_solid_tissue": "enhancing_non_dark", "mri_multilocular_pattern": "nonlipid_smooth_enhancing", "mri_tic": "gradual_no_shoulder", "mri_myometrial_reference": "available", "mri_tic_slope": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the unilocular and multilocular observations"}]}
+    },
+    {
+      "id": "mri-conflicting-locule-count-withholds-intermediate",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_target": "confirmed", "mri_solid_tissue": "enhancing_non_dark", "mri_multilocular_pattern": "nonlipid_smooth_enhancing", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "equal"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the unilocular and multilocular observations"}]}
+    },
+    {
+      "id": "mri-conflicting-locule-count-withholds-uncharacterized",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_target": "confirmed", "mri_solid_tissue": "enhancing_non_dark", "mri_multilocular_pattern": "nonlipid_smooth_enhancing", "mri_tic": "unavailable", "mri_myometrial_reference": "available", "mri_tic_slope": ""},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the unilocular and multilocular observations"}]}
+    },
+    {
+      "id": "mri-conflicting-locule-count-withholds-not-timed",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "15.01", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_target": "confirmed", "mri_solid_tissue": "enhancing_non_dark", "mri_multilocular_pattern": "nonlipid_smooth_enhancing", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the unilocular and multilocular observations"}]}
+    },
+    {
+      "id": "mri-peritoneal-5-independent-of-conflicting-locules-and-dark-signal",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_nodules_or_thickening", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_target": "confirmed", "mri_solid_tissue": "dark_t2_dwi", "mri_multilocular_pattern": "nonlipid_smooth_enhancing", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS MRI 5"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "PPV context", "includes": "lesion observations conflict"}]}
+    },
+    {
+      "id": "mri-conflicting-locules-nondce-equal-enhancement-withholds-mri4",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_nondce_comparison": "equal", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_target": "confirmed", "mri_solid_tissue": "enhancing_non_dark", "mri_multilocular_pattern": "nonlipid_smooth_enhancing"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the unilocular and multilocular observations"}]}
+    },
+    {
+      "id": "mri-conflicting-locules-nondce-above-myometrium-independent-mri5",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_non_dce", "mri_nondce_delay_s": 35, "mri_nondce_comparison": "above", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_target": "confirmed", "mri_solid_tissue": "enhancing_non_dark", "mri_multilocular_pattern": "nonlipid_smooth_enhancing"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS MRI 5"}, {"key": "Lesion morphology", "includes": "Reconcile the unilocular and multilocular observations"}, {"key": "PPV context", "includes": "lesion observations conflict"}]}
+    },
+    {
       "id": "mri-high-curve-independent-of-conflicting-locule-count",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_target": "confirmed", "mri_solid_tissue": "enhancing_non_dark", "mri_multilocular_pattern": "nonlipid_smooth_enhancing", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS MRI 5"}, {"key": "Lesion", "includes": "Nonlipid cyst with enhancing solid tissue"}, {"key": "Lesion morphology", "includes": "Reconcile the unilocular and multilocular observations"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS MRI 5"}, {"key": "Lesion", "includes": "Nonlipid cyst with enhancing solid tissue"}, {"key": "Lesion morphology", "includes": "Reconcile the unilocular and multilocular observations"}, {"key": "PPV context", "includes": "lesion observations conflict"}]}
     },
     {
       "id": "mri-unconfirmed-target-opposes-otherwise-defined-peritoneal-route",

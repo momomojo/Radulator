@@ -614,8 +614,23 @@ for (const finding of [
 ]) {
   const conflict = { ...finding, ...highCurve, mri_target: "confirmed", mri_solid_tissue: "enhancing_non_dark" };
   assertWithholdMRI(conflict);
-  assertMRI5({ ...conflict, peritoneal: mriPositive });
+  assertMRI5({ ...conflict, peritoneal: mriPositive }, false);
 }
+// Conflicting locularity never supports a reassuring report. Only an independent
+// category 5 criterion survives, with numerical estimates withheld pending reconciliation.
+const disputedLocules = { mri_finding: "unilocular_nonsimple_nonlipid", mri_target: "confirmed",
+  mri_multilocular_pattern: "nonlipid_smooth_enhancing" };
+for (const tissue of [
+  { mri_solid_tissue: "dark_t2_dwi" },
+  { mri_solid_tissue: "enhancing_non_dark", mri_tic: "gradual_no_shoulder" },
+  { mri_solid_tissue: "enhancing_non_dark", ...highCurve, mri_tic_slope: "equal" },
+]) {
+  const inputs = { ...disputedLocules, ...tissue };
+  assertWithholdMRI(inputs);
+  assertMRI5({ ...inputs, peritoneal: mriPositive }, false);
+}
+assertMRI5({ ...disputedLocules, mri_solid_tissue: "enhancing_non_dark", ...highCurve }, false);
+
 pageContains(us, "Unilocular cyst, ≥4 pps", "solid component = protrudes ≥3 mm");
 pageContains(usLexicon, "Simple cyst (unilocular, anechoic, smooth)", "crenulated inner walls");
 pageContains(classicBenign, "smooth inner walls/septation(s)");
@@ -702,7 +717,7 @@ function combinations(descriptors) {
   }
   return cases;
 }
-const sizes = ["2", "9.99", "10", "10.01"];
+const sizes = ["2.99", "3", "3.01", "5", "5.01", "9.99", "10", "10.01"];
 const menopause = ["premenopausal", "postmenopausal"];
 const colors = ["1", "2", "3", "4"];
 const cyst = { us_size: sizes, us_menopausal: menopause };
@@ -720,6 +735,36 @@ const complete = [
   ...combinations({ us_finding: ["solid_80_percent"], us_solid_contour: ["smooth"], us_color_score: ["2", "3"], us_shadowing: ["no", "broad_diffuse"] }),
   { us_finding: "solid_80_percent", us_solid_contour: "irregular" },
 ];
+// With contradictory menopause data, any management we report must be valid under
+// both documented possibilities. Compare the pre- and postmenopausal rows for each
+// supported morphology, including the <=3 cm smooth unilocular and bilocular rows.
+pageContains(us, "≤3 cm None Follow-up US in 12 months", ">3 cm but <10 cm Follow-up US in 6 months");
+const morphologies = new Set(complete.map((record) => {
+  const lesion = { ...record };
+  delete lesion.us_menopausal;
+  delete lesion.us_postmenopause_timing;
+  return JSON.stringify(lesion);
+}));
+let menopauseComparisons = 0;
+for (const key of morphologies) {
+  const lesion = JSON.parse(key);
+  for (const timing of ["early_lt5", "late_ge5"]) {
+    for (const peritoneal of ["none", "other_cause", usPositive, "uncertain"]) {
+      const exam = { modality: "us", study_complete: "yes", ...lesion, peritoneal };
+      const before = compute({ ...exam, us_menopausal: "premenopausal" });
+      const after = compute({ ...exam, us_menopausal: "postmenopausal", us_postmenopause_timing: timing });
+      const crossed = compute({ ...exam, us_menopausal: "premenopausal", us_postmenopause_timing: timing });
+      if (crossed.Management) {
+        for (const consistent of [before, after]) {
+          assert.equal(crossed.Management, consistent.Management, JSON.stringify({ lesion, peritoneal, timing }));
+          assert.equal(crossed["O-RADS Category"], consistent["O-RADS Category"]);
+        }
+      }
+      menopauseComparisons++;
+    }
+  }
+}
+console.log(`US management checked against both menopause histories in ${menopauseComparisons} retained-record cases`);
 const exam = { modality: "us", study_complete: "yes", peritoneal: usPositive };
 const givesUS5 = (lesion) => compute({ ...exam, ...lesion })["O-RADS Category"] === "O-RADS US 5 - High Risk";
 const possibleResults = new Map();

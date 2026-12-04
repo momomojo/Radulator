@@ -625,7 +625,6 @@ Key concepts:
     }
 
     const findingId = `${modality}_finding`;
-    // Every prior "normal" US option is compatible if premenopause was documented.
     const finding = vals[findingId];
     const peritoneal = peritonealAssessment(modality, vals.peritoneal);
     if (modality === "mri") {
@@ -633,10 +632,8 @@ Key concepts:
       if (scope) return assessmentError(scope, modality, peritoneal);
     }
     const { opts } = ORADS.fields.find(({ id }) => id === findingId);
-    const compatibleLegacyUS = modality === "us" && (US_LEGACY_NORMAL.includes(finding) && vals.us_menopausal === "premenopausal" ||
-      finding === "classic_ovarian" && (vals.us_menopausal === "premenopausal" ||
-        vals.us_menopausal === "postmenopausal" && vals.us_postmenopause_timing === "early_lt5"));
-    if (!compatibleLegacyUS && !opts.some(({ value }) => value === finding)) {
+    const legacyUS = modality === "us" && (US_LEGACY_NORMAL.includes(finding) || finding === "classic_ovarian");
+    if (!legacyUS && !opts.some(({ value }) => value === finding)) {
       const prompts = LEGACY_FINDING_PROMPTS[modality];
       const reason = Object.hasOwn(prompts, finding) ? prompts[finding] : `Please select the primary ${modality.toUpperCase()} finding.`;
       return assessmentError(reason, modality, peritoneal);
@@ -700,16 +697,25 @@ function assessmentError(reason, modality, peritoneal) {
   return { Error: reason ? `${reason} ${prompt}` : prompt };
 }
 
-function conflictingUSMenopause({ us_menopausal, us_postmenopause_timing, us_finding, us_size }, peritoneal) {
-  if (us_menopausal !== "premenopausal" || !us_postmenopause_timing) return false;
-  if ([...US_PHYSIOLOGIC, ...US_LEGACY_NORMAL, "typical_hemorrhagic_cyst", "classic_ovarian"].includes(us_finding)) return true;
-  if (peritoneal === "present") return false;
-  const size = parsePositiveDecimal(us_size);
-  return (us_finding === "typical_endometrioma" && size < 10) || (us_finding === "simple_ovarian_cyst" && size <= 5);
+function assessUltrasound(vals, peritoneal) {
+  if (vals.us_menopausal !== "premenopausal" || !vals.us_postmenopause_timing) {
+    return assessUSFinding(vals, peritoneal);
+  }
+  // A retained postmenopausal interval conflicts with premenopause. Emit only a
+  // report that the ordinary assessment would produce under either history.
+  const pre = assessUSFinding({ ...vals, us_postmenopause_timing: "" }, peritoneal);
+  const post = assessUSFinding({ ...vals, us_menopausal: "postmenopausal" }, peritoneal);
+  if (Object.keys(pre).length === Object.keys(post).length &&
+      Object.entries(pre).every(([field, value]) => post[field] === value)) return pre;
+  return assessmentError("Reconfirm menopausal status: a postmenopausal interval conflicts with premenopause.", "us", peritoneal);
 }
 
-function assessUltrasound(vals, peritoneal) {
+function assessUSFinding(vals, peritoneal) {
   const { us_finding } = vals;
+  if (vals.us_menopausal !== "premenopausal" && (US_LEGACY_NORMAL.includes(us_finding) ||
+      us_finding === "classic_ovarian" && !(vals.us_menopausal === "postmenopausal" && vals.us_postmenopause_timing === "early_lt5"))) {
+    return assessmentError(LEGACY_FINDING_PROMPTS.us[us_finding], "us", peritoneal);
+  }
   const hasSolidMorphology = ["nonpapillary", "papillary_1_3", "papillary_4_plus", "solid"].includes(vals.us_solid_component) ||
     ["smooth", "irregular"].includes(vals.us_solid_contour);
   if (US_FINDINGS_WITHOUT_SOLID_TISSUE.has(us_finding) && hasSolidMorphology) {
@@ -717,9 +723,6 @@ function assessUltrasound(vals, peritoneal) {
   }
   if (vals.us_inner_wall === "irregular" && ["normal_ovary", "physiologic_follicle", "simple_ovarian_cyst", "typical_endometrioma"].includes(us_finding)) {
     return assessmentError("The recorded irregular inner wall conflicts with the selected US finding. Recharacterize the lesion using current O-RADS descriptors.", "us", peritoneal);
-  }
-  if (conflictingUSMenopause(vals, peritoneal)) {
-    return assessmentError("Reconfirm menopausal status: a postmenopausal interval conflicts with premenopause.", "us", peritoneal);
   }
   const baseline = us_finding === "simple_ovarian_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(vals);
   const category = baseline["O-RADS Category"];
@@ -777,6 +780,9 @@ function reportMRIPPV(vals, result) {
   const category = result["O-RADS Category"];
   if (!Object.hasOwn(MRI_CATEGORY_PPVS, category)) return result;
   const limitations = [];
+  if (result["Lesion morphology"]) {
+    limitations.push("The lesion observations conflict. Reconcile them before applying a numeric category PPV.");
+  }
   if (vals.mri_prior_us !== "indeterminate") {
     const reason = {
       first_mri: "The lesion was first detected on MRI or had no preceding ultrasound.",
@@ -872,13 +878,16 @@ function assessMRI(vals, peritoneal) {
     const result = mriHighRisk({ "Critical Finding": "Peritoneal disease with a nonphysiologic adnexal lesion meets the MRI 5 criterion." });
     return conflict ? { ...result, "Lesion morphology": conflict } : result;
   }
-  const independentTissue = conflict === MRI_LOCULE_CONFLICT && finding === "unilocular_nonsimple_nonlipid" &&
-    ["enhancing_non_dark", "dark_t2_dwi"].includes(vals.mri_solid_tissue);
-  if (conflict && !independentTissue) return assessmentError(conflict, "mri", peritoneal);
-
-  const result = independentTissue && vals.mri_solid_tissue === "enhancing_non_dark"
-    ? classifyEnhancement(vals, "Nonlipid cyst with enhancing solid tissue") : computeORADSMRI(vals);
-  const baseline = independentTissue ? { ...result, "Lesion morphology": conflict } : result;
+  let baseline;
+  if (conflict) {
+    const onlyLocularityDisputed = conflict === MRI_LOCULE_CONFLICT && finding === "unilocular_nonsimple_nonlipid" &&
+      vals.mri_solid_tissue === "enhancing_non_dark";
+    const enhancement = onlyLocularityDisputed ? classifyEnhancement(vals, "Nonlipid cyst with enhancing solid tissue") : null;
+    if (enhancement?.["O-RADS Category"] !== MRI_HIGH_RISK) return assessmentError(conflict, "mri", peritoneal);
+    baseline = { ...enhancement, "Lesion morphology": conflict };
+  } else {
+    baseline = computeORADSMRI(vals);
+  }
   if (baseline.Error) return assessmentError(baseline.Error, "mri", peritoneal);
   if (peritoneal === "none") return baseline;
   const qualifier = peritoneal === "uncertain" ? "Uncertain" : peritoneal === "unconfirmed" ? "Unconfirmed" : "Unassessed";
