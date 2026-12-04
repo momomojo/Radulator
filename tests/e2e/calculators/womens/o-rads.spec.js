@@ -88,7 +88,9 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-normal"]').click();
+      const normal = page.locator('label[for="us_finding-normal"]');
+      await expect(normal).toHaveText("Normal ovary, or premenopausal follicle ≤3 cm or corpus luteum (typically ≤3 cm)");
+      await normal.click();
 
       await page.click('button:has-text("Calculate")');
 

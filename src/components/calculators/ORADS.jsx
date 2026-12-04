@@ -10,6 +10,12 @@
  * - ACR O-RADS Resources
  */
 
+const US_LOW_RISK = "O-RADS US 3 - Low Risk";
+const US_INTERMEDIATE_RISK = "O-RADS US 4 - Intermediate Risk";
+const US_HIGH_RISK = "O-RADS US 5 - High Risk";
+// ACR O-RADS US v2022, Figure 18: qualifying peritoneal findings upgrade baseline US 3–5.
+const US_PERITONEAL_UPGRADE_CATEGORIES = new Set([US_LOW_RISK, US_INTERMEDIATE_RISK, US_HIGH_RISK]);
+
 export const ORADS = {
   id: "orads",
   category: "Women's Imaging",
@@ -99,7 +105,7 @@ Key concepts:
       opts: [
         {
           value: "normal",
-          label: "Normal ovary, or physiologic follicle or corpus luteum before menopause",
+          label: "Normal ovary, or premenopausal follicle ≤3 cm or corpus luteum (typically ≤3 cm)",
         },
         {
           value: "simple_cyst",
@@ -360,8 +366,16 @@ Key concepts:
       return { Error: `Please select the primary ${modality.toUpperCase()} finding.` };
     }
 
-    if (modality === "us" && finding === "simple_cyst") {
-      return computeUSSimpleCyst(vals);
+    if (modality === "us") {
+      const baseline = finding === "simple_cyst" ? computeUSSimpleCyst(vals) : computeORADSUS(vals);
+      if (baseline.Error || finding === "normal" || peritoneal === "none") return baseline;
+      if (peritoneal === "present" && US_PERITONEAL_UPGRADE_CATEGORIES.has(baseline["O-RADS Category"])) {
+        return { ...baseline, ...peritonealHighRisk("us") };
+      }
+      if (finding === "simple_cyst" || peritoneal) {
+        return { Error: "Clarify the peritoneal findings and consider other causes before assigning a category or follow-up." };
+      }
+      return baseline;
     }
 
     if (finding !== "normal") {
@@ -371,7 +385,7 @@ Key concepts:
       if (peritoneal === "present") return peritonealHighRisk(modality);
     }
 
-    return modality === "us" ? computeORADSUS(vals) : computeORADSMRI(vals);
+    return computeORADSMRI(vals);
   },
 
   refs: [
@@ -408,7 +422,7 @@ function peritonealHighRisk(modality) {
   };
 }
 
-function computeUSSimpleCyst({ us_size, us_menopausal, peritoneal }) {
+function computeUSSimpleCyst({ us_size, us_menopausal }) {
   const rawSize = typeof us_size === "string" ? us_size.trim() : us_size;
   const validDecimal = typeof rawSize === "number" ||
     (typeof rawSize === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(rawSize));
@@ -426,12 +440,6 @@ function computeUSSimpleCyst({ us_size, us_menopausal, peritoneal }) {
     Guideline: "ACR O-RADS US v2022",
     "Management context": "Initial management guidance is for average-risk patients without acute symptoms.",
   };
-  if (peritoneal === "present" && size >= 10) {
-    return { ...peritonealHighRisk("us"), ...details };
-  }
-  if (peritoneal !== "none") {
-    return { Error: "Clarify the peritoneal findings and consider other causes before assigning a category or follow-up." };
-  }
 
   if (isPremenopausal && size <= 3) {
     return {
@@ -456,7 +464,7 @@ function computeUSSimpleCyst({ us_size, us_menopausal, peritoneal }) {
     };
   }
   return {
-    "O-RADS Category": "O-RADS US 3 - Low Risk",
+    "O-RADS Category": US_LOW_RISK,
     "Malignancy Risk": "1% to <10%",
     Management: "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.",
     ...details,
@@ -500,7 +508,7 @@ function computeORADSUS(vals) {
       };
     } else {
       return {
-        "O-RADS Category": "O-RADS US 3 - Low Risk",
+        "O-RADS Category": US_LOW_RISK,
         "Malignancy Risk": "1-10%",
         Management: "Gynecologist evaluation due to size",
         Lesion: `Classic benign lesion ${size}cm (large)`,
@@ -513,7 +521,7 @@ function computeORADSUS(vals) {
   if (us_finding === "unilocular") {
     if (us_solid_component === "papillary_4_plus") {
       return {
-        "O-RADS Category": "O-RADS US 5 - High Risk",
+        "O-RADS Category": US_HIGH_RISK,
         "Malignancy Risk": "≥50%",
         Management: "Gynecologic oncologist referral",
         Lesion: "Unilocular cyst with ≥4 papillary projections",
@@ -522,7 +530,7 @@ function computeORADSUS(vals) {
     }
     if (us_solid_component === "papillary_1_3") {
       return {
-        "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
+        "O-RADS Category": US_INTERMEDIATE_RISK,
         "Malignancy Risk": "10-50%",
         Management: "Gynecologist with gyn-oncology consultation",
         Lesion: "Unilocular cyst with 1-3 papillary projections",
@@ -531,7 +539,7 @@ function computeORADSUS(vals) {
     }
     if (us_inner_wall === "irregular" || size > 10) {
       return {
-        "O-RADS Category": "O-RADS US 3 - Low Risk",
+        "O-RADS Category": US_LOW_RISK,
         "Malignancy Risk": "1-10%",
         Management: "6-month follow-up US or gynecologist evaluation",
         Lesion: `Unilocular cyst, ${us_inner_wall} wall, ${size}cm`,
@@ -555,7 +563,7 @@ function computeORADSUS(vals) {
     ) {
       if (cs >= 3) {
         return {
-          "O-RADS Category": "O-RADS US 5 - High Risk",
+          "O-RADS Category": US_HIGH_RISK,
           "Malignancy Risk": "≥50%",
           Management: "Gynecologic oncologist referral",
           Lesion: `Multilocular with solid component, CS ${cs}`,
@@ -563,7 +571,7 @@ function computeORADSUS(vals) {
         };
       } else {
         return {
-          "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
+          "O-RADS Category": US_INTERMEDIATE_RISK,
           "Malignancy Risk": "10-50%",
           Management: "Gynecologist with gyn-oncology consultation",
           Lesion: `Multilocular with solid component, CS ${cs}`,
@@ -573,7 +581,7 @@ function computeORADSUS(vals) {
     }
     if (us_inner_wall === "irregular" || size >= 10 || cs === 4) {
       return {
-        "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
+        "O-RADS Category": US_INTERMEDIATE_RISK,
         "Malignancy Risk": "10-50%",
         Management: "Gynecologist with gyn-oncology consultation; MRI may help",
         Lesion: `Multilocular cyst, ${us_inner_wall} walls, ${size}cm, CS ${cs}`,
@@ -581,7 +589,7 @@ function computeORADSUS(vals) {
       };
     }
     return {
-      "O-RADS Category": "O-RADS US 3 - Low Risk",
+      "O-RADS Category": US_LOW_RISK,
       "Malignancy Risk": "1-10%",
       Management: "6-month follow-up US",
       Lesion: `Multilocular cyst with smooth walls, ${size}cm, CS ${cs}`,
@@ -593,7 +601,7 @@ function computeORADSUS(vals) {
   if (us_finding === "solid") {
     if (us_solid_contour === "irregular") {
       return {
-        "O-RADS Category": "O-RADS US 5 - High Risk",
+        "O-RADS Category": US_HIGH_RISK,
         "Malignancy Risk": "≥50%",
         Management: "Gynecologic oncologist referral",
         Lesion: "Solid lesion with irregular contour",
@@ -602,7 +610,7 @@ function computeORADSUS(vals) {
     }
     if (cs === 4) {
       return {
-        "O-RADS Category": "O-RADS US 5 - High Risk",
+        "O-RADS Category": US_HIGH_RISK,
         "Malignancy Risk": "≥50%",
         Management: "Gynecologic oncologist referral",
         Lesion: "Solid smooth lesion with CS 4",
@@ -611,7 +619,7 @@ function computeORADSUS(vals) {
     }
     if (cs === 1 || (us_shadowing === "yes" && cs < 4)) {
       return {
-        "O-RADS Category": "O-RADS US 3 - Low Risk",
+        "O-RADS Category": US_LOW_RISK,
         "Malignancy Risk": "1-10%",
         Management: "6-month follow-up; may represent fibroma",
         Lesion: `Solid smooth lesion, CS ${cs}${us_shadowing === "yes" ? ", shadowing" : ""}`,
@@ -619,7 +627,7 @@ function computeORADSUS(vals) {
       };
     }
     return {
-      "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
+      "O-RADS Category": US_INTERMEDIATE_RISK,
       "Malignancy Risk": "10-50%",
       Management: "MRI for further characterization; gynecologist referral",
       Lesion: `Solid smooth lesion, CS ${cs}`,

@@ -137,6 +137,16 @@
       "id": "peritoneal-finding-with-low-risk-cyst-requires-clinical-review",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_cyst", "us_menopausal": "premenopausal", "us_size": "5", "peritoneal": "present"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the peritoneal findings"}]}
+    },
+    {
+      "id": "peritoneal-finding-with-classic-benign-us2-requires-review",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_benign", "us_size": "4", "us_menopausal": "premenopausal", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "consider other causes"}]}
+    },
+    {
+      "id": "qualifying-peritoneal-finding-with-classic-benign-us3",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_benign", "us_size": "10", "us_menopausal": "premenopausal", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 5 - High Risk"}, {"key": "Management", "includes": "gynecologic oncologist"}]}
     }
   ]
 }
