@@ -17,6 +17,12 @@ const US_HIGH_RISK = "O-RADS US 5 - High Risk";
 const MRI_HIGH_RISK = "O-RADS MRI 5 - High Risk";
 const MRI_CYSTIC_SOLID_TISSUE_FINDINGS = new Set(["unilocular_nonsimple", "multilocular"]);
 const US_LOW_RISK_MANAGEMENT = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
+const US_HIGH_RISK_MANAGEMENT = "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.";
+const US_CYST_LOCULE_LABELS = {
+  unilocular: "Unilocular",
+  bilocular: "Bilocular",
+  multilocular_3_plus: "Multilocular",
+};
 const US_MANAGEMENT_CONTEXT = "Initial management guidance is for average-risk patients without acute symptoms.";
 const US_LESION_FIELDS = ["us_size", "us_solid_component", "us_inner_wall", "us_solid_contour", "us_color_score", "us_shadowing", "peritoneal"];
 
@@ -126,7 +132,8 @@ Key concepts:
             "Typical benign extraovarian lesion (simple paraovarian cyst, peritoneal inclusion cyst, or hydrosalpinx)",
         },
         { value: "unilocular", label: "Unilocular non-simple cyst (one locule)" },
-        { value: "multilocular", label: "Multilocular cyst (≥3 locules)" },
+        { value: "bilocular", label: "Bilocular cyst (2 locules)" },
+        { value: "multilocular_3_plus", label: "Multilocular cyst (≥3 locules)" },
         { value: "solid", label: "Solid lesion (≥80% solid)" },
       ],
     },
@@ -152,13 +159,13 @@ Key concepts:
       type: "radio",
       clearOnChange: ["us_inner_wall", "us_color_score", "peritoneal"],
       showIf: ({ modality, study_complete, us_finding }) =>
-        modality === "us" && study_complete === "yes" && ["unilocular", "multilocular"].includes(us_finding),
+        modality === "us" && study_complete === "yes" && Object.hasOwn(US_CYST_LOCULE_LABELS, us_finding),
       opts: [
         { value: "none", label: "None" },
         { value: "nonpapillary", label: "Solid component(s) without papillary projections", showIf: ({ us_finding }) => us_finding === "unilocular" },
         { value: "papillary_1_3", label: "1–3 papillary projections", showIf: ({ us_finding }) => us_finding === "unilocular" },
         { value: "papillary_4_plus", label: "≥4 papillary projections", showIf: ({ us_finding }) => us_finding === "unilocular" },
-        { value: "solid", label: "Solid component(s), including any papillary projections", showIf: ({ us_finding }) => us_finding === "multilocular" },
+        { value: "solid", label: "Solid component(s), including any papillary projections", showIf: ({ us_finding }) => ["bilocular", "multilocular_3_plus"].includes(us_finding) },
       ],
     },
     {
@@ -168,7 +175,7 @@ Key concepts:
       clearOnChange: ["us_color_score", "peritoneal"],
       showIf: ({ modality, study_complete, us_finding, us_solid_component }) =>
         modality === "us" && study_complete === "yes" &&
-        ["unilocular", "multilocular"].includes(us_finding) && us_solid_component === "none",
+        Object.hasOwn(US_CYST_LOCULE_LABELS, us_finding) && us_solid_component === "none",
       opts: [
         { value: "smooth", label: "Smooth" },
         { value: "irregular", label: "Irregular (<3 mm in height)" },
@@ -193,8 +200,8 @@ Key concepts:
       clearOnChange: ["us_shadowing", "peritoneal"],
       showIf: ({ modality, study_complete, us_finding, us_solid_component, us_inner_wall, us_solid_contour }) =>
         modality === "us" && study_complete === "yes" &&
-        ((us_finding === "multilocular" && us_solid_component &&
-          (us_solid_component !== "none" || us_inner_wall === "smooth")) ||
+        ((["bilocular", "multilocular_3_plus"].includes(us_finding) && us_solid_component && us_solid_component !== "none") ||
+          (us_finding === "multilocular_3_plus" && us_solid_component === "none" && us_inner_wall === "smooth") ||
           (us_finding === "solid" && us_solid_contour === "smooth")),
       opts: [
         { value: "1", label: "CS 1 - No flow" },
@@ -227,7 +234,8 @@ Key concepts:
       showIf: (vals) =>
         vals.modality === "mri" && vals.study_complete === "yes",
       opts: [
-        { value: "normal", label: "Normal ovaries, or a premenopausal follicle, hemorrhagic cyst, or corpus luteum ≤3 cm" },
+        { value: "no_lesion", label: "Normal adnexa without a focal lesion" },
+        { value: "physiologic", label: "Physiologic observation only: premenopausal follicle, hemorrhagic cyst, or corpus luteum ≤3 cm" },
         { value: "unilocular_simple", label: "Unilocular cyst with simple fluid and no enhancing solid tissue" },
         {
           value: "unilocular_nonsimple",
@@ -336,13 +344,8 @@ Key concepts:
       helpText: "For US, consider other malignant and nonmalignant causes of ascites or peritoneal nodules.",
       showIf: (vals) =>
         vals.study_complete === "yes" &&
-        vals.modality &&
-        ((vals.modality === "us" &&
-          vals.us_finding &&
-          vals.us_finding !== "normal") ||
-          (vals.modality === "mri" &&
-            vals.mri_finding &&
-            vals.mri_finding !== "normal")),
+        ((vals.modality === "us" && vals.us_finding && vals.us_finding !== "normal") ||
+          (vals.modality === "mri" && vals.mri_finding && vals.mri_finding !== "normal")),
       opts: [
         { value: "none", label: "None" },
         {
@@ -382,14 +385,37 @@ Key concepts:
 
     const findingId = `${modality}_finding`;
     const finding = vals[findingId];
+    if (modality === "us" && finding === "multilocular") {
+      return { Error: "Confirm the number of locules. Select bilocular (2) or multilocular (3 or more)." };
+    }
     const { opts } = ORADS.fields.find(({ id }) => id === findingId);
     if (!opts.some(({ value }) => value === finding)) {
       return { Error: `Please select the primary ${modality.toUpperCase()} finding.` };
     }
 
     const isUS = modality === "us";
-    if (!isUS && finding !== "normal" && peritoneal === "present") {
-      return mriHighRisk({ "Critical Finding": "Peritoneal disease meets the MRI 5 imaging criterion." });
+    if (!isUS && (finding === "no_lesion" || finding === "physiologic")) {
+      if (peritoneal === "present") {
+        return { Error: "Peritoneal disease is present without an identified nonphysiologic adnexal lesion. Evaluate the peritoneal abnormality and its origin. An adnexal risk score cannot be assigned." };
+      }
+      if (peritoneal !== "none") {
+        return { Error: "Clarify the peritoneal findings before reporting a normal MRI assessment." };
+      }
+      return {
+        "O-RADS Category": "O-RADS MRI 1 - Normal",
+        "Adnexal finding": finding === "physiologic" ? "Physiologic observation" : "No focal lesion",
+        PPV: "N/A",
+        _severity: "success",
+      };
+    }
+    if (!isUS && peritoneal === "present") {
+      const confirmedCyst = ["none", "smooth"].includes(vals.mri_nonphysiologic_wall);
+      const confirmedTissue = ["dark_t2_dwi", "enhancing_non_dark"].includes(vals.mri_solid_tissue);
+      if ((finding === "unilocular_simple" && !confirmedCyst) ||
+          (finding === "unilocular_nonsimple" && !confirmedTissue && !(vals.mri_solid_tissue === "none" && confirmedCyst))) {
+        return { Error: "Peritoneal disease is present. Confirm a nonphysiologic adnexal lesion before assigning its MRI risk score." };
+      }
+      return mriHighRisk({ "Critical Finding": "Peritoneal disease with a nonphysiologic adnexal lesion meets the MRI 5 criterion." });
     }
 
     const baseline = isUS
@@ -412,7 +438,7 @@ Key concepts:
         ...baseline,
         "O-RADS Category": US_HIGH_RISK,
         "Malignancy Risk": "≥50%",
-        Management: "Referral to gynecologic oncologist",
+        Management: US_HIGH_RISK_MANAGEMENT,
         "Critical Finding": "Peritoneal disease with a qualifying adnexal lesion.",
         _severity: "danger",
       };
@@ -569,8 +595,10 @@ function computeORADSUS(vals) {
   }
 
   // ACR O-RADS US v2022 assessment table, page 1. Only require descriptors that distinguish rows.
-  if (us_finding === "unilocular" || us_finding === "multilocular") {
+  if (Object.hasOwn(US_CYST_LOCULE_LABELS, us_finding)) {
+    const locularity = US_CYST_LOCULE_LABELS[us_finding];
     const unilocular = us_finding === "unilocular";
+    const multilocular = us_finding === "multilocular_3_plus";
     if (unilocular && us_solid_component === "papillary_4_plus") {
       return usMorphologyResult(US_HIGH_RISK, "Unilocular cyst with ≥4 papillary projections");
     }
@@ -582,28 +610,28 @@ function computeORADSUS(vals) {
     }
     if (!unilocular && ["solid", "papillary_1_3", "papillary_4_plus"].includes(us_solid_component)) {
       if (!cs) return { Error: "Please select the Doppler color score." };
-      return usMorphologyResult(cs >= 3 ? US_HIGH_RISK : US_INTERMEDIATE_RISK, `Multilocular cyst with a solid component, CS ${cs}`);
+      return usMorphologyResult(cs >= 3 ? US_HIGH_RISK : US_INTERMEDIATE_RISK, `${locularity} cyst with a solid component, CS ${cs}`);
     }
     if (us_solid_component !== "none") {
       return { Error: "Please characterize the solid component, including any papillary projections." };
     }
     if (us_inner_wall === "irregular") {
       return usMorphologyResult(unilocular ? US_LOW_RISK : US_INTERMEDIATE_RISK,
-        unilocular ? "Unilocular cyst with an irregular inner wall" : "Multilocular cyst with irregular wall or septation");
+        unilocular ? "Unilocular cyst with an irregular inner wall" : `${locularity} cyst with irregular wall or septation`);
     }
     if (us_inner_wall !== "smooth") return { Error: "Please select inner wall or septation morphology." };
 
-    if (!unilocular && cs === 4) {
+    if (multilocular && cs === 4) {
       return usMorphologyResult(US_INTERMEDIATE_RISK, "Smooth multilocular cyst with very strong flow (CS 4)");
     }
     if (!Number.isFinite(size)) return { Error: "Enter a positive lesion size in cm." };
-    if (!unilocular) {
+    if (multilocular) {
       if (size < 10 && !cs) return { Error: "Please select the Doppler color score." };
       return usMorphologyResult(size >= 10 ? US_INTERMEDIATE_RISK : US_LOW_RISK,
         `Smooth multilocular cyst, ${size} cm${cs ? `, CS ${cs}` : ""}`);
     }
 
-    const lesion = `Smooth unilocular non-simple cyst, ${size} cm`;
+    const lesion = unilocular ? `Smooth unilocular non-simple cyst, ${size} cm` : `Smooth bilocular cyst, ${size} cm`;
     if (size >= 10) return usMorphologyResult(US_LOW_RISK, lesion);
     let management = "Follow-up ultrasound in 6 months";
     if (size <= 3) {
@@ -647,7 +675,7 @@ function usMorphologyResult(category, lesion, solid = false) {
     "Management context": US_MANAGEMENT_CONTEXT,
   };
   if (category === US_HIGH_RISK) {
-    return { ...details, "Malignancy Risk": "≥50%", Management: "Gynecologic oncologist referral. Imaging per gynecologic oncology protocol.", _severity: "danger" };
+    return { ...details, "Malignancy Risk": "≥50%", Management: US_HIGH_RISK_MANAGEMENT, _severity: "danger" };
   }
   if (category === US_INTERMEDIATE_RISK) {
     return { ...details, "Malignancy Risk": "10% to <50%", Management: "Gynecologist with gynecologic oncology consultation, or management by a gynecologic oncologist. Imaging options include specialist ultrasound, O-RADS MRI, or the oncologist’s protocol.", _severity: "danger" };
@@ -658,7 +686,7 @@ function usMorphologyResult(category, lesion, solid = false) {
 
 function unilocularMRIWithoutSolid({ mri_finding, mri_nonphysiologic_wall, mri_nonsimple_fluid, peritoneal }) {
   if (!["none", "smooth"].includes(mri_nonphysiologic_wall)) {
-    return { Error: "Confirm a nonphysiologic cyst without enhancing solid tissue and characterize wall enhancement. Select the normal finding if physiologic criteria are met." };
+    return { Error: "Confirm a nonphysiologic cyst without enhancing solid tissue and characterize wall enhancement. Select the physiologic observation if its criteria are met." };
   }
   const needsFluidType = mri_finding === "unilocular_nonsimple" && mri_nonphysiologic_wall === "smooth";
   if (needsFluidType && !["endometriotic", "proteinaceous_hemorrhagic_mucinous"].includes(mri_nonsimple_fluid)) {
@@ -686,15 +714,6 @@ function computeORADSMRI(vals) {
 
   if (!mri_finding) {
     return { Error: "Please select the primary MRI finding." };
-  }
-
-  // Category 1: Normal
-  if (mri_finding === "normal") {
-    return {
-      "O-RADS Category": "O-RADS MRI 1 - Normal",
-      PPV: "N/A",
-      _severity: "success",
-    };
   }
 
   // Paraovarian/Hydrosalpinx

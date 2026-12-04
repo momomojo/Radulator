@@ -34,7 +34,7 @@ async function assessmentPages(filename, length, sha256, pageNumbers = [1]) {
   }
 }
 
-const [[us, classicBenign], [usAlgorithm], [governing], [mri]] = await Promise.all([
+const [[us, classicBenign], [usAlgorithm], [governing], [mri], [mriAlgorithm]] = await Promise.all([
   assessmentPages("O-RADS--Ultrasound-v2022-Assessment-Categories.pdf", 260436,
     "bf1bb1ef9c181db59357bd0ecb0c0f3c4d65886618ffb49755fafef613df2ddb", [1, 2]),
   assessmentPages("O-RADS-Ultrasound-v2022-Assessment-Categories-Algorithm.pdf", 172542,
@@ -43,6 +43,8 @@ const [[us, classicBenign], [usAlgorithm], [governing], [mri]] = await Promise.a
     "93f746a69e0fcfc960af1afa8facff5da21cc9760bbfde496109baf57353738d"),
   assessmentPages("O-RADS-MRI-Risk-Score-Assessment.pdf", 179507,
     "9e17398b75cbbc1a525232732fab981dc62dfef15fe60c1237215859c8a42771"),
+  assessmentPages("O-RADS-MRI-Assessment-Categories-Algorithm.pdf", 132688,
+    "458aa40a425bf71cd47200ff204c59b7e41b171913d9ddc9d03ea74391a0611c"),
 ]);
 
 function pageContains(page, ...phrases) {
@@ -62,6 +64,13 @@ function assertClarifyUS(inputs) {
   assert.match(result.Error, /clarify/i);
   assert.ok(!Object.hasOwn(result, "O-RADS Category"));
   assert.ok(!Object.hasOwn(result, "Management"));
+}
+
+function assertUS5(inputs) {
+  const result = assess("us", inputs, 5);
+  assert.match(result.Management, /referral to gynecologic oncologist/i);
+  assert.match(result.Management, /imaging per gynecologic oncology protocol/i);
+  return result;
 }
 
 // US page 1, simple cyst rows and the smooth cyst >=10 cm entry.
@@ -100,27 +109,52 @@ assert.match(extraovarian.Management, /no routine imaging follow-up.*gynecologis
 // The US algorithm's caveat limits automatic upgrades to baseline US 3 or 4.
 pageContains(usAlgorithm, "upgrades O-RADS 3 and 4 lesions to O-RADS 5",
   "consider other etiologies of ascites in O-RADS categories 1 and 2");
-assess("us", { us_finding: "classic_ovarian", us_size: "10", peritoneal: "present" }, 5);
+assertUS5({ us_finding: "classic_ovarian", us_size: "10", peritoneal: "present" });
 assertClarifyUS({ us_finding: "classic_extraovarian", us_size: "10", peritoneal: "present" });
 assertClarifyUS({ us_finding: "simple_cyst", us_menopausal: "premenopausal", us_size: "8", peritoneal: "uncertain" });
 
-// US page 1, smooth non-simple unilocular cyst without solid tissue, on both sides of 10 cm.
-pageContains(us, "Unilocular, smooth, non–simple cyst", ">3 cm but <10 cm Follow-up US in 6 months",
+// US page 1: smooth non-simple unilocular and smooth bilocular cysts without solid components share these rows.
+pageContains(us, "Unilocular, smooth, non–simple cyst", "Bilocular, smooth cyst", ">3 cm but <10 cm Follow-up US in 6 months",
   "If not surgically excised, consider follow-up US within 6 months", "Clinical: Gynecologist",
-  "Clinical: Gyn-oncologist");
-for (const [cm, baseline] of [["9.99", 2], ["10.00", 3], ["10.01", 3]]) {
-  const lesion = { us_finding: "unilocular", us_solid_component: "none", us_inner_wall: "smooth",
-    us_menopausal: "premenopausal", us_size: cm };
-  const result = assess("us", lesion, baseline);
-  const positive = { ...lesion, peritoneal: "present" };
-  if (baseline === 2) {
-    assert.equal(result.Management, "Follow-up ultrasound in 6 months");
-    assertClarifyUS(positive);
-  } else {
-    assert.match(result.Management, /gynecologist.*if not surgically excised, consider follow-up ultrasound within 6 months/i);
-    assert.match(assess("us", positive, 5).Management, /gynecologic oncologist/i);
+  "Imaging: Per gyn-oncologist protocol Clinical: Gyn-oncologist");
+for (const us_finding of ["unilocular", "bilocular"]) {
+  for (const [cm, baseline] of [["9.99", 2], ["10.00", 3], ["10.01", 3]]) {
+    const lesion = { us_finding, us_solid_component: "none", us_inner_wall: "smooth",
+      us_menopausal: "premenopausal", us_size: cm };
+    const result = assess("us", lesion, baseline);
+    const positive = { ...lesion, peritoneal: "present" };
+    if (baseline === 2) {
+      assert.equal(result.Management, "Follow-up ultrasound in 6 months");
+      assertClarifyUS(positive);
+    } else {
+      assert.match(result.Management, /gynecologist.*if not surgically excised, consider follow-up ultrasound within 6 months/i);
+      assertUS5(positive);
+    }
   }
 }
+
+// An irregular bilocular cyst without solid components is US 4 for any color score.
+// A solid component instead selects the CS 1–2 or CS 3–4 row.
+pageContains(us, "Bilocular cyst without solid component(s) Irregular, any size, any CS",
+  "Multilocular cyst, smooth, <10 cm, CS <4",
+  "Bi- or multilocular cyst with solid component(s) Any size, CS 1–2",
+  "Bi- or multilocular cyst with solid component(s), any size, CS 3–4");
+const bilocular = { us_finding: "bilocular", us_size: "8" };
+const eightCm = { ...bilocular, us_solid_component: "none", us_inner_wall: "smooth", us_color_score: "1" };
+assert.equal(assess("us", eightCm, 2).Management, "Follow-up ultrasound in 6 months");
+assess("us", { ...eightCm, us_finding: "multilocular_3_plus" }, 3);
+const irregular = { ...bilocular, us_solid_component: "none", us_inner_wall: "irregular" };
+assess("us", irregular, 4);
+assertUS5({ ...irregular, peritoneal: "present" });
+for (const cs of ["1", "2", "3", "4"]) {
+  const solid = { ...bilocular, us_solid_component: "solid", us_color_score: cs };
+  if (cs === "1" || cs === "2") assess("us", solid, 4);
+  else assertUS5(solid);
+}
+const legacyLocules = ORADS.compute({ modality: "us", study_complete: "yes", peritoneal: "none",
+  us_finding: "multilocular", us_inner_wall: "smooth", us_solid_component: "none", us_color_score: "1", us_size: "8" });
+assert.match(legacyLocules.Error, /confirm.*locules/i);
+assert.ok(!Object.hasOwn(legacyLocules, "O-RADS Category"));
 
 // US page 1, independent morphology criteria in the category 5 row.
 pageContains(us, "5 High Risk [≥50%] Unilocular cyst, ≥4 pps", "Solid lesion, irregular, any size, any CS",
@@ -129,8 +163,7 @@ for (const morphology of [
   { us_finding: "unilocular", us_solid_component: "papillary_4_plus" },
   { us_finding: "solid", us_solid_contour: "irregular" },
 ]) {
-  const result = assess("us", { ...morphology, peritoneal: "uncertain" }, 5);
-  assert.match(result.Management, /oncologist/i);
+  const result = assertUS5({ ...morphology, peritoneal: "uncertain" });
   assert.match(result["Peritoneal findings"], /uncertain/i);
 }
 
@@ -139,7 +172,6 @@ pageContains(mri, "1 Normal Ovaries N/A", "Hemorrhagic cyst ≤3 cm in a premeno
   "any type of fluid content ▪ No wall enhancement", "simple or endometriotic fluid content ▪ Smooth enhancing wall",
   "proteinaceous, hemorrhagic or mucinous fluid content*** ▪ Smooth enhancing wall");
 for (const [finding, wall, fluid, score, ppv] of [
-  ["normal", undefined, undefined, 1, "N/A"],
   ["unilocular_simple", "none", undefined, 2, "<0.5%"],
   ["unilocular_simple", "smooth", undefined, 2, "<0.5%"],
   ["unilocular_nonsimple", "none", undefined, 2, "<0.5%"],
@@ -165,6 +197,35 @@ function assertMRI5(inputs) {
 assertMRI5({ mri_finding: "solid_enhancing", mri_tic: "high", peritoneal: "uncertain" });
 assertMRI5({ mri_finding: "solid_enhancing", peritoneal: "present" });
 
+// The MRI algorithm requires peritoneal disease AND an adnexal lesion for this MRI 5 route.
+// A physiologic observation is not a lesion. Confirmed peritoneal disease without a target
+// must still be reported and must not receive an adnexal malignancy probability.
+pageContains(mriAlgorithm, "Peritoneal disease and adnexal lesion", "Lesion: Non-physiologic finding",
+  "No lesion Physiologic cyst");
+pageContains(mri, "1 Normal Ovaries N/A No ovarian lesion");
+function assertPeritonealWithoutTarget(inputs) {
+  const result = ORADS.compute({ modality: "mri", study_complete: "yes", peritoneal: "present", ...inputs });
+  assert.match(result.Error, /peritoneal disease is present/i);
+  assert.match(result.Error, /nonphysiologic adnexal lesion/i);
+  for (const key of ["O-RADS Category", "PPV", "Category PPV"]) assert.ok(!Object.hasOwn(result, key));
+}
+for (const mri_finding of ["physiologic", "no_lesion"]) {
+  const negative = assess("mri", { mri_finding, peritoneal: "none" }, 1);
+  assert.equal(negative.PPV, "N/A");
+  assertPeritonealWithoutTarget({ mri_finding });
+  for (const peritoneal of ["uncertain", ""]) {
+    const result = ORADS.compute({ modality: "mri", study_complete: "yes", mri_finding, peritoneal });
+    assert.match(result.Error, /peritoneal/i);
+    for (const key of ["O-RADS Category", "PPV", "Category PPV"]) assert.ok(!Object.hasOwn(result, key));
+  }
+}
+for (const mri_finding of ["unilocular_simple", "unilocular_nonsimple"]) {
+  const cyst = { mri_finding, mri_solid_tissue: "none" };
+  assertPeritonealWithoutTarget(cyst);
+  assertPeritonealWithoutTarget({ ...cyst, mri_nonphysiologic_wall: "uncertain" });
+  assertMRI5({ ...cyst, mri_nonphysiologic_wall: "smooth", peritoneal: "present" });
+}
+
 // MRI page 1, tissue that is homogeneously dark on both sequences is MRI 2
 // regardless of a retained curve. Qualifying peritoneal disease is independently MRI 5.
 pageContains(mri, "2 Almost Certainly Benign <0.5%", "Homogeneously hypointense on T2 and DWI",
@@ -178,4 +239,4 @@ for (const mri_finding of ["unilocular_nonsimple", "multilocular"]) {
   const legacy = ORADS.compute({ ...lesion, modality: "mri", study_complete: "yes", peritoneal: "none", mri_solid_tissue: "present" });
   assert.ok(legacy.Error && !Object.hasOwn(legacy, "O-RADS Category"), "Legacy presence alone must not establish TIC eligibility");
 }
-console.log("O-RADS primary-source audit passed: US assessment pages 1–2, US algorithm and governing concepts, MRI assessment page 1; cyst boundaries, lesion origin, peritoneal findings and MRI tissue criteria.");
+console.log("O-RADS primary-source audit passed: US assessment pp. 1–2, US algorithm and governing concepts, MRI assessment and algorithm; cyst morphology, management, tissue and peritoneal criteria.");
