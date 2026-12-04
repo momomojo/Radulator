@@ -4,6 +4,96 @@
   "version": "us-v2022-simple-cyst-and-active-exam",
   "cases": [
     {
+      "id": "ten-cm-hemorrhagic-crossed-late-history-qualifying-peritoneum",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_hemorrhagic_cyst", "us_size": "10.00", "peritoneal": "us_unexplained_ascites_or_nodules", "us_postmenopause_timing": "late_ge5"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Malignancy Risk", "includes": "\u226550%"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "Lesion", "includes": "Ovarian lesion 10 cm"}, {"key": "Lesion morphology", "includes": "Recharacterize"}, {"key": "Menopausal history", "includes": "conflicts with premenopause"}]}
+    },
+    {
+      "id": "ten-cm-hemorrhagic-clean-premenopause-qualifying-peritoneum",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_hemorrhagic_cyst", "us_size": "10.00", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Malignancy Risk", "includes": "\u226550%"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "Lesion", "includes": "Typical hemorrhagic cyst 10 cm"}]}
+    },
+    {
+      "id": "ten-cm-hemorrhagic-clean-late-postmenopause-qualifying-peritoneum",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "postmenopausal", "us_finding": "typical_hemorrhagic_cyst", "us_size": "10.00", "peritoneal": "us_unexplained_ascites_or_nodules", "us_postmenopause_timing": "late_ge5"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Malignancy Risk", "includes": "\u226550%"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "Lesion", "includes": "Ovarian lesion 10 cm"}, {"key": "Lesion morphology", "includes": "Recharacterize"}]}
+    },
+    {
+      "id": "ten-cm-hemorrhagic-crossed-late-history-with-doppler-conflict",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_hemorrhagic_cyst", "us_size": "10.00", "peritoneal": "us_unexplained_ascites_or_nodules", "us_postmenopause_timing": "late_ge5", "us_color_score": "2", "us_flow_location": "internal"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Malignancy Risk", "includes": "\u226550%"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "Lesion", "includes": "Ovarian lesion 10 cm"}, {"key": "Lesion morphology", "includes": "Recharacterize"}, {"key": "Menopausal history", "includes": "conflicts with premenopause"}, {"key": "Doppler findings", "includes": "flow location is incompatible"}]}
+    },
+    {
+      "id": "ten-cm-hemorrhagic-crossed-late-history-with-solid-description",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_hemorrhagic_cyst", "us_size": "10.00", "peritoneal": "us_unexplained_ascites_or_nodules", "us_postmenopause_timing": "late_ge5", "us_solid_contour": "smooth"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Malignancy Risk", "includes": "\u226550%"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "Lesion", "includes": "Ovarian lesion 10 cm"}, {"key": "Lesion morphology", "includes": "Recharacterize"}, {"key": "Menopausal history", "includes": "conflicts with premenopause"}, {"key": "Lesion morphology", "includes": "Reconcile the primary lesion type"}]}
+    },
+    {
+      "id": "sub-ten-cm-hemorrhagic-crossed-late-history-qualifying-peritoneum",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_hemorrhagic_cyst", "us_size": "9.99", "peritoneal": "us_unexplained_ascites_or_nodules", "us_postmenopause_timing": "late_ge5"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present"}, {"key": "Error", "includes": "Reconfirm menopausal status"}]}
+    },
+    {
+      "id": "sub-ten-cm-hemorrhagic-crossed-history-reconciles-opposed-doppler",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "typical_hemorrhagic_cyst", "us_size": "9.99", "us_menopausal": "premenopausal", "us_postmenopause_timing": "late_ge5", "peritoneal": "other_cause", "us_color_score": "4", "us_flow_location": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "confirmed separate cause"}, {"key": "Error", "includes": "Reconfirm menopausal status"}, {"key": "Error", "includes": "Both flow and no flow were recorded"}]}
+    },
+    {
+      "id": "ten-cm-hemorrhagic-crossed-late-history-negative-peritoneum",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_finding": "typical_hemorrhagic_cyst", "us_size": "10.00", "peritoneal": "none", "us_postmenopause_timing": "late_ge5"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm menopausal status"}]}
+    },
+    {
+      "id": "us-unspecified-completeness-preserves-us_unexplained_ascites_or_nodules",
+      "inputs": {"modality": "us", "study_complete": "", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Ascites or peritoneal nodules are present"}, {"key": "Error", "includes": "select exam completeness"}]}
+    },
+    {
+      "id": "us-no-completeness-preserves-us_unexplained_ascites_or_nodules",
+      "inputs": {"modality": "us", "study_complete": "no", "peritoneal": "us_unexplained_ascites_or_nodules"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Peritoneal findings", "includes": "Ascites or peritoneal nodules are present"}, {"key": "Management", "includes": "Additional imaging"}]}
+    },
+    {
+      "id": "us-unspecified-completeness-preserves-other_cause",
+      "inputs": {"modality": "us", "study_complete": "", "peritoneal": "other_cause"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "confirmed separate cause"}, {"key": "Error", "includes": "select exam completeness"}]}
+    },
+    {
+      "id": "us-no-completeness-preserves-other_cause",
+      "inputs": {"modality": "us", "study_complete": "no", "peritoneal": "other_cause"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Peritoneal findings", "includes": "confirmed separate cause"}, {"key": "Management", "includes": "Additional imaging"}]}
+    },
+    {
+      "id": "us-unspecified-completeness-preserves-uncertain",
+      "inputs": {"modality": "us", "study_complete": "", "peritoneal": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "peritoneal findings are uncertain"}, {"key": "Error", "includes": "select exam completeness"}]}
+    },
+    {
+      "id": "us-no-completeness-preserves-uncertain",
+      "inputs": {"modality": "us", "study_complete": "no", "peritoneal": "uncertain"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Peritoneal findings", "includes": "peritoneal findings are uncertain"}, {"key": "Management", "includes": "Additional imaging"}]}
+    },
+    {
+      "id": "us-unspecified-completeness-preserves-mri_nodules_or_thickening",
+      "inputs": {"modality": "us", "study_complete": "", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm the peritoneal findings"}, {"key": "Error", "includes": "select exam completeness"}]}
+    },
+    {
+      "id": "us-no-completeness-preserves-mri_nodules_or_thickening",
+      "inputs": {"modality": "us", "study_complete": "no", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Peritoneal findings", "includes": "Reconfirm the peritoneal findings"}, {"key": "Management", "includes": "Additional imaging"}]}
+    },
+    {
+      "id": "us-unspecified-completeness-preserves-present",
+      "inputs": {"modality": "us", "study_complete": "", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm the peritoneal findings"}, {"key": "Error", "includes": "select exam completeness"}]}
+    },
+    {
+      "id": "us-no-completeness-preserves-present",
+      "inputs": {"modality": "us", "study_complete": "no", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Peritoneal findings", "includes": "Reconfirm the peritoneal findings"}, {"key": "Management", "includes": "Additional imaging"}]}
+    },
+    {
       "id": "uncertain-wall-competes-with-simple_ovarian_cyst",
       "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "peritoneal": "none", "us_inner_wall": "other", "us_finding": "simple_ovarian_cyst", "us_size": "8"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Clarify the recorded inner wall"}]}

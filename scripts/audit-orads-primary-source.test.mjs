@@ -139,6 +139,20 @@ for (const modality of ["us", "mri"]) {
   assess(modality, exam, 1);
 }
 
+// A retained observation cannot establish the lesion category on an incomplete exam.
+for (const [answer, observation] of [[usPositive, /ascites or peritoneal nodules/i], ["other_cause", /separate cause/i]]) {
+  const exam = { modality: "us", peritoneal: answer, us_finding: "typical_hemorrhagic_cyst", us_size: "10" };
+  const incomplete = compute({ ...exam, study_complete: "no" });
+  assert.equal(incomplete["O-RADS Category"], "O-RADS US 0 - Incomplete");
+  assert.match(incomplete["Peritoneal findings"], observation);
+  assert.match(incomplete.Management, /additional imaging/i);
+  assert.doesNotMatch(Object.values(incomplete).join(" "), /oncolog|≥50%/i);
+  const unresolved = compute(exam);
+  assert.match(unresolved.Error, observation);
+  assert.match(unresolved.Error, /exam completeness/i);
+  assert.ok(!unresolved.Management && !unresolved["O-RADS Category"]);
+}
+
 // US page 1, simple cyst rows and the smooth cyst >=10 cm entry.
 pageContains(us, "Simple cyst ≤3 cm", ">3 cm to 5 cm None", ">5 cm but <10 cm Follow-up US in 12 months",
   "Uni- or bilocular cyst, smooth, ≥10 cm", "consider follow-up US within 6 months");
@@ -1059,9 +1073,9 @@ for (const lesion of complete) {
   }
 }
 console.log(`US Doppler reconciliation: ${opposedFlowCases} opposed observations across source-table rows`);
-// With contradictory menopause data, any management we report must be valid under
-// both documented possibilities. Compare the pre- and postmenopausal rows for each
-// supported morphology, including the <=3 cm smooth unilocular and bilocular rows.
+// Compare each menopause history with the crossed record in both directions.
+// A different subtype can change surveillance, but it cannot remove oncology
+// management when both assessments establish US 5.
 pageContains(us, "≤3 cm None Follow-up US in 12 months", ">3 cm but <10 cm Follow-up US in 6 months");
 const morphologies = new Set(complete.map((record) => {
   const lesion = { ...record };
@@ -1078,11 +1092,20 @@ for (const key of morphologies) {
       const before = compute({ ...exam, us_menopausal: "premenopausal" });
       const after = compute({ ...exam, us_menopausal: "postmenopausal", us_postmenopause_timing: timing });
       const crossed = compute({ ...exam, us_menopausal: "premenopausal", us_postmenopause_timing: timing });
-      if (crossed.Management) {
-        for (const consistent of [before, after]) {
-          assert.equal(crossed.Management, consistent.Management, JSON.stringify({ lesion, peritoneal, timing }));
-          assert.equal(crossed["O-RADS Category"], consistent["O-RADS Category"]);
-        }
+      const highRisk = "O-RADS US 5 - High Risk";
+      const bothHigh = [before, after].every((report) => report["O-RADS Category"] === highRisk);
+      assert.equal(crossed["O-RADS Category"] === highRisk, bothHigh, JSON.stringify({ lesion, peritoneal, timing }));
+      if (bothHigh) {
+        assert.match(crossed.Management, /referral to gynecologic oncologist/i);
+        assert.match(crossed.Management, /imaging per gynecologic oncology protocol/i);
+      }
+      const disposition = ["O-RADS Category", "Malignancy Risk", "Management", "Management context"];
+      const shared = Boolean(before.Management && before["O-RADS Category"]) &&
+        disposition.every((key) => before[key] === after[key]);
+      assert.equal(Boolean(crossed.Management), shared, JSON.stringify({ lesion, peritoneal, timing }));
+      if (shared) {
+        for (const key of disposition) assert.equal(crossed[key], before[key]);
+        assert.match(crossed["Menopausal history"], /reconfirm/i);
       }
       menopauseComparisons++;
     }

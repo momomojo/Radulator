@@ -178,7 +178,7 @@ Key concepts:
       type: "radio",
       clearOnChange: ({ modality, peritoneal }) => [
         "mri_target", ...MRI_EXAM_FIELDS,
-        ...(modality === "mri" && peritoneal === "mri_nodules_or_thickening" ? [] : ["peritoneal"]),
+        ...(modality === "us" || peritoneal === "mri_nodules_or_thickening" ? [] : ["peritoneal"]),
       ],
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
@@ -610,8 +610,7 @@ Key concepts:
       label: "Peritoneal/Omental Findings",
       type: "radio",
       helpText: "For US, consider other malignant and nonmalignant causes of ascites or peritoneal nodules.",
-      showIf: (vals) =>
-        vals.modality === "mri" || (vals.modality === "us" && vals.study_complete === "yes" && vals.us_finding),
+      showIf: (vals) => vals.modality === "us" || vals.modality === "mri",
       opts: [
         { value: "none", label: "No ascites or peritoneal nodules", showIf: ({ modality }) => modality === "us" },
         {
@@ -659,17 +658,18 @@ Key concepts:
     const anatomyConflict = modality === "mri" ? mriReferenceAnatomyConflict(vals) : "";
     // Category 0: Incomplete
     if (study_complete === "no") {
+      const observation = peritonealObservation(modality, peritoneal);
       return {
         "O-RADS Category": `O-RADS ${modality.toUpperCase()} 0 - Incomplete`,
         Management: "Additional imaging required for complete evaluation",
-        ...(modality === "mri" && peritoneal === "present" ? { "Peritoneal findings": MRI_POSITIVE_PERITONEUM } : {}),
+        ...(observation && { "Peritoneal findings": observation }),
         ...(anatomyConflict && { "Enhancement findings": anatomyConflict }),
         _severity: "info",
       };
     }
 
     if (study_complete !== "yes") {
-      return assessmentError("Please select exam completeness.", modality, modality === "mri" ? peritoneal : "", anatomyConflict);
+      return assessmentError("Please select exam completeness.", modality, peritoneal, anatomyConflict);
     }
 
     const findingId = `${modality}_finding`;
@@ -751,33 +751,53 @@ function peritonealAssessment(modality, answer) {
   return "unconfirmed";
 }
 
+function peritonealObservation(modality, peritoneal) {
+  if (peritoneal === "unconfirmed") return `Reconfirm the peritoneal findings using the current ${modality.toUpperCase()} criteria.`;
+  if (modality === "mri") return peritoneal === "present" ? MRI_POSITIVE_PERITONEUM : "";
+  return {
+    present: "Ascites or peritoneal nodules are present.",
+    uncertain: "The peritoneal findings are uncertain.",
+    other_cause: "Ascites or peritoneal nodules have a confirmed separate cause.",
+  }[peritoneal] || "";
+}
+
 function assessmentError(reason, modality, peritoneal, discrepancy = "") {
-  if (discrepancy) reason = `${reason} ${discrepancy}`;
-  if (modality === "mri" && peritoneal === "present") return { Error: `${MRI_POSITIVE_PERITONEUM} ${reason}` };
-  if (modality === "us") {
-    const observation = {
-      present: "Ascites or peritoneal nodules are present.",
-      uncertain: "The peritoneal findings are uncertain.",
-      other_cause: "The peritoneal findings have a confirmed separate cause.",
-    }[peritoneal];
-    if (observation) return { Error: `${observation} ${reason}` };
-  }
-  if (peritoneal !== "unconfirmed") return { Error: reason };
-  const prompt = `Reconfirm the peritoneal findings using the current ${modality.toUpperCase()} criteria.`;
-  return { Error: reason ? `${reason} ${prompt}` : prompt };
+  const observation = peritonealObservation(modality, peritoneal);
+  return { Error: [observation, reason, discrepancy].filter(Boolean).join(" ") };
 }
 
 function assessUltrasound(vals, peritoneal) {
   if (vals.us_menopausal !== "premenopausal" || !vals.us_postmenopause_timing) {
     return assessUSFinding(vals, peritoneal);
   }
-  // A retained postmenopausal interval conflicts with premenopause. Emit only a
-  // report that the ordinary assessment would produce under either history.
+  // Compare the clinical outputs under each reported history. A different
+  // subtype description does not invalidate an independently shared disposition.
   const pre = assessUSFinding({ ...vals, us_postmenopause_timing: "" }, peritoneal);
   const post = assessUSFinding({ ...vals, us_menopausal: "postmenopausal" }, peritoneal);
-  if (Object.keys(pre).length === Object.keys(post).length &&
-      Object.entries(pre).every(([field, value]) => post[field] === value)) return pre;
-  return assessmentError("Reconfirm menopausal status: a postmenopausal interval conflicts with premenopause.", "us", peritoneal);
+  const warning = "Reconfirm menopausal status. The recorded postmenopausal interval conflicts with premenopause.";
+  const outcomeFields = ["O-RADS Category", "Malignancy Risk", "Management", "Management context"];
+  if (!pre["O-RADS Category"] || !pre.Management || !outcomeFields.every((field) => pre[field] === post[field])) {
+    if (pre.Error && pre.Error === post.Error) return { Error: `${pre.Error} ${warning}` };
+    return assessmentError(warning, "us", peritoneal, usFlowClarification(vals));
+  }
+  const report = Object.fromEntries(Object.entries(pre).filter(([field, value]) => post[field] === value));
+  if (!report.Lesion && (pre.Lesion || post.Lesion)) report.Lesion = neutralUSLesion(vals);
+  for (const field of ["Lesion morphology", "Doppler findings", "Peritoneal findings", "Critical Finding"]) {
+    if (pre[field] === post[field]) continue;
+    const first = pre[field] || "";
+    const second = post[field] || "";
+    if (first.includes(second)) report[field] = first;
+    else if (second.includes(first)) report[field] = second;
+    else report[field] = `${first} ${second}`;
+  }
+  return { ...report, "Menopausal history": warning };
+}
+
+function neutralUSLesion({ us_finding, us_size }) {
+  const ovarian = us_finding === "simple_ovarian_cyst" || us_finding === "classic_ovarian" ||
+    US_PHYSIOLOGIC.includes(us_finding) || Object.hasOwn(US_CLASSIC_OVARIAN, us_finding);
+  const size = parsePositiveDecimal(us_size);
+  return `${ovarian ? "Ovarian" : "Adnexal"} lesion${Number.isFinite(size) ? ` ${size} cm` : ""}`;
 }
 
 function unresolvedUSWall(wall) {
@@ -885,7 +905,7 @@ function assessCoherentUSFinding(vals, peritoneal) {
     const allHigh = alternatives.every((score) => computeORADSUS({ ...vals, us_color_score: score })["O-RADS Category"] === US_HIGH_RISK);
     if (!allHigh) return assessmentError(flow, "us", peritoneal);
   }
-  const lesion = US_FLOW_LOCATION_FINDINGS.has(us_finding) ? `Ovarian lesion ${vals.us_size} cm` : "Adnexal lesion";
+  const lesion = US_FLOW_LOCATION_FINDINGS.has(us_finding) ? neutralUSLesion(vals) : "Adnexal lesion";
   return { ...result, Lesion: lesion, "Doppler findings": flow };
 }
 

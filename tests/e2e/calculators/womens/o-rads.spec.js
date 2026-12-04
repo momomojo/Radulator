@@ -902,6 +902,100 @@ test.describe("ACR O-RADS Calculator", () => {
       expect(await printedReportText(page)).toContain("Reconcile the primary lesion type".replaceAll(" ", ""));
     });
 
+    test("retains US 5 and a neutral lesion description when both menopause histories warrant oncology care", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Verifies the clinical clipboard and printed PDF.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const report = page.getByRole("status", { name: "Calculator results" });
+      await choose("modality-us");
+      await choose("study_complete-yes");
+      await choose("us_menopausal-premenopausal");
+      await choose("us_finding-typical_hemorrhagic_cyst");
+      await page.locator("#us_size").fill("10");
+      await choose("peritoneal-us_unexplained_ascites_or_nodules");
+      await calculate.click();
+      await expect(report).toContainText("O-RADS US 5");
+      await expect(report).toContainText("Typical hemorrhagic cyst 10 cm");
+
+      await choose("us_menopausal-postmenopausal");
+      await choose("us_postmenopause_timing-late_ge5");
+      await calculate.click();
+      await expect(report).toContainText("O-RADS US 5");
+      await expect(report).toContainText("Ovarian lesion 10 cm");
+      await expect(report).toContainText("Recharacterize the lesion");
+      await retainExamAnswer(page, ["us_menopausal"], "us_postmenopause_timing");
+      await choose("us_menopausal-premenopausal");
+      await calculate.click();
+      await copy.click();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      for (const text of ["O-RADS US 5", "Ovarian lesion 10 cm", "≥50%", "Referral to gynecologic oncologist",
+        "Imaging per gynecologic oncology protocol", "Reconfirm menopausal status", "Recharacterize the lesion"]) {
+        expect(copied).toContain(text);
+      }
+      expect(copied).not.toContain("Typical hemorrhagic cyst 10 cm");
+      const printed = await printedReportText(page);
+      expect(printed).toContain("Ovarianlesion10cm");
+      expect(printed).toContain("Referraltogynecologiconcologist");
+      expect(printed).toContain("Imagingpergynecologiconcologyprotocol");
+      expect(printed).toContain("Reconfirmmenopausalstatus");
+      expect(printed).toContain("Recharacterizethelesion");
+      expect(printed).not.toContain("Typicalhemorrhagiccyst10cm");
+
+      await page.locator("#us_size").fill("9.99");
+      await choose("us_color_score-4");
+      await choose("us_flow_location-none");
+      await choose("peritoneal-us_unexplained_ascites_or_nodules");
+      await calculate.click();
+      const alert = page.getByRole("main").getByRole("alert");
+      await expect(alert).toContainText("Ascites or peritoneal nodules are present");
+      await expect(alert).toContainText("Reconfirm menopausal status");
+      await expect(alert).toContainText("Both flow and no flow");
+      await expect(copy).toHaveCount(0);
+      expect(await printedReportText(page)).not.toMatch(/O-RADSUS5-HighRisk|Referraltogynecologiconcologist/);
+    });
+
+    test("reports recorded peritoneal findings separately from ultrasound completeness", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Verifies the clinical clipboard and printed PDF.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const choose = (id) => page.locator(`label[for="${id}"]`).click();
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const alert = page.getByRole("main").getByRole("alert");
+      await choose("modality-us");
+      for (const [choice, observation] of [
+        ["us_unexplained_ascites_or_nodules", "Ascites or peritoneal nodules are present"],
+        ["other_cause", "confirmed separate cause"],
+      ]) {
+        await choose(`peritoneal-${choice}`);
+        await calculate.click();
+        await expect(alert).toContainText("select exam completeness");
+        await expect(alert).toContainText(observation);
+        await expect(copy).toHaveCount(0);
+      }
+      await choose("study_complete-no");
+      await expect(page.locator("#peritoneal-other_cause")).toBeChecked();
+      for (const [choice, observation] of [
+        ["other_cause", "confirmed separate cause"],
+        ["us_unexplained_ascites_or_nodules", "Ascites or peritoneal nodules are present"],
+        ["mri_nodules_or_thickening", "Reconfirm the peritoneal findings using the current US criteria"],
+      ]) {
+        if (choice === "mri_nodules_or_thickening") await replayRadioAnswer(page, "peritoneal", choice);
+        else await choose(`peritoneal-${choice}`);
+        await calculate.click();
+        await copy.click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copied).toContain("O-RADS US 0 - Incomplete");
+        expect(copied).toContain(observation);
+        expect(copied).toContain("Additional imaging required");
+        expect(copied).not.toMatch(/Malignancy Risk|Referral to gynecologic oncologist/);
+        const printed = await printedReportText(page);
+        expect(printed).toContain(observation.replaceAll(" ", ""));
+        expect(printed).not.toContain("Referraltogynecologiconcologist");
+      }
+    });
+
     test("conflicting menopause withholds the 3 cm cyst follow-up from the report, clipboard and printed page", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "This test exercises the real clipboard and printed PDF.");
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
