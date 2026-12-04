@@ -15,6 +15,7 @@ const US_LOW_RISK = "O-RADS US 3 - Low Risk";
 const US_INTERMEDIATE_RISK = "O-RADS US 4 - Intermediate Risk";
 const US_HIGH_RISK = "O-RADS US 5 - High Risk";
 const MRI_HIGH_RISK = "O-RADS MRI 5 - High Risk";
+const MRI_FINDINGS_REQUIRING_TARGET = new Set(["unilocular_simple", "unilocular_nonsimple_nonlipid", "paraovarian"]);
 const MRI_CYSTIC_SOLID_TISSUE_FINDINGS = new Set(["unilocular_nonsimple_nonlipid", "multilocular_nonlipid"]);
 const MRI_EXTRAOVARIAN_PATTERNS = [
   { value: "paraovarian_thin_smooth", label: "Paraovarian cyst, any fluid, thin smooth wall with or without enhancement", score: 2 },
@@ -31,6 +32,11 @@ const US_CYST_LOCULE_LABELS = {
 };
 const US_MANAGEMENT_CONTEXT = "Initial management guidance is for average-risk patients without acute symptoms.";
 const US_LESION_FIELDS = ["us_size", "us_solid_component", "us_inner_wall", "us_solid_contour", "us_color_score", "us_shadowing", "peritoneal"];
+const MRI_LESION_FIELDS = ["mri_solid_tissue", "mri_nonphysiologic_wall", "mri_nonsimple_fluid", "mri_multilocular_pattern", "mri_lipid_solid", "mri_extraovarian_pattern", "mri_tic", "peritoneal"];
+
+function hasMRITarget(vals) {
+  return !MRI_FINDINGS_REQUIRING_TARGET.has(vals.mri_finding) || vals.mri_target === "confirmed";
+}
 
 export const ORADS = {
   id: "orads",
@@ -80,7 +86,7 @@ Key concepts:
       id: "modality",
       label: "Imaging Modality",
       type: "radio",
-      clearOnChange: ["us_finding", "mri_finding", ...US_LESION_FIELDS],
+      clearOnChange: ["us_finding", "mri_finding", "mri_target", ...US_LESION_FIELDS],
       opts: [
         { value: "us", label: "Ultrasound (O-RADS US)" },
         { value: "mri", label: "MRI (O-RADS MRI)" },
@@ -92,7 +98,7 @@ Key concepts:
       id: "study_complete",
       label: "Study Complete/Diagnostic",
       type: "radio",
-      clearOnChange: ["peritoneal"],
+      clearOnChange: ["mri_target", "peritoneal"],
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
         { value: "no", label: "No - Incomplete (Category 0)" },
@@ -236,9 +242,9 @@ Key concepts:
     {
       id: "mri_finding",
       label: "Primary MRI Finding",
-      helpText: "Choose the lipid-containing pathway for an adnexal lesion with macroscopic fat.",
+      helpText: "O-RADS MRI assesses adnexal findings in average-risk patients without acute symptoms. Choose the lipid-containing pathway for an adnexal lesion with macroscopic fat.",
       type: "radio",
-      clearOnChange: ["mri_solid_tissue", "mri_nonphysiologic_wall", "mri_nonsimple_fluid", "mri_multilocular_pattern", "mri_lipid_solid", "mri_extraovarian_pattern", "mri_tic", "peritoneal"],
+      clearOnChange: ["mri_target", ...MRI_LESION_FIELDS],
       showIf: (vals) =>
         vals.modality === "mri" && vals.study_complete === "yes",
       opts: [
@@ -255,8 +261,22 @@ Key concepts:
           value: "nonlipid_dark_t2_dwi",
           label: "Adnexal lesion without macroscopic lipid, with all solid tissue homogeneously dark on T2 and high-b-value DWI",
         },
-        { value: "nonlipid_solid_enhancing", label: "Enhancing solid tissue without macroscopic lipid, with a portion that is not homogeneously dark on both T2 and high-b-value DWI" },
+        { value: "nonlipid_solid_enhancing", label: "Adnexal lesion with enhancing solid tissue and no macroscopic lipid, with a portion that is not homogeneously dark on both T2 and high-b-value DWI" },
         { value: "paraovarian", label: "Paraovarian cyst or dilated fallopian tube" },
+      ],
+    },
+    {
+      id: "mri_target",
+      label: "Is a nonphysiologic adnexal lesion confirmed?",
+      helpText: "A premenopausal follicle, hemorrhagic cyst, or corpus luteum ≤3 cm is a physiologic observation.",
+      type: "radio",
+      clearOnChange: MRI_LESION_FIELDS,
+      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" &&
+        MRI_FINDINGS_REQUIRING_TARGET.has(vals.mri_finding),
+      opts: [
+        { value: "confirmed", label: "Confirmed nonphysiologic adnexal lesion in a nonacute presentation" },
+        { value: "uncertain", label: "Uncertain whether a nonphysiologic adnexal lesion is present" },
+        { value: "acute", label: "Dilated tube with acute symptoms", showIf: ({ mri_finding }) => mri_finding === "paraovarian" },
       ],
     },
 
@@ -268,7 +288,7 @@ Key concepts:
       type: "radio",
       clearOnChange: ["mri_tic", "mri_nonphysiologic_wall", "mri_nonsimple_fluid", "mri_multilocular_pattern"],
       showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" &&
-        MRI_CYSTIC_SOLID_TISSUE_FINDINGS.has(vals.mri_finding),
+        MRI_CYSTIC_SOLID_TISSUE_FINDINGS.has(vals.mri_finding) && hasMRITarget(vals),
       opts: [
         { value: "none", label: "None" },
         {
@@ -284,24 +304,23 @@ Key concepts:
 
     {
       id: "mri_nonphysiologic_wall",
-      label: "Wall enhancement of a nonphysiologic cyst without enhancing solid tissue",
-      helpText: "First exclude a premenopausal follicle, hemorrhagic cyst, or corpus luteum measuring 3 cm or less.",
+      label: "Wall enhancement of the cyst without enhancing solid tissue",
       type: "radio",
       clearOnChange: ["mri_nonsimple_fluid"],
-      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" &&
+      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && hasMRITarget(vals) &&
         (vals.mri_finding === "unilocular_simple" ||
           (vals.mri_finding === "unilocular_nonsimple_nonlipid" && vals.mri_solid_tissue === "none")),
       opts: [
-        { value: "none", label: "Nonphysiologic cyst, no wall enhancement" },
-        { value: "smooth", label: "Nonphysiologic cyst, smooth wall enhancement" },
-        { value: "uncertain", label: "Possibly physiologic, or wall or solid tissue characterization uncertain" },
+        { value: "none", label: "No wall enhancement" },
+        { value: "smooth", label: "Smooth wall enhancement" },
+        { value: "uncertain", label: "Wall enhancement indeterminate or other morphology" },
       ],
     },
     {
       id: "mri_nonsimple_fluid",
       label: "Fluid in the smooth-walled unilocular cyst",
       type: "radio",
-      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" &&
+      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && hasMRITarget(vals) &&
         vals.mri_finding === "unilocular_nonsimple_nonlipid" && vals.mri_solid_tissue === "none" &&
         vals.mri_nonphysiologic_wall === "smooth",
       opts: [
@@ -336,14 +355,13 @@ Key concepts:
     },
     {
       id: "mri_extraovarian_pattern",
-      label: "Nonacute paraovarian or tubal finding without enhancing solid tissue",
-      helpText: "Select the combination present on MRI. Acute symptoms with a dilated tube require separate clinical assessment.",
+      label: "Paraovarian or tubal lesion morphology",
+      helpText: "The four fluid and wall patterns require absence of enhancing solid tissue.",
       type: "radio",
-      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && vals.mri_finding === "paraovarian",
+      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && vals.mri_finding === "paraovarian" && hasMRITarget(vals),
       opts: [
         ...MRI_EXTRAOVARIAN_PATTERNS,
-        { value: "acute_symptoms", label: "Dilated tube with acute symptoms" },
-        { value: "other", label: "Enhancing solid tissue, other morphology, or uncertain findings" },
+        { value: "other", label: "Enhancing solid tissue (e.g., a mural nodule), other morphology, or indeterminate features" },
       ],
     },
 
@@ -351,15 +369,15 @@ Key concepts:
     {
       id: "mri_tic",
       label: "Time-Intensity Curve (TIC)",
-      helpText: "Use the dynamic contrast-enhanced MRI curve in eligible solid tissue. Compare its initial rise with outer myometrium. Without a reliable curve, use the ACR MRI assessment table.",
+      helpText: "Compare the initial rise of the dynamic contrast-enhanced MRI curve with outer myometrium. After hysterectomy, a steady rise without a shoulder or plateau may identify a low-risk curve. Distinguishing intermediate from high risk requires a myometrial reference. For an indeterminate curve, consult the ACR MRI assessment table.",
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "mri" && vals.study_complete === "yes" &&
+        vals.modality === "mri" && vals.study_complete === "yes" && hasMRITarget(vals) &&
         (vals.mri_finding === "nonlipid_solid_enhancing" ||
           (MRI_CYSTIC_SOLID_TISSUE_FINDINGS.has(vals.mri_finding) &&
             vals.mri_solid_tissue === "enhancing_non_dark")),
       opts: [
-        { value: "low", label: "Low-risk TIC (gradual rise, no shoulder or plateau)" },
+        { value: "low", label: "Low-risk TIC (rise slower than outer myometrium, no shoulder or plateau)" },
         {
           value: "intermediate",
           label: "Intermediate-risk TIC (slope ≤ outer myometrium, with shoulder and plateau)",
@@ -500,21 +518,16 @@ function assessMRI(vals) {
       _severity: "success",
     };
   }
+  if (finding === "paraovarian" && (vals.mri_target === "acute" || vals.mri_extraovarian_pattern === "acute_symptoms")) {
+    return { Error: peritoneal === "present"
+      ? "Peritoneal disease is present with acute symptoms. Evaluate the acute process and peritoneal abnormality. An adnexal risk score cannot be assigned from these findings."
+      : "A dilated tube with acute symptoms requires clinical assessment outside O-RADS MRI scoring." };
+  }
+  if (!hasMRITarget(vals)) {
+    const observation = peritoneal === "present" ? "Peritoneal disease is present. " : "";
+    return { Error: `${observation}Confirm a nonphysiologic adnexal lesion before assigning its MRI risk score.` };
+  }
   if (peritoneal === "present") {
-    if (finding === "paraovarian") {
-      if (vals.mri_extraovarian_pattern === "acute_symptoms") {
-        return { Error: "Peritoneal disease is present with acute symptoms. Evaluate the acute process and peritoneal abnormality. An adnexal risk score cannot be assigned from these findings." };
-      }
-      if (!MRI_EXTRAOVARIAN_PATTERNS.some(({ value }) => value === vals.mri_extraovarian_pattern)) {
-        return { Error: "Peritoneal disease is present. Confirm a nonacute, nonphysiologic adnexal target before assigning its MRI risk score." };
-      }
-    }
-    const confirmedCyst = ["none", "smooth"].includes(vals.mri_nonphysiologic_wall);
-    const confirmedTissue = ["dark_t2_dwi", "enhancing_non_dark"].includes(vals.mri_solid_tissue);
-    if ((finding === "unilocular_simple" && !confirmedCyst) ||
-        (finding === "unilocular_nonsimple_nonlipid" && !confirmedTissue && !(vals.mri_solid_tissue === "none" && confirmedCyst))) {
-      return { Error: "Peritoneal disease is present. Confirm a nonphysiologic adnexal lesion before assigning its MRI risk score." };
-    }
     return mriHighRisk({ "Critical Finding": "Peritoneal disease with a nonphysiologic adnexal lesion meets the MRI 5 criterion." });
   }
 
@@ -742,7 +755,7 @@ function usMorphologyResult(category, lesion, solid = false) {
 
 function unilocularMRIWithoutSolid({ mri_finding, mri_nonphysiologic_wall, mri_nonsimple_fluid }) {
   if (!["none", "smooth"].includes(mri_nonphysiologic_wall)) {
-    return { Error: "Confirm a nonphysiologic cyst without enhancing solid tissue and characterize wall enhancement. Select the physiologic observation if its criteria are met." };
+    return { Error: "Characterize wall enhancement before assigning an MRI score to this unilocular cyst." };
   }
   const needsFluidType = mri_finding === "unilocular_nonsimple_nonlipid" && mri_nonphysiologic_wall === "smooth";
   if (needsFluidType && !["endometriotic", "proteinaceous_hemorrhagic_mucinous"].includes(mri_nonsimple_fluid)) {
@@ -770,9 +783,6 @@ function computeORADSMRI(vals) {
   }
 
   if (mri_finding === "paraovarian") {
-    if (vals.mri_extraovarian_pattern === "acute_symptoms") {
-      return { Error: "A dilated tube with acute symptoms requires clinical assessment outside O-RADS MRI scoring." };
-    }
     const pattern = MRI_EXTRAOVARIAN_PATTERNS.find(({ value }) => value === vals.mri_extraovarian_pattern);
     if (!pattern) {
       return { Error: "Confirm an eligible paraovarian or tubal pattern, including the fluid, wall or folds and absence of enhancing solid tissue." };

@@ -475,7 +475,7 @@
     },
     {
       "id": "mri-acute-tubal-process-positive-peritoneum-withholds-adnexal-score",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "mri_extraovarian_pattern": "acute_symptoms", "peritoneal": "present"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "present", "mri_target": "acute"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "acute symptoms"}]}
     },
     {
@@ -529,18 +529,68 @@
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "select the primary MRI finding"}]}
     },
     {
+      "id": "confirmed-simple-cyst-uncertain-wall-positive-peritoneum",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "present", "mri_nonphysiologic_wall": "uncertain", "mri_target": "confirmed"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "confirmed-simple-cyst-uncertain-wall-negative-peritoneum",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "none", "mri_nonphysiologic_wall": "uncertain", "mri_target": "confirmed"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Characterize wall enhancement"}]}
+    },
+    {
+      "id": "confirmed-nonsimple-cyst-unknown-wall-positive-peritoneum",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "present", "mri_solid_tissue": "none", "mri_nonphysiologic_wall": "uncertain", "mri_target": "confirmed"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "confirmed-nonsimple-cyst-unknown-solid-status-positive-peritoneum",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "present", "mri_target": "confirmed"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "uncertain-target-stale-wall-positive-peritoneum",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "present", "mri_nonphysiologic_wall": "smooth", "mri_target": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic adnexal lesion"}]}
+    },
+    {
+      "id": "confirmed-nonacute-tube-mural-nodule-positive-peritoneum",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "present", "mri_extraovarian_pattern": "other", "mri_target": "confirmed"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "confirmed-nonacute-tube-unknown-morphology-positive-peritoneum",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "present", "mri_target": "confirmed"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+    },
+    {
+      "id": "unconfirmed-tube-stale-fluid-and-wall-positive-peritoneum",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "present", "mri_extraovarian_pattern": "tubal_simple_thin", "mri_target": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic adnexal lesion"}]}
+    },
+    {
+      "id": "unconfirmed-tube-positive-peritoneum",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "present", "mri_extraovarian_pattern": "other"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic adnexal lesion"}]}
+    },
+    {
+      "id": "legacy-recorded-acute-tube-positive-peritoneum",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "present", "mri_extraovarian_pattern": "acute_symptoms"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "acute symptoms"}]}
+    },
+    {
       "id": "possible-physiologic-cyst-cannot-establish-target",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "mri_nonphysiologic_wall": "uncertain", "peritoneal": "present"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "present", "mri_target": "uncertain"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic adnexal lesion"}]}
     },
     {
       "id": "unilocular_simple-confirmed-target-positive-peritoneum",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "mri_nonphysiologic_wall": "smooth", "mri_solid_tissue": "none", "peritoneal": "present"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "mri_nonphysiologic_wall": "smooth", "mri_solid_tissue": "none", "peritoneal": "present", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
     },
     {
       "id": "unilocular_nonsimple-confirmed-target-positive-peritoneum",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_nonphysiologic_wall": "smooth", "mri_solid_tissue": "none", "peritoneal": "present"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_nonphysiologic_wall": "smooth", "mri_solid_tissue": "none", "peritoneal": "present", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
     },
     {
@@ -550,52 +600,52 @@
     },
     {
       "id": "simple-cyst-smooth-enhancement-mri2",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
     },
     {
       "id": "simple-cyst-legacy-wall-withholds-score",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "none", "mri_wall_enhancement": "smooth"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic cyst"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic adnexal lesion"}]}
     },
     {
       "id": "no-solid-unilocular-cyst-needs-peritoneal-assessment",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "mri_nonphysiologic_wall": "smooth"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "mri_nonphysiologic_wall": "smooth", "mri_target": "confirmed"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "peritoneal findings"}]}
     },
     {
       "id": "possible-physiologic-cyst-withholds-score",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "none", "mri_nonphysiologic_wall": "uncertain"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic cyst"}]}
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_simple", "peritoneal": "none", "mri_target": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic adnexal lesion"}]}
     },
     {
       "id": "nonsimple-cyst-no-wall-enhancement-mri2",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "none", "mri_nonphysiologic_wall": "none", "mri_solid_tissue": "none"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "none", "mri_nonphysiologic_wall": "none", "mri_solid_tissue": "none", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
     },
     {
       "id": "smooth-enhancing-endometriotic-cyst-mri2",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "endometriotic", "mri_solid_tissue": "none"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "endometriotic", "mri_solid_tissue": "none", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
     },
     {
       "id": "smooth-enhancing-proteinaceous-hemorrhagic-mucinous-cyst-mri3",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "proteinaceous_hemorrhagic_mucinous", "mri_solid_tissue": "none"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "proteinaceous_hemorrhagic_mucinous", "mri_solid_tissue": "none", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 3 - Low Risk"}, {"key": "PPV", "equals": "~5%"}]}
     },
     {
       "id": "smooth-enhancing-indeterminate-fluid-withholds-score",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "uncertain", "mri_solid_tissue": "none"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "none", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "uncertain", "mri_solid_tissue": "none", "mri_target": "confirmed"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Characterize the non-simple fluid"}]}
     },
     {
       "id": "unilocular_nonsimple-eligible-solid-high-tic",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_tic": "high", "peritoneal": "uncertain", "mri_solid_tissue": "enhancing_non_dark"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_tic": "high", "peritoneal": "uncertain", "mri_solid_tissue": "enhancing_non_dark", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
     },
     {
       "id": "unilocular_nonsimple-dark-tissue-ignores-stale-high-tic",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_tic": "high", "peritoneal": "none", "mri_solid_tissue": "dark_t2_dwi"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_tic": "high", "peritoneal": "none", "mri_solid_tissue": "dark_t2_dwi", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
     },
     {
@@ -646,36 +696,36 @@
     {
       "id": "mri-legacy-tubal-or-paraovarian-unspecified",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm an eligible paraovarian or tubal pattern"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic adnexal lesion"}]}
     },
     {
       "id": "mri-paraovarian-thin-smooth-wall",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "paraovarian_thin_smooth"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "paraovarian_thin_smooth", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
     },
     {
       "id": "mri-tubal-simple-thin-enhancing-wall",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "tubal_simple_thin"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "tubal_simple_thin", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
     },
     {
       "id": "mri-tubal-nonsimple-fluid-thin-wall",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "tubal_nonsimple_thin"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "tubal_nonsimple_thin", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 3 - Low Risk"}, {"key": "PPV", "equals": "~5%"}]}
     },
     {
       "id": "mri-tubal-simple-fluid-thick-smooth-wall",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "tubal_simple_thick"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "tubal_simple_thick", "mri_target": "confirmed"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 3 - Low Risk"}, {"key": "PPV", "equals": "~5%"}]}
     },
     {
       "id": "mri-acute-symptomatic-dilated-tube",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "acute_symptoms"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_target": "acute"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "acute"}]}
     },
     {
       "id": "mri-extraovarian-other-pattern",
-      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "other"},
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_finding": "paraovarian", "peritoneal": "none", "mri_extraovarian_pattern": "other", "mri_target": "confirmed"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm an eligible paraovarian or tubal pattern"}]}
     },
     {
