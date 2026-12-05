@@ -1987,7 +1987,7 @@ test.describe("ACR O-RADS Calculator", () => {
       expect(printed).not.toMatch(/<0.5%|~90%/);
     });
 
-    test("independent dark morphology retains MRI 2 with a disputed DCE reference and omits the numeric PPV", async ({ page, context, browserName }) => {
+    test("dark tissue with a retained non-dark measurement and disputed reference requires reconciliation", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Verifies the clinical clipboard and printed PDF.");
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       const choose = (id) => page.locator(`label[for="${id}"]`).click();
@@ -2002,15 +2002,26 @@ test.describe("ACR O-RADS Calculator", () => {
       await chooseValidatedMRILesion(page, "nonlipid_enhancing_dark_t2_dwi");
       await choose("peritoneal-mri_no_nodules_or_thickening");
       await page.getByRole("button", { name: "Calculate", exact: true }).click();
-      await page.getByRole("button", { name: "Copy results", exact: true }).click();
+      const alert = page.getByRole("main").getByRole("alert");
+      await expect(alert).toContainText("non-dark enhancing solid tissue");
+      await expect(alert).toContainText("Reconcile the myometrial reference");
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      await expect(copy).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+
+      await choose("peritoneal-mri_nodules_or_thickening");
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await copy.click();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
-      expect(copied).toContain("O-RADS MRI 2 - Almost Certainly Benign");
+      expect(copied).toContain("O-RADS MRI 5 - High Risk");
+      expect(copied).toContain("non-dark enhancing solid tissue");
       expect(copied).toContain("Reconcile the myometrial reference");
-      expect(copied).not.toContain("<0.5%");
+      expect(copied).not.toMatch(/<0\.5%|~90%/);
       const printed = await printedReportText(page);
-      expect(printed).toContain("O-RADSMRI2-AlmostCertainlyBenign");
+      expect(printed).toContain("O-RADSMRI5-HighRisk");
+      expect(printed).toContain("non-darkenhancingsolidtissue");
       expect(printed).toContain("Reconcilethemyometrialreference");
-      expect(printed).not.toContain("<0.5%");
+      expect(printed).not.toMatch(/<0\.5%|~90%/);
     });
 
     test("peritoneal MRI 5 preserves protocol-qualified PPV reporting in the clipboard and PDF", async ({ page, context, browserName }) => {
