@@ -2282,11 +2282,11 @@ test.describe("ACR O-RADS Calculator", () => {
       await copy.click();
       copied = await page.evaluate(() => navigator.clipboard.readText());
       expect(copied).toContain("O-RADS MRI 3 - Low Risk");
-      expect(copied).toContain("A separate PPV for this group was not established");
+      expect(copied).toContain("does not apply the overall category PPV to this shape-only assessment");
       expect(copied).not.toContain("~5%");
       pdf = await printedReportText(page);
       expect(pdf).toContain("O-RADSMRI3-LowRisk");
-      expect(pdf).toContain("AseparatePPVforthisgroupwasnotestablished");
+      expect(pdf).toContain("doesnotapplytheoverallcategoryPPVtothisshape-onlyassessment");
       expect(pdf).not.toContain("~5%");
 
       await choose("mri_myometrial_reference-available");
@@ -2321,7 +2321,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await calculate.click();
         await expect(page.getByText("O-RADS MRI 3 - Low Risk")).toBeVisible();
         await expect(page.getByText("PPV: ~5%")).toHaveCount(0);
-        await expect(page.getByRole("status", { name: "Calculator results" })).toContainText("A separate PPV for this group was not established");
+        await expect(page.getByRole("status", { name: "Calculator results" })).toContainText("does not apply the overall category PPV to this shape-only assessment");
         if (seconds === "15.00") {
           await expect(page.getByRole("status", { name: "Calculator results" })).toContainText("At exactly 15 seconds");
         }
@@ -2579,6 +2579,97 @@ test.describe("ACR O-RADS Calculator", () => {
         await expect(result).toContainText(/Peritoneal findings:.*Unconfirmed.*independently/i);
       }
     });
+
+    for (const [source, field, warning] of [
+      ["multilocular_nonlipid", "mri_multilocular_pattern", "Reconcile the unilocular and multilocular observations"],
+      ["paraovarian", "mri_extraovarian_pattern", "Reconcile the recorded lesion type, origin or lipid content"],
+    ]) {
+      test(`retained indeterminate ${source} assessment does not confirm a normal or simple unilocular MRI`, async ({ page }) => {
+        const choose = (id) => page.locator(`label[for="${id}"]`).click();
+        const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+        const alert = page.getByRole("main").getByRole("alert");
+        await choose("modality-mri");
+        await choose("study_complete-yes");
+        await confirmMRIExam(page);
+        await chooseValidatedMRILesion(page, source);
+        if (source === "paraovarian") await choose("mri_target-confirmed");
+        else await choose("mri_solid_tissue-none");
+        await choose(`${field}-other`);
+        await retainExamAnswer(page, ["mri_finding", "mri_target"], field);
+        await choose("mri_finding-no_lesion");
+        await choose("peritoneal-mri_no_nodules_or_thickening");
+        await calculate.click();
+        await expect(alert).toContainText("Reconcile the normal or physiologic finding");
+        await expect(page.getByRole("button", { name: "Copy results", exact: true })).toHaveCount(0);
+
+        await chooseValidatedMRILesion(page, "unilocular_simple_no_solid");
+        await choose("mri_target-confirmed");
+        await choose("mri_nonphysiologic_wall-smooth");
+        await choose("peritoneal-mri_no_nodules_or_thickening");
+        await calculate.click();
+        await expect(alert).toContainText(warning);
+        await expect(page.getByRole("button", { name: "Copy results", exact: true })).toHaveCount(0);
+        await choose("peritoneal-mri_nodules_or_thickening");
+        await calculate.click();
+        const results = page.getByRole("status", { name: "Calculator results" });
+        await expect(results).toContainText("O-RADS MRI 5 - High Risk");
+        await expect(results).toContainText(warning);
+        await expect(results).not.toContainText("~90%");
+      });
+    }
+
+    for (const dermoid of ["none", "none_or_minimal_rokitansky", ""]) {
+      test(`nonlipid high-risk enhancement and ${dermoid || "cleared"} dermoid answer in the report, clipboard and PDF`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Verifies the clinical clipboard and printed PDF.");
+        await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+        const choose = (id) => page.locator(`label[for="${id}"]`).click();
+        const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+        const copy = page.getByRole("button", { name: "Copy results", exact: true });
+        const results = page.getByRole("status", { name: "Calculator results" });
+        const caution = "Reconcile the recorded dermoid assessment";
+        await choose("modality-mri");
+        await choose("study_complete-yes");
+        await confirmMRIExam(page);
+        await choose("mri_finding-macroscopic_lipid");
+        if (dermoid === "none") await replayRadioAnswer(page, "mri_lipid_solid", "none");
+        else await choose("mri_lipid_solid-none_or_minimal_rokitansky");
+        if (dermoid) await retainExamAnswer(page, ["mri_finding"], "mri_lipid_solid");
+        await chooseValidatedMRILesion(page, "nonlipid_solid_enhancing");
+        await chooseShoulderedCurve(page, "above");
+        for (const positive of [false, true]) {
+          await choose(positive ? "peritoneal-mri_nodules_or_thickening" : "peritoneal-mri_no_nodules_or_thickening");
+          await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+          await calculate.click();
+          if (dermoid && !positive) {
+            await expect(page.getByRole("main").getByRole("alert")).toContainText(caution);
+            await expect(copy).toHaveCount(0);
+            await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+            expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+            const printed = await printedReportText(page);
+            expect(printed).toContain(caution.replaceAll(" ", ""));
+            expect(printed).not.toMatch(/O-RADSMRI[1-5]-|~90%/);
+          } else {
+            await expect(results).toContainText("O-RADS MRI 5 - High Risk");
+            await copy.click();
+            const copied = await page.evaluate(() => navigator.clipboard.readText());
+            const printed = await printedReportText(page);
+            expect(copied).toContain("O-RADS MRI 5 - High Risk");
+            expect(printed).toContain("O-RADSMRI5-HighRisk");
+            if (dermoid) {
+              expect(copied).toContain(caution);
+              expect(copied).toContain("Peritoneal disease with a nonphysiologic adnexal lesion");
+              expect(copied).not.toContain("~90%");
+              expect(printed).toContain(caution.replaceAll(" ", ""));
+              expect(printed).not.toContain("~90%");
+            } else {
+              expect(copied).toContain("Category PPV: ~90%");
+              expect(printed).toContain("~90%");
+              expect(printed).not.toContain(caution.replaceAll(" ", ""));
+            }
+          }
+        }
+      });
+    }
 
     test("MRI distinguishes isolated ascites from qualifying nodules and preserves independent high-risk enhancement", async ({ page }) => {
       const choose = (id) => page.locator(`label[for="${id}"]`).click();

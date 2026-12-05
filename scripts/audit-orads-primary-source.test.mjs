@@ -949,6 +949,32 @@ const savedUS = compute({ modality: "us", study_complete: "yes", us_finding: "si
   us_size: "10", us_menopausal: "premenopausal", peritoneal: "present" });
 assert.ok(savedUS.Error && !savedUS["O-RADS Category"] && !savedUS.Management);
 assertWithholdMRI({ mri_finding: "lipid", mri_lipid_solid: "none", peritoneal: "present" });
+// The former "none" option was available only inside the dermoid pathway. It
+// described the enhancing nodule, not the absence of macroscopic lipid.
+const nonlipidTissue = { mri_finding: "nonlipid_solid_enhancing", ...highCurve };
+for (const peritoneal of [mriNegative, mriPositive]) {
+  assertMRI5({ ...nonlipidTissue, peritoneal });
+  for (const mri_lipid_solid of ["none", "none_or_minimal_rokitansky", "present", "other"]) {
+    const retained = { ...nonlipidTissue, mri_lipid_solid, peritoneal };
+    if (peritoneal === mriPositive) {
+      const result = assertMRI5(retained, false);
+      assert.match(result["Lesion morphology"], /reconcil|reconfirm/i);
+    } else {
+      assertWithholdMRI(retained);
+    }
+  }
+}
+// Indeterminate wall/septa or extraovarian pattern does not resolve its
+// originating pathway. It cannot be silently reinterpreted as a simple cyst.
+for (const field of ["mri_multilocular_pattern", "mri_extraovarian_pattern"]) {
+  const cyst = { mri_finding: "unilocular_simple_no_solid", mri_nonphysiologic_wall: "smooth",
+    mri_target: "confirmed", [field]: "other" };
+  assertWithholdMRI({ ...cyst, peritoneal: mriNegative });
+  assertMRI5({ ...cyst, peritoneal: mriPositive }, false);
+  for (const mri_finding of ["no_lesion", "physiologic"]) {
+    for (const peritoneal of [mriNegative, mriPositive]) assertWithholdMRI({ mri_finding, [field]: "other", peritoneal });
+  }
+}
 const tenCm = { us_finding: "simple_ovarian_cyst", us_size: "10", us_menopausal: "premenopausal" };
 const fatty = { mri_finding: "macroscopic_lipid", mri_lipid_solid: "none_or_minimal_rokitansky" };
 for (const peritoneal of ["present", mriPositive]) {

@@ -1013,7 +1013,7 @@ function reportMRIPPV(vals, result) {
   if (!Object.hasOwn(MRI_CATEGORY_PPVS, category)) return result;
   const limitations = [];
   if (category === "O-RADS MRI 3 - Low Risk" && usesMRITIC(vals) && vals.mri_myometrial_reference === "uterus_absent") {
-    limitations.push("The curve shape supports MRI 3 after hysterectomy. A separate PPV for this group was not established, so the calculator does not apply a numeric estimate.");
+    limitations.push("The curve shape supports MRI 3 after hysterectomy. The calculator does not apply the overall category PPV to this shape-only assessment.");
   }
   if (result["Lesion morphology"] || result["Enhancement findings"]) {
     limitations.push("The lesion observations conflict. Reconcile them before applying a numeric category PPV.");
@@ -1109,17 +1109,23 @@ function mriCurveConflict(vals, referenceConflict) {
 function mriMorphologyConflict(vals) {
   const { mri_finding: finding, mri_solid_tissue: tissue, mri_lipid_solid: lipid } = vals;
   const observedTissue = ["dark_t2_dwi", "enhancing_non_dark", "present"].includes(tissue);
-  const fattyPattern = ["none_or_minimal_rokitansky", "present"].includes(lipid);
+  // These answers were offered only for a dermoid/lipid-containing lesion.
+  // The retired "none" allowed a small nodule without specifying its enhancement.
+  const hasDermoidAnswer = ["none", "none_or_minimal_rokitansky", "present", "other"].includes(lipid);
   const extraovarian = MRI_EXTRAOVARIAN_PATTERNS.some(({ value }) => value === vals.mri_extraovarian_pattern);
-  const multilocular = vals.mri_multilocular_pattern === "nonlipid_smooth_enhancing";
+  const hasExtraovarianAnswer = extraovarian || vals.mri_extraovarian_pattern === "other";
+  const hasMultilocularAnswer = ["nonlipid_smooth_enhancing", "other"].includes(vals.mri_multilocular_pattern);
   const nonsimpleFluid = ["endometriotic", "proteinaceous_hemorrhagic_mucinous"].includes(vals.mri_nonsimple_fluid);
   if (finding === "no_lesion" || finding === "physiologic") {
     const describedCyst = MRI_WALL_FIELDS.some((id) => ["none", "smooth"].includes(vals[id])) || nonsimpleFluid;
-    if (["confirmed", "uncertain"].includes(vals.mri_target) || observedTissue || fattyPattern || extraovarian || multilocular ||
+    if (["confirmed", "uncertain"].includes(vals.mri_target) || observedTissue || hasDermoidAnswer || hasExtraovarianAnswer || hasMultilocularAnswer ||
         vals.mri_nonsimple_fluid === "endometriotic" || (finding === "no_lesion" && describedCyst)) {
       return "Reconcile the normal or physiologic finding with the recorded adnexal lesion observations.";
     }
     return "";
+  }
+  if (hasDermoidAnswer && finding !== "macroscopic_lipid") {
+    return "Reconcile the recorded dermoid assessment with the selected MRI finding. Confirm whether the lesion contains macroscopic lipid.";
   }
   const simple = finding === "unilocular_simple_no_solid";
   const dark = finding === "nonlipid_enhancing_dark_t2_dwi";
@@ -1130,14 +1136,14 @@ function mriMorphologyConflict(vals) {
       (dark && tissue === "enhancing_non_dark") || (nonDark && tissue === "dark_t2_dwi")) {
     return "Reconcile the conflicting observations about enhancing solid tissue in this lesion.";
   }
-  if ((fattyPattern && finding !== "macroscopic_lipid") || (multilocular && finding === "macroscopic_lipid") ||
-      (extraovarian && finding !== "paraovarian")) {
+  if ((hasMultilocularAnswer && finding === "macroscopic_lipid") ||
+      (hasExtraovarianAnswer && finding !== "paraovarian")) {
     return "Reconcile the recorded lesion type, origin or lipid content with the selected MRI finding.";
   }
   if ((simple || vals.mri_extraovarian_pattern === "tubal_simple_thin" || vals.mri_extraovarian_pattern === "tubal_simple_thick") && nonsimpleFluid) {
     return "Reconcile the simple and non-simple fluid observations.";
   }
-  if (multilocular && (simple || finding === "unilocular_nonsimple_nonlipid")) return MRI_LOCULE_CONFLICT;
+  if (hasMultilocularAnswer && (simple || finding === "unilocular_nonsimple_nonlipid")) return MRI_LOCULE_CONFLICT;
   return "";
 }
 
