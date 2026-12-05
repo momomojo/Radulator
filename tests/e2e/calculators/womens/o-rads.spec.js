@@ -1600,6 +1600,71 @@ test.describe("ACR O-RADS Calculator", () => {
       }
     });
 
+    for (const protocol of ["acr_dce", "acr_non_dce"]) {
+      test(`retained ${protocol} lesion assessment without a separate tissue answer in normal and simple-cyst reports`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Verifies the clinical clipboard and printed PDF.");
+        const choose = (id) => page.locator(`label[for="${id}"]`).click();
+        const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+        const copy = page.getByRole("button", { name: "Copy results", exact: true });
+        const result = page.getByRole("status", { name: "Calculator results" });
+        const warning = "A lesion-specific enhancement assessment was recorded";
+        await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+        await choose("modality-mri");
+        await choose("study_complete-yes");
+        await choose("mri_population-average_nonacute");
+        await choose(`mri_protocol-${protocol}`);
+        await chooseValidatedMRILesion(page, "nonlipid_solid_enhancing");
+        if (protocol === "acr_dce") {
+          await chooseShoulderedCurve(page, "above");
+        } else {
+          await page.locator("#mri_nondce_delay_s").fill("35");
+          await choose("mri_nondce_reference-adequate_on_timed_phase");
+          await choose("mri_nondce_comparison-above");
+        }
+        await choose("peritoneal-mri_no_nodules_or_thickening");
+        await calculate.click();
+        await expect(result).toContainText("O-RADS MRI 5 - High Risk");
+        const saved = protocol === "acr_dce"
+          ? ["mri_tic", "mri_myometrial_reference", "mri_tic_slope"]
+          : ["mri_nondce_comparison", "mri_nondce_reference"];
+        for (const answer of saved) await retainExamAnswer(page, ["mri_finding", "mri_target"], answer);
+
+        for (const finding of ["no_lesion", "unilocular_simple_no_solid"]) {
+          if (finding === "no_lesion") await choose("mri_finding-no_lesion");
+          else {
+            await chooseValidatedMRILesion(page, finding);
+            await choose("mri_target-confirmed");
+            await choose("mri_nonphysiologic_wall-smooth");
+          }
+          for (const positive of [false, true]) {
+            await choose(positive ? "peritoneal-mri_nodules_or_thickening" : "peritoneal-mri_no_nodules_or_thickening");
+            await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+            await calculate.click();
+            const independent = positive && finding === "unilocular_simple_no_solid";
+            if (independent) {
+              await expect(result).toContainText("O-RADS MRI 5 - High Risk");
+              await expect(result).toContainText(warning);
+              await copy.click();
+              const copied = await page.evaluate(() => navigator.clipboard.readText());
+              expect(copied).toContain("Peritoneal disease");
+              expect(copied).toContain(warning);
+              expect(copied).not.toContain("~90%");
+            } else {
+              const alert = page.getByRole("main").getByRole("alert");
+              await expect(alert).toContainText(warning);
+              if (positive) await expect(alert).toContainText("Peritoneal disease");
+              await expect(copy).toHaveCount(0);
+              expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+            }
+            const printed = await printedReportText(page);
+            expect(printed).toContain(warning.replaceAll(" ", ""));
+            expect(printed).not.toMatch(/O-RADSMRI[1-4]-|<0\.5%|~(?:5|50|90)%/);
+            expect(printed.includes("O-RADSMRI5-HighRisk")).toBe(independent);
+          }
+        }
+      });
+    }
+
     for (const retainedTube of [false, true]) {
       test(`retained ${retainedTube ? "tubal" : "multilocular"} assessment and the opposite MRI pathway in the result, clipboard and PDF`, async ({ page, context, browserName }) => {
         test.skip(browserName !== "chromium", "Verifies the clinical clipboard and printed PDF.");

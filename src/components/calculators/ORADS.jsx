@@ -1076,6 +1076,16 @@ const MRI_CYST_QUESTIONS = {
   },
 };
 
+// These lesion questions became available only after selecting nonlipid,
+// enhancing tissue with a non-dark component. An indeterminate answer retains
+// that assessment context without documenting a measured slope or comparison.
+// Exam timing, protocol and the presence of a uterine reference are separate.
+const MRI_TISSUE_ASSESSMENT_ANSWERS = {
+  mri_tic: ["gradual_no_shoulder", "shoulder_plateau", "unavailable"],
+  mri_tic_slope: [...MRI_ORDERED_COMPARISONS, "indeterminate"],
+  mri_nondce_comparison: [...MRI_ORDERED_COMPARISONS, "indeterminate"],
+};
+
 function canAnswerMRICystQuestion(field, vals) {
   const question = MRI_CYST_QUESTIONS[field];
   if (vals.modality !== "mri" || vals.study_complete !== "yes" ||
@@ -1162,6 +1172,19 @@ function reconcileMRIMorphology(vals) {
     facts.add(tissue === "dark_t2_dwi" ? "dark" : "nonDark");
   }
 
+  // These facts can reveal a competing description. Scoring still requires
+  // the current primary finding, target and solid-tissue characterization.
+  const assessedEnhancement = Object.entries(MRI_TISSUE_ASSESSMENT_ANSWERS)
+    .some(([field, answers]) => answers.includes(vals[field]));
+  if (assessedEnhancement) {
+    facts.add("nonlipid");
+    facts.add("tissue");
+    facts.add("nonDark");
+  }
+  // Historic curves could be entered for a solid-appearing dark lesion. They
+  // describe a focal finding without establishing the modern tissue criteria.
+  const historicCurve = ["low", "intermediate", "high"].includes(vals.mri_tic);
+
   const has = (fact) => facts.has(fact);
   const concerns = [];
   let tissueUncontested = true;
@@ -1170,7 +1193,7 @@ function reconcileMRIMorphology(vals) {
     tissueUncontested = false;
   };
   const abnormalTarget = has("nonphysiologic") || has("tissue") || ["confirmed", "uncertain"].includes(vals.mri_target);
-  if (((has("noLesion") || has("physiologic")) && abnormalTarget) || (has("noLesion") && has("unilocular"))) {
+  if (((has("noLesion") || has("physiologic")) && abnormalTarget) || (has("noLesion") && (has("unilocular") || historicCurve))) {
     dispute("Reconcile the normal or physiologic finding with the recorded adnexal lesion observations.");
   }
   if (has("dermoidAssessment") && vals.mri_finding !== "macroscopic_lipid") {
@@ -1197,6 +1220,9 @@ function reconcileMRIMorphology(vals) {
   } else if (has("noWallEnhancement") && has("enhancingWallOrFolds")) {
     concerns.push("Reconcile the wall enhancement. No wall enhancement was recorded. Confirm whether enhancement is confined to the endosalpingeal folds.");
   }
+  if (assessedEnhancement && !tissueUncontested) {
+    concerns.push("A lesion-specific enhancement assessment was recorded for non-dark enhancing solid tissue. Confirm which observations describe the same lesion.");
+  }
   return { warning: concerns.join(" "), tissueUncontested };
 }
 
@@ -1205,7 +1231,7 @@ function assessMRI(vals, peritoneal, anatomyConflict) {
   const { warning: lesionConflict, tissueUncontested } = reconcileMRIMorphology(vals);
   const referenceConflict = mriReferenceTechniqueConflict(vals);
   const curveConflict = anatomyConflict || mriCurveConflict(vals, referenceConflict);
-  const conflict = [lesionConflict, curveConflict].filter(Boolean).join(" ");
+  const conflict = [lesionConflict, curveConflict || (lesionConflict && referenceConflict)].filter(Boolean).join(" ");
   if (finding === "no_lesion" || finding === "physiologic") {
     if (conflict) return assessmentError(conflict, "mri", peritoneal);
     if (peritoneal === "present") {

@@ -595,18 +595,33 @@ for (const inputs of [
   for (const key of ["O-RADS Category", "PPV", "Category PPV"]) assert.ok(!Object.hasOwn(result, key));
 }
 
-// MRI page 1, tissue that is homogeneously dark on both sequences is MRI 2
-// regardless of a retained curve. Qualifying peritoneal disease is independently MRI 5.
+// Dark enhancing tissue has its own MRI 2 row. A measurement explicitly made
+// on a non-dark tissue pathway must be reconciled before reporting that row.
 pageContains(mri, "2 Almost Certainly Benign <0.5%", "Homogeneously hypointense on T2 and DWI",
   "5 High Risk ~90%^ Lesion with solid tissue (excluding T2 dark/DWI dark)");
 for (const mri_finding of ["unilocular_nonsimple_nonlipid", "multilocular_nonlipid"]) {
   const lesion = { mri_finding, mri_target: "confirmed", ...highCurve };
   assertMRI5({ ...lesion, mri_solid_tissue: "enhancing_non_dark", peritoneal: "uncertain" });
-  const dark = { ...lesion, mri_solid_tissue: "dark_t2_dwi" };
+  const dark = { mri_finding, mri_target: "confirmed", mri_solid_tissue: "dark_t2_dwi" };
   assert.equal(assess("mri", dark, 2).PPV, "<0.5%");
+  assertWithholdMRI({ ...dark, ...highCurve });
+  assertMRI5({ ...dark, ...highCurve, peritoneal: mriPositive }, false);
   assertMRI5({ ...dark, peritoneal: mriPositive });
   const legacy = compute({ ...lesion, modality: "mri", study_complete: "yes", peritoneal: mriNegative, mri_solid_tissue: "present" });
   assert.ok(legacy.Error && !Object.hasOwn(legacy, "O-RADS Category"), "Legacy presence alone must not establish TIC eligibility");
+}
+// A current measurement was made on the selected enhancing-tissue pathway.
+const noSolidCyst = { mri_finding: "unilocular_simple_no_solid", mri_target: "confirmed", mri_nonphysiologic_wall: "smooth" };
+for (const observation of [
+  highCurve,
+  { mri_protocol: "acr_non_dce", mri_nondce_delay_s: "35", mri_nondce_reference: "adequate_on_timed_phase",
+    mri_nondce_comparison: "above" },
+]) {
+  assertWithholdMRI({ mri_finding: "no_lesion", ...observation });
+  assertWithholdMRI({ ...noSolidCyst, ...observation });
+  assertWithholdMRI({ mri_finding: "no_lesion", ...observation, peritoneal: mriPositive });
+  const independent = assertMRI5({ ...noSolidCyst, ...observation, peritoneal: mriPositive }, false);
+  assert.match([independent["Lesion morphology"], independent["Enhancement findings"]].join(" "), /reconcil|reconfirm/i);
 }
 // The US algorithm asks for consideration of other etiologies even with a US 1 ovary.
 for (const finding of [
@@ -781,10 +796,11 @@ for (const lesion of ticLesions) {
 // assessed under the cyst's wall and fluid criteria, even when it appears dark.
 assertWithholdMRI({ mri_finding: "nonlipid_dark_t2_dwi" });
 assess("mri", { mri_finding: "nonlipid_enhancing_dark_t2_dwi" }, 2);
-const clot = assess("mri", { mri_finding: "unilocular_nonsimple_nonlipid", mri_target: "confirmed",
-  mri_solid_tissue: "none", mri_nonphysiologic_wall: "smooth", mri_nonsimple_fluid: "proteinaceous_hemorrhagic_mucinous",
-  ...highCurve }, 3);
-assert.equal(clot.PPV, "~5%");
+const clot = { mri_finding: "unilocular_nonsimple_nonlipid", mri_target: "confirmed",
+  mri_solid_tissue: "none", mri_nonphysiologic_wall: "smooth", mri_nonsimple_fluid: "proteinaceous_hemorrhagic_mucinous" };
+assert.equal(assess("mri", clot, 3).PPV, "~5%");
+assertWithholdMRI({ ...clot, ...highCurve });
+assertMRI5({ ...clot, ...highCurve, peritoneal: mriPositive }, false);
 // Population (governing concepts item 1), reference technique (item 6), and the
 // assessment table's category-level PPV footnote apply independently of morphology.
 pageContains(mriGoverning, "DCE time resolution should be of 15 seconds or less", "Minimal temporal resolution < 15 seconds",

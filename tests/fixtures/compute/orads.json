@@ -1739,6 +1739,106 @@
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the myometrial reference"}]}
     },
     {
+      "id": "mri-normal-with-saved-dce-assessment-no-nodules",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "no_lesion", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
+    },
+    {
+      "id": "mri-normal-with-saved-dce-assessment-nodules",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "no_lesion", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}, {"key": "Error", "includes": "Peritoneal disease is present"}]}
+    },
+    {
+      "id": "mri-simple-cyst-with-saved-dce-assessment-no-nodules",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
+    },
+    {
+      "id": "mri-simple-cyst-with-saved-dce-assessment-nodules",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 5"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "Lesion morphology", "includes": "A lesion-specific enhancement assessment was recorded"}, {"key": "PPV context", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-no-current-target-saved-dce-cannot-establish-mri5",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "uncertain", "mri_nonphysiologic_wall": "smooth", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic adnexal lesion"}, {"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
+    },
+    {
+      "id": "mri-current-multilocular-target-saved-dce-cannot-establish-tissue-score",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "multilocular_nonlipid", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "enhancing solid tissue"}]}
+    },
+    {
+      "id": "mri-normal-with-saved-timed-assessment-no-nodules",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_non_dce", "mri_prior_us": "indeterminate", "mri_finding": "no_lesion", "mri_nondce_delay_s": 35, "mri_nondce_reference": "adequate_on_timed_phase", "mri_nondce_comparison": "above", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
+    },
+    {
+      "id": "mri-normal-with-saved-timed-assessment-nodules",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_non_dce", "mri_prior_us": "indeterminate", "mri_finding": "no_lesion", "mri_nondce_delay_s": 35, "mri_nondce_reference": "adequate_on_timed_phase", "mri_nondce_comparison": "above", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}, {"key": "Error", "includes": "Peritoneal disease is present"}]}
+    },
+    {
+      "id": "mri-simple-cyst-with-saved-timed-assessment-no-nodules",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_non_dce", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_nondce_delay_s": 35, "mri_nondce_reference": "adequate_on_timed_phase", "mri_nondce_comparison": "above", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
+    },
+    {
+      "id": "mri-simple-cyst-with-saved-timed-assessment-nodules",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_non_dce", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_nondce_delay_s": 35, "mri_nondce_reference": "adequate_on_timed_phase", "mri_nondce_comparison": "above", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 5"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "Lesion morphology", "includes": "A lesion-specific enhancement assessment was recorded"}, {"key": "PPV context", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "mri-no-current-target-saved-timed-cannot-establish-mri5",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_non_dce", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "uncertain", "mri_nonphysiologic_wall": "smooth", "mri_nondce_delay_s": 35, "mri_nondce_reference": "adequate_on_timed_phase", "mri_nondce_comparison": "above", "peritoneal": "mri_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm a nonphysiologic adnexal lesion"}, {"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
+    },
+    {
+      "id": "mri-current-multilocular-target-saved-timed-cannot-establish-tissue-score",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_non_dce", "mri_prior_us": "indeterminate", "mri_finding": "multilocular_nonlipid", "mri_nondce_delay_s": 35, "mri_nondce_reference": "adequate_on_timed_phase", "mri_nondce_comparison": "above", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "enhancing solid tissue"}]}
+    },
+    {
+      "id": "mri-no-solid-cyst-with-unavailable-tic",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_tic": "unavailable", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
+    },
+    {
+      "id": "mri-no-solid-cyst-with-indeterminate-dce-slope",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_tic_slope": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
+    },
+    {
+      "id": "mri-no-solid-cyst-with-indeterminate-timed-comparison",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_non_dce", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_nondce_comparison": "indeterminate", "mri_nondce_delay_s": 35, "mri_nondce_reference": "adequate_on_timed_phase", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
+    },
+    {
+      "id": "mri-no-solid-cyst-with-isolated-gradual-shape",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_tic": "gradual_no_shoulder", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
+    },
+    {
+      "id": "mri-no-solid-cyst-with-isolated-ordered-dce-slope",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_tic_slope": "equal", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
+    },
+    {
+      "id": "mri-cyst-with-exam-context-only-dce-reference-only",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_myometrial_reference": "available", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 2"}]}
+    },
+    {
+      "id": "mri-cyst-with-exam-context-only-timed-reference-only",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_non_dce", "mri_prior_us": "indeterminate", "mri_finding": "unilocular_simple_no_solid", "mri_target": "confirmed", "mri_nonphysiologic_wall": "smooth", "mri_nondce_delay_s": 35, "mri_nondce_reference": "adequate_on_timed_phase", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 2"}]}
+    },
+    {
+      "id": "mri-original-broad-tic-with-no-lesion-needs-focal-finding-reconciliation",
+      "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "no_lesion", "mri_tic": "high", "peritoneal": "mri_no_nodules_or_thickening"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the normal or physiologic finding"}]}
+    },
+    {
       "id": "mri-tubal-thin-with-smooth-multilocular-pattern-without-nodules",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "mri_finding": "paraovarian", "mri_target": "confirmed", "mri_extraovarian_pattern": "tubal_simple_thin", "mri_multilocular_pattern": "nonlipid_smooth_enhancing", "peritoneal": "mri_no_nodules_or_thickening"},
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the recorded lesion type, origin or lipid content"}]}
@@ -2039,14 +2139,14 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 2"}, {"key": "PPV", "includes": "<0.5%"}]}
     },
     {
-      "id": "mri-dark-previous-curve-intermediate-opposed-slope",
+      "id": "mri-dark-previous-curve-intermediate-opposed-current-nondark-slope",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "nonlipid_enhancing_dark_t2_dwi", "mri_tic": "intermediate", "mri_tic_slope": "above"},
-      "expect": {"noError": true, "fields": [{"key": "Enhancement findings", "includes": "opposing comparisons"}, {"key": "O-RADS Category", "includes": "MRI 2"}, {"key": "PPV context", "includes": "Reconcile"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}, {"key": "Error", "includes": "opposing comparisons"}]}
     },
     {
-      "id": "mri-dark-previous-curve-high-opposed-slope",
+      "id": "mri-dark-previous-curve-high-opposed-current-nondark-slope",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "nonlipid_enhancing_dark_t2_dwi", "mri_tic": "high", "mri_tic_slope": "equal"},
-      "expect": {"noError": true, "fields": [{"key": "Enhancement findings", "includes": "opposing comparisons"}, {"key": "O-RADS Category", "includes": "MRI 2"}, {"key": "PPV context", "includes": "Reconcile"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}, {"key": "Error", "includes": "opposing comparisons"}]}
     },
     {
       "id": "mri-ordered-below-blank-reference",
@@ -2644,9 +2744,9 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS MRI 3"}, {"key": "PPV", "equals": "~5%"}]}
     },
     {
-      "id": "mri-dark-tissue-with-technical-reference-conflict-withholds-ppv",
+      "id": "mri-dark-tissue-with-opposed-enhancement-and-technical-reference",
       "inputs": {"modality": "mri", "study_complete": "yes", "mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "mri_prior_us": "indeterminate", "peritoneal": "mri_no_nodules_or_thickening", "mri_finding": "nonlipid_enhancing_dark_t2_dwi", "mri_tic": "gradual_no_shoulder", "mri_myometrial_reference": "unavailable", "mri_tic_slope": "above"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 2"}, {"key": "Enhancement findings", "includes": "Reconcile the myometrial reference"}, {"key": "PPV context", "includes": "Reconcile"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}, {"key": "Error", "includes": "Reconcile the myometrial reference"}]}
     },
     {
       "id": "mri-high-curve-with-retained-no-tissue-multilocular-answer",
@@ -2804,9 +2904,9 @@
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "primary MRI finding"}]}
     },
     {
-      "id": "mri-nonenhancing-clot-with-smooth-enhancing-wall",
+      "id": "mri-nonenhancing-clot-with-retained-nondark-enhancement-report",
       "inputs": {"mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "peritoneal": "mri_no_nodules_or_thickening", "mri_target": "confirmed", "mri_solid_tissue": "none", "mri_nonphysiologic_wall": "smooth", "mri_nonsimple_fluid": "proteinaceous_hemorrhagic_mucinous", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "mri_prior_us": "indeterminate"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 3 - Low Risk"}, {"key": "PPV", "equals": "~5%"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
     },
     {
       "id": "mri-low-curve-blank-peritoneum",
@@ -2999,9 +3099,9 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
     },
     {
-      "id": "unilocular_nonsimple-dark-tissue-ignores-stale-high-tic",
+      "id": "unilocular_nonsimple-dark-tissue-with-retained-nondark-high-tic",
       "inputs": {"mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "modality": "mri", "study_complete": "yes", "mri_finding": "unilocular_nonsimple_nonlipid", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "mri_no_nodules_or_thickening", "mri_solid_tissue": "dark_t2_dwi", "mri_target": "confirmed", "mri_prior_us": "indeterminate"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
     },
     {
       "id": "legacy-mri-multilocular-lipid-unknown",
@@ -3179,14 +3279,14 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
     },
     {
-      "id": "multilocular-dark-tissue-ignores-stale-high-tic",
+      "id": "multilocular-dark-tissue-with-retained-nondark-high-tic",
       "inputs": {"mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "modality": "mri", "study_complete": "yes", "mri_finding": "multilocular_nonlipid", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "mri_no_nodules_or_thickening", "mri_solid_tissue": "dark_t2_dwi", "mri_prior_us": "indeterminate"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 2 - Almost Certainly Benign"}, {"key": "PPV", "equals": "<0.5%"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "A lesion-specific enhancement assessment was recorded"}]}
     },
     {
       "id": "mri-dark-solid-with-independent-peritoneal-criterion",
       "inputs": {"mri_population": "average_nonacute", "mri_protocol": "acr_dce", "mri_dce_interval_s": "14.99", "modality": "mri", "study_complete": "yes", "mri_finding": "multilocular_nonlipid", "mri_tic": "shoulder_plateau", "mri_myometrial_reference": "available", "mri_tic_slope": "above", "peritoneal": "mri_nodules_or_thickening", "mri_solid_tissue": "dark_t2_dwi", "mri_prior_us": "indeterminate"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS MRI 5 - High Risk"}, {"key": "Category PPV", "equals": "~90%"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "MRI 5"}, {"key": "Critical Finding", "includes": "Peritoneal disease"}, {"key": "Lesion morphology", "includes": "A lesion-specific enhancement assessment was recorded"}, {"key": "PPV context", "includes": "Reconcile"}]}
     },
     {
       "id": "legacy-unspecified-cystic-solid-requires-signal",
