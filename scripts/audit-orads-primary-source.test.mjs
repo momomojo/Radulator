@@ -655,10 +655,8 @@ const wallDependent = [
   [{ mri_finding: "paraovarian", mri_target: "confirmed", mri_extraovarian_pattern: "tubal_simple_thin" }, 2],
 ];
 for (const [lesion, score] of wallDependent) {
-  for (const wall of ["", "smooth"]) {
-    const result = assess("mri", { ...lesion, mri_nonphysiologic_wall: wall }, score);
-    assert.equal(result.PPV, score === 3 ? "~5%" : "<0.5%");
-  }
+  const result = assess("mri", lesion, score);
+  assert.equal(result.PPV, score === 3 ? "~5%" : "<0.5%");
   for (const absentWall of [{ mri_nonphysiologic_wall: "none" }, { mri_wall_enhancement: "none" }]) {
     const conflict = { ...lesion, ...absentWall };
     assertWithholdMRI(conflict);
@@ -667,10 +665,18 @@ for (const [lesion, score] of wallDependent) {
     assertNoNumericPPV(positive);
   }
 }
-for (const [pattern, score] of [["paraovarian_thin_smooth", 2], ["tubal_simple_thick", 3], ["tubal_nonsimple_thin", 3]]) {
-  for (const wall of ["none", "smooth"]) {
+for (const wall of ["none", "smooth"]) {
+  assess("mri", { mri_finding: "unilocular_simple_no_solid", mri_target: "confirmed",
+    mri_nonphysiologic_wall: wall, mri_wall_enhancement: wall, peritoneal: mriNegative }, 2);
+}
+// The historical wall field can still agree with a tube or a paraovarian
+// cyst. The simple-fluid, thin-walled tubal row requires wall/fold enhancement.
+for (const [pattern, score] of [["paraovarian_thin_smooth", 2], ["tubal_simple_thin", 2],
+  ["tubal_simple_thick", 3], ["tubal_nonsimple_thin", 3]]) {
+  const compatible = pattern === "tubal_simple_thin" ? ["smooth"] : ["none", "smooth"];
+  for (const wall of compatible) {
     assess("mri", { mri_finding: "paraovarian", mri_target: "confirmed", mri_extraovarian_pattern: pattern,
-      mri_nonphysiologic_wall: wall }, score);
+      mri_wall_enhancement: wall }, score);
   }
 }
 // MRI governing concepts page 1 restricts scoring to the nonacute setting.
@@ -889,20 +895,55 @@ for (const finding of [
   assertWithholdMRI(conflict);
   assertMRI5({ ...conflict, peritoneal: mriPositive }, false);
 }
-// Conflicting locularity never supports a reassuring report. Only an independent
-// category 5 criterion survives, with numerical estimates withheld pending reconciliation.
-const disputedLocules = { mri_finding: "unilocular_nonsimple_nonlipid", mri_target: "confirmed",
+// Governing concept 3 requires separate characterization of different lesions.
+// Both multilocular-pattern answers were recorded after selecting no enhancing
+// tissue. An answer of "other" leaves the wall/septa uncertain; it does not
+// remove that documented prerequisite. These saved answers cannot attest to
+// the enhancing tissue for a TIC score on the same single-lesion record.
+pageContains(mriGoverning, "each lesion should be separately characterized");
+const multilocularRow = { mri_finding: "multilocular_nonlipid", mri_solid_tissue: "none",
   mri_multilocular_pattern: "nonlipid_smooth_enhancing" };
-for (const tissue of [
-  { mri_solid_tissue: "dark_t2_dwi" },
-  { mri_solid_tissue: "enhancing_non_dark", mri_tic: "gradual_no_shoulder" },
-  { mri_solid_tissue: "enhancing_non_dark", ...highCurve, mri_tic_slope: "equal" },
-]) {
-  const inputs = { ...disputedLocules, ...tissue };
-  assertWithholdMRI(inputs);
-  assertMRI5({ ...inputs, peritoneal: mriPositive }, false);
+const tubalRow = { mri_finding: "paraovarian", mri_target: "confirmed", mri_extraovarian_pattern: "tubal_simple_thin" };
+assert.equal(assess("mri", multilocularRow, 3).PPV, "~5%");
+assert.equal(assess("mri", tubalRow, 2).PPV, "<0.5%");
+for (const pattern of ["nonlipid_smooth_enhancing", "other"]) {
+  const saved = { mri_multilocular_pattern: pattern };
+  const crossed = [
+    { ...tubalRow, ...saved },
+    { ...multilocularRow, ...saved, mri_extraovarian_pattern: "tubal_simple_thin" },
+  ];
+  for (const mri_finding of ["unilocular_nonsimple_nonlipid", "multilocular_nonlipid", "nonlipid_solid_enhancing"]) {
+    for (const tissue of [{ mri_solid_tissue: "dark_t2_dwi" },
+      { mri_solid_tissue: "enhancing_non_dark", ...highCurve },
+      { mri_solid_tissue: "enhancing_non_dark", ...highCurve, mri_tic_slope: "equal" }]) {
+      crossed.push({ mri_finding, mri_target: "confirmed", ...saved, ...tissue });
+    }
+  }
+  for (const lesion of crossed) {
+    assertWithholdMRI({ ...lesion, peritoneal: mriNegative });
+    const report = assertMRI5({ ...lesion, peritoneal: mriPositive }, false);
+    assert.match(report["Lesion morphology"], /reconcil|reconfirm/i);
+  }
 }
-assertMRI5({ ...disputedLocules, mri_solid_tissue: "enhancing_non_dark", ...highCurve }, false);
+
+// These modern options could be selected only in a known nonlipid cyst. The
+// older generic observation of enhancing tissue alone also fits a fatty lesion.
+const historicalWall = { mri_finding: "multilocular_nonlipid", mri_solid_tissue: "enhancing_non_dark",
+  mri_wall_enhancement: "smooth", ...highCurve };
+const loculesOnly = assertMRI5({ ...historicalWall, peritoneal: mriNegative }, false);
+assert.match(loculesOnly["Lesion morphology"], /locul|reconcil/i);
+const largeFatty = { mri_finding: "macroscopic_lipid", mri_lipid_solid: "present" };
+assess("mri", { ...largeFatty, mri_solid_tissue: "present" }, 4);
+for (const lesion of [
+  { ...largeFatty, mri_solid_tissue: "enhancing_non_dark" },
+  { mri_finding: "macroscopic_lipid", mri_lipid_solid: "none_or_minimal_rokitansky", mri_nonsimple_fluid: "endometriotic" },
+  { ...multilocularRow, mri_nonphysiologic_wall: "smooth" },
+  { mri_finding: "unilocular_nonsimple_nonlipid", mri_target: "confirmed", mri_solid_tissue: "none",
+    mri_nonphysiologic_wall: "none", mri_nonsimple_fluid: "proteinaceous_hemorrhagic_mucinous" },
+]) {
+  assertWithholdMRI({ ...lesion, peritoneal: mriNegative });
+  assertMRI5({ ...lesion, peritoneal: mriPositive }, false);
+}
 
 pageContains(us, "Unilocular cyst, ≥4 pps", "solid component = protrudes ≥3 mm");
 pageContains(usLexicon, "Simple cyst (unilocular, anechoic, smooth)", "crenulated inner walls");

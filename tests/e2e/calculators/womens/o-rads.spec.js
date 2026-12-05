@@ -1600,6 +1600,61 @@ test.describe("ACR O-RADS Calculator", () => {
       }
     });
 
+    for (const retainedTube of [false, true]) {
+      test(`retained ${retainedTube ? "tubal" : "multilocular"} assessment and the opposite MRI pathway in the result, clipboard and PDF`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Verifies the clinical clipboard and printed PDF.");
+        const choose = (id) => page.locator(`label[for="${id}"]`).click();
+        const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+        const copy = page.getByRole("button", { name: "Copy results", exact: true });
+        const result = page.getByRole("status", { name: "Calculator results" });
+        const warning = "A paraovarian or tubal assessment and a different lesion pathway were recorded";
+        const selectLesion = async (tube) => {
+          await chooseValidatedMRILesion(page, tube ? "paraovarian" : "multilocular_nonlipid");
+          if (tube) {
+            await choose("mri_target-confirmed");
+            await choose("mri_extraovarian_pattern-tubal_simple_thin");
+          } else {
+            await choose("mri_solid_tissue-none");
+            await choose("mri_multilocular_pattern-nonlipid_smooth_enhancing");
+          }
+          await choose("peritoneal-mri_no_nodules_or_thickening");
+        };
+        await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+        await choose("modality-mri");
+        await choose("study_complete-yes");
+        await confirmMRIExam(page);
+        await selectLesion(retainedTube);
+        await calculate.click();
+        await expect(result).toContainText(retainedTube ? "O-RADS MRI 2" : "O-RADS MRI 3");
+        await expect(result).toContainText(retainedTube ? "<0.5%" : "~5%");
+
+        const retained = retainedTube ? "mri_extraovarian_pattern" : "mri_multilocular_pattern";
+        await retainExamAnswer(page, ["mri_finding", "mri_target", "mri_solid_tissue"], retained);
+        await selectLesion(!retainedTube);
+        await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+        await calculate.click();
+        await expect(page.getByRole("main").getByRole("alert")).toContainText(warning);
+        await expect(copy).toHaveCount(0);
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+        const deferred = await printedReportText(page);
+        expect(deferred).toContain(warning.replaceAll(" ", ""));
+        expect(deferred).not.toMatch(/O-RADSMRI[1-5]-|<0\.5%|~(?:5|50|90)%/);
+
+        await choose("peritoneal-mri_nodules_or_thickening");
+        await calculate.click();
+        await expect(result).toContainText("O-RADS MRI 5 - High Risk");
+        await copy.click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copied).toContain("Peritoneal disease");
+        expect(copied).toContain(warning);
+        expect(copied).not.toContain("~90%");
+        const printed = await printedReportText(page);
+        expect(printed).toContain("O-RADSMRI5-HighRisk");
+        expect(printed).toContain(warning.replaceAll(" ", ""));
+        expect(printed).not.toContain("~90%");
+      });
+    }
+
     test("retained conflicting locularity withholds lower results and numerical PPVs in rendered and exported reports", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "This test verifies the real clipboard and printed PDF.");
       const choose = (id) => page.locator(`label[for="${id}"]`).click();
@@ -1631,7 +1686,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await choose(`peritoneal-${peritoneal}`);
         await page.evaluate(() => navigator.clipboard.writeText("previous clipboard"));
         await calculate.click();
-        const independent = slope === "above" || peritoneal === "mri_nodules_or_thickening";
+        const independent = peritoneal === "mri_nodules_or_thickening";
         if (independent) {
           await expect(output).toContainText("O-RADS MRI 5 - High Risk");
           await expect(output).toContainText("Reconcile the unilocular and multilocular observations");
@@ -1648,6 +1703,7 @@ test.describe("ACR O-RADS Calculator", () => {
         }
         const printed = await printedReportText(page);
         expect(printed).toContain("Reconciletheunilocularandmultilocularobservations");
+        expect(printed).toContain("conflictingobservationsaboutenhancingsolidtissue");
         expect(printed).not.toMatch(/O-RADSMRI[234]-|<0\.5%|~(?:5|50|90)%/);
         expect(printed.includes("O-RADSMRI5-HighRisk")).toBe(independent);
       }

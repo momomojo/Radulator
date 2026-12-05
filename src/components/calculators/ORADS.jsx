@@ -463,9 +463,7 @@ Key concepts:
       label: "Wall enhancement of the cyst without enhancing solid tissue",
       type: "radio",
       clearOnChange: ["mri_wall_enhancement", "mri_nonsimple_fluid"],
-      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && hasMRITarget(vals) &&
-        (vals.mri_finding === "unilocular_simple_no_solid" ||
-          (vals.mri_finding === "unilocular_nonsimple_nonlipid" && vals.mri_solid_tissue === "none")),
+      showIf: (vals) => canAnswerMRICystQuestion("mri_nonphysiologic_wall", vals),
       opts: [
         { value: "none", label: "No wall enhancement" },
         { value: "smooth", label: "Smooth wall enhancement" },
@@ -476,9 +474,7 @@ Key concepts:
       id: "mri_nonsimple_fluid",
       label: "Fluid in the smooth-walled unilocular cyst",
       type: "radio",
-      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && hasMRITarget(vals) &&
-        vals.mri_finding === "unilocular_nonsimple_nonlipid" && vals.mri_solid_tissue === "none" &&
-        vals.mri_nonphysiologic_wall === "smooth",
+      showIf: (vals) => canAnswerMRICystQuestion("mri_nonsimple_fluid", vals),
       opts: [
         { value: "endometriotic", label: "Endometriotic" },
         { value: "proteinaceous_hemorrhagic_mucinous", label: "Proteinaceous, hemorrhagic, or mucinous" },
@@ -491,8 +487,7 @@ Key concepts:
       label: "Wall and septa of the multilocular cyst",
       helpText: "Confirm true septa. Adjacent endometriomas can mimic a multilocular cyst.",
       type: "radio",
-      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" &&
-        vals.mri_finding === "multilocular_nonlipid" && vals.mri_solid_tissue === "none",
+      showIf: (vals) => canAnswerMRICystQuestion("mri_multilocular_pattern", vals),
       opts: [
         { value: "nonlipid_smooth_enhancing", label: "Both wall and septa are smooth and enhance; no lipid" },
         { value: "other", label: "Other morphology or uncertain enhancement" },
@@ -502,7 +497,7 @@ Key concepts:
       id: "mri_lipid_solid",
       label: "Enhancing solid tissue in the lipid-containing lesion",
       type: "radio",
-      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && vals.mri_finding === "macroscopic_lipid",
+      showIf: (vals) => canAnswerMRICystQuestion("mri_lipid_solid", vals),
       opts: [
         { value: "none_or_minimal_rokitansky", label: "None, or only minimal enhancement of a Rokitansky nodule" },
         { value: "present", label: "Large-volume enhancing solid tissue" },
@@ -514,7 +509,7 @@ Key concepts:
       label: "Paraovarian or tubal lesion morphology",
       helpText: "The four fluid and wall patterns require absence of enhancing solid tissue.",
       type: "radio",
-      showIf: (vals) => vals.modality === "mri" && vals.study_complete === "yes" && vals.mri_finding === "paraovarian" && hasMRITarget(vals),
+      showIf: (vals) => canAnswerMRICystQuestion("mri_extraovarian_pattern", vals),
       opts: [
         ...MRI_EXTRAOVARIAN_PATTERNS,
         { value: "other", label: "Enhancing solid tissue (e.g., a mural nodule), other morphology (e.g., a thick irregular wall), or indeterminate features" },
@@ -1044,21 +1039,63 @@ function reportMRIPPV(vals, result) {
   };
 }
 
-const MRI_LOCULE_CONFLICT = "Reconcile the unilocular and multilocular observations.";
+// A retained answer carries only observations guaranteed by every form that
+// offered that value. These same prerequisites control the current questions.
+const MRI_CYST_QUESTIONS = {
+  mri_nonphysiologic_wall: {
+    findings: ["unilocular_simple_no_solid", "unilocular_nonsimple_nonlipid"],
+    context: ["unilocular", "nonphysiologic", "noTissue", "nonlipid"],
+    answers: { none: ["noWallEnhancement"], smooth: ["enhancingWall"], uncertain: [] },
+  },
+  mri_nonsimple_fluid: {
+    findings: ["unilocular_nonsimple_nonlipid"],
+    context: ["unilocular", "nonphysiologic", "noTissue", "nonlipid", "enhancingWall", "nonsimpleFluid"],
+    answers: { endometriotic: [], proteinaceous_hemorrhagic_mucinous: [], uncertain: [] },
+  },
+  mri_multilocular_pattern: {
+    findings: ["multilocular_nonlipid"],
+    context: ["multilocular", "nonphysiologic", "noTissue", "nonlipid"],
+    answers: { nonlipid_smooth_enhancing: ["enhancingWall"], other: [] },
+  },
+  mri_extraovarian_pattern: {
+    findings: ["paraovarian"],
+    context: ["extraovarian", "nonphysiologic"],
+    answers: {
+      paraovarian_thin_smooth: ["noTissue"],
+      tubal_simple_thin: ["noTissue", "simpleFluid", "enhancingWallOrFolds"],
+      tubal_nonsimple_thin: ["noTissue", "nonsimpleFluid"],
+      tubal_simple_thick: ["noTissue", "simpleFluid"],
+      other: [],
+    },
+  },
+  mri_lipid_solid: {
+    findings: ["macroscopic_lipid"],
+    context: ["lipid", "nonphysiologic", "dermoidAssessment"],
+    // The older "none" permitted a small nodule without quantifying enhancement.
+    answers: { none: [], none_or_minimal_rokitansky: ["noTissue"], present: ["tissue"], other: [] },
+  },
+};
 
-// The retired wall control expressed the same yes/no observations. It can
-// reveal a discrepancy, but cannot establish the current score's prerequisites.
-function mriWallConflict(vals) {
-  const walls = MRI_WALL_FIELDS.map((id) => vals[id]);
-  if (!walls.includes("none")) return "";
-  if (walls.includes("smooth") || vals.mri_multilocular_pattern === "nonlipid_smooth_enhancing") {
-    return "Reconcile the wall enhancement. Both absent wall enhancement and an enhancing wall were recorded.";
-  }
-  if (vals.mri_extraovarian_pattern === "tubal_simple_thin") {
-    return "Reconcile the wall enhancement. No wall enhancement was recorded. Confirm whether enhancement is confined to the endosalpingeal folds.";
-  }
-  return "";
+function canAnswerMRICystQuestion(field, vals) {
+  const question = MRI_CYST_QUESTIONS[field];
+  if (vals.modality !== "mri" || vals.study_complete !== "yes" ||
+      !question.findings.includes(vals.mri_finding) || !hasMRITarget(vals)) return false;
+  if (question.context.includes("noTissue") &&
+      vals.mri_finding !== "unilocular_simple_no_solid" && vals.mri_solid_tissue !== "none") return false;
+  return !question.context.includes("enhancingWall") || vals.mri_nonphysiologic_wall === "smooth";
 }
+
+const MRI_PRIMARY_OBSERVATIONS = {
+  no_lesion: ["noLesion"],
+  physiologic: ["physiologic"],
+  unilocular_simple_no_solid: ["unilocular", "simpleFluid", "noTissue", "nonlipid"],
+  unilocular_nonsimple_nonlipid: ["unilocular", "nonsimpleFluid", "nonlipid"],
+  multilocular_nonlipid: ["multilocular", "nonlipid"],
+  macroscopic_lipid: ["lipid"],
+  nonlipid_enhancing_dark_t2_dwi: ["nonlipid", "tissue", "dark"],
+  nonlipid_solid_enhancing: ["nonlipid", "tissue", "nonDark"],
+  paraovarian: ["extraovarian"],
+};
 
 function hasComparedDCESlope(vals) {
   // The former intermediate/high curve labels explicitly compared the slope
@@ -1104,58 +1141,68 @@ function mriCurveConflict(vals, referenceConflict) {
   return "";
 }
 
-// Compare actual lesion observations. Exam technique, prior ultrasound, and a
-// stored curve alone cannot establish a nonphysiologic target or solid tissue.
-function mriMorphologyConflict(vals) {
-  const { mri_finding: finding, mri_solid_tissue: tissue, mri_lipid_solid: lipid } = vals;
-  const observedTissue = ["dark_t2_dwi", "enhancing_non_dark", "present"].includes(tissue);
-  // These answers were offered only for a dermoid/lipid-containing lesion.
-  // The retired "none" allowed a small nodule without specifying its enhancement.
-  const hasDermoidAnswer = ["none", "none_or_minimal_rokitansky", "present", "other"].includes(lipid);
-  const extraovarian = MRI_EXTRAOVARIAN_PATTERNS.some(({ value }) => value === vals.mri_extraovarian_pattern);
-  const hasExtraovarianAnswer = extraovarian || vals.mri_extraovarian_pattern === "other";
-  const hasMultilocularAnswer = ["nonlipid_smooth_enhancing", "other"].includes(vals.mri_multilocular_pattern);
-  const nonsimpleFluid = ["endometriotic", "proteinaceous_hemorrhagic_mucinous"].includes(vals.mri_nonsimple_fluid);
-  // Even an indeterminate answer retains the structure named in its question.
-  // The legacy generic wall question did not specify absence of enhancing tissue.
-  const unilocularFluidAnswer = nonsimpleFluid || vals.mri_nonsimple_fluid === "uncertain";
-  const wallWithoutSolidTissue = ["none", "smooth", "uncertain"].includes(vals.mri_nonphysiologic_wall);
-  if (finding === "no_lesion" || finding === "physiologic") {
-    const describedCyst = wallWithoutSolidTissue || unilocularFluidAnswer || ["none", "smooth"].includes(vals.mri_wall_enhancement);
-    if (["confirmed", "uncertain"].includes(vals.mri_target) || observedTissue || hasDermoidAnswer || hasExtraovarianAnswer || hasMultilocularAnswer ||
-        vals.mri_nonsimple_fluid === "endometriotic" || (finding === "no_lesion" && describedCyst)) {
-      return "Reconcile the normal or physiologic finding with the recorded adnexal lesion observations.";
-    }
-    return "";
+function reconcileMRIMorphology(vals) {
+  const facts = new Set(MRI_PRIMARY_OBSERVATIONS[vals.mri_finding] || []);
+  for (const [field, { context, answers }] of Object.entries(MRI_CYST_QUESTIONS)) {
+    if (!Object.hasOwn(answers, vals[field])) continue;
+    for (const fact of [...context, ...answers[vals[field]]]) facts.add(fact);
   }
-  if (hasDermoidAnswer && finding !== "macroscopic_lipid") {
-    return "Reconcile the recorded dermoid assessment with the selected MRI finding. Confirm whether the lesion contains macroscopic lipid.";
+
+  // The original unilocular wall question allowed enhancing tissue. The
+  // original cyst tissue choices had no requirement to establish lipid content.
+  if (["none", "smooth"].includes(vals.mri_wall_enhancement)) {
+    facts.add("unilocular");
+    facts.add(vals.mri_wall_enhancement === "none" ? "noWallEnhancement" : "enhancingWall");
   }
-  const simple = finding === "unilocular_simple_no_solid";
-  const dark = finding === "nonlipid_enhancing_dark_t2_dwi";
-  const nonDark = finding === "nonlipid_solid_enhancing";
-  const excludesTissue = simple || wallWithoutSolidTissue || extraovarian || lipid === "none_or_minimal_rokitansky";
-  if ((excludesTissue && (observedTissue || dark || nonDark || lipid === "present")) ||
-      (tissue === "none" && (dark || nonDark || lipid === "present")) ||
-      (dark && tissue === "enhancing_non_dark") || (nonDark && tissue === "dark_t2_dwi")) {
-    return "Reconcile the conflicting observations about enhancing solid tissue in this lesion.";
+  const tissue = vals.mri_solid_tissue;
+  if (tissue === "none") facts.add("noTissue");
+  if (["present", "dark_t2_dwi", "enhancing_non_dark"].includes(tissue)) facts.add("tissue");
+  if (["dark_t2_dwi", "enhancing_non_dark"].includes(tissue)) {
+    facts.add("nonlipid");
+    facts.add(tissue === "dark_t2_dwi" ? "dark" : "nonDark");
   }
-  if ((hasMultilocularAnswer && finding === "macroscopic_lipid") ||
-      (hasExtraovarianAnswer && finding !== "paraovarian")) {
-    return "Reconcile the recorded lesion type, origin or lipid content with the selected MRI finding.";
+
+  const has = (fact) => facts.has(fact);
+  const concerns = [];
+  let tissueUncontested = true;
+  const dispute = (message) => {
+    concerns.push(message);
+    tissueUncontested = false;
+  };
+  const abnormalTarget = has("nonphysiologic") || has("tissue") || ["confirmed", "uncertain"].includes(vals.mri_target);
+  if (((has("noLesion") || has("physiologic")) && abnormalTarget) || (has("noLesion") && has("unilocular"))) {
+    dispute("Reconcile the normal or physiologic finding with the recorded adnexal lesion observations.");
   }
-  if ((simple || vals.mri_extraovarian_pattern === "tubal_simple_thin" || vals.mri_extraovarian_pattern === "tubal_simple_thick") && nonsimpleFluid) {
-    return "Reconcile the simple and non-simple fluid observations.";
+  if (has("dermoidAssessment") && vals.mri_finding !== "macroscopic_lipid") {
+    dispute("Reconcile the recorded dermoid assessment with the selected MRI finding. Confirm whether the lesion contains macroscopic lipid.");
   }
-  const unilocular = simple || finding === "unilocular_nonsimple_nonlipid" || unilocularFluidAnswer;
-  if (unilocular && (finding === "multilocular_nonlipid" || hasMultilocularAnswer)) return MRI_LOCULE_CONFLICT;
-  return "";
+  // The lipid facts here come from a separately selected cyst, dermoid or
+  // enhancing-tissue pathway. A tube can itself contain nonlipid fluid.
+  if (has("extraovarian") && (has("nonlipid") || has("lipid"))) {
+    dispute("Reconcile the recorded lesion type, origin or lipid content with the selected MRI finding. A paraovarian or tubal assessment and a different lesion pathway were recorded. Confirm which observations describe the same lesion.");
+  } else if (has("lipid") && has("nonlipid") && (!has("dermoidAssessment") || vals.mri_finding === "macroscopic_lipid")) {
+    dispute("Reconcile the recorded lesion type, origin or lipid content with the selected MRI finding.");
+  }
+  if ((has("tissue") && has("noTissue")) || (has("dark") && has("nonDark"))) {
+    dispute("Reconcile the conflicting observations about enhancing solid tissue in this lesion.");
+  }
+  if (has("nonsimpleFluid") && has("simpleFluid")) {
+    dispute("Reconcile the simple and non-simple fluid observations.");
+  }
+  if (has("unilocular") && has("multilocular")) {
+    concerns.push("Reconcile the unilocular and multilocular observations.");
+  }
+  if (has("noWallEnhancement") && has("enhancingWall")) {
+    concerns.push("Reconcile the wall enhancement. Both absent wall enhancement and an enhancing wall were recorded.");
+  } else if (has("noWallEnhancement") && has("enhancingWallOrFolds")) {
+    concerns.push("Reconcile the wall enhancement. No wall enhancement was recorded. Confirm whether enhancement is confined to the endosalpingeal folds.");
+  }
+  return { warning: concerns.join(" "), tissueUncontested };
 }
 
 function assessMRI(vals, peritoneal, anatomyConflict) {
   const { mri_finding: finding } = vals;
-  const morphologyConflict = mriMorphologyConflict(vals);
-  const lesionConflict = [morphologyConflict, mriWallConflict(vals)].filter(Boolean).join(" ");
+  const { warning: lesionConflict, tissueUncontested } = reconcileMRIMorphology(vals);
   const referenceConflict = mriReferenceTechniqueConflict(vals);
   const curveConflict = anatomyConflict || mriCurveConflict(vals, referenceConflict);
   const conflict = [lesionConflict, curveConflict].filter(Boolean).join(" ");
@@ -1189,7 +1236,6 @@ function assessMRI(vals, peritoneal, anatomyConflict) {
     // Wall enhancement and locule count do not define the signal or enhancement
     // of a separately established solid component. Its high-risk criterion can stand.
     if (curveConflict) return assessmentError(conflict, "mri", peritoneal);
-    const tissueUncontested = !morphologyConflict || morphologyConflict === MRI_LOCULE_CONFLICT;
     const lesion = MRI_CYSTIC_SOLID_TISSUE_FINDINGS.has(finding) ? "Nonlipid cyst with enhancing solid tissue" : "Enhancing solid tissue";
     const enhancement = tissueUncontested && usesMRITIC(vals) ? classifyEnhancement(vals, lesion) : null;
     if (enhancement?.["O-RADS Category"] !== MRI_HIGH_RISK) return assessmentError(conflict, "mri", peritoneal);
