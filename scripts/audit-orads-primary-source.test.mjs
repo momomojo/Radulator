@@ -964,6 +964,24 @@ for (const peritoneal of [mriNegative, mriPositive]) {
     }
   }
 }
+// The current wall question explicitly excludes enhancing tissue. The retired
+// wall field reported enhancement alone and can coexist with a tissue-based grade.
+for (const wall of ["none", "smooth", "uncertain"]) {
+  const crossed = { ...nonlipidTissue, mri_nonphysiologic_wall: wall };
+  assertWithholdMRI({ ...crossed, peritoneal: mriNegative });
+  assertMRI5({ ...crossed, peritoneal: mriPositive }, false);
+}
+for (const wall of ["none", "smooth"]) {
+  assertMRI5({ ...nonlipidTissue, mri_wall_enhancement: wall, peritoneal: mriNegative });
+}
+// A smooth-walled unilocular fluid description can represent a different risk
+// row from the multilocular one. Neither description settles the recorded discrepancy.
+for (const fluid of ["endometriotic", "proteinaceous_hemorrhagic_mucinous", "uncertain"]) {
+  const crossed = { mri_finding: "multilocular_nonlipid", mri_solid_tissue: "none", mri_target: "confirmed",
+    mri_multilocular_pattern: "nonlipid_smooth_enhancing", mri_nonsimple_fluid: fluid };
+  assertWithholdMRI({ ...crossed, peritoneal: mriNegative });
+  assertMRI5({ ...crossed, peritoneal: mriPositive }, false);
+}
 // Indeterminate wall/septa or extraovarian pattern does not resolve its
 // originating pathway. It cannot be silently reinterpreted as a simple cyst.
 for (const field of ["mri_multilocular_pattern", "mri_extraovarian_pattern"]) {

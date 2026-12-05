@@ -1116,8 +1116,12 @@ function mriMorphologyConflict(vals) {
   const hasExtraovarianAnswer = extraovarian || vals.mri_extraovarian_pattern === "other";
   const hasMultilocularAnswer = ["nonlipid_smooth_enhancing", "other"].includes(vals.mri_multilocular_pattern);
   const nonsimpleFluid = ["endometriotic", "proteinaceous_hemorrhagic_mucinous"].includes(vals.mri_nonsimple_fluid);
+  // Even an indeterminate answer retains the structure named in its question.
+  // The legacy generic wall question did not specify absence of enhancing tissue.
+  const unilocularFluidAnswer = nonsimpleFluid || vals.mri_nonsimple_fluid === "uncertain";
+  const wallWithoutSolidTissue = ["none", "smooth", "uncertain"].includes(vals.mri_nonphysiologic_wall);
   if (finding === "no_lesion" || finding === "physiologic") {
-    const describedCyst = MRI_WALL_FIELDS.some((id) => ["none", "smooth"].includes(vals[id])) || nonsimpleFluid;
+    const describedCyst = wallWithoutSolidTissue || unilocularFluidAnswer || ["none", "smooth"].includes(vals.mri_wall_enhancement);
     if (["confirmed", "uncertain"].includes(vals.mri_target) || observedTissue || hasDermoidAnswer || hasExtraovarianAnswer || hasMultilocularAnswer ||
         vals.mri_nonsimple_fluid === "endometriotic" || (finding === "no_lesion" && describedCyst)) {
       return "Reconcile the normal or physiologic finding with the recorded adnexal lesion observations.";
@@ -1130,7 +1134,7 @@ function mriMorphologyConflict(vals) {
   const simple = finding === "unilocular_simple_no_solid";
   const dark = finding === "nonlipid_enhancing_dark_t2_dwi";
   const nonDark = finding === "nonlipid_solid_enhancing";
-  const excludesTissue = simple || extraovarian || lipid === "none_or_minimal_rokitansky";
+  const excludesTissue = simple || wallWithoutSolidTissue || extraovarian || lipid === "none_or_minimal_rokitansky";
   if ((excludesTissue && (observedTissue || dark || nonDark || lipid === "present")) ||
       (tissue === "none" && (dark || nonDark || lipid === "present")) ||
       (dark && tissue === "enhancing_non_dark") || (nonDark && tissue === "dark_t2_dwi")) {
@@ -1143,7 +1147,8 @@ function mriMorphologyConflict(vals) {
   if ((simple || vals.mri_extraovarian_pattern === "tubal_simple_thin" || vals.mri_extraovarian_pattern === "tubal_simple_thick") && nonsimpleFluid) {
     return "Reconcile the simple and non-simple fluid observations.";
   }
-  if (hasMultilocularAnswer && (simple || finding === "unilocular_nonsimple_nonlipid")) return MRI_LOCULE_CONFLICT;
+  const unilocular = simple || finding === "unilocular_nonsimple_nonlipid" || unilocularFluidAnswer;
+  if (unilocular && (finding === "multilocular_nonlipid" || hasMultilocularAnswer)) return MRI_LOCULE_CONFLICT;
   return "";
 }
 

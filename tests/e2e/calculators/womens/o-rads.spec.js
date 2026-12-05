@@ -2580,6 +2580,57 @@ test.describe("ACR O-RADS Calculator", () => {
       }
     });
 
+    for (const [field, currentFinding, warning] of [
+      ["mri_nonsimple_fluid", "multilocular_nonlipid", "Reconcile the unilocular and multilocular observations"],
+      ["mri_nonphysiologic_wall", "nonlipid_solid_enhancing", "Reconcile the conflicting observations about enhancing solid tissue"],
+    ]) {
+      test(`retained unilocular cyst assessment on ${currentFinding} reconciles the clinical report and its exports`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Verifies the clinical clipboard and printed PDF.");
+        await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+        const choose = (id) => page.locator(`label[for="${id}"]`).click();
+        const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+        const copy = page.getByRole("button", { name: "Copy results", exact: true });
+        await choose("modality-mri");
+        await choose("study_complete-yes");
+        await confirmMRIExam(page);
+        await chooseValidatedMRILesion(page, "unilocular_nonsimple_nonlipid");
+        await choose("mri_target-confirmed");
+        await choose("mri_solid_tissue-none");
+        await choose("mri_nonphysiologic_wall-smooth");
+        if (field === "mri_nonsimple_fluid") await choose("mri_nonsimple_fluid-endometriotic");
+        await retainExamAnswer(page, ["mri_finding", "mri_solid_tissue"], field);
+        await chooseValidatedMRILesion(page, currentFinding);
+        if (currentFinding === "multilocular_nonlipid") {
+          await choose("mri_solid_tissue-none");
+          await choose("mri_multilocular_pattern-nonlipid_smooth_enhancing");
+        } else {
+          await chooseShoulderedCurve(page, "above");
+        }
+        await choose("peritoneal-mri_no_nodules_or_thickening");
+        await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+        await calculate.click();
+        await expect(page.getByRole("main").getByRole("alert")).toContainText(warning);
+        await expect(copy).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+        const deferred = await printedReportText(page);
+        expect(deferred).toContain(warning.replaceAll(" ", ""));
+        expect(deferred).not.toMatch(/O-RADSMRI[1-5]-|<0.5%|~(?:5|50|90)%/);
+
+        await choose("peritoneal-mri_nodules_or_thickening");
+        await calculate.click();
+        await copy.click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copied).toContain("O-RADS MRI 5 - High Risk");
+        expect(copied).toContain(warning);
+        expect(copied).not.toContain("~90%");
+        const printed = await printedReportText(page);
+        expect(printed).toContain("O-RADSMRI5-HighRisk");
+        expect(printed).toContain(warning.replaceAll(" ", ""));
+        expect(printed).not.toContain("~90%");
+      });
+    }
+
     for (const [source, field, warning] of [
       ["multilocular_nonlipid", "mri_multilocular_pattern", "Reconcile the unilocular and multilocular observations"],
       ["paraovarian", "mri_extraovarian_pattern", "Reconcile the recorded lesion type, origin or lipid content"],
