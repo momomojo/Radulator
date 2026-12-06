@@ -10,8 +10,15 @@ export const usesScopedUSExam = vals => isSimpleUS(vals) || (vals.modality === "
 export const hasUSPeritonealFindings = vals => vals.modality === "us" && Boolean(vals.us_ascites || vals.us_peritoneal_nodules);
 const showSeparateFindings = vals => usesScopedUSExam(vals) || hasUSPeritonealFindings(vals);
 
+export function lesionNumber(value) {
+  if (typeof value !== "number" && (typeof value !== "string" || !/^\d+$/.test(value.trim()))) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
 export const menopauseRule = "Postmenopause means at least 1 year of amenorrhea. If status is uncertain or the uterus is surgically absent, use the postmenopausal pathway when age is greater than 50 years.";
 export const simpleApplicability = {
+  clearOnChange: (vals, next) => vals.us_simple_applicability !== next && vals.us_nodule_target ? ["us_nodule_target"] : [],
   id: "us_simple_applicability", label: "Does O-RADS US apply to this finding?", type: "radio", showIf: usesScopedUSExam,
   subLabel: "Identify the intended target and any known alternative diagnosis. An ovary expected for this indication can be assessed for technical adequacy even when it is not visualized.",
   opts: [
@@ -37,7 +44,7 @@ const fluidOptions = [
 ];
 const noduleOptions = [
   { value: "none", label: "No peritoneal nodules seen" },
-  { value: "lesion_attributed", label: "Peritoneal nodules attributed on imaging to an adnexal lesion after other causes were considered — confirm the current target below" },
+  { value: "lesion_attributed", label: "Peritoneal nodules attributed on imaging to an adnexal lesion after other causes were considered — identify the source lesion below" },
   { value: "unexplained", label: "Peritoneal nodules with no other identified cause" },
   { value: "other_cause", label: "Peritoneal nodules with a confirmed separate cause" },
   { value: "present_cause_uncertain", label: "Peritoneal nodules are present, but their cause is uncertain" },
@@ -56,12 +63,10 @@ export const simplePeritonealFields = [
     clearOnChange: (vals, next) => vals.us_peritoneal_nodules === next ? [] : ["us_nodule_target"],
   },
   {
-    id: "us_nodule_target", label: "Attribution to the currently assessed adnexal lesion", type: "radio",
-    showIf: vals => vals.modality === "us" && vals.study_complete === "yes" && Boolean(vals.us_finding) && vals.us_peritoneal_nodules === "lesion_attributed",
-    opts: [
-      { value: "confirmed_current", label: "Imaging confirms attribution to the currently assessed lesion after other causes were considered" },
-      { value: "unresolved", label: "The relationship to the currently assessed finding is unresolved" },
-    ],
+    id: "us_nodule_target", label: "Lesion number to which peritoneal nodules are attributed on imaging", type: "number", min: 1, step: 1,
+    subLabel: "Enter the source lesion’s number from the imaging assessment, even when it differs from the currently assessed lesion. Leave blank when attribution is unconfirmed.",
+    showIf: vals => vals.modality === "us" && vals.study_complete === "yes" && Boolean(vals.us_finding) &&
+      vals.us_peritoneal_nodules === "lesion_attributed" && Boolean(lesionNumber(vals.us_lesion_number)),
   },
 ];
 
@@ -69,10 +74,18 @@ function peritonealFindings(vals) {
   const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
   const fluidLabel = fluid === "cul_de_sac_only" ? "Fluid confined to the cul-de-sac (below the O-RADS ascites threshold)"
     : fluidOptions.find(option => option.value === fluid)?.label;
-  const linked = nodules === "lesion_attributed" && vals.study_complete === "yes" && Boolean(vals.us_finding) && vals.us_nodule_target === "confirmed_current";
-  const noduleLabel = nodules === "lesion_attributed"
-    ? (linked ? "Peritoneal nodules attributed on imaging to this adnexal lesion after other causes were considered" : "Peritoneal nodules were attributed to an adnexal lesion. Reconfirm whether that attribution applies to the current finding")
-    : noduleOptions.find(option => option.value === nodules)?.label;
+  const current = lesionNumber(vals.us_lesion_number);
+  const source = lesionNumber(vals.us_nodule_target);
+  const linked = nodules === "lesion_attributed" && current && source === current &&
+    vals.study_complete === "yes" && Boolean(vals.us_finding);
+  const otherLesion = nodules === "lesion_attributed" && current && source && source !== current;
+  let noduleLabel = noduleOptions.find(option => option.value === nodules)?.label;
+  if (nodules === "lesion_attributed") {
+    if (linked) noduleLabel = `Peritoneal nodules attributed on imaging to this adnexal lesion (lesion #${source}) after other causes were considered`;
+    else if (otherLesion) noduleLabel = `Peritoneal nodules attributed on imaging to lesion #${source}. The current assessment is for lesion #${current}`;
+    else if (source) noduleLabel = `Peritoneal nodules attributed on imaging to lesion #${source}. Reconfirm the currently assessed lesion and its relationship to the nodules`;
+    else noduleLabel = "Peritoneal nodules were attributed to an adnexal lesion. Reconfirm whether that attribution applies to the current finding";
+  }
   const notes = [fluidLabel || "Confirm whether qualifying ascites is present and its cause", noduleLabel || "Confirm whether peritoneal nodules are present and their cause"];
   const earlier = [vals.peritoneal, vals.us_peritoneal].filter(Boolean);
   if (earlier.length) {
@@ -86,16 +99,25 @@ function peritonealFindings(vals) {
   }
   const positive = fluid === "qualifying_unexplained" || nodules === "unexplained" || linked;
   const clear = ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(fluid) && ["none", "other_cause"].includes(nodules);
-  const workup = linked ? "Arrange specialist clinical and imaging review to reconcile the adnexal lesion with the peritoneal nodules attributed to it."
-    : ["unexplained", "present_cause_uncertain", "lesion_attributed"].includes(nodules) ? "Promptly evaluate the peritoneal nodules with the interpreting clinician, investigate other causes and determine their relationship to the adnexal finding."
-    : positive ? "Investigate other causes of the unexplained peritoneal findings with the interpreting clinician."
-    : "Clarify the peritoneal findings and evaluate other causes of any abnormalities.";
-  const separateCause = [
-    fluid === "qualifying_other_cause" && "Continue clinical evaluation and management of the confirmed separate cause of the ascites.",
-    nodules === "other_cause" && "Continue clinical evaluation and management of the confirmed separate cause of the peritoneal nodules.",
-  ].filter(Boolean).join(" ");
-  const peritonealCare = [!clear && workup, separateCause].filter(Boolean).join(" ");
-  return { positive, clear, observation: notes.join(". ") + ".", peritonealCare, separateCause };
+  const fluidActions = {
+    none: "", nonqualifying: "", cul_de_sac_only: "",
+    qualifying_unexplained: "Investigate other causes of the unexplained ascites with the interpreting clinician.",
+    qualifying_other_cause: "Continue clinical evaluation and management of the confirmed separate cause of the ascites.",
+    qualifying_cause_uncertain: "Investigate the cause of the documented ascites with the interpreting clinician.",
+  };
+  const fluidCare = Object.hasOwn(fluidActions, fluid) ? fluidActions[fluid] : "Clarify whether qualifying ascites is present and evaluate its cause if confirmed.";
+  const noduleActions = {
+    none: "",
+    other_cause: "Continue clinical evaluation and management of the confirmed separate cause of the peritoneal nodules.",
+    unexplained: "Promptly evaluate the peritoneal nodules with the interpreting clinician, investigate other causes and determine their relationship to the adnexal finding.",
+    present_cause_uncertain: "Promptly evaluate the peritoneal nodules with the interpreting clinician to determine their cause and relationship to the adnexal finding.",
+    lesion_attributed: linked ? "Arrange specialist clinical and imaging review to reconcile the adnexal lesion with the peritoneal nodules attributed to it."
+      : otherLesion ? `Assess lesion #${source} and its attributed peritoneal nodules separately. Review the peritoneal findings in relation to the current lesion #${current}.`
+      : "Reconcile the peritoneal nodules with the interpreting clinician and confirm which lesion they are attributed to.",
+  };
+  const noduleCare = Object.hasOwn(noduleActions, nodules) ? noduleActions[nodules] : "Clarify whether peritoneal nodules are present and evaluate their cause if confirmed.";
+  const peritonealCare = [fluidCare, noduleCare].filter(Boolean).join(" ");
+  return { current, positive, clear, observation: notes.join(". ") + ".", peritonealCare };
 }
 
 function simpleMorphologyConflict(vals) {
@@ -123,7 +145,7 @@ const categories = {
 // These broader form choices do not document all v2022 descriptors. Report the new
 // target and the exam observations independently instead of applying the old combined shortcut.
 export function assessReclassifiedUS(vals, lesion) {
-  const { positive, observation, peritonealCare } = peritonealFindings(vals);
+  const { current, observation, peritonealCare } = peritonealFindings(vals);
   const finding = vals.us_finding;
   const plans = {
     normal: "Clarify whether a visualized ovary has no lesion or a physiologic follicle or corpus luteum is present. Confirm the physiologic features and menopausal context if applicable.",
@@ -133,24 +155,10 @@ export function assessReclassifiedUS(vals, lesion) {
     solid: "Confirm that at least 80% of the lesion is solid, excluding blood products and dermoid contents. Assess the outer contour, intralesional color score and broad or diffuse shadowing with the interpreting specialist.",
   };
   let plan = plans[finding] || "Select and characterize the current ultrasound finding with the interpreting clinician.";
-  const papillae = finding === "unilocular" && ["papillary_1_3", "papillary_4_plus"].includes(vals.us_solid_component);
-  const vascularSolid = finding === "multilocular" && ["papillary_1_3", "papillary_4_plus", "solid"].includes(vals.us_solid_component);
-  if (papillae) plan += " Confirm that each projection protrudes at least 3 mm and is surrounded by fluid on three sides.";
-  if ((papillae && vals.us_solid_component === "papillary_4_plus") ||
-      (vascularSolid && ["3", "4"].includes(String(vals.us_color_score))) ||
-      (finding === "solid" && (vals.us_solid_contour === "irregular" || String(vals.us_color_score) === "4"))) {
-    plan += " If these high-risk features are confirmed, refer to gynecologic oncology for care and imaging per its protocol.";
-  } else if (papillae || vascularSolid || (finding === "solid" && ["2", "3"].includes(String(vals.us_color_score)))) {
-    plan += " For confirmed intermediate-risk morphology, arrange gynecology with gynecologic-oncology consultation or care by a gynecologic oncologist. Imaging options include specialist ultrasound, O-RADS MRI or the oncologist’s protocol.";
-  } else if (finding === "unilocular" && vals.us_inner_wall === "smooth" && vals.us_solid_component === "none" && positiveNumber(vals.us_size) >= 10) {
-    plan += ` If confirmed smooth with no solid tissue and assessed independently of the peritoneal findings: ${lowRiskPlan}`;
-  }
-  if (positive && finding !== "normal" && plans[finding]) {
-    plan += " If specialist assessment establishes US 3 or 4 morphology with otherwise unexplained ascites or peritoneal nodules, refer to gynecologic oncology for care and imaging per its protocol.";
-  }
+  if (plans[finding]) plan += " Review the lesion with an ultrasound specialist and use the applicable ACR O-RADS US table row for clinical and imaging management.";
   if (vals.study_complete !== "yes") plan = "Confirm whether the ultrasound is diagnostic. If technical limitations prevent characterization of the intended target, select the technical assessment option.";
   const earlierScope = simpleApplicability.opts.find(option => option.value === vals.us_simple_applicability && !["applicable", "uncertain"].includes(option.value));
-  return { Assessment: "Final O-RADS US category pending", Lesion: lesion || "Current ultrasound finding needs characterization",
+  return { Assessment: "Final O-RADS US category pending", ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
     ...(earlierScope && { "Earlier target assessment": `${earlierScope.label}. Reassess applicability for the current target and address the earlier clinical finding separately.` }),
     "Peritoneal findings": observation,
     Management: peritonealCare || "Use the current lesion morphology to determine management. The separate peritoneal assessment does not establish an indication for escalation.",
@@ -158,8 +166,9 @@ export function assessReclassifiedUS(vals, lesion) {
 }
 
 export function assessSimpleOvarianCyst(vals) {
-  const { positive, clear, observation, peritonealCare, separateCause } = peritonealFindings(vals);
-  const info = { "Peritoneal findings": observation, Guideline: "ACR O-RADS US v2022" };
+  const { current, positive, clear, observation, peritonealCare } = peritonealFindings(vals);
+  const info = { ...(current && { "Assessed lesion number": String(current) }),
+    "Peritoneal findings": observation, Guideline: "ACR O-RADS US v2022" };
   const nodules = vals.us_peritoneal_nodules;
   const nodulesResolved = nodules === "none" || nodules === "other_cause";
   const pending = reason => ({ Assessment: "Final O-RADS US category pending", ...info,
@@ -235,5 +244,5 @@ export function assessSimpleOvarianCyst(vals) {
       ...(separateWorkup && { "Conditional cyst plan": conditional }), ...context,
       _severity: separateWorkup ? "warning" : severity };
   }
-  return { "O-RADS Category": category, "Malignancy Risk": risk, Lesion: lesion, ...info, Management: management, ...(separateCause && { "Separate peritoneal care": separateCause }), ...context, _severity: severity };
+  return { "O-RADS Category": category, "Malignancy Risk": risk, Lesion: lesion, ...info, Management: management, ...(peritonealCare && { "Separate peritoneal care": peritonealCare }), ...context, _severity: severity };
 }

@@ -10,12 +10,16 @@
  * - ACR O-RADS Resources
  */
 
-import { assessSimpleOvarianCyst, assessReclassifiedUS, hasUSPeritonealFindings, isSimpleFinding, isSimpleUS, menopauseRule, offersTechnicalUS, usesScopedUSExam, simpleApplicability, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
+import { assessSimpleOvarianCyst, assessReclassifiedUS, hasUSPeritonealFindings, isSimpleFinding, isSimpleUS, lesionNumber, menopauseRule, offersTechnicalUS, usesScopedUSExam, simpleApplicability, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
 
 const cystDescriptors = ["us_size", "us_inner_wall", "us_solid_component", "us_solid_contour", "us_color_score", "us_shadowing"];
 
+// A confirmed nodule association describes one lesion as documented on imaging.
+const clearAttributionOnChange = id => (vals, next) =>
+  vals.us_nodule_target && String(vals[id] ?? "") !== String(next ?? "") ? ["us_nodule_target"] : [];
+
 function clearOnPrimaryChange(vals, next) {
-  const wasScoped = isSimpleFinding(vals.us_finding) || hasUSPeritonealFindings(vals) || (offersTechnicalUS(vals) && vals.us_simple_applicability);
+  const wasScoped = isSimpleFinding(vals.us_finding) || vals.us_lesion_number || hasUSPeritonealFindings(vals) || (offersTechnicalUS(vals) && vals.us_simple_applicability);
   if (vals.us_finding === next || (!wasScoped && !isSimpleFinding(next))) return [];
   // The scoped observations belong to the same US exam and survive a change of lesion description.
   // An old combined answer must not activate a different lesion's legacy score.
@@ -75,7 +79,7 @@ Key concepts:
       type: "radio",
       clearOnChange: (vals, next) => {
         if (vals.modality === next) return [];
-        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || vals.us_simple_applicability || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal"];
+        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || vals.us_simple_applicability || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_lesion_number) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal"];
         return vals.peritoneal || vals.us_peritoneal ? ["peritoneal", "us_peritoneal"] : [];
       },
       opts: [
@@ -102,6 +106,18 @@ Key concepts:
     },
 
     // ========== ULTRASOUND FIELDS ==========
+    {
+      id: "us_lesion_number", label: "Lesion number on this ultrasound examination", type: "number", min: 1, step: 1,
+      subLabel: "Use a different positive whole number for each lesion, including lesions with identical size or appearance. To start another lesion, change this number first. The previous lesion details are cleared; this exam’s ascites and nodules are retained. A number is required to link nodules to a specific lesion.",
+      showIf: vals => vals.modality === "us" && (usesScopedUSExam(vals) || hasUSPeritonealFindings(vals) || Boolean(vals.us_lesion_number)),
+      clearOnChange: (vals, next) => {
+        const previous = lesionNumber(vals.us_lesion_number);
+        if (previous && previous === lesionNumber(next)) return [];
+        if (previous) return ["us_finding", "us_simple_applicability", "us_nodule_target", ...cystDescriptors, "peritoneal", "us_peritoneal"];
+        return vals.us_nodule_target ? ["us_nodule_target"] : [];
+      },
+    },
+
     // MENOPAUSAL STATUS
     {
       id: "us_menopausal",
@@ -154,6 +170,8 @@ Key concepts:
     // US CYST SIZE
     {
       id: "us_size",
+      clearOnChange: (vals, next) => Number(vals.us_size) > 0 && Number(vals.us_size) === Number(next)
+        ? [] : clearAttributionOnChange("us_size")(vals, next),
       label: "Lesion Size (cm)",
       type: "number",
       showIf: (vals) =>
@@ -165,6 +183,7 @@ Key concepts:
     // US INNER WALL (for cystic lesions)
     {
       id: "us_inner_wall",
+      clearOnChange: clearAttributionOnChange("us_inner_wall"),
       label: "Inner Wall/Septation Morphology",
       type: "radio",
       showIf: (vals) =>
@@ -180,6 +199,7 @@ Key concepts:
     // US SOLID COMPONENT
     {
       id: "us_solid_component",
+      clearOnChange: clearAttributionOnChange("us_solid_component"),
       label: "Solid Component (≥3mm)",
       type: "radio",
       showIf: (vals) =>
@@ -197,6 +217,7 @@ Key concepts:
     // US SOLID CONTOUR
     {
       id: "us_solid_contour",
+      clearOnChange: clearAttributionOnChange("us_solid_contour"),
       label: "Solid Lesion Outer Contour",
       type: "radio",
       showIf: (vals) => vals.modality === "us" && vals.us_finding === "solid",
@@ -209,6 +230,7 @@ Key concepts:
     // US COLOR SCORE
     {
       id: "us_color_score",
+      clearOnChange: clearAttributionOnChange("us_color_score"),
       label: "Color Score (Doppler Vascularity)",
       type: "radio",
       showIf: (vals) =>
@@ -227,6 +249,7 @@ Key concepts:
     // US ACOUSTIC SHADOWING (for solid)
     {
       id: "us_shadowing",
+      clearOnChange: clearAttributionOnChange("us_shadowing"),
       label: "Acoustic Shadowing",
       type: "radio",
       showIf: (vals) =>
@@ -417,7 +440,7 @@ Key concepts:
       u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf",
     },
     {
-      t: "ACR O-RADS US v2022 Governing Concepts, items 1 and 4. Applicability and menopausal status.",
+      t: "ACR O-RADS US v2022 Governing Concepts, items 1, 3 and 4. Applicability, separate lesion assessment and menopausal status.",
       u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Governing-Concepts.pdf",
     },
     {
