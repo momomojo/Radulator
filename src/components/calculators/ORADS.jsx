@@ -10,7 +10,7 @@
  * - ACR O-RADS Resources
  */
 
-import { ascitesOptions, assessUltrasound, needsUSMorphologyConfirmation, noduleOptions } from "./orads-ultrasound.js";
+import { ascitesOptions, assessUltrasound, diagnosticUS, needsUSMorphologyConfirmation, noduleOptions } from "./orads-ultrasound.js";
 
 // Changing the lesion description or its diagnostic completeness is still the same US exam.
 function usLesionFields() {
@@ -33,7 +33,7 @@ export const ORADS = {
     text: `O-RADS (Ovarian-Adnexal Reporting and Data System) is the ACR standardized system for risk-stratifying adnexal lesions.
 
 ULTRASOUND (O-RADS US v2022):
-• Category 0: Incomplete evaluation
+• Category 0: Technically inadequate evaluation of the lesion or an ovary expected to be visualized
 • Category 1: Normal ovary with no lesion at any menopausal status, or a physiologic follicle or corpus luteum in a premenopausal patient
 • Category 2: Almost certainly benign (<1% malignancy)
 • Category 3: Low risk (1% to <10% malignancy)
@@ -77,10 +77,15 @@ Key concepts:
       id: "study_complete",
       label: "Study Complete/Diagnostic",
       type: "radio",
-      clearOnChange: (vals) => vals.modality === "us" ? usLesionFields() : [],
+      clearOnChange: (vals, next) => vals.modality === "us" && !(diagnosticUS(vals) && diagnosticUS({ ...vals, study_complete: next })) ? usLesionFields() : [],
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
-        { value: "no", label: "No - Incomplete (Category 0)" },
+        { value: "no", label: "No - Incomplete (Category 0)", showIf: vals => vals.modality === "mri" },
+        { value: "us_one_visualized", label: "Only one ovary visualized — assess that ovary or its lesion", showIf: vals => vals.modality === "us" },
+        { value: "us_technical", label: "Technical factors prevent accurate characterization of the lesion’s risk features (US 0)", showIf: vals => vals.modality === "us" },
+        { value: "us_expected_not_seen", label: "Technically inadequate — an ovary expected to be visualized for this indication was not seen (US 0)", showIf: vals => vals.modality === "us" },
+        { value: "us_not_applicable", label: "Ovary absent or not expected to be visualized, with no other assessable ovary or adnexal lesion (not applicable)", showIf: vals => vals.modality === "us" },
+        { value: "us_indeterminate", label: "Clinical characterization uncertain, without documented technical inadequacy", showIf: vals => vals.modality === "us" },
       ],
     },
 
@@ -91,7 +96,7 @@ Key concepts:
       label: "Menopausal Status",
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
-      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
+      showIf: diagnosticUS,
       opts: [
         { value: "premenopausal", label: "Premenopausal" },
         { value: "postmenopausal", label: "Postmenopausal" },
@@ -103,10 +108,10 @@ Key concepts:
       id: "us_finding",
       label: "Primary US Finding",
       type: "radio",
-      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
+      showIf: diagnosticUS,
       clearOnChange: usLesionFields,
       opts: [
-        { value: "no_lesion", label: "Normal ovary with no adnexal lesion" },
+        { value: "no_lesion", label: "Visualized normal ovary with no adnexal lesion" },
         { value: "physiologic", label: "Physiologic ovarian follicle or corpus luteum in a premenopausal patient" },
         {
           value: "simple_ovarian_cyst",
@@ -127,7 +132,7 @@ Key concepts:
       id: "us_physiologic_pattern",
       label: "Physiologic ovarian pattern",
       type: "radio",
-      showIf: vals => vals.modality === "us" && vals.study_complete === "yes" && vals.us_finding === "physiologic",
+      showIf: vals => diagnosticUS(vals) && vals.us_finding === "physiologic",
       clearOnChange: ["us_morphology_baseline"],
       opts: [
         { value: "follicle", label: "Follicle (simple unilocular, anechoic, smooth ovarian cyst with no solid component or internal flow)" },
@@ -145,7 +150,7 @@ Key concepts:
       clearOnChange: ["us_morphology_baseline"],
       type: "number",
       showIf: (vals) =>
-        vals.modality === "us" && vals.study_complete === "yes" &&
+        diagnosticUS(vals) &&
         vals.us_finding &&
         !["no_lesion", "normal"].includes(vals.us_finding),
     },
@@ -157,7 +162,7 @@ Key concepts:
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" && vals.study_complete === "yes" &&
+        diagnosticUS(vals) &&
         (vals.us_finding === "unilocular" ||
           vals.us_finding === "multilocular"),
       opts: [
@@ -173,7 +178,7 @@ Key concepts:
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" && vals.study_complete === "yes" &&
+        diagnosticUS(vals) &&
         (vals.us_finding === "unilocular" ||
           vals.us_finding === "multilocular"),
       opts: [
@@ -190,7 +195,7 @@ Key concepts:
       label: "Solid Lesion Outer Contour",
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
-      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes" && vals.us_finding === "solid",
+      showIf: (vals) => diagnosticUS(vals) && vals.us_finding === "solid",
       opts: [
         { value: "smooth", label: "Smooth" },
         { value: "irregular", label: "Irregular" },
@@ -204,7 +209,7 @@ Key concepts:
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" && vals.study_complete === "yes" &&
+        diagnosticUS(vals) &&
         (vals.us_finding === "multilocular" ||
           vals.us_finding === "solid" ||
           (vals.us_solid_component && vals.us_solid_component !== "none")),
@@ -223,7 +228,7 @@ Key concepts:
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" && vals.study_complete === "yes" &&
+        diagnosticUS(vals) &&
         vals.us_finding === "solid" &&
         vals.us_solid_contour === "smooth",
       opts: [
@@ -331,7 +336,7 @@ Key concepts:
       subLabel: "For an anteverted or anteflexed uterus, fluid confined to the cul-de-sac below the fundus can be physiologic. Qualifying ascites extends beyond the cul-de-sac above the fundus. With a retroverted or retroflexed uterus, fluid confined between the uterus and urinary bladder can be physiologic. Qualifying ascites extends anterior and superior to the uterus. Select uncertain if the extent cannot be assessed.",
       clearOnChange: ["us_peritoneal", "peritoneal"],
       type: "radio",
-      showIf: (vals) => vals.modality === "us" && ["yes", "no"].includes(vals.study_complete),
+      showIf: (vals) => vals.modality === "us" && Boolean(vals.study_complete),
       opts: ascitesOptions,
     },
     {
@@ -340,7 +345,7 @@ Key concepts:
       subLabel: "Look for nodularity or focal thickening along the peritoneal lining or the serosal surface of the bowel.",
       clearOnChange: ["us_peritoneal", "peritoneal"],
       type: "radio",
-      showIf: (vals) => vals.modality === "us" && ["yes", "no"].includes(vals.study_complete),
+      showIf: (vals) => vals.modality === "us" && Boolean(vals.study_complete),
       opts: noduleOptions,
     },
     {
@@ -350,7 +355,7 @@ Key concepts:
       type: "radio",
       showIf: needsUSMorphologyConfirmation,
       opts: [
-        { value: "low_baseline", label: "US 1 or 2 on morphology" },
+        { value: "us2", label: "US 2 on morphology" },
         { value: "us3_4", label: "US 3 or 4 on morphology" },
         { value: "high_baseline", label: "US 5 on morphology alone" },
         { value: "unconfirmed", label: "Morphology category is unconfirmed" },
@@ -377,6 +382,7 @@ Key concepts:
     }
 
     if (modality === "us") return assessUltrasound(vals, computeORADSUS);
+    if (modality === "mri" && typeof study_complete === "string" && study_complete.startsWith("us_")) return { Error: "Select MRI exam completeness." };
 
     // Category 0: Incomplete
     if (study_complete === "no") {

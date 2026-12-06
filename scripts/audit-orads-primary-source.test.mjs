@@ -107,6 +107,7 @@ await Promise.all([
     "bf1bb1ef9c181db59357bd0ecb0c0f3c4d65886618ffb49755fafef613df2ddb",
     {
       1: [
+        "must consider other etiologies of ascites in categories 1–2",
         { start: "0 Incomplete Evaluation", end: "1 Normal Ovary", claims: [
           "cannot be accurately characterized due to technical factors", "Repeat US study or MRI",
         ] },
@@ -157,7 +158,18 @@ await Promise.all([
       "consider other etiologies of ascites in O-RADS categories 1 and 2"] }),
   checkPages("O-RADS-Ultrasound-v2022-Governing-Concepts.pdf", 152505,
     "93f746a69e0fcfc960af1afa8facff5da21cc9760bbfde496109baf57353738d",
-    { 1: ["7. Single largest diameter", "9. Management recommendations", "average risk and no acute symptoms"] }),
+    { 1: [
+      { start: "1. O-RADS Ultrasound", end: "2. Most nonvisualized", claims: [
+        "lesions involving (or suspected to involve) the ovaries and/or fallopian tubes, and paraovarian cysts",
+        "clearly identified as non-ovarian/non-tubal in origin",
+      ] },
+      { start: "2. Most nonvisualized", end: "3. In cases of multiple", claims: [
+        "Most nonvisualized and all absent ovaries are classified as “O-RADS: not applicable”",
+        "When only one ovary is visualized, it may be assessed per lexicon descriptors",
+        "when ovarian visualization is expected based on the indication for the exam but is not seen",
+      ] },
+      "7. Single largest diameter", "9. Management recommendations", "average risk and no acute symptoms",
+    ] }),
   checkPages("O-RADS-Ultrasound-v2022-Lexicon.pdf", 226627,
     "965f0bc8f92fb71968b55c042e7f7494b8baa507bbc3558ecfc834c0fbc593d9",
     { 1: [
@@ -179,7 +191,8 @@ await Promise.all([
   checkPages("O-RADS-Ultrasound-v2022-Report-Template.pdf", 279818,
     "5fdc5adf3f2a0416d077240aec794b37e4e4ac76f3338cfc5f6d09d9d3090f7d",
     { 1: ["O-RADS US: [0 / 1 / 2 / 3 / 4 / 5] Ascites: [None / Small / Moderate / Large] Peritoneal nodules: [None / Present]"],
-      5: ["O-RADS 3 Management", "for unexplained ascites or peritoneal nodules, upgrade to O-RADS 5"],
+      5: ["O-RADS 0 Management 0, incomplete evaluation due to technical factors. Repeat US or MRI",
+        "O-RADS 3 Management", "for unexplained ascites or peritoneal nodules, upgrade to O-RADS 5"],
       7: ["O-RADS 4 Management", "for unexplained ascites or peritoneal nodules, upgrade to O-RADS 5"] }),
 ]);
 
@@ -209,8 +222,6 @@ const ascites = "qualifying_unexplained";
 const nodules = "unexplained";
 for (const result of [
   simpleCyst("", "premenopausal"),
-  simpleCyst("8", "premenopausal", ascites),
-  simpleCyst("8", "premenopausal", "none", nodules),
   simpleCyst("10", "premenopausal", ascites, "none", { us_inner_wall: "irregular" }),
 ]) {
   deferred(result);
@@ -232,7 +243,7 @@ for (const [fluid, nodularity] of [
   ["uncertain", "none"], ["qualifying_cause_uncertain", "none"], ["nonqualifying", "uncertain"],
 ]) {
   const pending = simpleCyst("10", "", fluid, nodularity, historical);
-  deferred(pending);
+  pendingGrade(pending, /US 3\b/);
 }
 for (const [fluid, nodularity, expected] of [
   ["nonqualifying", "none", 3], ["qualifying_other_cause", "none", 3],
@@ -246,6 +257,7 @@ for (const [fluid, nodularity, expected] of [
 }
 const confirmedRange = ORADS.fields.find(field => field.id === "us_morphology_baseline");
 const rangeLabels = Object.fromEntries(confirmedRange.opts.map(({ value, label }) => [value, label]));
+assert.match(rangeLabels.us2, /US 2\b/);
 assert.equal(rangeLabels.us3_4, "US 3 or 4 on morphology");
 assert.equal(rangeLabels.high_baseline, "US 5 on morphology alone");
 assert.equal(rangeLabels.eligible_baseline, undefined, "the historical US 3-or-higher range is not a current choice");
@@ -265,6 +277,25 @@ function deferred(result) {
   for (const key of ["O-RADS Category", "Malignancy Risk", "Management"]) assert.equal(result[key], undefined, key);
 }
 
+function pendingGrade(result, morphology) {
+  assert.equal(result.Error, undefined, JSON.stringify(result));
+  assert.equal(result["O-RADS Category"], undefined);
+  assert.equal(result["Malignancy Risk"], undefined);
+  assert.match(result["Morphology assessment"], morphology);
+  assert.ok(result["Peritoneal findings"] && result.Management);
+  assert.doesNotMatch(result.Management, /no routine imaging|follow-up ultrasound in 12 months/i);
+}
+
+function investigateLow(result, score, observed) {
+  assert.ok(result["O-RADS Category"]?.startsWith("O-RADS US " + score + " - "), JSON.stringify(result));
+  assert.equal(result.Error, undefined);
+  assert.equal(result["Malignancy Risk"], undefined);
+  assert.equal(result["Morphology malignancy risk"], score === 1 ? "N/A" : "<1%");
+  assert.ok(result["Peritoneal findings"].includes(observed));
+  assert.match(result.Management, /other causes|another cause|separate cause/i);
+  assert.doesNotMatch(result.Management, /no routine imaging|follow-up ultrasound in 12 months|referral to gynecologic oncologist/i);
+}
+
 function highRisk(result, observed) {
   assert.match(result["O-RADS Category"], /US 5\b/);
   assert.match(result.Management, /referral to gynecologic oncologist/i);
@@ -272,20 +303,64 @@ function highRisk(result, observed) {
   if (observed) assert.ok(Object.values(result).some(text => String(text).includes(observed)), JSON.stringify(result));
 }
 
+// A numeric score requires an applicable target or the explicit technical indication
+// for US 0. The peritoneal observation is independently reportable in every case.
 for (const [observation, description] of [
   [{ us_ascites: ascites }, ascitesPresent],
   [{ us_peritoneal_nodules: nodules }, nodulePresent],
   [{ us_ascites: "qualifying_cause_uncertain" }, fluidField.opts.find(({ value }) => value === "qualifying_cause_uncertain").label],
 ]) {
-  const incomplete = { ...exam, ...observation, study_complete: "no" };
-  assert.equal(fluidField.showIf(incomplete), true);
-  assert.equal(noduleField.showIf(incomplete), true);
-  const result = ORADS.compute(incomplete);
-  assert.match(result["O-RADS Category"], /US 0\b/);
-  assert.ok(result["Peritoneal findings"].includes(description));
-  assert.match(result.Management, /additional imaging|repeat ultrasound|MRI/i);
-  assert.equal(result["Malignancy Risk"], undefined);
-  assert.doesNotMatch(result.Management, /oncolog/i);
+  for (const reason of ["us_technical", "us_expected_not_seen"]) {
+    const incomplete = { ...exam, ...observation, study_complete: reason };
+    assert.equal(fluidField.showIf(incomplete), true);
+    assert.equal(noduleField.showIf(incomplete), true);
+    const result = ORADS.compute(incomplete);
+    assert.match(result["O-RADS Category"], /US 0\b/);
+    assert.ok(result["Peritoneal findings"].includes(description));
+    assert.match(result.Management, /repeat ultrasound|repeat US/i);
+    assert.match(result.Management, /MRI/);
+    assert.equal(result["Malignancy Risk"], undefined);
+    assert.doesNotMatch(result.Management, /oncolog/i);
+  }
+  for (const reason of ["us_not_applicable", "us_indeterminate", "no", ""]) {
+    const result = ORADS.compute({ ...exam, ...observation, study_complete: reason });
+    assert.equal(result["O-RADS Category"], undefined);
+    assert.equal(result["Malignancy Risk"], undefined);
+    assert.ok(Object.values(result).some(text => String(text).includes(description)));
+    if (reason === "us_not_applicable") assert.match(result.Assessment, /not applicable/i);
+  }
+}
+const onlyVisualized = ORADS.compute({ ...exam, study_complete: "us_one_visualized", us_finding: "simple_ovarian_cyst", us_size: 8 });
+assert.match(onlyVisualized["O-RADS Category"], /US 2\b/);
+assert.match(onlyVisualized.Management, /12 months/i);
+assert.match(onlyVisualized["Exam scope"], /visualized ovary/i);
+investigateLow(ORADS.compute({ ...exam, study_complete: "us_one_visualized", us_finding: "simple_ovarian_cyst",
+  us_size: 8, us_peritoneal_nodules: nodules }), 2, nodulePresent);
+for (const result of [simpleCyst(4, ""), simpleCyst(5, "")]) {
+  assert.match(result["O-RADS Category"], /US 2\b/);
+  assert.match(result.Management, /confirm menopausal status/i);
+  assert.doesNotMatch(result.Management, /no routine|12 months/i);
+}
+for (const [fluid, nodularity] of [["", ""], ["uncertain", "none"], ["", "other_cause"]]) {
+  const result = simpleCyst(8, "", fluid, nodularity);
+  assert.match(result["O-RADS Category"], /US 2\b/);
+  assert.equal(result["Morphology malignancy risk"], "<1%");
+  assert.ok(result["Peritoneal findings"]);
+  assert.match(result.Management, /assess|clarify/i);
+  assert.doesNotMatch(result.Management, /no routine|12 months|oncolog/i);
+}
+// MRI continues to use its own pre-existing completeness control.
+const oldMRI = ORADS.compute({ modality: "mri", study_complete: "no" });
+assert.match(oldMRI["O-RADS Category"], /MRI 0\b/);
+const completeness = ORADS.fields.find(field => field.id === "study_complete");
+function visibleCompleteness(modality) {
+  return completeness.opts.filter(option => !option.showIf || option.showIf({ modality })).map(option => option.value);
+}
+assert.deepEqual(visibleCompleteness("mri"), ["yes", "no"]);
+assert.deepEqual(new Set(visibleCompleteness("us")), new Set(["yes", "us_one_visualized", "us_technical",
+  "us_expected_not_seen", "us_not_applicable", "us_indeterminate"]));
+for (const status of visibleCompleteness("us").filter(status => status !== "yes")) {
+  deferred(ORADS.compute({ modality: "mri", study_complete: status, mri_finding: "normal" }));
 }
 
 const physiologicField = ORADS.fields.find(field => field.id === "us_physiologic_pattern");
@@ -346,18 +421,27 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
         const input = { ...target, us_morphology_baseline: range };
         assert.equal(confirmedRange.showIf(input), false, JSON.stringify(input));
         const result = ORADS.compute(input);
-        deferred(result);
-        assert.ok(result.Error.includes(observed));
-        assert.match(result.Error, /other causes/i);
+        if (!range && (finding === "no_lesion" || (finding === "physiologic" && menopause === "premenopausal"))) {
+          investigateLow(result, 1, observed);
+        } else {
+          deferred(result);
+          assert.ok(result.Error.includes(observed));
+          assert.match(result.Error, /other causes/i);
+        }
       }
     }
   }
+  for (const [size, status, score] of [[3, "premenopausal", 1], [3, "postmenopausal", 2],
+    [3.01, "", 2], [5, "", 2], [8, "premenopausal", 2], [9.99, "postmenopausal", 2]]) {
+    investigateLow(assess({ us_finding: "simple_ovarian_cyst", us_size: size, us_menopausal: status }), score, observed);
+  }
+  // At ≤3 cm the missing menopausal status really does leave US 1 versus US 2 unresolved.
+  const uncertainCohort = assess({ us_finding: "simple_ovarian_cyst", us_size: 3 });
+  assert.equal(uncertainCohort["O-RADS Category"], undefined);
+  assert.ok(Object.values(uncertainCohort).some(text => String(text).includes(observed)));
   for (const morphology of establishedLow) {
     assert.equal(confirmedRange.showIf({ ...exam, ...morphology, ...positive }), false);
-    const result = assess(morphology);
-    deferred(result);
-    assert.ok(result.Error.includes(observed));
-    assert.match(result.Error, /other causes/i);
+    investigateLow(assess(morphology), 2, observed);
   }
   for (const morphology of [...eligible, ...independentlyHigh]) {
     assert.equal(confirmedRange.showIf({ ...exam, ...morphology, ...positive }), false, JSON.stringify(morphology));
@@ -384,9 +468,10 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
       assert.ok(pending.Error.includes(observed));
     }
     const low = assess(morphology, "low_baseline");
-    deferred(low);
-    assert.ok(low.Error.includes(observed));
-    assert.match(low.Error, /other causes/i);
+    pendingGrade(low, /US 1 or 2/);
+    assert.ok(low["Peritoneal findings"].includes(observed));
+    assert.match(low.Management, /other causes|another cause/i);
+    investigateLow(assess(morphology, "us2"), 2, observed);
     // Either the current 3/4 or the historical ≥3 range is sufficient only with a
     // qualifying peritoneal finding. Neither answer alone proves a baseline of US 5.
     for (const range of ["us3_4", "eligible_baseline"]) highRisk(assess(morphology, range), observed);
@@ -394,6 +479,38 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
     highRisk(high, observed);
     assert.match(Object.values(high).join(" "), /independently|morphology alone/i);
   }
+}
+// The ACR morphology row is fixed even if the cause of fluid or nodules is unresolved.
+// The reported grade is final only after determining whether the peritoneal criterion applies.
+for (const [grade, morphology] of [
+  [3, cyst("unilocular", "none", "smooth", 10)], [3, cyst("unilocular", "none", "smooth", 10.01)],
+  [3, cyst("unilocular", "none", "irregular", 8)],
+  [4, cyst("multilocular", "none", "irregular", 8)], [4, cyst("unilocular", "papillary_1_3", "", 8)],
+  [4, { ...cyst("multilocular", "solid", "", 8), us_color_score: "2" }],
+  [3, solid("smooth", "1")], [4, { ...solid("smooth", "2"), us_shadowing: "no" }],
+]) {
+  for (const finding of [{ us_ascites: "qualifying_cause_uncertain" }, { us_peritoneal_nodules: "present_cause_uncertain" }]) {
+    const pending = ORADS.compute({ ...exam, ...morphology, ...finding });
+    pendingGrade(pending, new RegExp("US " + grade + " on morphology\\b"));
+    assert.doesNotMatch(pending["Morphology assessment"], /range|[345] (?:to|or) [345]/i);
+  }
+  const clear = ORADS.compute({ ...exam, ...morphology });
+  assert.ok(clear["O-RADS Category"]?.startsWith("O-RADS US " + grade + " -"), JSON.stringify([morphology, clear]));
+  assert.equal(clear["Malignancy Risk"], grade === 3 ? "1% to <10%" : "10% to <50%");
+  if (grade === 3) assert.match(clear.Management, /gynecolog.*if not surgically excised.*within 6 months/i);
+  else assert.match(clear.Management, /gynecologic oncology consultation|gynecologic oncologist/i);
+  highRisk(ORADS.compute({ ...exam, ...morphology, us_ascites: ascites }), ascitesPresent);
+}
+// These stored descriptions span two ACR rows. Clearing the peritoneal concern
+// cannot establish locularity, the type of shadow, or the number of papillary projections.
+for (const [morphology, possible, discriminator] of [
+  [cyst("multilocular", "none", "smooth", 10), /US 3 or 4/, /locules/i],
+  [{ ...solid("smooth", "2"), us_shadowing: "yes" }, /US 3 or 4/, /broad or diffuse.*artifact/i],
+  [cyst("unilocular", "solid", "", 8), /US 4 or 5/, /papillary projections/i],
+]) {
+  const clear = ORADS.compute({ ...exam, ...morphology });
+  pendingGrade(clear, possible);
+  assert.match(clear.Management, discriminator);
 }
 for (const morphology of independentlyHigh) {
   for (const fluid of ["none", "uncertain"]) {
@@ -410,7 +527,8 @@ for (const fluid of ["none", "qualifying_other_cause", "uncertain"]) {
   for (const range of ["low_baseline", "us3_4", "eligible_baseline"]) {
     const retained = { ...followup, us_morphology_baseline: range };
     assert.equal(confirmedRange.showIf(retained), true);
-    deferred(ORADS.compute(retained));
+    const expectedRange = range === "low_baseline" ? /US 1 or 2/ : range === "us3_4" ? /US 3 or 4/ : /US 3 or higher|US 3.+5/;
+    pendingGrade(ORADS.compute(retained), expectedRange);
   }
   highRisk(ORADS.compute({ ...followup, us_morphology_baseline: "high_baseline" }),
     fluidField.opts.find(({ value }) => value === fluid).label);
