@@ -10,7 +10,7 @@
  * - ACR O-RADS Resources
  */
 
-import { assessSimpleOvarianCyst, assessReclassifiedUS, hasUSExamContext, hasScopeToReview, identifyUSLesion, scopeReviewContext, retainUSExamContext, isSimpleFinding, isSimpleUS, lesionNumber, resolvedScope, scopeDescriptorIds, menopauseRule, hasLegacyUSFinding, usesScopedUSExam, simpleApplicability, technicalScopeResolution, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
+import { assessSimpleOvarianCyst, assessReclassifiedUS, confirmedCystTissue, hasUSExamContext, hasScopeToReview, identifyUSLesion, scopeReviewContext, retainUSExamContext, isReclassifiedUS, isSimpleFinding, isSimpleUS, lesionNumber, resolvedScope, scopeDescriptorIds, menopauseRule, hasLegacyUSFinding, usesLesionColorScore, usesScopedUSExam, simpleApplicability, technicalScopeResolution, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
 
 const cystDescriptors = scopeDescriptorIds;
 
@@ -221,7 +221,11 @@ Key concepts:
     {
       id: "us_solid_component",
       updatesOnChange: keepDescriptorHistory("us_solid_component"),
-      clearOnChange: clearOnDescriptorChange("us_solid_component"),
+      clearOnChange: (vals, next) => {
+        const clear = clearOnDescriptorChange("us_solid_component")(vals, next);
+        return isReclassifiedUS(vals) && vals.us_solid_component !== next && vals.us_color_score
+          ? [...clear, "us_color_score"] : clear;
+      },
       label: "Solid Component (≥3mm)",
       type: "radio",
       showIf: (vals) =>
@@ -230,9 +234,12 @@ Key concepts:
           vals.us_finding === "multilocular"),
       opts: [
         { value: "none", label: "None" },
-        { value: "papillary_1_3", label: "Papillary projections (1-3)" },
-        { value: "papillary_4_plus", label: "Papillary projections (≥4)" },
-        { value: "solid", label: "Solid component present" },
+        ...[
+          { value: "papillary_1_3", label: "Papillary projections (1-3)" },
+          { value: "papillary_4_plus", label: "Papillary projections (≥4)" },
+          { value: "solid", label: "Solid component present" },
+        ].map(option => ({ ...option, showIf: vals => !isReclassifiedUS(vals) })),
+        ...confirmedCystTissue.map(option => ({ ...option, showIf: isReclassifiedUS })),
       ],
     },
 
@@ -262,12 +269,10 @@ Key concepts:
         (vals.us_finding === "multilocular" ||
           vals.us_finding === "solid" ||
           (vals.us_solid_component && vals.us_solid_component !== "none")),
-      opts: [
-        { value: "1", label: "CS 1 - No flow" },
-        { value: "2", label: "CS 2 - Minimal flow" },
-        { value: "3", label: "CS 3 - Moderate flow" },
-        { value: "4", label: "CS 4 - Very strong flow" },
-      ],
+      opts: ["No", "Minimal", "Moderate", "Very strong"].flatMap((flow, i) => [
+        { value: String(i + 1), label: `CS ${i + 1} - ${flow} flow`, showIf: vals => !usesLesionColorScore(vals) },
+        { value: `lesion_${i + 1}`, label: `CS ${i + 1} - ${flow} flow within the lesion (exclude adjacent ovarian flow)`, showIf: usesLesionColorScore },
+      ]),
     },
 
     // US ACOUSTIC SHADOWING (for solid)
@@ -419,8 +424,11 @@ Key concepts:
         (field.id === "us_finding" || cystDescriptors.includes(field.id)) && vals[field.id] && field.showIf(vals));
       const lesion = descriptors.flatMap(field => {
         if (field.id === "us_size") return Number(vals.us_size) > 0 && Number.isFinite(Number(vals.us_size)) ? [`${vals.us_size} cm`] : [];
-        const label = field.opts.find(option => option.value === String(vals[field.id]))?.label;
-        return label ? [field.id === "us_finding" ? label : `${field.label}: ${label}`] : [];
+        const option = field.opts.find(item => item.value === String(vals[field.id]));
+        if (!option) return [];
+        if (field.id === "us_finding") return [option.label];
+        const earlier = option.showIf && !option.showIf(vals);
+        return [`${earlier ? "Earlier " : ""}${field.label}: ${option.label}`];
       }).join(". ");
       return assessReclassifiedUS(vals, lesion);
     }

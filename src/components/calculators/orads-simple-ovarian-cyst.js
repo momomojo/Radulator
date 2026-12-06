@@ -9,8 +9,18 @@ export const usesScopedUSExam = vals => isSimpleUS(vals) || (vals.modality === "
 
 export const hasUSPeritonealFindings = vals => vals.modality === "us" && Boolean(vals.us_ascites || vals.us_peritoneal_nodules);
 export const hasUSExamContext = vals => vals.modality === "us" && Boolean(hasUSPeritonealFindings(vals) ||
-  vals.us_exam_context === true || vals.us_scope_history?.length || vals.us_simple_applicability || vals.us_peritoneal || vals.us_lesion_number);
-const isReclassifiedUS = vals => vals.study_complete === "yes" && hasLegacyUSFinding(vals.us_finding) && hasUSExamContext(vals);
+  vals.us_exam_context === true || vals.us_scope_history?.length || vals.us_simple_applicability || vals.us_peritoneal || vals.us_lesion_number ||
+  hasConfirmedTissue(vals) || ["lesion_1", "lesion_2", "lesion_3", "lesion_4"].includes(vals.us_color_score));
+export const isReclassifiedUS = vals => vals.study_complete === "yes" && hasLegacyUSFinding(vals.us_finding) && hasUSExamContext(vals);
+const tissueDefinition = "solid tissue protruding ≥3 mm from the wall or septum into the cyst lumen, excluding blood products and dermoid contents";
+export const confirmedCystTissue = [
+  { value: "papillae_1_3_confirmed", label: `1–3 true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
+  { value: "papillae_4_plus_confirmed", label: `4 or more true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
+  { value: "nonpapillary_confirmed", label: `No papillary projections, but a solid component is present (${tissueDefinition})` },
+  { value: "tissue_confirmed", label: `A solid component is present, but papillary count has not been established (${tissueDefinition})` },
+];
+const hasConfirmedTissue = vals => confirmedCystTissue.some(option => option.value === vals.us_solid_component);
+export const usesLesionColorScore = vals => isReclassifiedUS(vals) && vals.us_finding === "multilocular" && hasConfirmedTissue(vals);
 const showSeparateFindings = vals => usesScopedUSExam(vals) || hasUSExamContext(vals);
 
 export function lesionNumber(value) {
@@ -340,18 +350,76 @@ function positiveNumber(raw) {
 }
 
 const lowRiskPlan = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
+const intermediateRiskPlan = "Evaluation by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist. Imaging options include specialist ultrasound if available, MRI with an O-RADS MRI score, or imaging per gynecologic oncology protocol.";
+const highRiskPlan = "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.";
+const conditionalHighRiskCare = "refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol";
 const multipleLesionPlan = "This assessment covers one target. For multiple or bilateral lesions, record each eligible lesion’s own score and plan. Guide overall management by the lesion with the highest O-RADS US score and give separate recommendations when care is independent.";
 const categories = {
   1: ["O-RADS US 1 - Normal/Physiologic", "N/A", "success"],
   2: ["O-RADS US 2 - Almost Certainly Benign", "<1%", "success"],
   3: ["O-RADS US 3 - Low Risk", "1% to <10%", "warning"],
+  4: ["O-RADS US 4 - Intermediate Risk", "10% to <50%", "danger"],
   5: ["O-RADS US 5 - High Risk", "≥50%", "danger"],
 };
 
-// These broader form choices do not document all v2022 descriptors. Report the new
-// target and the exam observations independently instead of applying the old combined shortcut.
+// In an eligible cyst with confirmed solid tissue, both cystic pathways start at US 4.
+// Only the unilocular papillary count or the bi-/multilocular intralesional color score
+// can distinguish US 4 from US 5 on morphology alone (ACR assessment table, p. 1).
+function cystTissueAssessment(vals, info, peritoneum) {
+  const unilocular = vals.us_finding === "unilocular";
+  if (!unilocular && vals.us_finding !== "multilocular") return;
+  const component = vals.us_solid_component;
+  const confirmed = hasConfirmedTissue(vals);
+  const historical = ["solid", "papillary_1_3", "papillary_4_plus"].includes(component);
+  if (!confirmed && !historical) return;
+  const { current, qualifyingFindings, clearForCurrentLesion, peritonealCare } = peritoneum;
+  const competingSolid = Boolean(vals.us_solid_contour || vals.us_shadowing);
+  const count = ["papillae_4_plus_confirmed", "papillary_4_plus"].includes(component) ? 5 :
+    ["papillae_1_3_confirmed", "papillary_1_3", "nonpapillary_confirmed"].includes(component) ? 4 : null;
+  const colorGrade = ["lesion_1", "lesion_2"].includes(vals.us_color_score) ? 4 :
+    ["lesion_3", "lesion_4"].includes(vals.us_color_score) ? 5 : null;
+  const morphology = unilocular ? count : colorGrade;
+  const established = confirmed && !competingSolid;
+  const grade = established && (morphology === 5 || qualifyingFindings ? 5 : clearForCurrentLesion && morphology);
+  const common = { ...info, ...(peritonealCare && { "Separate peritoneal care": peritonealCare }), "Overall management": multipleLesionPlan };
+  if (grade) {
+    const [category, risk, severity] = categories[grade];
+    const basis = grade === 5 && morphology !== 5
+      ? `This cyst with confirmed solid tissue is at least US 4 by morphology. With ${qualifyingFindings}, the final category is US 5.`
+      : `The confirmed cyst morphology independently establishes O-RADS US ${grade}.`;
+    return { "O-RADS Category": current ? `${category} (lesion #${current})` : category,
+      "Lesion malignancy risk": risk, ...common, "Morphology assessment": basis,
+      Management: grade === 5 ? highRiskPlan : intermediateRiskPlan, _severity: severity };
+  }
+  const qualifier = established && morphology === 4
+    ? "Clarify the outstanding peritoneal findings to distinguish final US 4 from US 5."
+    : unilocular
+    ? "Confirm the number of true papillary projections. Four or more establish US 5 at any size or color score."
+    : "Confirm the intralesional color score. CS 1–2 indicates US 4 and CS 3–4 indicates US 5 when a solid component is confirmed.";
+  let assessment, management;
+  if (established) {
+    assessment = morphology === 4 ? "O-RADS US 4 by morphology. The final category depends on the peritoneal findings."
+      : "At least O-RADS US 4 by morphology. The final category is US 4 or 5.";
+    management = `${intermediateRiskPlan} If US 5 is established by morphology or qualifying peritoneal findings, ${conditionalHighRiskCare}.`;
+  } else {
+    assessment = competingSolid ? "Reconcile the cystic finding with the recorded primarily solid lesion descriptors."
+      : "The earlier solid-component selection needs confirmation using the ACR tissue definitions.";
+    if (morphology === 5 || qualifyingFindings) {
+      const criterion = qualifyingFindings ? `cystic solid tissue with ${qualifyingFindings}` :
+        unilocular ? "a unilocular cyst with four or more true papillary projections" : "solid tissue in a bi- or multilocular cyst with intralesional CS 3–4";
+      management = `If ${criterion} is confirmed for this target, assign US 5, ${conditionalHighRiskCare}.`;
+    } else {
+      const level = morphology === 4 ? "US 4 by morphology" : "at least US 4 by morphology";
+      management = `If the reported cystic solid component and its descriptors are confirmed, the lesion is ${level}. In that case, arrange evaluation by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist. If morphology or qualifying peritoneal findings establish US 5, ${conditionalHighRiskCare}.`;
+    }
+  }
+  return { Assessment: "Final O-RADS US category pending", ...common, "Morphology assessment": assessment,
+    Management: management, "Lesion management": qualifier, _severity: "warning" };
+}
+
 export function assessReclassifiedUS(vals, lesion) {
-  const { current, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare } = peritonealFindings(vals);
+  const peritoneum = peritonealFindings(vals);
+  const { current, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare } = peritoneum;
   const { eligible, earlier, outstanding } = scopeAssessment(vals);
   const finding = vals.us_finding;
   const info = { ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
@@ -362,6 +430,8 @@ export function assessReclassifiedUS(vals, lesion) {
     const next = "Confirm that this diagnostic target is eligible for O-RADS US malignancy risk assessment.";
     return { Assessment: "O-RADS US eligibility pending", ...info, Management: [next, peritonealCare].filter(Boolean).join(" "), _severity: "warning" };
   }
+  const tissue = cystTissueAssessment(vals, info, peritoneum);
+  if (tissue) return tissue;
   const plans = {
     normal: "Clarify whether a visualized ovary has no lesion or a physiologic follicle or corpus luteum is present. Confirm the physiologic features and menopausal context if applicable.",
     classic_benign: "Confirm the specific ovarian or extraovarian diagnosis and typical features using the ACR Classic Benign Lesions table on page 2. Recharacterize atypical features.",
@@ -384,6 +454,12 @@ export function assessReclassifiedUS(vals, lesion) {
       : `If this lesion’s morphology is confirmed as O-RADS US 3–5, the final category with ${qualifyingFindings} is O-RADS US 5. In that case, refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol. If morphology is US 1 or 2, investigate other causes of the peritoneal findings.`;
   } else {
     next = "Confirm whether unexplained qualifying ascites or peritoneal nodules apply to this lesion before finalizing its category and management.";
+  }
+  if (finding === "solid" && (vals.us_solid_contour === "irregular" || String(vals.us_color_score) === "4")) {
+    const features = [vals.us_solid_contour === "irregular" && "an irregular outer contour",
+      String(vals.us_color_score) === "4" && "very strong intralesional flow (CS 4, excluding adjacent ovarian flow)"].filter(Boolean).join(" or ");
+    const high = `If at least 80% of the lesion is confirmed as solid tissue excluding blood products and dermoid contents, and ${features} is confirmed, assign US 5 and ${conditionalHighRiskCare}.`;
+    next = `${high} ${next}`;
   }
   return { Assessment: "Final O-RADS US category pending", ...info,
     Management: [next, peritonealCare].filter(Boolean).join(" "),
@@ -454,7 +530,7 @@ export function assessSimpleOvarianCyst(vals) {
     "Conditional cyst plan": `Cyst-specific plan if peritoneal assessment confirms US 3 — ${lowRiskPlan}`,
     "Management context": "Initial management guidance is for average-risk patients without acute symptoms." };
   let management;
-  if (grade === 5) management = "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.";
+  if (grade === 5) management = highRiskPlan;
   else if (grade === 3) management = lowRiskPlan;
   else if (size > 3 && size <= 5 && unknown) management = "Confirm menopausal status to determine the initial follow-up recommendation.";
   else if (size > 5 || (!pre && size > 3)) management = "Follow-up ultrasound in 12 months";

@@ -622,6 +622,56 @@
       "id": "preserve-open-exclusion-when-assessing-other-target",
       "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_menopausal": "premenopausal", "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1, "disposition": "open"}], "us_lesion_number": "2", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_size": "10", "us_simple_applicability": "different_target_applicable", "us_scope_decision_target": {"lesion": 2, "finding": "simple_ovarian_cyst", "study": "yes", "descriptors": {"us_size": 10}}},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3"}, {"key": "Earlier target assessment", "includes": "own clinical pathway"}]}
+    },
+    {
+      "id": "four-confirmed-papillae-clear-peritoneum",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_exam_context": true, "us_solid_component": "papillae_4_plus_confirmed", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"diagnosticEligibility": true, "context": 1, "lesion": null, "finding": "unilocular", "study": "yes", "descriptors": {"us_solid_component": "papillae_4_plus_confirmed"}}},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5 -"}]}
+    },
+    {
+      "id": "four-confirmed-papillae-peritoneum-unassessed",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_exam_context": true, "us_solid_component": "papillae_4_plus_confirmed", "us_ascites": "", "us_peritoneal_nodules": "", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"diagnosticEligibility": true, "context": 1, "lesion": null, "finding": "unilocular", "study": "yes", "descriptors": {"us_solid_component": "papillae_4_plus_confirmed"}}},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5 -"}]}
+    },
+    {
+      "id": "one-to-three-confirmed-papillae-clear",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_exam_context": true, "us_solid_component": "papillae_1_3_confirmed", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"diagnosticEligibility": true, "context": 1, "lesion": null, "finding": "unilocular", "study": "yes", "descriptors": {"us_solid_component": "papillae_1_3_confirmed"}}},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4 -"}]}
+    },
+    {
+      "id": "confirmed-nonpapillary-tissue-with-unexplained-ascites",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_exam_context": true, "us_solid_component": "nonpapillary_confirmed", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"diagnosticEligibility": true, "context": 1, "lesion": null, "finding": "unilocular", "study": "yes", "descriptors": {"us_solid_component": "nonpapillary_confirmed"}}},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5 -"}]}
+    },
+    {
+      "id": "one-to-three-confirmed-papillae-uncertain-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_exam_context": true, "us_solid_component": "papillae_1_3_confirmed", "us_ascites": "none", "us_peritoneal_nodules": "uncertain", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"diagnosticEligibility": true, "context": 1, "lesion": null, "finding": "unilocular", "study": "yes", "descriptors": {"us_solid_component": "papillae_1_3_confirmed"}}},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}]}
+    },
+    {
+      "id": "four-confirmed-papillae-without-eligibility",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_exam_context": true, "us_solid_component": "papillae_4_plus_confirmed", "us_ascites": "none", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}]}
+    },
+    {
+      "id": "septated-cyst-confirmed-tissue-cs2",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular", "us_exam_context": true, "us_solid_component": "tissue_confirmed", "us_color_score": "lesion_2", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"diagnosticEligibility": true, "context": 1, "lesion": null, "finding": "multilocular", "study": "yes", "descriptors": {"us_solid_component": "tissue_confirmed", "us_color_score": "lesion_2"}}},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4 -"}]}
+    },
+    {
+      "id": "septated-cyst-confirmed-tissue-cs3",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular", "us_exam_context": true, "us_solid_component": "tissue_confirmed", "us_color_score": "lesion_3", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"diagnosticEligibility": true, "context": 1, "lesion": null, "finding": "multilocular", "study": "yes", "descriptors": {"us_solid_component": "tissue_confirmed", "us_color_score": "lesion_3"}}},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5 -"}]}
+    },
+    {
+      "id": "legacy-four-papillae-need-current-tissue-confirmation",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_exam_context": true, "us_solid_component": "papillary_4_plus", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"diagnosticEligibility": true, "context": 1, "lesion": null, "finding": "unilocular", "study": "yes", "descriptors": {"us_solid_component": "papillary_4_plus"}}},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Management", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}]}
+    },
+    {
+      "id": "septated-high-doppler-with-opposed-solid-contour",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular", "us_exam_context": true, "us_solid_component": "tissue_confirmed", "us_color_score": "lesion_3", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"diagnosticEligibility": true, "context": 1, "lesion": null, "finding": "multilocular", "study": "yes", "descriptors": {"us_solid_component": "tissue_confirmed", "us_color_score": "lesion_3", "us_solid_contour": "smooth"}}, "us_solid_contour": "smooth"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Management", "includes": "CS 3"}, {"key": "Morphology assessment", "includes": "Reconcile"}]}
     }
   ]
 }

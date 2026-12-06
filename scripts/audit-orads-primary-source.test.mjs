@@ -60,6 +60,11 @@ function checkTable(items) {
   assert.equal(cell(149, 403, 650, 666), compact("Lesion features relevant for risk stratification cannot be accurately characterized due to technical factors"));
   assert.equal(cell(403, 588, 650, 666), compact("Repeat US study or MRI"));
   assert.equal(cell(40, 65, 240, 250), "5");
+  assert.equal(cell(70, 148, 236, 244), compact("[≥50%]"));
+  assert.equal(cell(149, 403, 265, 274), compact("Unilocular cyst, ≥4 pps, any size, any CS"));
+  assert.equal(cell(149, 403, 254, 263), compact("Bi- or multilocular cyst with solid component(s), any size, CS 3–4"));
+  assert.equal(cell(149, 403, 242, 250), compact("Solid lesion, ± shadowing, smooth, any size, CS 4"));
+  assert.equal(cell(149, 403, 230, 238), compact("Solid lesion, irregular, any size, any CS"));
   assert.equal(cell(149, 403, 217, 226), compact("Ascites and/or peritoneal nodules††"));
   assert.equal(cell(32, 588, 57, 64), compact("†† Not due to other malignant or non-malignant etiologies; specifically, must consider other etiologies of ascites in categories 1–2."));
   assert.equal(cell(403, 588, 246, 254), compact("Imaging: Per gyn-oncologist protocol"));
@@ -102,8 +107,13 @@ function checkTable(items) {
   assert.equal(cell(40, 65, 327, 335), "4");
   assert.equal(cell(70, 148, 319, 326), compact("[10 – <50%]"));
   assert.equal(cell(149, 403, 280, 288), compact("Solid lesion, non-shadowing Smooth, any size, CS 2–3"));
-  assert.ok(cell(296, 403, 321, 330).includes(compact("<4 pps or solid component(s)")));
-  assert.ok(cell(403, 588, 324, 348).includes(compact("MRI (with O–RADS MRI score)")));
+  assert.equal(cell(149, 295, 312, 330), compact("Unilocular cyst with solid component(s)"));
+  assert.equal(cell(296, 403, 310, 330), compact("<4 pps or solid component(s) not considered a pp; any size"));
+  assert.equal(cell(149, 295, 292, 309), compact("Bi- or multilocular cyst with solid component(s)"));
+  assert.equal(cell(296, 403, 292, 309), compact("Any size, CS 1–2"));
+  const imagingOptions = cell(403, 588, 324, 348);
+  for (const option of ["US specialist (if available)", "MRI (with O–RADS MRI score)", "Per gyn–oncologist protocol"])
+    assert.ok(imagingOptions.includes(compact(option)));
   assert.equal(cell(403, 588, 297, 313), compact("Clinical: Gynecologist with gyn–oncologist consultation or solely by gyn–oncologist"));
   for (const size of [10, 10.01]) {
     for (const status of ["premenopausal", "postmenopausal", ""]) {
@@ -130,6 +140,7 @@ await Promise.all([
       const caption = compact(items.filter(({ transform: [, , , , x, y] }) =>
         x >= 80 && x < 550 && y >= 140 && y < 225).map(item => item.str).join(" "));
       assert.ok(caption.startsWith("Figure18:"), "committee article p. 21, Figure 18 caption");
+      assert.ok(caption.includes(compact("cysts with numerous papillary projections (four or more)")));
       const ascitesRule = caption.split(".").find(sentence => sentence.includes(compact("presence of ascites")));
       assert.match(ascitesRule, /ascites.*notattributabletoanothercause.*coexistentO-RADSUS3–5lesion.*warrantinganO-RADSUS5score/i);
       assert.ok(caption.includes(compact("When either ascites or peritoneal nodules are seen with an O-RADS US 1 or 2 lesion, other causes must be considered.")),
@@ -156,7 +167,12 @@ await Promise.all([
       "average risk and no acute symptoms"] }),
   checkPdf("O-RADS-Ultrasound-v2022-Lexicon.pdf", 226627,
     "965f0bc8f92fb71968b55c042e7f7494b8baa507bbc3558ecfc834c0fbc593d9",
-    { 1: ["Simple cyst: anechoic and smooth inner walls", "Maximum diameter Largest diameter regardless of the plane in which it is obtained"],
+    { 1: ["Simple cyst: anechoic and smooth inner walls", "Maximum diameter Largest diameter regardless of the plane in which it is obtained",
+        "Lesion with at least 80% solid tissue (based on echogenicity and echotexture)"],
+      2: ["protrudes into cyst cavity ≥ 3 mm in height", "Excludes blood products and dermoid cyst contents",
+        "Papillary projection As above and surrounded by fluid on 3 sides Number important for risk stratification (< 4 vs. ≥ 4)",
+        "Numeric overall subjective assessment of lesion vascularity on color or power Doppler",
+        "Does not include flow in surrounding ovarian parenchyma"],
       3: ["pouch of Douglas and below uterine fundus when anteverted/anteflexed", "between uterus and urinary bladder when retroverted/retroflexed",
         "beyond pouch of Douglas or cul-de-sac and above uterine fundus when anteverted/anteflexed",
         "anterior/superior to uterus when retroverted/retroflexed", "peritoneal lining or along the serosal surface of bowel"] }),
@@ -526,6 +542,120 @@ const previouslyUnilocular = setField(diagnostic, "us_finding", "unilocular");
 const technicalReview = setField(previouslyUnilocular, "study_complete", "us_simple_technical");
 category(ORADS.compute(setField(technicalReview, "us_simple_applicability", "technical_tubal")), 0);
 const initialCyst = setField(setField(diagnostic, "us_finding", "simple_ovarian_cyst"), "us_simple_applicability", "applicable");
+// A new numbered target with definitive papillary morphology has its own care.
+// Neither lesion diameter, Doppler color score nor a separate abnormality is a
+// prerequisite for the unilocular >=4 row.
+const priorLesion = setField(setField(setField(initialCyst, "us_lesion_number", "1"), "us_size", "8"), "us_ascites", "none");
+const nextLesion = setField(setField(setField(priorLesion, "us_peritoneal_nodules", "none"), "us_lesion_number", "2"), "us_finding", "unilocular");
+const solidField = ORADS.fields.find(field => field.id === "us_solid_component" && field.showIf(nextLesion));
+function requireOncology(plan) {
+  assert.match(plan, /(?:refer|management by|managed by|clinical.{0,8})[^.]{0,70}(?:gynecologic|gyn)[ -]?oncolog/i);
+  assert.match(plan, /imaging[^.]{0,65}protocol|protocol[^.]{0,50}imaging/i);
+}
+function requireUS4Care(plan) {
+  assert.match(plan, /gynecolog[^.]{0,85}(?:consult|oncol)/i);
+  assert.match(plan, /specialist.{0,25}(?:ultrasound|US)|(?:ultrasound|US).{0,15}specialist/i);
+  assert.match(plan, /MRI.{0,35}O-RADS MRI/i);
+  assert.match(plan, /protocol/i);
+}
+for (const [component, baseline] of [["papillae_1_3_confirmed", 4], ["papillae_4_plus_confirmed", 5], ["nonpapillary_confirmed", 4]]) {
+  const option = solidField.opts.find(choice => choice.value === component);
+  assert.ok(option, component);
+  const words = [solidField.label, solidField.subLabel, solidField.helpText, option.label].join(" ");
+  for (const criterion of [/(?:≥|at least)\s*3\s*mm/i, /wall|sept/i, /lumen|cavit/i, /blood|clot/i, /dermoid/i])
+    assert.match(words, criterion);
+  if (component !== "nonpapillary_confirmed") assert.match(words, /fluid.{0,30}(?:3|three) sides|(?:3|three) sides.{0,20}fluid/i);
+  const entered = setField(nextLesion, "us_solid_component", component);
+  noLesionDirectedAdvice(ORADS.compute(entered));
+  const eligible = setField(entered, "us_simple_applicability", "diagnostic_adnexal");
+  assert.ok(!eligible.us_size && !eligible.us_color_score);
+  for (const [fluid, nodules, source, score] of [
+    ["none", "none", "", baseline], ["qualifying_other_cause", "other_cause", "", baseline],
+    ["none", "lesion_attributed", "1", baseline], ["none", "lesion_attributed", "2", 5],
+    ["qualifying_unexplained", "none", "", 5], ["none", "unexplained", "", 5],
+    ["qualifying_cause_uncertain", "none", "", baseline === 5 ? 5 : null],
+    ["none", "lesion_attributed", "", baseline === 5 ? 5 : null],
+  ]) {
+    let state = setField(setField(eligible, "us_ascites", fluid), "us_peritoneal_nodules", nodules);
+    if (source) state = setField(state, "us_nodule_target", source);
+    const result = ORADS.compute(state);
+    assert.equal(result["Assessed lesion number"], "2");
+    if (score === null) {
+      pending(result);
+      assert.equal(result["Lesion malignancy risk"], undefined);
+      assert.match(result["Morphology assessment"], /US 4\b/i);
+    } else {
+      category(result, score);
+      assert.equal(result["Lesion malignancy risk"], score === 5 ? "≥50%" : "10% to <50%");
+    }
+    if (score === 5) requireOncology(result.Management);
+    else requireUS4Care([result.Management, result["Lesion management"]].join(" "));
+    assert.doesNotMatch(result.Management, /6 months|12 months|no routine follow-up/i);
+    if (source === "1") assert.match(result["Peritoneal findings"], /lesion #1.*current.*lesion #2/i);
+  }
+  const excluded = ORADS.compute(setField(eligible, "us_simple_applicability", "ectopic"));
+  noLesionDirectedAdvice(excluded);
+  assert.match(excluded.Management, /ectopic pregnancy/i);
+}
+// In a septated cyst with confirmed tissue, lesion vascularity determines the
+// morphology category, even when four or more papillae are present.
+const septatedTarget = setField(nextLesion, "us_finding", "multilocular");
+for (const tissue of ["tissue_confirmed", "papillae_4_plus_confirmed"]) {
+  const observed = setField(septatedTarget, "us_solid_component", tissue);
+  const colors = ORADS.fields.find(field => field.id === "us_color_score" && field.showIf(observed));
+  for (const [index, grade] of [[1, 4], [2, 4], [3, 5], [4, 5]]) {
+    const color = "lesion_" + index;
+    const option = colors.opts.find(choice => choice.value === color && (!choice.showIf || choice.showIf(observed)));
+    assert.match(option?.label ?? "", /lesion/i);
+    assert.match(option.label, /exclud.*(?:adjacent|surrounding).*ovar/i);
+    const measured = setField(setField(observed, "us_color_score", color), "us_simple_applicability", "diagnostic_adnexal");
+    const clearReport = ORADS.compute(measured);
+    category(clearReport, grade);
+    if (grade === 5) requireOncology(clearReport.Management);
+    else requireUS4Care(clearReport.Management);
+    if (grade === 5) {
+      const conflictingShape = ORADS.compute({ ...measured, us_solid_contour: "smooth" });
+      pending(conflictingShape);
+      assert.match(conflictingShape.Management, /(?:lesion(?:al)?|intralesional).{0,18}(?:color score|CS).{0,8}3.{0,5}4/i);
+      assert.doesNotMatch(conflictingShape.Management, /(?:four or more|≥4) (?:true )?papill/i);
+      requireOncology(conflictingShape.Management);
+    }
+    const upgraded = ORADS.compute(setField(measured, "us_ascites", "qualifying_unexplained"));
+    category(upgraded, 5);
+    requireOncology(upgraded.Management);
+  }
+  const approved = setField(observed, "us_simple_applicability", "diagnostic_adnexal");
+  for (const color of ["", "3"]) {
+    const unresolved = ORADS.compute({ ...approved, us_color_score: color });
+    pending(unresolved);
+    assert.equal(unresolved["Lesion malignancy risk"], undefined);
+    requireUS4Care(unresolved.Management);
+  }
+}
+const eligibleUnknown = setField(nextLesion, "us_simple_applicability", "diagnostic_adnexal");
+for (const [finding, tissue, color] of [["unilocular", "papillae_4_plus_confirmed", ""],
+  ["multilocular", "nonpapillary_confirmed", "lesion_3"]]) {
+  const raw = ORADS.compute({ modality: "us", study_complete: "yes", us_finding: finding,
+    us_solid_component: tissue, us_color_score: color });
+  assert.equal(raw["O-RADS Category"], undefined);
+  assert.equal(raw["Lesion malignancy risk"], undefined);
+  assert.equal(raw["Malignancy Risk"], undefined);
+}
+const unknownCount = setField(setField(nextLesion, "us_solid_component", "tissue_confirmed"), "us_simple_applicability", "diagnostic_adnexal");
+const unresolvedCount = ORADS.compute(unknownCount);
+pending(unresolvedCount);
+assert.equal(unresolvedCount["Lesion malignancy risk"], undefined);
+requireUS4Care(unresolvedCount.Management);
+category(ORADS.compute(setField(unknownCount, "us_peritoneal_nodules", "unexplained")), 5);
+for (const saved of ["papillary_1_3", "papillary_4_plus", "solid", ""]) {
+  const result = ORADS.compute({ ...eligibleUnknown, us_solid_component: saved });
+  pending(result);
+  if (saved === "papillary_4_plus") {
+    const plan = [result.Management, result["Lesion management"]].join(" ");
+    assert.match(plan, /(?:if|when).{0,130}(?:confirm|papill)/i);
+    requireOncology(plan);
+  }
+}
 // Source row: a smooth uni-/bilocular cyst >=10 cm is US 3 by morphology.
 // A limited reclassification can report the consequence of confirming this row
 // without assigning an unverified score. Each current sign has its own cause.
@@ -599,7 +729,7 @@ const staleScope = ORADS.compute({ ...otherUnnumbered, us_simple_applicability: 
 noLesionDirectedAdvice(staleScope);
 const legacyCombined = ORADS.fields.find(field => field.id === "peritoneal");
 for (const origin of [initialLimited, { ...initialCyst, us_size: 8 }]) {
-  for (const [finding, size, component] of [["normal"], ["unilocular", 11, "none"], ["unilocular", 8, "papillary_1_3"]]) {
+  for (const [finding, size, component] of [["normal"], ["unilocular", 11, "none"], ["unilocular", 8]]) {
     for (const [fluid, nodules, observed] of [
       ["none", "unexplained", /nodules.*no other identified cause/i],
       ["qualifying_unexplained", "none", /ascites.*no other identified cause/i],
@@ -614,7 +744,8 @@ for (const origin of [initialLimited, { ...initialCyst, us_size: 8 }]) {
 
       if (size) {
         assert.ok(ORADS.fields.find(field => field.id === "us_size").showIf(state));
-        state = setField(setField({ ...state, us_size: size }, "us_inner_wall", "smooth"), "us_solid_component", component);
+        state = setField({ ...state, us_size: size }, "us_inner_wall", "smooth");
+        if (component) state = setField(state, "us_solid_component", component);
       }
       assert.ok(fluidField.showIf(state) && noduleField.showIf(state), "same-exam peritoneal assessments remain editable after reclassification");
       assert.ok(!legacyCombined.showIf(state), "a combined answer cannot replace the two current observations");
@@ -698,6 +829,7 @@ function noLesionDirectedAdvice(report) {
     /no lesion-directed management/i, /(?:follow.up|surveillance).{0,30}(?:months|weeks)|oncology protocol/i])
     assert.doesNotMatch(report.Management || "", advice);
   assert.equal(report["Morphology malignancy risk"], undefined);
+  assert.equal(report["Lesion malignancy risk"], undefined);
 }
 const historicalEntries = [{}, { peritoneal: "present" }, { us_peritoneal: "us_unexplained_ascites_or_nodules" }];
 const destinations = ["normal", "unilocular", "multilocular", "solid", "classic_benign", "simple_ovarian_cyst"];
@@ -1003,6 +1135,21 @@ for (const score of ["2", "3"]) {
   }
 }
 
+for (const [contour, color] of [["irregular", "1"], ["smooth", "4"]]) {
+  let target = setField(nextLesion, "us_finding", "solid");
+  target = setField(setField(target, "us_solid_contour", contour), "us_color_score", color);
+  noLesionDirectedAdvice(ORADS.compute(target));
+  const eligible = setField(target, "us_simple_applicability", "diagnostic_adnexal");
+  const result = ORADS.compute(eligible);
+  pending(result);
+  const plan = [result.Management, result["Lesion management"]].join(" ");
+  assert.match(plan, /(?:≥|at least)\s*80\s*%/i);
+  assert.match(plan, /(?:if|when)\b/i);
+  assert.match(plan, /US 5\b/i);
+  requireOncology(plan);
+  noLesionDirectedAdvice(ORADS.compute(setField(eligible, "us_simple_applicability", "ectopic")));
+}
+
 // Governing Concept 3 requires separate characterization of each lesion on the exam.
 const numbered = setField({ ...initialCyst, us_size: "8" }, "us_lesion_number", "1");
 const linkedStart = setField(setField(numbered, "us_ascites", "none"), "us_peritoneal_nodules", "lesion_attributed");
@@ -1107,7 +1254,7 @@ checkUnlinked(reclassified);
 const described = setField(setField(setField(reclassified, "us_size", "8"),
   "us_inner_wall", "smooth"), "us_solid_component", "none");
 const linkedAgain = setField(described, "us_nodule_target", "1");
-for (const [id, change] of [["us_inner_wall", "irregular"], ["us_solid_component", "papillary_1_3"]]) {
+for (const [id, change] of [["us_inner_wall", "irregular"], ["us_solid_component", "papillae_1_3_confirmed"]]) {
   const edited = setField(linkedAgain, id, change);
   assert.ok(!edited.us_nodule_target, "revised " + id + " requires fresh attribution");
   checkUnlinked(edited);
