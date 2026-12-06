@@ -36,6 +36,12 @@ import {
 } from "./orads-simple-ovarian-cyst.js";
 
 const cystDescriptors = scopeDescriptorIds;
+const newLesionFields = ["us_finding", "us_simple_applicability", "us_nodule_target", ...cystDescriptors];
+const canNumberUSLesion = vals => vals.modality === "us" &&
+  (usesScopedUSExam(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number));
+const needsFirstLesionAction = vals => canNumberUSLesion(vals) && !lesionNumber(vals.us_lesion_number) &&
+  Boolean(vals.us_finding || vals.us_simple_applicability ||
+    cystDescriptors.some(id => vals[id] !== undefined && vals[id] !== null && vals[id] !== ""));
 
 // A confirmed nodule association describes one lesion as documented on imaging.
 const descriptorChanged = (vals, id, next) => scopeDescriptorApplies(vals, id) &&
@@ -147,14 +153,32 @@ Key concepts:
     {
       updatesOnChange: identifyUSLesion,
       id: "us_lesion_number", label: "Lesion number on this ultrasound examination", type: "number", min: 1, step: 1,
-      subLabel: "Use a different positive whole number for each lesion, including lesions with identical size or appearance. To start another lesion, change this number first. The previous lesion details are cleared; this exam’s ascites and nodules are retained. A number is required to link nodules to a specific lesion.",
-      showIf: vals => vals.modality === "us" && (usesScopedUSExam(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number)),
+      subLabel: "Use a different positive whole number for each lesion. Changing a lesion’s number starts a separate assessment and clears its details. The exam’s ascites and nodules are retained.",
+      showIf: vals => canNumberUSLesion(vals) && !needsFirstLesionAction(vals),
       clearOnChange: (vals, next) => {
         const previous = lesionNumber(vals.us_lesion_number);
-        if (previous && previous === lesionNumber(next)) return [];
-        if (previous) return ["us_finding", "us_simple_applicability", "us_nodule_target", ...cystDescriptors];
-        if (resolvedScope(vals.us_simple_applicability)) return ["us_simple_applicability", "us_scope_decision_target", "us_nodule_target"];
-        return vals.us_nodule_target ? ["us_nodule_target"] : [];
+        if (previous === lesionNumber(next)) return [];
+        return [...(previous ? newLesionFields : ["us_nodule_target"]), "us_first_lesion_number", "us_first_lesion_action"];
+      },
+    },
+    {
+      id: "us_first_lesion_number", label: "Lesion number on this ultrasound examination", type: "number", min: 1, step: 1,
+      subLabel: "Enter a positive whole number, then choose which lesion it identifies.",
+      showIf: needsFirstLesionAction,
+      clearOnChange: ["us_first_lesion_action"],
+    },
+    {
+      id: "us_first_lesion_action", label: "Which lesion does this number identify?", type: "radio",
+      showIf: vals => needsFirstLesionAction(vals) && Boolean(lesionNumber(vals.us_first_lesion_number)),
+      opts: [
+        { value: "assign_current", label: "Number the current lesion and keep its entered details" },
+        { value: "new_target", label: "Start a different lesion and clear the current lesion’s details" },
+      ],
+      clearOnChange: (vals, action) => action === "new_target" && lesionNumber(vals.us_first_lesion_number) ? newLesionFields : ["us_nodule_target"],
+      updatesOnChange: (vals, action) => {
+        const number = lesionNumber(vals.us_first_lesion_number);
+        if (!number || !needsFirstLesionAction(vals) || !["assign_current", "new_target"].includes(action)) return;
+        return { ...identifyUSLesion(vals, number, action), us_lesion_number: String(number), us_first_lesion_number: "" };
       },
     },
 

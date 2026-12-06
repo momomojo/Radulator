@@ -176,7 +176,7 @@
     {
       "id": "three-cm-unknown-menopause",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "3", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "applicable"},
-      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Management", "includes": "menopausal status"}]}
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Management", "includes": "menopausal status"}, {"key": "Management context", "includes": "average-risk patients without acute symptoms"}]}
     },
     {
       "id": "historic-unverified-simple-ovarian-origin",
@@ -486,7 +486,12 @@
     {
       "id": "eligible-reclassified-11-cm-cyst-with-unexplained-ascites-requires-US5-if-morphology-confirms",
       "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_lesion_number": "1", "us_finding": "unilocular", "us_size": "11", "us_inner_wall": "smooth", "us_solid_component": "none", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"lesion": 1, "finding": "unilocular", "study": "yes", "descriptors": {"us_size": 11, "us_inner_wall": "smooth", "us_solid_component": "none"}, "diagnosticEligibility": true}},
-      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Management", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Lesion management", "includes": "US 3 by ACR morphology criteria alone"}, {"key": "Peritoneal findings", "includes": "ascites with no other identified cause"}]}
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Management", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Lesion management", "includes": "US 3 by ACR morphology criteria alone"}, {"key": "Peritoneal findings", "includes": "ascites with no other identified cause"}, {"key": "Management context", "includes": "average-risk patients without acute symptoms"}]}
+    },
+    {
+      "id": "eligible-reclassified-11-cm-cyst-retains-its-plan-when-nodules-are-on-another-lesion",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_lesion_number": "1", "us_finding": "unilocular", "us_size": "11", "us_inner_wall": "smooth", "us_solid_component": "none", "us_ascites": "none", "us_peritoneal_nodules": "lesion_attributed", "us_nodule_target": "2", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"lesion": 1, "finding": "unilocular", "study": "yes", "descriptors": {"us_size": 11, "us_inner_wall": "smooth", "us_solid_component": "none"}, "diagnosticEligibility": true}},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Lesion management", "includes": "Gynecologist evaluation"}, {"key": "Lesion management", "includes": "consider follow-up ultrasound within 6 months"}, {"key": "Peritoneal findings", "includes": "to lesion #2"}, {"key": "Management context", "includes": "average-risk patients without acute symptoms"}]}
     },
     {
       "id": "reclassified-smooth-solid-cs2-shadow-yes",
@@ -681,7 +686,7 @@
     {
       "id": "unassessed-papillary-count-with-clear-peritoneum",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_exam_context": true, "us_solid_component": "tissue_confirmed", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"diagnosticEligibility": true, "context": 1, "lesion": null, "finding": "unilocular", "study": "yes", "descriptors": {"us_solid_component": "tissue_confirmed"}}},
-      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "At least O-RADS US 4"}]}
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "At least O-RADS US 4"}, {"key": "Management context", "includes": "average-risk patients without acute symptoms"}]}
     },
     {
       "id": "hidden-unilocular-doppler-edit-preserves-established-us5",
