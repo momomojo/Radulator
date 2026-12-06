@@ -505,7 +505,8 @@ test.describe("ACR O-RADS Calculator", () => {
           await choose(page, "us_simple_applicability-diagnostic_corrected_applicable");
         }
         await calculate(page);
-        await checkReports(page, context, [diagnosis, /Lesion management:/i, /ACR.{0,70}(?:row|table)/i,
+        await checkReports(page, context, [diagnosis, /Lesion management:/i, /ACR (?:solid lesion|unilocular cyst) descriptors/i,
+          /if.{0,100}US 3.{0,35}5/i, /gynecologic oncologist/i,
           finding === "solid" ? /own clinical pathway/i : /explicitly corrected/i], [/O-RADS Category:|Malignancy Risk:/i]);
       });
     }
@@ -742,6 +743,61 @@ test.describe("ACR O-RADS Calculator", () => {
         if (finding === "unilocular") await expect(result(page)).toContainText(/papillary projections/i);
       });
     }
+
+    test("a reclassified 11 cm non-simple cyst reports when peritoneal findings require US 5 management", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "11");
+      await page.locator("#us_lesion_number").fill("1");
+      await separateFindings(page, "qualifying_unexplained", "none");
+      await choose(page, "us_finding-unilocular");
+      await page.locator("#us_size").fill("11");
+      await choose(page, "us_inner_wall-smooth");
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
+      await calculate(page);
+      await expect(result(page)).toContainText(/category pending/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:|within 6 months/i);
+      await choose(page, "us_solid_component-none");
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
+      await calculate(page);
+      const override = [/(?:if|when).{0,100}US 3.{0,35}5/i, /US 5/i,
+        /gynecologic oncologist/i, /imaging.{0,70}(?:oncolog|protocol)/i];
+      const noFinal = [/O-RADS Category:|Malignancy Risk:|within 6 months/i];
+      await checkReports(page, context, [
+        /category pending/i, /11 cm/i, /ascites with no other identified cause/i, ...override,
+        /If confirmed, a smooth unilocular cyst.{0,100}US 3 by ACR morphology criteria alone/i,
+      ], noFinal);
+
+      const noOncology = /gynecologic oncologist|oncology protocol/i;
+      for (const [fluid, observation] of [
+        ["qualifying_other_cause", /ascites with a confirmed separate cause/i],
+        ["qualifying_cause_uncertain", /ascites.{0,100}uncertain/i],
+      ]) {
+        await choose(page, "us_ascites-" + fluid);
+        await calculate(page);
+        await expect(result(page)).toContainText(observation);
+        await expect(result(page)).not.toContainText(noOncology);
+      }
+
+      await separateFindings(page, "none", "lesion_attributed");
+      await page.locator("#us_nodule_target").fill("2");
+      await calculate(page);
+      await checkReports(page, context, [/nodules attributed on imaging to lesion #2/i, /current assessment is for lesion #1/i],
+        [...noFinal, noOncology]);
+      await choose(page, "us_ascites-qualifying_unexplained");
+      await calculate(page);
+      for (const pattern of override) await expect(result(page)).toContainText(pattern);
+      await choose(page, "us_ascites-none");
+      await page.locator("#us_nodule_target").fill("1");
+      await calculate(page);
+      await checkReports(page, context, [/nodules attributed on imaging to this adnexal lesion/i, ...override], noFinal);
+
+      await choose(page, "us_finding-normal");
+      await separateFindings(page, "qualifying_unexplained", "none");
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
+      await calculate(page);
+      await expect(result(page)).toContainText(/other causes/i);
+      await expect(result(page)).not.toContainText(noOncology);
+    });
 
     test("a second simple cyst cannot inherit the first cyst's nodule attribution", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");

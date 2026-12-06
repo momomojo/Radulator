@@ -479,6 +479,11 @@
       "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Management", "includes": "ascites"}, {"key": "Management", "includes": "nodules"}, {"key": "Conditional cyst plan", "includes": "12 months"}]}
     },
     {
+      "id": "eligible-reclassified-11-cm-cyst-with-unexplained-ascites-requires-US5-if-morphology-confirms",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_lesion_number": "1", "us_finding": "unilocular", "us_size": "11", "us_inner_wall": "smooth", "us_solid_component": "none", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_simple_applicability": "diagnostic_adnexal", "us_scope_decision_target": {"lesion": 1, "finding": "unilocular", "study": "yes", "descriptors": {"us_size": 11, "us_inner_wall": "smooth", "us_solid_component": "none"}, "diagnosticEligibility": true}},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Management", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncologist"}, {"key": "Lesion management", "includes": "US 3 by ACR morphology criteria alone"}, {"key": "Peritoneal findings", "includes": "ascites with no other identified cause"}]}
+    },
+    {
       "id": "reclassified-smooth-solid-cs2-shadow-yes",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_menopausal": "premenopausal", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "diagnostic_adnexal", "us_solid_contour": "smooth", "us_color_score": "2", "us_shadowing": "yes", "us_lesion_number": "1", "us_scope_decision_target": {"diagnosticEligibility": true, "lesion": 1, "finding": "solid", "study": "yes", "descriptors": {"us_size": 8.0, "us_solid_contour": "smooth", "us_color_score": "2", "us_shadowing": "yes"}}},
       "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Lesion management", "includes": "shadow"}, {"key": "Lesion management", "includes": "ACR"}]}
