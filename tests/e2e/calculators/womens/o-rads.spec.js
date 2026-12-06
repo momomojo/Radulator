@@ -1356,19 +1356,18 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.getByText("Thomassin-Naggara").first()).toBeVisible();
     });
 
-    test("should have correct number of reference links", async ({ page }) => {
-      // Only the first three references render before expansion.
-      const expandBtn = page.locator(
-        '.references-section button:has-text("more reference")',
-      );
-      if (await expandBtn.isVisible()) {
-        await expandBtn.click();
-      }
-
-      const refLinks = page.locator(
-        '.references-section a[href]',
-      );
-      await expect(refLinks).toHaveCount(6);
+    test("expanding references reveals the advertised sources and the ACR ultrasound lexicon", async ({ page }) => {
+      const section = page.locator(".references-section");
+      const links = section.getByRole("link");
+      const expand = section.getByRole("button", { name: /show \d+ more references?/i });
+      await expect(links).toHaveCount(3);
+      const hiddenCount = Number((await expand.innerText()).match(/\d+/)[0]);
+      const lexicon = section.getByRole("link", { name: /O-RADS US v2022 Lexicon/i });
+      await expect(lexicon).toHaveCount(0);
+      await expand.click();
+      await expect(links).toHaveCount(3 + hiddenCount);
+      await expect(lexicon).toBeVisible();
+      await expect(lexicon).toHaveAttribute("href", /\/O-RADS-Ultrasound-v2022-Lexicon\.pdf$/);
     });
 
     test("should have valid PubMed links for primary sources", async ({
