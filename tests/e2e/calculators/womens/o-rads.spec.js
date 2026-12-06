@@ -106,24 +106,6 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.getByText("Malignancy Risk: <1%")).toBeVisible();
     });
 
-    test("should return Category 2 for classic benign lesion <10cm", async ({
-      page,
-    }) => {
-      await page.locator('label[for="modality-us"]').click();
-      await page.locator('label[for="study_complete-yes"]').click();
-      await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-classic_benign"]').click();
-      await page.fill('input[id="us_size"]', "4");
-      await peritonealFindings(page);
-
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator("text=O-RADS US 2 - Almost Certainly Benign"),
-      ).toBeVisible();
-      await expect(page.getByText("Malignancy Risk: <1%")).toBeVisible();
-    });
-
     test("should return Category 2 for unilocular cyst with smooth wall", async ({
       page,
     }) => {
@@ -160,22 +142,6 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.locator("text=O-RADS US 3 - Low Risk")).toBeVisible();
       await expect(page.getByText("Malignancy Risk: 1% to <10%")).toBeVisible();
       await expect(page.getByText(/Gynecologist evaluation.*within 6 months/)).toBeVisible();
-    });
-
-    test("should return Category 3 for classic benign >=10cm", async ({
-      page,
-    }) => {
-      await page.locator('label[for="modality-us"]').click();
-      await page.locator('label[for="study_complete-yes"]').click();
-      await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-classic_benign"]').click();
-      await page.fill('input[id="us_size"]', "11");
-      await peritonealFindings(page);
-
-      await page.click('button:has-text("Calculate")');
-
-      await expect(page.locator("text=O-RADS US 3 - Low Risk")).toBeVisible();
-      await expect(page.getByText("Malignancy Risk: 1-10%")).toBeVisible();
     });
 
     test("should return Category 3 for unilocular cyst with irregular wall", async ({
@@ -271,7 +237,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-multilocular"]').click();
+      await page.locator('label[for="us_finding-multilocular_3_plus"]').click();
       await page.fill('input[id="us_size"]', "5");
       await page.locator('label[for="us_inner_wall-irregular"]').click();
       await page.locator('label[for="us_solid_component-none"]').click();
@@ -294,10 +260,10 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-multilocular"]').click();
+      await page.locator('label[for="us_finding-multilocular_3_plus"]').click();
       await page.fill('input[id="us_size"]', "5");
       await page.locator('label[for="us_inner_wall-smooth"]').click();
-      await page.locator('label[for="us_solid_component-solid"]').click();
+      await page.locator('label[for="us_solid_component-nonpapillary"]').click();
       await page.locator('label[for="us_color_score-2"]').click();
       await peritonealFindings(page);
 
@@ -367,10 +333,10 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-multilocular"]').click();
+      await page.locator('label[for="us_finding-multilocular_3_plus"]').click();
       await page.fill('input[id="us_size"]', "5");
       await page.locator('label[for="us_inner_wall-smooth"]').click();
-      await page.locator('label[for="us_solid_component-solid"]').click();
+      await page.locator('label[for="us_solid_component-nonpapillary"]').click();
       await page.locator('label[for="us_color_score-3"]').click();
       await peritonealFindings(page);
 
@@ -711,66 +677,45 @@ test.describe("ACR O-RADS Calculator", () => {
       expect(reports[1]).toBe(reports[0]);
     });
 
-    test("a presumed classic 8 cm lesion requires its own morphology assessment before using unexplained nodules", async ({ page }) => {
-      await choose(page, "modality-us");
-      await choose(page, "study_complete-yes");
-      await choose(page, "us_menopausal-postmenopausal");
-      await choose(page, "us_finding-classic_benign");
-      await page.locator("#us_size").fill("8");
-      await peritonealFindings(page, "none", "unexplained");
-      const baseline = page.getByRole("radiogroup", { name: /morphology category/i });
-      await expect(baseline.getByRole("radio", { name: "US 3 or 4 on morphology", exact: true })).toBeVisible();
-      await expect(baseline.getByRole("radio", { name: "US 5 on morphology alone", exact: true })).toBeVisible();
-      await expect(baseline.getByRole("radio", { name: /3 or higher/i })).toHaveCount(0);
-      const guidance = baseline.locator("..").getByText(/late postmenopaus/i).filter({ visible: true }).first();
-      await expect(guidance).toContainText(/hemorrhagic/i);
-      await calculate(page);
-      await expect(result(page).getByRole("alert")).toContainText(/confirm.*morphology/i);
-      await choose(page, "us_morphology_baseline-us2");
-      await calculate(page);
-      await expect(result(page)).toContainText("O-RADS US 2");
-      await expect(result(page)).toContainText(/other causes/i);
-      await choose(page, "us_morphology_baseline-us3_4");
-      await calculate(page);
-      await expect(result(page)).toContainText("O-RADS US 5");
-      await expect(result(page)).toContainText(/peritoneal nodules.*no other identified cause/i);
-      await choose(page, "us_peritoneal_nodules-other_cause");
-      await calculate(page);
-      await expect(result(page)).toContainText(/morphology/i);
-      await expect(result(page)).not.toContainText("O-RADS Category:");
-      await choose(page, "us_morphology_baseline-high_baseline");
-      await calculate(page);
-      await expect(result(page)).toContainText("O-RADS US 5");
-      await expect(result(page)).toContainText(/independent/i);
-      await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
-      await expect(result(page)).toContainText(/imaging per gynecologic oncology protocol/i);
-      await choose(page, "us_peritoneal_nodules-none");
-      await calculate(page);
-      await expect(result(page)).toContainText("O-RADS US 5");
-      await expect(result(page)).toContainText(/independent/i);
-    });
+    for (const size of ["", "8", "11"]) {
+      test(`an uncharacterized classic lesion at ${size || "unmeasured"} cm requires the specific ACR row`, async ({ page }) => {
+        await choose(page, "modality-us");
+        await choose(page, "study_complete-yes");
+        await choose(page, "us_menopausal-postmenopausal");
+        await choose(page, "us_finding-classic_benign");
+        await page.locator("#us_size").fill(size);
+        await peritonealFindings(page);
+        await calculate(page);
+        await expect(result(page)).toContainText(/subtype|specific.*lesion|ovarian.*extraovarian/i);
+        await expect(result(page)).not.toContainText("O-RADS Category:");
+        await expect(result(page)).not.toContainText(/no imaging follow-up needed|no routine imaging follow-up|\b0 ?cm\b/i);
+        await expect(page.locator('input[name="us_morphology_baseline"]')).toHaveCount(0);
+        await peritonealFindings(page, "none", "unexplained");
+        await calculate(page);
+        await expect(result(page)).toContainText(/nodules with no other identified cause/i);
+        await expect(result(page)).not.toContainText("O-RADS Category:");
+      });
+    }
 
-    test("ambiguous septated morphology needs a confirmed baseline before using positive peritoneal findings", async ({ page }) => {
+    test("removing a solid component clears its Doppler score before assessing the cyst", async ({ page }) => {
       await choose(page, "modality-us");
       await choose(page, "study_complete-yes");
-      await choose(page, "us_finding-multilocular");
+      await choose(page, "us_finding-unilocular");
       await page.locator("#us_size").fill("8");
       await choose(page, "us_inner_wall-smooth");
+      await choose(page, "us_solid_component-papillary_1_3");
+      await choose(page, "us_color_score-3");
+      await peritonealFindings(page, "none", "unexplained");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
       await choose(page, "us_solid_component-none");
-      await peritonealFindings(page, "qualifying_unexplained");
+      await expect(page.locator("#us_color_score-3")).toHaveCount(0);
       await calculate(page);
-      await expect(result(page).getByRole("alert")).toContainText(/confirm.*morphology/i);
-      await choose(page, "us_morphology_baseline-us2");
-      await calculate(page);
-      await expect(result(page)).toContainText("O-RADS US 2");
-      await expect(result(page)).toContainText(/other causes/i);
-      await choose(page, "us_morphology_baseline-us3_4");
-      await calculate(page);
-      await expect(result(page)).toContainText("O-RADS US 5");
-      await page.locator("#us_size").fill("7");
-      await expect(page.locator("#us_morphology_baseline-us3_4")).not.toBeChecked();
-      await calculate(page);
-      await expect(result(page).getByRole("alert")).toContainText(/confirm.*morphology/i);
+      await expect(result(page)).toContainText("O-RADS US 2 -");
+      await expect(result(page)).toContainText(/investigate other causes/i);
+      await expect(result(page)).not.toContainText(/referral to gynecologic oncologist/i);
+      await choose(page, "us_solid_component-papillary_1_3");
+      await expect(page.locator("#us_color_score-3")).not.toBeChecked();
     });
 
     for (const [finding, color, size, baseline] of [
@@ -808,25 +753,36 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
-    test("an unspecified locule count stays unresolved when the peritoneal findings change", async ({ page }) => {
+    test("diagnostic uncertainty about locule count uses the higher applicable category", async ({ page }) => {
       await choose(page, "modality-us");
       await choose(page, "study_complete-yes");
-      await choose(page, "us_finding-multilocular");
+      await choose(page, "us_finding-septated_count_uncertain");
       await page.locator("#us_size").fill("8");
       await choose(page, "us_inner_wall-smooth");
       await choose(page, "us_solid_component-none");
-      for (const color of [2, 4]) {
+      for (const [color, score] of [[2, 3], [4, 4]]) {
         await choose(page, `us_color_score-${color}`);
-        for (const fluid of ["none", "qualifying_other_cause", "qualifying_unexplained"]) {
-          await peritonealFindings(page, fluid);
-          await calculate(page);
-          await expect(result(page)).not.toContainText("O-RADS Category:");
-          await expect(result(page)).toContainText(/locul/i);
-          if (fluid === "qualifying_unexplained") {
-            await expect(result(page)).toContainText(/ascites with no other identified cause/i);
-          }
-        }
+        await peritonealFindings(page);
+        await calculate(page);
+        await expect(result(page)).toContainText(`O-RADS US ${score} -`);
+        await expect(result(page)).toContainText(score === 3 ? /within 6 months/i : /gynecologic oncology consultation/i);
+        await peritonealFindings(page, "qualifying_unexplained");
+        await calculate(page);
+        await expect(result(page)).toContainText("O-RADS US 5 -");
+        await expect(result(page)).toContainText(/ascites with no other identified cause/i);
       }
+    });
+
+    test("diagnostic uncertainty about the unilocular solid component uses the higher supported category", async ({ page }) => {
+      await choose(page, "modality-us");
+      await choose(page, "study_complete-yes");
+      await choose(page, "us_finding-unilocular");
+      await page.locator("#us_size").fill("8");
+      await choose(page, "us_solid_component-solid_type_uncertain");
+      await peritonealFindings(page);
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
+      await expect(result(page)).toContainText(/imaging per gynecologic oncology protocol/i);
     });
 
     test("unilocular cyst with a confirmed nonpapillary solid component has US 4 morphology", async ({ page }) => {
@@ -862,13 +818,17 @@ test.describe("ACR O-RADS Calculator", () => {
         }
         await choose(page, "us_shadowing-uncertain");
         await calculate(page);
-        await expect(result(page)).toContainText(/shadowing/i);
-        await expect(result(page)).not.toContainText("O-RADS Category:");
+        await expect(result(page)).toContainText("O-RADS US 4 -");
+        await expect(result(page)).toContainText(/gynecologic oncology consultation/i);
         await peritonealFindings(page, "none", "unexplained");
         await calculate(page);
         await expect(result(page)).toContainText("O-RADS US 5 -");
         await expect(result(page)).toContainText(/nodules.*no other identified cause/i);
         await expect(result(page)).toContainText(/imaging per gynecologic oncology protocol/i);
+        await choose(page, "study_complete-us_technical");
+        await calculate(page);
+        await expect(result(page)).toContainText("O-RADS US 0 -");
+        await expect(result(page)).toContainText(/repeat ultrasound or MRI/i);
       });
     }
 

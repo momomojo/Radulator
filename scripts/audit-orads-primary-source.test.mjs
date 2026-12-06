@@ -164,6 +164,7 @@ function checkIntermediateRisk(cell) {
     { us_finding: "unilocular", us_solid_component: "nonpapillary" },
     { us_finding: "multilocular_3_plus", us_solid_component: "none", us_inner_wall: "smooth", us_size: 8, us_color_score: "4" },
     { us_finding: "solid", us_solid_contour: "smooth", us_color_score: "2", us_shadowing: "no" },
+    { us_finding: "solid", us_solid_contour: "smooth", us_color_score: "3", us_shadowing: "uncertain" },
   ]) {
     const report = ORADS.compute({ ...exam, ...morphology });
     assert.ok(report["O-RADS Category"]?.startsWith("O-RADS US " + score + " - "), JSON.stringify(report));
@@ -215,15 +216,23 @@ await Promise.all([
         ] },
         { start: "Typical Hemorrhagic Cyst", end: "Typical Dermoid Cyst", claims: [
           "Unilocular cyst, no internal vascularity", "Reticular pattern", "Retractile clot",
+          "Premenopausal: • ≤5 cm: None • >5 cm but <10 cm: Follow-up US in 2–3 months",
           "Early postmenopausal (<5 years)", "Late postmenopausal (≥5 years): • Should not occur; recategorize using other lexicon descriptors",
         ] },
         { start: "Typical Dermoid Cyst", end: "Typical Endometrioma", claims: [
           "≤3 locules, no internal vascularity", "Hyperechoic lines and dots",
+          ">3 cm but <10 cm: If not surgically excised, follow-up US in 12 months",
         ] },
         { start: "Typical Endometrioma", end: "Typical Paraovarian Cyst", claims: [
           "no internal vascularity", "homogeneous low–level/ground glass echoes", "smooth inner walls/septation(s)",
+          "Postmenopausal: • <10 cm and initial exam, options to confirm include",
+          "Follow–up US in 2–3 months or", "US specialist (if available) or", "MRI (with O-RADS MRI score)",
+          "Then, if not surgically excised, recommend follow-up US in 12 months",
         ] },
-        { start: "Typical Hydrosalpinx", end: "Endosalpingeal folds", claims: ["Anechoic, fluid–filled tubular structure"] },
+        // The final management cell spans typical peritoneal inclusion cyst and hydrosalpinx.
+        { start: "Typical Peritoneal Inclusion Cyst", end: "Endosalpingeal folds", claims: [
+          "Imaging: None Clinical: Gynecologist", "Typical Hydrosalpinx Anechoic, fluid–filled tubular structure",
+        ] },
       ],
     }, checkAssessmentTable),
   checkPages("O-RADS-Ultrasound-v2022-Assessment-Categories-Algorithm.pdf", 172542,
@@ -243,7 +252,11 @@ await Promise.all([
         "When only one ovary is visualized, it may be assessed per lexicon descriptors",
         "when ovarian visualization is expected based on the indication for the exam but is not seen",
       ] },
-      "7. Single largest diameter", "9. Management recommendations", "average risk and no acute symptoms",
+      "7. Single largest diameter",
+      { start: "8. Lexicon terminology", end: "9. Management recommendations", claims: [
+        "When uncertain about feature selection, (eg, smooth versus irregular, color score, etc.) use the higher risk category to score the lesion.",
+      ] },
+      "average risk and no acute symptoms",
     ] }),
   checkPages("O-RADS-Ultrasound-v2022-Lexicon.pdf", 226627,
     "965f0bc8f92fb71968b55c042e7f7494b8baa507bbc3558ecfc834c0fbc593d9",
@@ -330,15 +343,8 @@ for (const [fluid, nodularity, expected] of [
   if (expected === 3) assert.match(result.Management, /within 6 months/i);
   else highRisk(result);
 }
-const confirmedRange = ORADS.fields.find(field => field.id === "us_morphology_baseline");
-const rangeLabels = Object.fromEntries(confirmedRange.opts.map(({ value, label }) => [value, label]));
-assert.match(rangeLabels.us2, /US 2\b/);
-assert.equal(rangeLabels.us3_4, "US 3 or 4 on morphology");
-assert.equal(rangeLabels.high_baseline, "US 5 on morphology alone");
-assert.equal(rangeLabels.eligible_baseline, undefined, "the historical US 3-or-higher range is not a current choice");
-const rangeInstructions = [confirmedRange.subLabel, confirmedRange.helpText].join(" ");
-assert.match(rangeInstructions, /confirm the typical descriptors, origin, size and menopausal context/i);
-assert.match(rangeInstructions, /reassess any atypical features or a presumed hemorrhagic cyst in late postmenopause \(≥5 years\) using the other lexicon descriptors/i);
+assert.equal(ORADS.fields.some(field => field.id === "us_morphology_baseline"), false,
+  "The final assessment must be derived from the recorded morphology.");
 const nodulePresent = noduleField.opts.find(({ value }) => value === nodules).label;
 const ascitesPresent = fluidField.opts.find(({ value }) => value === ascites).label;
 const cyst = (finding, component, wall, size) => ({
@@ -509,10 +515,10 @@ for (const us_color_score of ["2", "4"]) {
   }
 }
 for (const us_color_score of ["2", "3"]) {
-  for (const [us_shadowing, grade] of [["broad_diffuse", 3], ["edge_only", 4], ["no", 4]]) {
+  for (const [us_shadowing, grade] of [["broad_diffuse", 3], ["edge_only", 4], ["no", 4], ["uncertain", 4]]) {
     checkPeritonealDecisions({ ...solid("smooth", us_color_score), us_shadowing }, grade);
   }
-  for (const us_shadowing of ["yes", "uncertain"]) {
+  for (const us_shadowing of ["yes", ""]) {
     const morphology = { ...solid("smooth", us_color_score), us_shadowing };
     pendingGrade(ORADS.compute({ ...exam, ...morphology }), /US 3 or 4/);
     highRisk(ORADS.compute({ ...exam, ...morphology, us_peritoneal_nodules: nodules }), nodulePresent);
@@ -522,22 +528,30 @@ for (const us_shadowing of ["broad_diffuse", "edge_only", "no", "yes"]) {
   checkPeritonealDecisions({ ...solid("smooth", "1"), us_shadowing }, 3);
   checkPeritonealDecisions({ ...solid("smooth", "4"), us_shadowing }, 5);
 }
-// A retained competing assessment never supplies a missing clinical descriptor.
-// Test a genuine disagreement and a shared final US 5 with the same positive finding.
-for (const [count, disputed, commonHigh] of [["bilocular", "us3_4", false],
-  ["multilocular_3_plus", "high_baseline", true]]) {
-  const raw = { ...exam, ...cyst(count, "none", "smooth", 8), us_color_score: "2",
-    us_morphology_baseline: disputed, us_peritoneal_nodules: nodules };
-  const result = ORADS.compute(raw);
-  const details = Object.values(result).join(" ");
-  assert.ok(details.includes(nodulePresent));
-  assert.match(details, /reconcil|conflict|disagree|inconsisten/i);
-  if (commonHigh) highRisk(result, nodulePresent);
-  else {
-    assert.equal(result["O-RADS Category"], undefined);
-    assert.equal(result["Malignancy Risk"], undefined);
-  }
+// A current diagnostic examination with two plausible observed features takes
+// the higher of those two categories. Unrecorded descriptors do not establish either.
+for (const [size, color, grade] of [[8, "2", 3], [8, "4", 4], [10, "2", 4]]) {
+  checkPeritonealDecisions({ ...cyst("septated_count_uncertain", "none", "smooth", size), us_color_score: color }, grade);
 }
+const papillaryDoubt = cyst("unilocular", "solid_type_uncertain", "", 8);
+checkPeritonealDecisions(papillaryDoubt, 5);
+assert.match(Object.values(ORADS.compute({ ...exam, ...papillaryDoubt })).join(" "), /higher.risk|higher.*category/i);
+for (const morphology of [solid("", "1"), { ...solid("smooth", ""), us_shadowing: "broad_diffuse" },
+  { ...cyst("multilocular_3_plus", "", "smooth", 8), us_color_score: "3" }]) {
+  const pending = ORADS.compute({ ...exam, ...morphology });
+  pendingGrade(pending, /US 3 or 5|at least US 3|US 3 or higher/i);
+  assert.doesNotMatch(pending["Morphology assessment"], /\b4\b/);
+  highRisk(ORADS.compute({ ...exam, ...morphology, us_peritoneal_nodules: nodules }), nodulePresent);
+}
+const uncertainShadow = { ...exam, ...solid("smooth", "2"), us_shadowing: "uncertain" };
+const technical = ORADS.compute({ ...uncertainShadow, study_complete: "us_technical", us_peritoneal_nodules: nodules });
+assert.match(technical["O-RADS Category"], /US 0\b/);
+assert.equal(technical["Malignancy Risk"], undefined);
+assert.ok(technical["Peritoneal findings"].includes(nodulePresent));
+assert.doesNotMatch(technical.Management, /oncolog/i);
+const unknownPeritoneum = ORADS.compute({ ...uncertainShadow, us_peritoneal_nodules: "uncertain" });
+pendingGrade(unknownPeritoneum, /US 4 on morphology/);
+
 checkPeritonealDecisions(cyst("unilocular", "nonpapillary", "", 8), 4);
 for (const count of ["bilocular", "multilocular_3_plus", "multilocular"]) {
   for (const [us_color_score, grade] of [["2", 4], ["3", 5]]) {
@@ -550,6 +564,7 @@ const independentlyHigh = [
   ...["3", "4"].map(color => ({ ...cyst("multilocular", "solid", "", "8"), us_color_score: color })),
   solid("irregular", "1"),
   solid("smooth", "4"),
+  solid("", "4"), // Smooth CS 4 and irregular at any color score both independently establish US 5.
 ];
 
 for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [{ us_peritoneal_nodules: nodules }, nodulePresent]]) {
@@ -562,9 +577,8 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
         ...(finding === "physiologic" && { us_size: 3, us_physiologic_pattern: "follicle" }) };
       for (const range of [undefined, "us3_4", "eligible_baseline", "high_baseline"]) {
         const input = { ...target, us_morphology_baseline: range };
-        assert.equal(confirmedRange.showIf(input), false, JSON.stringify(input));
         const result = ORADS.compute(input);
-        if (!range && (finding === "no_lesion" || (finding === "physiologic" && menopause === "premenopausal"))) {
+        if (finding === "no_lesion" || (finding === "physiologic" && menopause === "premenopausal")) {
           investigateLow(result, 1, observed);
         } else {
           deferred(result);
@@ -583,52 +597,39 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
   assert.equal(uncertainCohort["O-RADS Category"], undefined);
   assert.ok(Object.values(uncertainCohort).some(text => String(text).includes(observed)));
   for (const morphology of establishedLow) {
-    assert.equal(confirmedRange.showIf({ ...exam, ...morphology, ...positive }), false);
     investigateLow(assess(morphology), 2, observed);
   }
   for (const morphology of [...eligible, ...independentlyHigh]) {
-    assert.equal(confirmedRange.showIf({ ...exam, ...morphology, ...positive }), false, JSON.stringify(morphology));
     highRisk(assess(morphology), observed);
   }
 
-  // The grouped option carries neither an ovarian subtype nor the timing/appearance needed to call it typical.
-  // An adjudicated low morphology and a lesion recategorized as US 3/4 can have the same stored description.
-  const ambiguous = [
-    { us_finding: "classic_benign", us_size: "8", us_menopausal: "postmenopausal" },
-    { us_finding: "classic_benign", us_size: "8", us_menopausal: "premenopausal" },
-    { us_finding: "classic_benign", us_size: "10" },
-    { us_finding: "classic_benign" },
-    cyst("multilocular", "none", "smooth", "9.99"),
-    cyst("unilocular", "", "", "10"),
-    { ...cyst("unilocular", "papillary_1_3", "", "8"), us_solid_contour: "smooth" },
-  ];
-  for (const morphology of ambiguous) {
-    const input = { ...exam, ...positive, ...morphology };
-    assert.equal(confirmedRange.showIf(input), true, JSON.stringify(input));
-    for (const range of [undefined, "unconfirmed", "obsolete"]) {
-      const pending = assess(morphology, range);
-      deferred(pending);
-      assert.ok(pending.Error.includes(observed));
+  for (const historical of [undefined, "us2", "us3_4", "eligible_baseline", "high_baseline"]) {
+    // Every source row for a ≥10 cm unilocular non-simple cyst is US 3, 4 or 5.
+    // No old score can supply its component/wall, but all give 5 with this positive criterion.
+    highRisk(assess(cyst("unilocular", "", "", 10), historical), observed);
+    const smooth = cyst("unilocular", "none", "smooth", 8);
+    const low = assess(smooth, historical);
+    investigateLow(low, 2, observed);
+    if (historical) assert.ok(low["Historical morphology entry"], "retain prior input separately from current morphology");
+    const leftoverColor = assess({ ...smooth, us_color_score: "3" }, historical);
+    assert.ok(Object.values(leftoverColor).join(" ").includes(observed));
+    if (leftoverColor["O-RADS Category"]) investigateLow(leftoverColor, 2, observed);
+    else {
+      assert.equal(leftoverColor["Malignancy Risk"], undefined);
+      assert.doesNotMatch(leftoverColor.Management || "", /oncolog/i);
+      assert.match(Object.values(leftoverColor).join(" "), /reconcil|doppler|vascular|flow|color score/i);
     }
-    const low = assess(morphology, "low_baseline");
-    pendingGrade(low, /US 1 or 2/);
-    assert.ok(low["Peritoneal findings"].includes(observed));
-    assert.match(low.Management, /other causes|another cause/i);
-    investigateLow(assess(morphology, "us2"), 2, observed);
-    // Either the current 3/4 or the historical ≥3 range is sufficient only with a
-    // qualifying peritoneal finding. Neither answer alone proves a baseline of US 5.
-    for (const range of ["us3_4", "eligible_baseline"]) highRisk(assess(morphology, range), observed);
-    const high = assess(morphology, "high_baseline");
-    if (morphology.us_finding === "multilocular" && morphology.us_solid_component === "none") {
-      // Smooth septated cysts without solid tissue cannot be US 5 on morphology
-      // alone; a small bilocular cyst could still be US 2 even with these findings.
-      assert.equal(high["O-RADS Category"], undefined, JSON.stringify(high));
-      assert.ok(Object.values(high).join(" ").includes(observed));
-      assert.match(Object.values(high).join(" "), /reconcil|conflict|disagree|inconsisten/i);
-    } else {
-      highRisk(high, observed);
-      assert.match(Object.values(high).join(" "), /independently|morphology alone/i);
-    }
+    const clear = ORADS.compute({ ...exam, ...cyst("unilocular", "", "", 10), us_morphology_baseline: historical });
+    assert.equal(clear["O-RADS Category"], undefined);
+    assert.equal(clear["Malignancy Risk"], undefined);
+
+    const contradiction = assess({ ...cyst("unilocular", "papillary_1_3", "", 8), us_solid_contour: "smooth" }, historical);
+    assert.equal(contradiction["O-RADS Category"], undefined);
+    assert.equal(contradiction["Malignancy Risk"], undefined);
+    const observations = Object.values(contradiction).join(" ");
+    assert.ok(observations.includes(observed));
+    assert.match(observations, /papillar/i);
+    assert.match(observations, /reconcil|conflict|disagree|inconsisten/i);
   }
 }
 // The ACR morphology row is fixed even if the cause of fluid or nodules is unresolved.
@@ -670,18 +671,21 @@ for (const morphology of independentlyHigh) {
     assert.match(Object.values(result).join(" "), /independently|morphology alone/i);
   }
 }
-// If the peritoneal cause is later resolved or uncertain, a previously confirmed intrinsic
-// US 5 still determines referral. A broad lower range cannot prescribe subtype surveillance.
-for (const fluid of ["none", "qualifying_other_cause", "uncertain"]) {
-  const followup = { ...exam, us_finding: "classic_benign", us_size: "8", us_ascites: fluid };
-  assert.equal(confirmedRange.showIf(followup), false);
-  for (const range of ["low_baseline", "us3_4", "eligible_baseline"]) {
-    const retained = { ...followup, us_morphology_baseline: range };
-    assert.equal(confirmedRange.showIf(retained), true);
-    const expectedRange = range === "low_baseline" ? /US 1 or 2/ : range === "us3_4" ? /US 3 or 4/ : /US 3 or higher|US 3.+5/;
-    pendingGrade(ORADS.compute(retained), expectedRange);
+// These actual grouped records cannot distinguish an ovarian lesion from a
+// typical hydrosalpinx, confirm classic features or select the appropriate follow-up.
+for (const [size, menopause] of [["", "postmenopausal"], [8, "postmenopausal"], [8, "premenopausal"], [11, "postmenopausal"]]) {
+  for (const [obs, label] of [[{}, "No peritoneal"], [{ us_ascites: "qualifying_other_cause" }, "confirmed separate cause"],
+    [{ us_ascites: ascites }, ascitesPresent], [{ us_peritoneal_nodules: nodules }, nodulePresent]]) {
+    for (const old of [undefined, "us2", "us3_4", "high_baseline"]) {
+      const result = ORADS.compute({ ...exam, ...obs, us_finding: "classic_benign", us_size: size, us_menopausal: menopause, us_morphology_baseline: old });
+      assert.equal(result["O-RADS Category"], undefined, JSON.stringify(result));
+      assert.equal(result["Malignancy Risk"], undefined);
+      assert.equal(result["Morphology malignancy risk"], undefined);
+      assert.ok(result["Peritoneal findings"]?.includes(label), JSON.stringify(result));
+      assert.match([result.Assessment, result.Management].join(" "), /subtype|characteriz|specific lesion|descriptors/i);
+      assert.doesNotMatch(result.Management, /no (routine |imaging )?follow-up|in (?:6|12) months|referral to gynecologic oncologist/i);
+      if (size === "") assert.doesNotMatch(result.Lesion || "", /\b0 cm/);
+    }
   }
-  highRisk(ORADS.compute({ ...followup, us_morphology_baseline: "high_baseline" }),
-    fluidField.opts.find(({ value }) => value === fluid).label);
 }
 console.log("O-RADS ultrasound sources and calculator agree on simple cyst boundaries, US 0 observations and morphology-dependent peritoneal decisions.");

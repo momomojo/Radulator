@@ -10,12 +10,12 @@
  * - ACR O-RADS Resources
  */
 
-import { ascitesOptions, assessUltrasound, compatibleMorphologyChoice, diagnosticUS, isSeptated, needsUSMorphologyConfirmation, noduleOptions } from "./orads-ultrasound.js";
+import { ascitesOptions, assessUltrasound, diagnosticUS, isSeptated, noduleOptions } from "./orads-ultrasound.js";
 
 // Changing the lesion description or its diagnostic completeness is still the same US exam.
 function usLesionFields() {
-  return ORADS.fields.map(({ id }) => id).filter(id =>
-    id.startsWith("us_") && !["us_menopausal", "us_ascites", "us_peritoneal_nodules"].includes(id));
+  return ["us_morphology_baseline", ...ORADS.fields.map(({ id }) => id).filter(id =>
+    id.startsWith("us_") && !["us_menopausal", "us_ascites", "us_peritoneal_nodules"].includes(id))];
 }
 
 export const ORADS = {
@@ -65,7 +65,7 @@ Key concepts:
       id: "modality",
       label: "Imaging Modality",
       type: "radio",
-      clearOnChange: () => [...ORADS.fields.map(({ id }) => id), "us_peritoneal"],
+      clearOnChange: () => [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_morphology_baseline"],
       opts: [
         { value: "us", label: "Ultrasound (O-RADS US)" },
         { value: "mri", label: "MRI (O-RADS MRI)" },
@@ -85,7 +85,7 @@ Key concepts:
         { value: "us_technical", label: "Technical factors prevent accurate characterization of the lesion’s risk features (US 0)", showIf: vals => vals.modality === "us" },
         { value: "us_expected_not_seen", label: "Technically inadequate — an ovary expected to be visualized for this indication was not seen (US 0)", showIf: vals => vals.modality === "us" },
         { value: "us_not_applicable", label: "Ovary absent or not expected to be visualized, with no other assessable ovary or adnexal lesion (not applicable)", showIf: vals => vals.modality === "us" },
-        { value: "us_indeterminate", label: "Clinical characterization uncertain, without documented technical inadequacy", showIf: vals => vals.modality === "us" },
+        { value: "us_indeterminate", label: "Clinical descriptors missing or unassessed, without a specific pair of observed alternatives or technical inadequacy", showIf: vals => vals.modality === "us" },
       ],
     },
 
@@ -107,6 +107,7 @@ Key concepts:
     {
       id: "us_finding",
       label: "Primary US Finding",
+      subLabel: "On a diagnostic study, if two observed imaging features cannot be distinguished, use the feature with the higher O-RADS risk category. If a required feature was not assessed, obtain or report the missing information.",
       type: "radio",
       showIf: diagnosticUS,
       clearOnChange: usLesionFields,
@@ -120,13 +121,13 @@ Key concepts:
         {
           value: "classic_benign",
           label:
-            "Classic benign (hemorrhagic cyst, dermoid, endometrioma, hydrosalpinx)",
+            "Suspected classic benign lesion — subtype-specific ACR assessment required",
         },
         { value: "unilocular", label: "Unilocular non-simple cyst" },
         { value: "bilocular", label: "Bilocular cyst (2 locules, one complete septation)" },
         { value: "multilocular_3_plus", label: "Multilocular cyst (3 or more locules)" },
-        { value: "multilocular", label: "Septated cyst, count uncertain (2 versus 3 or more locules)" },
-        { value: "solid", label: "Solid lesion" },
+        { value: "septated_count_uncertain", label: "Septated cyst assessed, uncertain between 2 and 3 or more locules" },
+        { value: "solid", label: "Primarily solid lesion (at least 80% solid, excluding blood products and dermoid contents)" },
       ],
     },
 
@@ -139,7 +140,7 @@ Key concepts:
       opts: [
         { value: "follicle", label: "Follicle (simple unilocular, anechoic, smooth ovarian cyst with no solid component or internal flow)" },
         { value: "corpus_luteum", label: "Corpus luteum (thick-walled cyst or apposed thick walls without visible central fluid, with circumferential peripheral flow and no internal flow)" },
-        { value: "uncertain", label: "Uncertain or atypical appearance" },
+        { value: "uncertain", label: "Physiologic pattern unconfirmed or atypical; characterize the lesion using its actual features" },
       ],
     },
 
@@ -177,7 +178,8 @@ Key concepts:
     {
       id: "us_solid_component",
       label: "Solid Component (≥3mm)",
-      clearOnChange: ["us_morphology_baseline"],
+      clearOnChange: (vals, next) => vals.us_finding === "unilocular" && next === "none"
+        ? ["us_morphology_baseline", "us_color_score"] : ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
         diagnosticUS(vals) &&
@@ -188,7 +190,8 @@ Key concepts:
         { value: "papillary_1_3", label: "Papillary projections (1-3)" },
         { value: "papillary_4_plus", label: "Papillary projections (≥4)" },
         { value: "nonpapillary", label: "Solid component present, confirmed nonpapillary" },
-        { value: "solid", label: "Solid component present, papillary number or type unconfirmed" },
+        { value: "solid_type_uncertain", label: "Solid component assessed, uncertain whether there are at least 4 papillary projections", showIf: vals => vals.us_finding === "unilocular" },
+        { value: "solid", label: "Solid component present", showIf: vals => isSeptated(vals.us_finding) },
       ],
     },
 
@@ -354,19 +357,6 @@ Key concepts:
       opts: noduleOptions,
     },
     {
-      id: "us_morphology_baseline",
-      label: "Morphology category before considering ascites or peritoneal nodules",
-      subLabel: "Confirm the lesion category using the ACR O-RADS US v2022 assessment table. For presumed classic benign lesions, confirm the typical descriptors, origin, size and menopausal context. Reassess any atypical features or a presumed hemorrhagic cyst in late postmenopause (≥5 years) using the other lexicon descriptors.",
-      type: "radio",
-      showIf: needsUSMorphologyConfirmation,
-      opts: [
-        { value: "us2", label: "US 2 on morphology", showIf: vals => compatibleMorphologyChoice(vals, "us2") },
-        { value: "us3_4", label: "US 3 or 4 on morphology", showIf: vals => compatibleMorphologyChoice(vals, "us3_4") },
-        { value: "high_baseline", label: "US 5 on morphology alone", showIf: vals => compatibleMorphologyChoice(vals, "high_baseline") },
-        { value: "unconfirmed", label: "Morphology category is unconfirmed" },
-      ],
-    },
-    {
       id: "peritoneal",
       label: "Peritoneal/Omental Findings",
       type: "radio",
@@ -386,7 +376,7 @@ Key concepts:
       return { Error: "Please select imaging modality (US or MRI)." };
     }
 
-    if (modality === "us") return assessUltrasound(vals, classicBenign);
+    if (modality === "us") return assessUltrasound(vals);
     if (modality === "mri" && typeof study_complete === "string" && study_complete.startsWith("us_")) return { Error: "Select MRI exam completeness." };
 
     // Category 0: Incomplete
@@ -432,7 +422,7 @@ Key concepts:
       u: "https://pubmed.ncbi.nlm.nih.gov/35040672/",
     },
     {
-      t: "ACR O-RADS US v2022 Assessment Categories, page 1.",
+      t: "ACR O-RADS US v2022 Assessment Categories (page 1) and Classic Benign Lesions (page 2).",
       u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf",
     },
     {
@@ -445,27 +435,6 @@ Key concepts:
     },
   ],
 };
-
-function classicBenign(vals) {
-  const size = parseFloat(vals.us_size) || 0;
-  if (size < 10) {
-    return {
-      "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
-      "Malignancy Risk": "<1%",
-      Management: "Symptomatic management; no imaging follow-up needed",
-      Lesion: `Classic benign lesion ${size}cm`,
-      _severity: "success",
-    };
-  } else {
-    return {
-      "O-RADS Category": "O-RADS US 3 - Low Risk",
-      "Malignancy Risk": "1-10%",
-      Management: "Gynecologist evaluation due to size",
-      Lesion: `Classic benign lesion ${size}cm (large)`,
-      _severity: "warning",
-    };
-  }
-}
 
 function computeORADSMRI(vals) {
   const {
