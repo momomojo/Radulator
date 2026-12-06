@@ -554,6 +554,27 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
+    test("a papillary lesion retains oncology follow-through while ascites is investigated", async ({ page, context }) => {
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await choose(page, "modality-us");
+      await choose(page, "study_complete-yes");
+      await choose(page, "us_finding-unilocular");
+      await choose(page, "us_solid_component-qualified_pp_1_3");
+      const rows = [
+        ["qualifying_cause_uncertain", ["Final O-RADS US category pending", "US 4 on morphology", "Involve gynecologic oncology", "cause is uncertain"]],
+        ["qualifying_other_cause", ["O-RADS US 4 - Intermediate Risk", "gynecologic oncology consultation"]],
+        ["qualifying_unexplained", ["O-RADS US 5 - High Risk", "Referral to gynecologic oncologist", "Imaging per gynecologic oncology protocol"]],
+      ];
+      for (const [fluid, phrases] of rows) {
+        await peritonealFindings(page, fluid);
+        await calculate(page);
+        for (const report of await collectReports(page)) {
+          const compact = report.replace(/\s+/g, "").toLowerCase();
+          for (const phrase of phrases) expect(compact).toContain(phrase.replace(/\s+/g, "").toLowerCase());
+        }
+      }
+    });
+
     test("an explained finding cannot clear an unresolved second finding", async ({ page }) => {
       await startSimpleCyst(page, "premenopausal", "10");
       await peritonealFindings(page, "qualifying_other_cause", "present_cause_uncertain");

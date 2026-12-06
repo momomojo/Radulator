@@ -839,6 +839,7 @@ for (const [grade, morphology] of [
     const pending = ORADS.compute({ ...exam, ...morphology, ...finding });
     pendingGrade(pending, new RegExp("US " + grade + " on morphology\\b"));
     assert.doesNotMatch(pending["Morphology assessment"], /range|[345] (?:to|or) [345]/i);
+    assert.match(pending["Lesion management"], grade === 3 ? /gynecologist evaluation.*if US 3.*within 6 months/i : /involve gynecologic oncology.*consultation.*for US 5.*protocol imaging/i);
   }
   const clear = ORADS.compute({ ...exam, ...morphology });
   assert.ok(clear["O-RADS Category"]?.startsWith("O-RADS US " + grade + " -"), JSON.stringify([morphology, clear]));

@@ -696,7 +696,7 @@
     {
       "id": "one-to-three-papillae-with-unsettled-peritoneal-cause",
       "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "qualifying_cause_uncertain", "us_peritoneal_nodules": "none", "us_finding": "unilocular", "us_solid_component": "qualified_pp_1_3"},
-      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "category pending"}, {"key": "Morphology assessment", "includes": "US 4 on morphology"}, {"key": "Peritoneal findings", "includes": "cause is uncertain"}]}
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "category pending"}, {"key": "Morphology assessment", "includes": "US 4 on morphology"}, {"key": "Peritoneal findings", "includes": "cause is uncertain"}, {"key": "Lesion management", "includes": "Involve gynecologic oncology"}, {"key": "Lesion management", "includes": "For US 5"}]}
     },
     {
       "id": "septated-with-solid-cs2-with-unsettled-peritoneal-cause",

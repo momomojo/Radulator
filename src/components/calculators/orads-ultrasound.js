@@ -1,6 +1,7 @@
 const ALMOST_CERTAINLY_BENIGN = "O-RADS US 2 - Almost Certainly Benign";
 const HIGH_RISK = "O-RADS US 5 - High Risk";
 const LOW_RISK_MANAGEMENT = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
+const INTERMEDIATE_RISK_MANAGEMENT = "Gynecologist with gynecologic oncology consultation or referral to a gynecologic oncologist. Imaging options include specialist ultrasound if available, MRI with O-RADS MRI scoring, or imaging per gynecologic oncology protocol.";
 const HIGH_RISK_MANAGEMENT = "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.";
 const MANAGEMENT_CONTEXT = "Initial management guidance is for average-risk patients without acute symptoms.";
 const MENOPAUSE_FOLLOWUP = "Confirm menopausal status to determine the initial follow-up recommendation.";
@@ -484,8 +485,11 @@ function ultrasoundResult(vals) {
     if (range === "us4_5") refine = vals.us_finding === "unilocular" ? "Determine whether a unilocular lesion has four or more papillary projections."
       : isSolidUS(vals.us_finding) ? "Confirm the solid lesion contour to establish the morphology category."
       : "Confirm whether a solid component is present and its Doppler color score to establish the morphology category.";
+    const lesionPlan = range === "us3" ? "Arrange gynecologist evaluation. If US 3 is confirmed and the lesion is not excised, consider follow-up ultrasound within 6 months."
+      : range === "us4" || range === "us4_5" ? "Involve gynecologic oncology while clarifying the final category. For US 4, evaluation is by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist. For US 5, refer to gynecologic oncology for evaluation and protocol imaging." : "";
     return { Assessment: "Final O-RADS US category pending", ...(isSolidUS(vals.us_finding) && { Lesion: lesionName }),
       "Morphology assessment": sourceRange, "Peritoneal findings": observed,
+      ...(lesionPlan && { "Lesion management": lesionPlan }),
       Management: [state !== "clear" && workup, refine].filter(Boolean).join(" "), _severity: "warning" };
   }
   if (range === "us3" || range === "us4") {
@@ -493,7 +497,7 @@ function ultrasoundResult(vals) {
     const lowRisk = range === "us3";
     const lesion = vals.us_finding === SIMPLE ? baseline.Lesion : lesionName;
     const management = lowRisk ? [LOW_RISK_MANAGEMENT, isSolidUS(vals.us_finding) && "For a solid lesion, consider specialist ultrasound or MRI with O-RADS MRI scoring."].filter(Boolean).join(" ")
-      : "Gynecologist with gynecologic oncology consultation or referral to a gynecologic oncologist. Imaging options include specialist ultrasound if available, MRI with O-RADS MRI scoring, or imaging per gynecologic oncology protocol.";
+      : INTERMEDIATE_RISK_MANAGEMENT;
     return { "O-RADS Category": lowRisk ? "O-RADS US 3 - Low Risk" : "O-RADS US 4 - Intermediate Risk",
       "Malignancy Risk": lowRisk ? "1% to <10%" : "10% to <50%", Lesion: lesion, "Morphology assessment": ELIGIBLE_MORPHOLOGY[range],
       "Peritoneal findings": observed, Management: management, Guideline: "ACR O-RADS US v2022",
