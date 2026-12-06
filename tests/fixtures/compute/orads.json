@@ -962,6 +962,56 @@
       "id": "historical-high-alone-cannot-displace-visualized-normal-ovary",
       "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "unexplained", "us_finding": "no_lesion", "us_morphology_baseline": "high_baseline"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 1 -"}, {"key": "Management", "includes": "Investigate other causes"}, {"key": "Historical morphology entry", "includes": "US 5"}]}
+    },
+    {
+      "id": "confirmed-solid-blank-descriptors-unexplained-ascites",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_confirmed", "us_size": "8", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 5 -"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion", "includes": "Confirmed primarily solid adnexal lesion 8 cm"}, {"key": "Morphology assessment", "includes": "US 3, 4 or 5 on morphology"}, {"key": "Critical Finding", "includes": "Qualifying ascites with no other identified cause"}]}
+    },
+    {
+      "id": "confirmed-solid-blank-descriptors-unexplained-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_confirmed", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "unexplained"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 5 -"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion", "includes": "Confirmed primarily solid adnexal lesion 8 cm"}, {"key": "Morphology assessment", "includes": "US 3, 4 or 5 on morphology"}, {"key": "Critical Finding", "includes": "Peritoneal nodules with no other identified cause"}]}
+    },
+    {
+      "id": "confirmed-solid-blank-descriptors-negative",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_confirmed", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "category pending"}, {"key": "Lesion", "includes": "Confirmed primarily solid adnexal lesion 8 cm"}, {"key": "Morphology assessment", "includes": "US 3, 4 or 5 on morphology"}, {"key": "Peritoneal findings", "includes": "No peritoneal fluid"}]}
+    },
+    {
+      "id": "confirmed-solid-blank-descriptors-explained",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_confirmed", "us_size": "8", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "category pending"}, {"key": "Lesion", "includes": "Confirmed primarily solid adnexal lesion 8 cm"}, {"key": "Morphology assessment", "includes": "US 3, 4 or 5 on morphology"}, {"key": "Peritoneal findings", "includes": "confirmed separate cause"}]}
+    },
+    {
+      "id": "confirmed-solid-blank-descriptors-nonqualifying",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_confirmed", "us_size": "8", "us_ascites": "nonqualifying", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "category pending"}, {"key": "Lesion", "includes": "Confirmed primarily solid adnexal lesion 8 cm"}, {"key": "Morphology assessment", "includes": "US 3, 4 or 5 on morphology"}, {"key": "Peritoneal findings", "includes": "below the threshold"}]}
+    },
+    {
+      "id": "confirmed-solid-blank-descriptors-uncertain",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_confirmed", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "uncertain"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "category pending"}, {"key": "Lesion", "includes": "Confirmed primarily solid adnexal lesion 8 cm"}, {"key": "Morphology assessment", "includes": "US 3, 4 or 5 on morphology"}, {"key": "Peritoneal findings", "includes": "presence of peritoneal nodules is uncertain"}]}
+    },
+    {
+      "id": "confirmed-solid-unexplained-nodules-technical-limit",
+      "inputs": {"modality": "us", "study_complete": "us_technical", "us_finding": "solid_confirmed", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "unexplained"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0 - Incomplete"}, {"key": "Peritoneal findings", "includes": "nodules with no other identified cause"}, {"key": "Management", "includes": "Repeat ultrasound or MRI"}]}
+    },
+    {
+      "id": "confirmed-solid-target-opposes-inapplicable-exam",
+      "inputs": {"modality": "us", "study_complete": "us_not_applicable", "us_finding": "solid_confirmed", "us_size": "8", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "applicability needs clarification"}, {"key": "Peritoneal findings", "includes": "Qualifying ascites with no other identified cause"}]}
+    },
+    {
+      "id": "historical-generic-solid-remains-unconfirmed",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "unexplained"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "category pending"}, {"key": "Management", "includes": "Confirm the primarily solid adnexal target"}, {"key": "Peritoneal findings", "includes": "nodules with no other identified cause"}]}
+    },
+    {
+      "id": "historical-solid-with-corroborating-contour-and-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "unexplained", "us_solid_contour": "smooth"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 5 -"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Lesion", "includes": "Solid lesion 8 cm"}, {"key": "Critical Finding", "includes": "nodules with no other identified cause"}]}
     }
   ]
 }

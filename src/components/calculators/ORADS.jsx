@@ -10,7 +10,7 @@
  * - ACR O-RADS Resources
  */
 
-import { ascitesOptions, assessUltrasound, diagnosticUS, isSeptated, noduleOptions } from "./orads-ultrasound.js";
+import { ascitesOptions, assessUltrasound, diagnosticUS, isSeptated, isSolidUS, noduleOptions } from "./orads-ultrasound.js";
 
 // Changing the lesion description or its diagnostic completeness is still the same US exam.
 function usLesionFields() {
@@ -127,7 +127,7 @@ Key concepts:
         { value: "bilocular", label: "Bilocular cyst (2 locules, one complete septation)" },
         { value: "multilocular_3_plus", label: "Multilocular cyst (3 or more locules)" },
         { value: "septated_count_uncertain", label: "Septated cyst assessed, uncertain between 2 and 3 or more locules" },
-        { value: "solid", label: "Primarily solid lesion (at least 80% solid, excluding blood products and dermoid contents)" },
+        { value: "solid_confirmed", label: "Primarily solid adnexal lesion (at least 80% solid, excluding blood products and dermoid contents)" },
       ],
     },
 
@@ -201,7 +201,7 @@ Key concepts:
       label: "Solid Lesion Outer Contour",
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
-      showIf: (vals) => diagnosticUS(vals) && vals.us_finding === "solid",
+      showIf: (vals) => diagnosticUS(vals) && isSolidUS(vals.us_finding),
       opts: [
         { value: "smooth", label: "Smooth" },
         { value: "irregular", label: "Irregular" },
@@ -217,7 +217,7 @@ Key concepts:
       showIf: (vals) =>
         diagnosticUS(vals) &&
         (isSeptated(vals.us_finding) ||
-          vals.us_finding === "solid" ||
+          isSolidUS(vals.us_finding) ||
           (vals.us_solid_component && vals.us_solid_component !== "none")),
       opts: [
         { value: "1", label: "CS 1 - No flow" },
@@ -235,7 +235,7 @@ Key concepts:
       type: "radio",
       showIf: (vals) =>
         diagnosticUS(vals) &&
-        vals.us_finding === "solid" &&
+        isSolidUS(vals.us_finding) &&
         vals.us_solid_contour === "smooth",
       opts: [
         { value: "broad_diffuse", label: "Broad or diffuse acoustic shadowing" },

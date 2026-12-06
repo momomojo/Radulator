@@ -183,6 +183,7 @@ await Promise.all([
     {
       1: [
         "must consider other etiologies of ascites in categories 1–2",
+        "Solid: excludes blood products and dermoid contents; solid lesion = ≥80% solid",
         { start: "0 Incomplete Evaluation", end: "1 Normal Ovary", claims: [
           "cannot be accurately characterized due to technical factors", "Repeat US study or MRI",
         ] },
@@ -237,7 +238,7 @@ await Promise.all([
     }, checkAssessmentTable),
   checkPages("O-RADS-Ultrasound-v2022-Assessment-Categories-Algorithm.pdf", 172542,
     "7a734e1894f70424e576078674869989d959075d7a6ba904bcc25010e52d2836",
-    { 1: ["Bilocular = 2 locules; multilocular = ≥3 locules", "Shadowing: must be diffuse or broad to qualify; excludes refractive artifact",
+    { 1: ["Solid/Solid-appearing Lesion ≥80% solid", "Bilocular = 2 locules; multilocular = ≥3 locules", "Shadowing: must be diffuse or broad to qualify; excludes refractive artifact",
       "not due to other malignant or non-malignant etiologies upgrades O-RADS 3 and 4",
       "consider other etiologies of ascites in O-RADS categories 1 and 2"] }),
   checkPages("O-RADS-Ultrasound-v2022-Governing-Concepts.pdf", 152505,
@@ -265,6 +266,7 @@ await Promise.all([
         "Follicle Simple cyst (unilocular, anechoic, smooth) ≤3 cm in premenopausal group",
         "Thick-walled cyst typically ≤3 cm", "with peripheral flow in premenopausal group", "No internal flow",
       ] },
+      "Solid (≥80%) Lesion with at least 80% solid tissue (based on echogenicity and echotexture)",
     ], 2: ["Peripheral flow Circumferential flow on color or power Doppler"], 3: [
       { start: "Peritoneal Fluid Physiologic", end: "Ascites Fluid extends", claims: [
         "pouch of Douglas and below uterine fundus when anteverted/anteflexed",
@@ -350,7 +352,7 @@ const ascitesPresent = fluidField.opts.find(({ value }) => value === ascites).la
 const cyst = (finding, component, wall, size) => ({
   us_finding: finding, us_solid_component: component, us_inner_wall: wall, us_size: size,
 });
-const solid = (contour, color) => ({ us_finding: "solid", us_solid_contour: contour, us_color_score: color });
+const solid = (contour, color) => ({ us_finding: "solid_confirmed", us_solid_contour: contour, us_color_score: color });
 
 function deferred(result) {
   assert.ok(result.Error, JSON.stringify(result));
@@ -631,6 +633,36 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
     assert.match(observations, /papillar/i);
     assert.match(observations, /reconcil|conflict|disagree|inconsisten/i);
   }
+}
+// The confirmed ≥80% solid branch has only US 3/4/5 source rows. Each independently
+// qualifying peritoneal observation therefore fixes US 5 even with all three secondary
+// descriptors absent. A historical unqualified primary did not establish the same threshold.
+const primaryChoices = ORADS.fields.find(field => field.id === "us_finding").opts;
+const confirmedSolid = primaryChoices.find(({ value }) => value === "solid_confirmed");
+assert.match(confirmedSolid?.label || "", /(?:≥|at least)\s*80%/i);
+assert.match(confirmedSolid.label, /exclud.*blood products.*dermoid/i);
+const solidTarget = { us_finding: "solid_confirmed", us_size: 8 };
+for (const [observations, label] of [[{ us_ascites: ascites }, ascitesPresent], [{ us_peritoneal_nodules: nodules }, nodulePresent]]) {
+  const result = ORADS.compute({ ...exam, ...solidTarget, ...observations });
+  highRisk(result, label);
+  assert.match(result.Lesion, /solid/i);
+  assert.match(result.Lesion, /8\s*cm/i);
+  assert.match(result["Morphology assessment"], /US 3, 4 or 5/);
+  const previous = ORADS.compute({ ...exam, ...solidTarget, ...observations, us_finding: "solid" });
+  assert.equal(previous["O-RADS Category"], undefined);
+  assert.ok(Object.values(previous).join(" ").includes(label));
+  const technical = ORADS.compute({ ...exam, ...solidTarget, ...observations, study_complete: "us_technical" });
+  assert.match(technical["O-RADS Category"], /US 0\b/);
+  assert.ok(technical["Peritoneal findings"].includes(label));
+  assert.doesNotMatch(technical.Management, /oncolog/i);
+  const absent = ORADS.compute({ ...exam, ...observations, study_complete: "us_not_applicable" });
+  assert.equal(absent["O-RADS Category"], undefined);
+  assert.match(absent.Assessment, /not applicable/i);
+}
+for (const observations of [{}, { us_ascites: "qualifying_other_cause" }, { us_peritoneal_nodules: "uncertain" }]) {
+  const pending = ORADS.compute({ ...exam, ...solidTarget, ...observations });
+  pendingGrade(pending, /US 3, 4 or 5/);
+  assert.doesNotMatch(pending.Management, /oncolog/i);
 }
 // The ACR morphology row is fixed even if the cause of fluid or nodules is unresolved.
 // The reported grade is final only after determining whether the peritoneal criterion applies.

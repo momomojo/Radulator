@@ -189,7 +189,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-solid"]').click();
+      await page.locator('label[for="us_finding-solid_confirmed"]').click();
       await page.fill('input[id="us_size"]', "3");
       await page.locator('label[for="us_solid_contour-smooth"]').click();
       await page.locator('label[for="us_color_score-1"]').click();
@@ -280,7 +280,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-solid"]').click();
+      await page.locator('label[for="us_finding-solid_confirmed"]').click();
       await page.fill('input[id="us_size"]', "3");
       await page.locator('label[for="us_solid_contour-smooth"]').click();
       await page.locator('label[for="us_color_score-3"]').click();
@@ -351,7 +351,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-solid"]').click();
+      await page.locator('label[for="us_finding-solid_confirmed"]').click();
       await page.fill('input[id="us_size"]', "3");
       await page.locator('label[for="us_solid_contour-irregular"]').click();
       await peritonealFindings(page);
@@ -370,7 +370,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-solid"]').click();
+      await page.locator('label[for="us_finding-solid_confirmed"]').click();
       await page.fill('input[id="us_size"]', "3");
       await page.locator('label[for="us_solid_contour-smooth"]').click();
       await page.locator('label[for="us_color_score-4"]').click();
@@ -802,11 +802,53 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/imaging per gynecologic oncology protocol/i);
     });
 
+    for (const [fluid, nodules, observation] of [
+      ["qualifying_unexplained", "none", "Qualifying ascites with no other identified cause"],
+      ["none", "unexplained", "Peritoneal nodules with no other identified cause"],
+    ]) {
+      test(`a confirmed primarily solid lesion with ${observation.toLowerCase()} gives US 5 before subtype`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Chromium supports clipboard and PDF checks.");
+        await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+        await choose(page, "modality-us");
+        await choose(page, "study_complete-yes");
+        await expect(page.locator('label[for="us_finding-solid_confirmed"]')).toContainText(/at least 80%|≥80%/i);
+        await choose(page, "us_finding-solid_confirmed");
+        await page.locator("#us_size").fill("8");
+        await expect(page.locator('input[id^="us_solid_contour-"]:checked, input[id^="us_color_score-"]:checked, input[id^="us_shadowing-"]:checked')).toHaveCount(0);
+        await peritonealFindings(page, fluid, nodules);
+        await calculate(page);
+        for (const report of await collectReports(page)) {
+          const text = report.replace(/\s+/g, "").toLowerCase();
+          for (const phrase of ["O-RADS US 5", "8 cm", observation, "Referral to gynecologic oncologist", "Imaging per gynecologic oncology protocol"]) {
+            expect(text).toContain(phrase.replace(/\s+/g, "").toLowerCase());
+          }
+        }
+
+        await peritonealFindings(page);
+        await calculate(page);
+        await expect(result(page)).not.toContainText("O-RADS Category:");
+        await expect(result(page)).toContainText(/US 3, 4 or 5 on morphology/i);
+        await expect(result(page)).toContainText(/8 cm/i);
+        await expect(result(page)).not.toContainText(/referral to gynecologic oncologist/i);
+
+        await peritonealFindings(page, fluid, nodules);
+        await choose(page, "study_complete-us_technical");
+        await calculate(page);
+        await expect(result(page)).toContainText("O-RADS US 0 -");
+        await expect(result(page)).toContainText(observation);
+        await choose(page, "study_complete-us_not_applicable");
+        await calculate(page);
+        await expect(result(page)).toContainText(/not applicable/i);
+        await expect(result(page)).not.toContainText("O-RADS Category:");
+        await expect(result(page)).toContainText(observation);
+      });
+    }
+
     for (const color of [2, 3]) {
       test(`solid smooth lesion with CS ${color} distinguishes true shadowing from edge artifact`, async ({ page }) => {
         await choose(page, "modality-us");
         await choose(page, "study_complete-yes");
-        await choose(page, "us_finding-solid");
+        await choose(page, "us_finding-solid_confirmed");
         await choose(page, "us_solid_contour-smooth");
         await choose(page, `us_color_score-${color}`);
         await peritonealFindings(page);
