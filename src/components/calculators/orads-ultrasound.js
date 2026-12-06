@@ -64,29 +64,37 @@ function simpleCyst(vals, size) {
   };
 }
 
-// Only assert the category range when every interpretation of the available
-// descriptors agrees. The historical classic and multilocular selections
-// did not distinguish ovarian origin and two versus three locules.
+// Group the fully characterized v2022 rows only as far as needed for the
+// peritoneal decision. Historical septated cysts can be bi- or multilocular.
 function peritonealBaseline(vals, size) {
   const { us_finding: finding, us_solid_component: component, us_inner_wall: wall, us_solid_contour: contour } = vals;
-  const color = String(vals.us_color_score);
+  const color = String(vals.us_color_score ?? "");
   if (finding === SIMPLE) {
     if (!Number.isFinite(size) || simpleCystConflict(vals)) return "";
     return size >= 10 ? "eligible" : "low";
   }
-  if (finding === "normal" || (finding === "classic_benign" && size < 10)) return "low";
+  if (finding === "normal") {
+    const lesionFindings = [vals.us_size, wall, component, contour, color, vals.us_shadowing];
+    return vals.us_menopausal === "premenopausal" && lesionFindings.every(value => value == null || value === "") ? "low" : "";
+  }
   if (finding === "solid") {
     if (component || wall) return "";
     if (contour === "irregular" || (contour === "smooth" && color === "4")) return "high";
-    return contour === "smooth" ? "eligible" : "";
+    return contour === "smooth" && ["1", "2", "3"].includes(color) ? "eligible" : "";
   }
-  if (finding !== "unilocular" && finding !== "multilocular") return "";
-  const hasComponent = ["solid", "papillary_1_3", "papillary_4_plus"].includes(component);
-  if (finding === "unilocular" && component === "papillary_4_plus" && !contour) return "high";
-  if (finding === "multilocular" && hasComponent && ["3", "4"].includes(color) && !contour) return "high";
-  if (size >= 10 || hasComponent || wall === "irregular") return "eligible";
-  if (!contour && finding === "unilocular" && component === "none" && wall === "smooth" && Number.isFinite(size)) return "low";
-  return "";
+  if ((finding !== "unilocular" && finding !== "multilocular") || contour || vals.us_shadowing) return "";
+  const unilocular = finding === "unilocular";
+  if (["solid", "papillary_1_3", "papillary_4_plus"].includes(component)) {
+    if (unilocular) return component === "papillary_4_plus" ? "high" : "eligible";
+    if (["3", "4"].includes(color)) return "high";
+    return ["1", "2"].includes(color) ? "eligible" : "";
+  }
+  if (component !== "none") return "";
+  if (unilocular && color && color !== "1") return "";
+  if (wall === "irregular") return "eligible";
+  if (wall !== "smooth" || !Number.isFinite(size)) return "";
+  if (size >= 10) return "eligible";
+  return unilocular ? "low" : "";
 }
 
 function peritonealAssessment(vals) {
@@ -117,9 +125,14 @@ function peritonealAssessment(vals) {
   return { state: clear ? "clear" : "uncertain", observation };
 }
 
+function canConfirmMorphology(vals, state, range) {
+  const recorded = ["low_baseline", "eligible_baseline", "high_baseline", "unconfirmed"].includes(vals.us_morphology_baseline);
+  return vals.modality === "us" && vals.study_complete === "yes" && (state === "positive" || recorded) &&
+    FINDINGS.includes(vals.us_finding) && vals.us_finding !== SIMPLE && !range;
+}
+
 export function needsUSMorphologyConfirmation(vals) {
-  return vals.modality === "us" && vals.study_complete === "yes" && peritonealAssessment(vals).state === "positive" &&
-    FINDINGS.includes(vals.us_finding) && vals.us_finding !== SIMPLE && !peritonealBaseline(vals, positiveSize(vals.us_size));
+  return canConfirmMorphology(vals, peritonealAssessment(vals).state, peritonealBaseline(vals, positiveSize(vals.us_size)));
 }
 
 export function assessUltrasound(vals, computeOtherMorphology) {
@@ -127,7 +140,7 @@ export function assessUltrasound(vals, computeOtherMorphology) {
   const error = (reason) => ({ Error: [observation, reason].filter(Boolean).join(" ") });
   if (vals.study_complete === "no") {
     return {
-      "O-RADS Category": "O-RADS US 0 - Incomplete", Management: "Additional imaging required for complete evaluation",
+      "O-RADS Category": "O-RADS US 0 - Incomplete", Management: "Additional imaging required. Repeat ultrasound or MRI.",
       ...(observation && { "Peritoneal findings": observation }), _severity: "info",
     };
   }
@@ -137,7 +150,9 @@ export function assessUltrasound(vals, computeOtherMorphology) {
   const size = positiveSize(vals.us_size);
   const baseline = vals.us_finding === SIMPLE ? simpleCyst(vals, size) : computeOtherMorphology(vals);
   let range = peritonealBaseline(vals, size);
-  if (needsUSMorphologyConfirmation(vals)) {
+  const manual = canConfirmMorphology(vals, state, range);
+  if (manual) {
+    if (vals.us_morphology_baseline === "high_baseline") range = "high";
     if (vals.us_morphology_baseline === "eligible_baseline") range = "eligible";
     if (vals.us_morphology_baseline === "low_baseline") range = "low";
   }
@@ -147,12 +162,22 @@ export function assessUltrasound(vals, computeOtherMorphology) {
       Guideline: "ACR O-RADS US v2022", "Management context": MANAGEMENT_CONTEXT, _severity: "danger",
     };
     if (range === "high") {
-      return { ...high, Lesion: vals.us_finding === "multilocular" ? `Septated cyst with a solid component and CS ${vals.us_color_score}` : baseline.Lesion, "Peritoneal findings": [observation, "The lesion independently meets US 5 criteria."].filter(Boolean).join(" ") };
+      const lesion = manual ? "US 5 confirmed on morphology after reassessment"
+        : vals.us_finding === "multilocular" ? `Septated cyst with a solid component and CS ${vals.us_color_score}` : baseline.Lesion;
+      return { ...high, Lesion: lesion, "Peritoneal findings": [observation, "The lesion independently meets US 5 criteria."].filter(Boolean).join(" ") };
     }
     if (vals.us_finding === SIMPLE) high.Lesion = baseline.Lesion;
     return { ...high, "Critical Finding": `${observation} The qualifying adnexal lesion meets US 5 criteria.` };
   }
+  if (manual && state !== "positive") {
+    const recorded = range === "eligible" ? "US 3 or higher was recorded on morphology."
+      : range === "low" ? "US 1 or 2 was recorded on morphology." : "The morphology category remains unconfirmed.";
+    return error(`${recorded} Select the primary lesion descriptors that apply after reassessment. Use the ACR assessment table for the exact category and management when these inputs cannot distinguish them.`);
+  }
   if (state === "positive" && !range) {
+    if (vals.us_finding === "classic_benign") {
+      return error("Confirm the morphology category using the ACR criteria for the specific lesion. Reassess atypical features or a presumed hemorrhagic cyst in late postmenopause using its actual morphology.");
+    }
     return error(baseline.Error || "Confirm the morphology category before using the peritoneal finding to assign a risk category.");
   }
   if (state === "positive" || state === "uncertain") {

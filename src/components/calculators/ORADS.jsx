@@ -12,6 +12,12 @@
 
 import { ascitesOptions, assessUltrasound, needsUSMorphologyConfirmation, noduleOptions } from "./orads-ultrasound.js";
 
+// Changing the lesion description or its diagnostic completeness is still the same US exam.
+function usLesionFields() {
+  return ORADS.fields.map(({ id }) => id).filter(id =>
+    id.startsWith("us_") && !["us_menopausal", "us_ascites", "us_peritoneal_nodules"].includes(id));
+}
+
 export const ORADS = {
   id: "orads",
   category: "Women's Imaging",
@@ -71,9 +77,7 @@ Key concepts:
       id: "study_complete",
       label: "Study Complete/Diagnostic",
       type: "radio",
-      clearOnChange: (vals) => vals.modality === "us"
-        ? [...ORADS.fields.map(({ id }) => id).filter((id) => id.startsWith("us_") || id === "peritoneal"), "us_peritoneal"]
-        : [],
+      clearOnChange: (vals) => vals.modality === "us" ? usLesionFields() : [],
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
         { value: "no", label: "No - Incomplete (Category 0)" },
@@ -100,8 +104,7 @@ Key concepts:
       label: "Primary US Finding",
       type: "radio",
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
-      clearOnChange: () => [...ORADS.fields.map(({ id }) => id)
-        .filter((id) => (id.startsWith("us_") && id !== "us_menopausal") || id === "peritoneal"), "us_peritoneal"],
+      clearOnChange: usLesionFields,
       opts: [
         {
           value: "normal",
@@ -131,7 +134,7 @@ Key concepts:
       clearOnChange: ["us_morphology_baseline"],
       type: "number",
       showIf: (vals) =>
-        vals.modality === "us" &&
+        vals.modality === "us" && vals.study_complete === "yes" &&
         vals.us_finding &&
         vals.us_finding !== "normal",
     },
@@ -143,7 +146,7 @@ Key concepts:
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" &&
+        vals.modality === "us" && vals.study_complete === "yes" &&
         (vals.us_finding === "unilocular" ||
           vals.us_finding === "multilocular"),
       opts: [
@@ -159,7 +162,7 @@ Key concepts:
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" &&
+        vals.modality === "us" && vals.study_complete === "yes" &&
         (vals.us_finding === "unilocular" ||
           vals.us_finding === "multilocular"),
       opts: [
@@ -176,7 +179,7 @@ Key concepts:
       label: "Solid Lesion Outer Contour",
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
-      showIf: (vals) => vals.modality === "us" && vals.us_finding === "solid",
+      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes" && vals.us_finding === "solid",
       opts: [
         { value: "smooth", label: "Smooth" },
         { value: "irregular", label: "Irregular" },
@@ -190,7 +193,7 @@ Key concepts:
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" &&
+        vals.modality === "us" && vals.study_complete === "yes" &&
         (vals.us_finding === "multilocular" ||
           vals.us_finding === "solid" ||
           (vals.us_solid_component && vals.us_solid_component !== "none")),
@@ -209,7 +212,7 @@ Key concepts:
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" &&
+        vals.modality === "us" && vals.study_complete === "yes" &&
         vals.us_finding === "solid" &&
         vals.us_solid_contour === "smooth",
       opts: [
@@ -315,29 +318,30 @@ Key concepts:
       id: "us_ascites",
       label: "Peritoneal fluid and ascites on ultrasound",
       subLabel: "For an anteverted or anteflexed uterus, fluid confined to the cul-de-sac below the fundus can be physiologic. Qualifying ascites extends beyond the cul-de-sac above the fundus. With a retroverted or retroflexed uterus, fluid confined between the uterus and urinary bladder can be physiologic. Qualifying ascites extends anterior and superior to the uterus. Select uncertain if the extent cannot be assessed.",
-      clearOnChange: ["us_morphology_baseline", "us_peritoneal", "peritoneal"],
+      clearOnChange: ["us_peritoneal", "peritoneal"],
       type: "radio",
-      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
+      showIf: (vals) => vals.modality === "us" && ["yes", "no"].includes(vals.study_complete),
       opts: ascitesOptions,
     },
     {
       id: "us_peritoneal_nodules",
       label: "Peritoneal nodules on ultrasound",
       subLabel: "Look for nodularity or focal thickening along the peritoneal lining or the serosal surface of the bowel.",
-      clearOnChange: ["us_morphology_baseline", "us_peritoneal", "peritoneal"],
+      clearOnChange: ["us_peritoneal", "peritoneal"],
       type: "radio",
-      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
+      showIf: (vals) => vals.modality === "us" && ["yes", "no"].includes(vals.study_complete),
       opts: noduleOptions,
     },
     {
       id: "us_morphology_baseline",
       label: "Morphology category before considering ascites or peritoneal nodules",
-      helpText: "These descriptors do not distinguish all applicable categories. Use the ACR O-RADS US v2022 table to confirm the category of this lesion on morphology alone.",
+      subLabel: "Confirm the lesion category using the ACR O-RADS US v2022 assessment table. For presumed classic benign lesions, confirm the typical descriptors, origin, size and menopausal context. Reassess any atypical features or a presumed hemorrhagic cyst in late postmenopause (≥5 years) using the other lexicon descriptors.",
       type: "radio",
       showIf: needsUSMorphologyConfirmation,
       opts: [
         { value: "low_baseline", label: "US 1 or 2 on morphology" },
-        { value: "eligible_baseline", label: "US 3, 4 or 5 on morphology" },
+        { value: "eligible_baseline", label: "US 3 or higher on morphology (grouped category)" },
+        { value: "high_baseline", label: "US 5 on morphology alone" },
         { value: "unconfirmed", label: "Morphology category is unconfirmed" },
       ],
     },

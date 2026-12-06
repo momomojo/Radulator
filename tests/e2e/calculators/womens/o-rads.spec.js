@@ -567,6 +567,81 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
+    test("US 0 reports the observed findings in either exam-entry order", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Chromium supports the clipboard and rendered PDF check.");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const ascites = "qualifying_unexplained";
+      const nodules = "present_cause_uncertain";
+      const reports = [];
+      for (const initiallyComplete of [true, false]) {
+        if (initiallyComplete) {
+          await startSimpleCyst(page, "premenopausal", "10");
+          await peritonealFindings(page, ascites, nodules);
+          await choose(page, "study_complete-no");
+        } else {
+          // Switching back from another modality starts a different US exam.
+          await choose(page, "modality-mri");
+          await choose(page, "modality-us");
+          await expect(page.locator("#study_complete-no")).not.toBeChecked();
+          await choose(page, "study_complete-no");
+          await expect(page.locator(`#us_ascites-${ascites}`)).not.toBeChecked();
+          await expect(page.locator(`#us_peritoneal_nodules-${nodules}`)).not.toBeChecked();
+          await peritonealFindings(page, ascites, nodules);
+        }
+        await expect(page.locator(`#us_ascites-${ascites}`)).toBeChecked();
+        await expect(page.locator(`#us_peritoneal_nodules-${nodules}`)).toBeChecked();
+        await calculate(page);
+        const [screen, copied, printed] = await collectReports(page);
+        for (const text of [screen, copied, printed]) {
+          const compact = text.replace(/\s+/g, "").toLowerCase();
+          for (const phrase of ["O-RADS US 0", "Repeat ultrasound or MRI", "Peritoneal findings:",
+            "Qualifying ascites with no other identified cause", "Peritoneal nodules are present, but their cause is uncertain"]) {
+            expect(compact).toContain(phrase.replace(/\s+/g, "").toLowerCase());
+          }
+        }
+        expect(copied).not.toMatch(/malignancy risk|oncolog/i);
+        reports.push(copied);
+      }
+      expect(reports[1]).toBe(reports[0]);
+    });
+
+    test("a presumed classic 8 cm lesion requires its own morphology assessment before using unexplained nodules", async ({ page }) => {
+      await choose(page, "modality-us");
+      await choose(page, "study_complete-yes");
+      await choose(page, "us_menopausal-postmenopausal");
+      await choose(page, "us_finding-classic_benign");
+      await page.locator("#us_size").fill("8");
+      await peritonealFindings(page, "none", "unexplained");
+      const baseline = page.getByRole("radiogroup", { name: /morphology category/i });
+      await expect(baseline).toBeVisible();
+      const guidance = baseline.locator("..").getByText(/late postmenopaus/i).filter({ visible: true }).first();
+      await expect(guidance).toContainText(/hemorrhagic/i);
+      await calculate(page);
+      await expect(result(page).getByRole("alert")).toContainText(/confirm.*morphology/i);
+      await choose(page, "us_morphology_baseline-low_baseline");
+      await calculate(page);
+      await expect(result(page).getByRole("alert")).toContainText(/evaluate other causes/i);
+      await expect(result(page)).not.toContainText("O-RADS Category:");
+      await choose(page, "us_morphology_baseline-eligible_baseline");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5");
+      await expect(result(page)).toContainText(/peritoneal nodules.*no other identified cause/i);
+      await choose(page, "us_peritoneal_nodules-other_cause");
+      await calculate(page);
+      await expect(result(page).getByRole("alert")).toContainText(/morphology/i);
+      await expect(result(page)).not.toContainText("O-RADS Category:");
+      await choose(page, "us_morphology_baseline-high_baseline");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5");
+      await expect(result(page)).toContainText(/independent/i);
+      await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
+      await expect(result(page)).toContainText(/imaging per gynecologic oncology protocol/i);
+      await choose(page, "us_peritoneal_nodules-none");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5");
+      await expect(result(page)).toContainText(/independent/i);
+    });
+
     test("ambiguous septated morphology needs a confirmed baseline before using positive peritoneal findings", async ({ page }) => {
       await choose(page, "modality-us");
       await choose(page, "study_complete-yes");
