@@ -818,6 +818,28 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/gynecologic oncologist.*imaging per gynecologic oncology protocol/i);
     });
 
+    test("a lower-risk second cyst does not replace the exam management plan", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await page.locator("#us_lesion_number").fill("1");
+      await separateFindings(page);
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 3 -");
+      await expect(result(page)).toContainText(/gynecologist evaluation.{0,100}within 6 months/i);
+
+      await page.locator("#us_lesion_number").fill("2");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("8");
+      await expect(page.locator("#us_ascites-none")).toBeChecked();
+      await expect(page.locator("#us_peritoneal_nodules-none")).toBeChecked();
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2 -/, /Assessed lesion number:\s*2/i, /Simple ovarian cyst 8 cm/i, /follow-up ultrasound in 12 months/i,
+        /each eligible lesion.s own score and plan/i, /overall management by the lesion with the highest O-RADS US score/i,
+      ]);
+    });
+
     for (const [size, grade, plan] of [
       ["8", 2, /follow-up ultrasound in 12 months/i],
       ["10", 3, /gynecologist evaluation.{0,100}within 6 months/i],

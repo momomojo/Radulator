@@ -340,7 +340,7 @@ function positiveNumber(raw) {
 }
 
 const lowRiskPlan = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
-const multipleLesionPlan = "Guide overall management by the lesion with the highest O-RADS US score after each eligible lesion has been assessed.";
+const multipleLesionPlan = "This assessment covers one target. For multiple or bilateral lesions, record each eligible lesion’s own score and plan. Guide overall management by the lesion with the highest O-RADS US score and give separate recommendations when care is independent.";
 const categories = {
   1: ["O-RADS US 1 - Normal/Physiologic", "N/A", "success"],
   2: ["O-RADS US 2 - Almost Certainly Benign", "<1%", "success"],
@@ -351,7 +351,7 @@ const categories = {
 // These broader form choices do not document all v2022 descriptors. Report the new
 // target and the exam observations independently instead of applying the old combined shortcut.
 export function assessReclassifiedUS(vals, lesion) {
-  const { current, otherLesion, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare } = peritonealFindings(vals);
+  const { current, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare } = peritonealFindings(vals);
   const { eligible, earlier, outstanding } = scopeAssessment(vals);
   const finding = vals.us_finding;
   const info = { ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
@@ -387,7 +387,7 @@ export function assessReclassifiedUS(vals, lesion) {
   }
   return { Assessment: "Final O-RADS US category pending", ...info,
     Management: [next, peritonealCare].filter(Boolean).join(" "),
-    "Lesion management": plan, ...(otherLesion && { "Overall management": multipleLesionPlan }), _severity: "warning" };
+    "Lesion management": plan, "Overall management": multipleLesionPlan, _severity: "warning" };
 }
 
 export function assessSimpleOvarianCyst(vals) {
@@ -423,7 +423,7 @@ export function assessSimpleOvarianCyst(vals) {
       Management: ["Technical limitations prevented assessment of the target. Repeat ultrasound or MRI.", peritonealCare].filter(Boolean).join(" "), _severity: "info" };
   }
   if (vals.study_complete !== "yes") return pending("Confirm whether the evaluation is diagnostic or whether technical limitations prevent characterization.");
-  if (otherLesion) info["Overall management"] = multipleLesionPlan;
+  info["Overall management"] = multipleLesionPlan;
   if (vals.us_finding === "simple_cyst") return pending("The earlier simple cyst entry did not establish ovarian origin or all simple features. Select the confirmed simple ovarian cyst or the applicable primary finding.");
   if (simpleMorphologyConflict(vals)) return pending("Recharacterize the lesion. Reconcile the recorded wall, tissue, Doppler or shadowing findings with a simple ovarian cyst before assigning a category.");
   const size = positiveNumber(vals.us_size);
