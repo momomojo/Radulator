@@ -66,7 +66,7 @@
     {
       "id": "eight-cm-unexplained-nodules",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "unexplained", "us_simple_applicability": "applicable"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Morphology malignancy risk", "includes": "<1%"}, {"key": "Management", "includes": "other causes"}, {"key": "Conditional cyst plan", "includes": "12 months"}, {"key": "Peritoneal findings", "includes": "nodules"}]}
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "US 2"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Conditional cyst plan", "includes": "12 months"}]}
     },
     {
       "id": "eight-cm-unexplained-ascites",
@@ -292,6 +292,71 @@
       "id": "conditional-us3-while-peritoneum-unresolved",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_simple_applicability": "applicable", "us_menopausal": "premenopausal", "us_size": "10", "us_ascites": "none"},
       "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "US 3"}, {"key": "Conditional cyst plan", "includes": "within 6 months"}]}
+    },
+    {
+      "id": "fresh-us-technical-applicable",
+      "inputs": {"modality": "us", "study_complete": "us_simple_technical", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_simple_applicability": "applicable"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Management", "includes": "Repeat ultrasound or MRI"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Peritoneal findings", "includes": "separate cause"}]}
+    },
+    {
+      "id": "fresh-us-technical-ectopic",
+      "inputs": {"modality": "us", "study_complete": "us_simple_technical", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_simple_applicability": "ectopic"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "not applicable"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Peritoneal findings", "includes": "separate cause"}]}
+    },
+    {
+      "id": "fresh-us-technical-no-assessable-target",
+      "inputs": {"modality": "us", "study_complete": "us_simple_technical", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_simple_applicability": "no_assessable_target"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "not applicable"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Peritoneal findings", "includes": "separate cause"}]}
+    },
+    {
+      "id": "fresh-us-technical-uncertain",
+      "inputs": {"modality": "us", "study_complete": "us_simple_technical", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_simple_applicability": "uncertain"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Peritoneal findings", "includes": "separate cause"}]}
+    },
+    {
+      "id": "fresh-us-technical-unset",
+      "inputs": {"modality": "us", "study_complete": "us_simple_technical", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Peritoneal findings", "includes": "separate cause"}]}
+    },
+    {
+      "id": "unqualified-old-no-without-a-target",
+      "inputs": {"modality": "us", "study_complete": "no", "us_menopausal": "premenopausal", "us_ascites": "none", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}]}
+    },
+    {
+      "id": "eight-cm-nodule-status-lesion_attributed",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "lesion_attributed", "us_simple_applicability": "applicable"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "US 2"}, {"key": "Conditional cyst plan", "includes": "12 months"}]}
+    },
+    {
+      "id": "eight-cm-nodule-status-present_cause_uncertain",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "present_cause_uncertain", "us_simple_applicability": "applicable"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "US 2"}, {"key": "Conditional cyst plan", "includes": "12 months"}]}
+    },
+    {
+      "id": "eight-cm-nodule-status-uncertain",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "uncertain", "us_simple_applicability": "applicable"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "US 2"}, {"key": "Conditional cyst plan", "includes": "12 months"}]}
+    },
+    {
+      "id": "eight-cm-nodule-status-not-recorded",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "8", "us_ascites": "none", "us_simple_applicability": "applicable"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "US 2"}, {"key": "Conditional cyst plan", "includes": "12 months"}]}
+    },
+    {
+      "id": "eight-cm-nodules-have-a-separate-cause",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "other_cause", "us_simple_applicability": "applicable"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Peritoneal findings", "includes": "separate cause"}, {"key": "Management", "includes": "separate cause"}, {"key": "Conditional cyst plan", "includes": "12 months"}]}
+    },
+    {
+      "id": "ten-cm-nodules-demonstrably-linked-to-target",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "10", "us_peritoneal_nodules": "lesion_attributed", "us_simple_applicability": "applicable"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "physiologic-size-plus-nodules-unknown-origin",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "3", "us_ascites": "none", "us_peritoneal_nodules": "unexplained", "us_simple_applicability": "applicable"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "US 1"}]}
     }
   ]
 }

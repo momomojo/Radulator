@@ -56,6 +56,12 @@ function checkTable(items) {
   const post = (lo, hi) => cell(508, 588, lo, hi);
   assert.equal(pre(675, 697).toLowerCase(), "pre-menopausal");
   assert.equal(post(675, 697).toLowerCase(), "post-menopausal");
+  assert.equal(cell(40, 65, 652, 660), "0");
+  assert.equal(cell(149, 403, 650, 666), compact("Lesion features relevant for risk stratification cannot be accurately characterized due to technical factors"));
+  assert.equal(cell(403, 588, 650, 666), compact("Repeat US study or MRI"));
+  assert.equal(cell(40, 65, 240, 250), "5");
+  assert.equal(cell(149, 403, 217, 226), compact("Ascites and/or peritoneal nodules††"));
+  assert.equal(cell(32, 588, 57, 64), compact("†† Not due to other malignant or non-malignant etiologies; specifically, must consider other etiologies of ascites in categories 1–2."));
   assert.equal(cell(150, 295, 562, 610), "Simplecyst");
   assert.equal(cell(40, 65, 620, 630), "1");
   assert.equal(cell(40, 65, 536, 546), "2");
@@ -108,6 +114,8 @@ await Promise.all([
     "93f746a69e0fcfc960af1afa8facff5da21cc9760bbfde496109baf57353738d",
     { 1: ["lesions involving (or suspected to involve) the ovaries and/or fallopian tubes, and paraovarian cysts, when the intent is to stratify risk of malignancy",
       "when O-RADS does not apply include (but are not limited to): pelvic inflammatory disease, ectopic pregnancy, torsion of a normal ovary, and those lesions clearly identified as non-ovarian/non-tubal in origin",
+      "Most nonvisualized and all absent ovaries are classified as “O-RADS: not applicable”",
+      "when ovarian visualization is expected based on the indication for the exam but is not seen",
       "The postmenopausal category is defined as amenorrhea ≥1 year",
       "If uncertain or the uterus is absent, manage as per the postmenopausal status if age is >50",
       "average risk and no acute symptoms"] }),
@@ -220,27 +228,87 @@ for (const historical of [{}, { peritoneal: "none" }, { peritoneal: "present" },
     assert.match(high.Management, /(?:referral|refer).*gynecologic oncolog/i);
     assert.match(high.Management, /imaging.*(?:oncolog.*protocol|protocol.*oncolog)/i);
     assert.equal(high["Conditional cyst plan"], undefined);
-    const low = evaluate(8, "premenopausal", { ...historical, ...positive });
-    category(low, 2);
-    assert.equal(low["Morphology malignancy risk"], "<1%");
+    const low = evaluate(8, "premenopausal", { ...historical, ...clear, ...positive });
+    if (positive.us_peritoneal_nodules) {
+      pending(low);
+      assert.match(low["Morphology assessment"], /US 2\b/);
+    } else {
+      category(low, 2);
+      assert.equal(low["Morphology malignancy risk"], "<1%");
+    }
     assert.equal(low["Malignancy Risk"], undefined);
-    assert.match(low.Management, /(?:investigat|evaluat|consider).*other causes?/i);
+    assert.match(low.Management, /(?:investigat|evaluat|consider|clarif).*?(?:other causes?|attribution|cause of)/i);
     assert.match(low["Conditional cyst plan"], /if.*(?:independently|separately).*US\s*2.*(?:US|ultrasound) in 12 months/i);
     assert.ok(Object.keys(low).indexOf("Management") < Object.keys(low).indexOf("Conditional cyst plan"));
   }
 }
 category(evaluate(10, "", { us_ascites: "qualifying_other_cause", us_peritoneal_nodules: "none" }), 3);
 category(evaluate(10, "", { us_ascites: "qualifying_other_cause", us_peritoneal_nodules: "unexplained" }), 5);
+// A single otherwise unexplained nodule qualifies with US 3 morphology (template p. 5).
+// At US 1/2, Figure 18 first calls for consideration of other causes. Preserve the
+// morphology separately until the relationship to that low-risk finding is resolved.
+for (const [size, grade] of [[3, 1], [8, 2]]) {
+  const assessNodules = value => evaluate(size, "premenopausal", { us_ascites: "none", us_peritoneal_nodules: value });
+  const independent = assessNodules("other_cause");
+  category(independent, grade);
+  assert.match(independent.Management, /(?:manage|evaluat).*separate cause/i);
+  for (const value of [undefined, "uncertain", "unexplained", "present_cause_uncertain", "lesion_attributed"]) {
+    const report = assessNodules(value);
+    pending(report);
+    assert.match(report["Morphology assessment"], new RegExp("US " + grade + "\\b"));
+    assert.match(report["Peritoneal findings"], /nodules/i);
+    if (value === "lesion_attributed") {
+      assert.match(report.Management, /specialist|oncolog/i);
+      assert.match(report.Management, /reconcil|recharacteriz/i);
+    }
+    if (grade === 2) assert.match(report["Conditional cyst plan"], /if.*US 2.*12 months/i);
+  }
+}
+const attributedHigh = evaluate(10, "", { us_ascites: "none", us_peritoneal_nodules: "lesion_attributed" });
+category(attributedHigh, 5);
+assert.match(attributedHigh.Management, /referr?al.*oncolog.*imaging.*protocol/i);
 pending(evaluate(3, ""));
 const unknownMenopause = evaluate(4, "");
 category(unknownMenopause, 2);
 assert.match(unknownMenopause.Management, /confirm menopausal status/i);
 assert.doesNotMatch(unknownMenopause.Management, /in 12 months|no routine imaging/i);
-const limited = ORADS.compute({ ...current, us_size: 10, study_complete: "us_simple_technical", us_peritoneal_nodules: "unexplained" });
+// Enter through the same visible radio options and clearing rules used by the form.
+// A technically limited exam need never assert a complete study, a simple cyst or its size.
+function selectRadio(state, id, value) {
+  const field = ORADS.fields.find(field => field.id === id && (!field.showIf || field.showIf(state)));
+  const option = field?.opts.find(option => option.value === value && (!option.showIf || option.showIf(state)));
+  assert.ok(option, id + "=" + value + " is unreachable from " + JSON.stringify(state));
+  const cleared = typeof field.clearOnChange === "function" ? field.clearOnChange(state, value) : field.clearOnChange;
+  return { ...state, ...Object.fromEntries((cleared || []).map(key => [key, ""])), [id]: value };
+}
+const freshUS = selectRadio({}, "modality", "us");
+const completeness = ORADS.fields.find(field => field.id === "study_complete");
+const legacyIncomplete = completeness.opts.find(option => option.value === "no");
+assert.ok(!legacyIncomplete || (legacyIncomplete.showIf && !legacyIncomplete.showIf(freshUS)),
+  "a new ultrasound cannot bypass the technical and applicability decisions with a generic incomplete answer");
+pending(ORADS.compute({ ...freshUS, study_complete: "no", us_peritoneal_nodules: "unexplained" }));
+const technical = selectRadio(freshUS, "study_complete", "us_simple_technical");
+const seenNodules = selectRadio(selectRadio(technical, "us_ascites", "none"), "us_peritoneal_nodules", "unexplained");
+const eligibleOption = scopeField.opts.find(option => option.value === "applicable");
+assert.doesNotMatch(eligibleOption.label, /I confirm.*simple cyst|confirmed simple (?:cyst|features)|confirm.*diagnostic study/i);
+const eligibleTechnical = selectRadio(seenNodules, "us_simple_applicability", "applicable");
+assert.ok(!eligibleTechnical.us_finding && !eligibleTechnical.us_size);
+const limited = ORADS.compute(eligibleTechnical);
 category(limited, 0);
 assert.match(limited.Management, /repeat (?:US|ultrasound).*MRI/i);
-assert.match(Object.values(limited).join(" "), /nodul/i);
+assert.match(limited["Peritoneal findings"], /nodules.*no other identified cause/i);
 assert.equal(limited["Malignancy Risk"], undefined);
+const nowDiagnostic = selectRadio(eligibleTechnical, "study_complete", "yes");
+assert.equal(nowDiagnostic.us_peritoneal_nodules, "unexplained");
+assert.ok(!nowDiagnostic.us_finding, "resolving the technical limitation does not identify a simple cyst");
+pending(ORADS.compute(nowDiagnostic));
+for (const scope of ["pid", "no_assessable_target", "uncertain", undefined]) {
+  const report = ORADS.compute(scope ? selectRadio(seenNodules, "us_simple_applicability", scope) : seenNodules);
+  pending(report);
+  assert.match(report["Peritoneal findings"], /nodules.*no other identified cause/i);
+  assert.equal(report["Conditional cyst plan"], undefined);
+  if (scope === "pid" || scope === "no_assessable_target") assert.match(report.Assessment, /not applicable/i);
+}
 pending(ORADS.compute({ ...current, ...clear, us_size: 10, study_complete: "no" }));
 for (const input of [{ us_size: "" }, { us_size: 0 }, { us_size: "10 cm" }, { us_size: 8, us_finding: "simple_cyst" }]) {
   pending(ORADS.compute({ ...current, ...clear, us_menopausal: "premenopausal", ...input }));

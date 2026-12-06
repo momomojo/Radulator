@@ -64,22 +64,6 @@ test.describe("ACR O-RADS Calculator", () => {
     });
   });
 
-  test.describe("O-RADS US Category 0 - Incomplete", () => {
-    test("should return Category 0 for incomplete US study", async ({
-      page,
-    }) => {
-      await page.locator('label[for="modality-us"]').click();
-      await page.locator('label[for="study_complete-no"]').click();
-
-      await page.click('button:has-text("Calculate")');
-
-      await expect(page.locator("text=O-RADS US 0 - Incomplete")).toBeVisible();
-      await expect(
-        page.locator("text=Additional imaging required"),
-      ).toBeVisible();
-    });
-  });
-
   test.describe("O-RADS US Category 1 - Normal/Physiologic", () => {
     test("should return Category 1 for normal ovary", async ({ page }) => {
       await page.locator('label[for="modality-us"]').click();
@@ -283,18 +267,70 @@ test.describe("ACR O-RADS Calculator", () => {
       }
     }
 
-    for (const [size, score, expected] of [
-      ["8", 2, [/other causes/i, /independently managed as US 2 after the peritoneal evaluation/i, /12 months/i]],
-      ["10", 5, [/gynecologic oncologist/i, /imaging per gynecologic oncology protocol/i]],
-    ]) {
-      test(`${size} cm cyst with unexplained nodules exports US ${score} and specific management`, async ({ page, context, browserName }) => {
-        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
-        await simple(page, "premenopausal", size);
-        await separateFindings(page, "none", "unexplained");
+    test("fresh technically limited US records observations before any lesion confirmation", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await choose(page, "modality-us");
+      await choose(page, "study_complete-us_simple_technical");
+      await expect(page.locator("#us_finding-simple_ovarian_cyst:checked")).toHaveCount(0);
+      await expect(page.locator("#us_size")).toHaveCount(0);
+      await separateFindings(page, "qualifying_other_cause", "unexplained");
+      for (const eligibility of ["", "uncertain", "ectopic", "no_assessable_target", "applicable"]) {
+        if (eligibility) await choose(page, "us_simple_applicability-" + eligibility);
         await calculate(page);
-        await checkReports(page, context, [new RegExp("O-RADS US " + score + " -"), /nodules with no other identified cause/i, ...expected]);
-      });
-    }
+        await expect(result(page)).toContainText(/ascites.*separate cause/i);
+        await expect(result(page)).toContainText(/nodules.*no other identified cause/i);
+        if (eligibility !== "applicable") {
+          await expect(result(page)).not.toContainText(/O-RADS Category:|malignancy risk:|repeat ultrasound or MRI/i);
+          await expect(result(page)).toContainText(["ectopic", "no_assessable_target"].includes(eligibility) ? /not applicable/i : /pending/i);
+        }
+      }
+      await checkReports(page, context, [/O-RADS US 0 -/i, /repeat ultrasound or MRI/i, /ascites.*separate cause/i, /nodules.*no other identified cause/i], [/malignancy risk:|referral to gynecologic oncologist/i]);
+      await choose(page, "study_complete-yes");
+      await expect(page.locator("#us_finding-simple_ovarian_cyst")).not.toBeChecked();
+      await calculate(page);
+      await expect(result(page)).toContainText(/select the primary ultrasound finding/i);
+      await expect(result(page)).toContainText(/nodules.*no other identified cause/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:/i);
+    });
+
+    test("the 8 cm cyst plan stays conditional until the cause of observed nodules is determined", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "8");
+      await separateFindings(page, "none", "unexplained");
+      await calculate(page);
+      await checkReports(page, context, [/category pending/i, /Morphology assessment:.{0,20}US 2.{0,65}morphology/i, /nodules.*no other identified cause/i, /(?:investigate|evaluate|clarify|review)/i, /Conditional cyst plan/i, /12 months/i], [/O-RADS Category:|Malignancy Risk:|referral to gynecologic oncologist/i]);
+      await choose(page, "us_peritoneal_nodules-present_cause_uncertain");
+      await calculate(page);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:/i);
+      await expect(result(page)).toContainText(/cause is uncertain/i);
+      await choose(page, "us_peritoneal_nodules-lesion_attributed");
+      await calculate(page);
+      await expect(result(page)).toContainText(/specialist.*review.*reconcile/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:/i);
+      await choose(page, "us_peritoneal_nodules-other_cause");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 2 -");
+      await expect(result(page)).toContainText(/nodules.*separate cause/i);
+      await expect(result(page)).toContainText(/12 months/i);
+      await choose(page, "us_peritoneal_nodules-none");
+      await choose(page, "us_ascites-qualifying_unexplained");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 2 -");
+      await expect(result(page)).toContainText(/ascites.*no other identified cause/i);
+      await expect(result(page)).toContainText(/(?:investigate|evaluate) other causes/i);
+      await expect(result(page)).toContainText(/Conditional cyst plan/i);
+    });
+
+    test("10 cm simple cyst with qualifying unexplained nodules exports US 5 and oncology management", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await choose(page, "us_peritoneal_nodules-unexplained");
+      await calculate(page);
+      await checkReports(page, context, [/O-RADS US 5 -/i, /nodules with no other identified cause/i, /gynecologic oncologist/i, /imaging per gynecologic oncology protocol/i]);
+      await choose(page, "us_peritoneal_nodules-lesion_attributed");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
+    });
 
     test("eligibility must be explicitly established and excluded conditions retain observed nodules without a grade", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");

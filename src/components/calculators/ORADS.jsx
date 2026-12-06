@@ -10,7 +10,7 @@
  * - ACR O-RADS Resources
  */
 
-import { assessSimpleOvarianCyst, isSimpleFinding, isSimpleUS, menopauseRule, simpleApplicability, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
+import { assessSimpleOvarianCyst, isSimpleFinding, isSimpleUS, menopauseRule, offersTechnicalUS, usesScopedUSExam, simpleApplicability, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
 
 const cystDescriptors = ["us_size", "us_inner_wall", "us_solid_component", "us_solid_contour", "us_color_score", "us_shadowing"];
 const peritonealFields = ["us_ascites", "us_peritoneal_nodules"];
@@ -60,7 +60,7 @@ Key concepts:
 • US uses color score (1-4) for vascularity assessment
 • MRI uses time-intensity curves (TIC) for solid tissue
 • Solid tissue must be enhancing (not clot, fat, or debris)
-• With a simple ovarian cyst, otherwise unexplained ascites or peritoneal nodules upgrade US 3 to US 5. For US 1 or 2, investigate other causes.`,
+• With simple ovarian cyst morphology, otherwise unexplained ascites or peritoneal nodules upgrade US 3 to US 5. With US 1 or 2 morphology, investigate other causes. Confirm nodule attribution before final grading and obtain specialist review for nodules attributed to a benign-appearing cyst.`,
     link: {
       label: "View ACR O-RADS Resources",
       url: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS",
@@ -75,7 +75,7 @@ Key concepts:
       type: "radio",
       clearOnChange: (vals, next) => {
         if (vals.modality === next) return [];
-        if (isSimpleFinding(vals.us_finding)) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal"];
+        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || vals.us_simple_applicability) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal"];
         return peritonealFields.some(id => vals[id]) ? peritonealFields : [];
       },
       opts: [
@@ -89,10 +89,12 @@ Key concepts:
       id: "study_complete",
       label: "Study Complete/Diagnostic",
       type: "radio",
+      clearOnChange: (vals, next) => vals.modality === "us" && vals.study_complete === "us_simple_technical" && next === "yes"
+        ? ["us_finding", ...cystDescriptors] : [],
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
-        { value: "no", label: "No - Incomplete (Category 0)", showIf: vals => !isSimpleUS(vals) },
-        { value: "us_simple_technical", label: "Technical factors prevent characterization of the lesion (US 0)", showIf: isSimpleUS },
+        { value: "no", label: "No - Incomplete (Category 0)", showIf: vals => vals.modality === "mri" || (vals.modality === "us" && !offersTechnicalUS(vals)) },
+        { value: "us_simple_technical", label: "Technical factors prevent characterization of a suspected ovarian lesion, or an ovary expected for this indication cannot be visualized", showIf: offersTechnicalUS },
       ],
     },
 
@@ -131,7 +133,7 @@ Key concepts:
         },
         {
           value: "simple_ovarian_cyst",
-          label: "Simple ovarian cyst assessment (confirm ovarian origin, anechoic unilocular contents, smooth thin wall, no solid tissue or internal Doppler flow). Enter the largest diameter in cm.",
+          label: "Confirmed simple ovarian cyst (ovarian origin, anechoic unilocular contents, smooth thin wall, no solid tissue or internal Doppler flow). Enter the largest diameter in cm.",
         },
         {
           value: "classic_benign",
@@ -360,7 +362,8 @@ Key concepts:
       return { Error: "Please select imaging modality (US or MRI)." };
     }
 
-    if (isSimpleUS(vals)) return assessSimpleOvarianCyst(vals);
+    const retainedUS = vals.us_simple_applicability || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_peritoneal || peritoneal === "present";
+    if (usesScopedUSExam(vals) || (offersTechnicalUS(vals) && retainedUS)) return assessSimpleOvarianCyst(vals);
 
     // Category 0: Incomplete
     if (study_complete === "no") {
