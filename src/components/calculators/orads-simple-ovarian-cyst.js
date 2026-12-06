@@ -1,3 +1,5 @@
+import { cystTissueRisk, hasConfirmedTissue, hasIntralesionalColor } from "./orads-us-cyst-tissue.js";
+
 // ACR O-RADS US v2022 assessment table, p. 1, and US lexicon, pp. 1 and 3.
 export const isSimpleFinding = finding => finding === "simple_ovarian_cyst" || finding === "simple_cyst";
 export const isSimpleUS = vals => vals.modality === "us" && isSimpleFinding(vals.us_finding);
@@ -10,16 +12,8 @@ export const usesScopedUSExam = vals => isSimpleUS(vals) || (vals.modality === "
 export const hasUSPeritonealFindings = vals => vals.modality === "us" && Boolean(vals.us_ascites || vals.us_peritoneal_nodules);
 export const hasUSExamContext = vals => vals.modality === "us" && Boolean(hasUSPeritonealFindings(vals) ||
   vals.us_exam_context === true || vals.us_scope_history?.length || vals.us_simple_applicability || vals.us_peritoneal || vals.us_lesion_number ||
-  hasConfirmedTissue(vals) || ["lesion_1", "lesion_2", "lesion_3", "lesion_4"].includes(vals.us_color_score));
+  hasConfirmedTissue(vals) || hasIntralesionalColor(vals));
 export const isReclassifiedUS = vals => vals.study_complete === "yes" && hasLegacyUSFinding(vals.us_finding) && hasUSExamContext(vals);
-const tissueDefinition = "solid tissue protruding ≥3 mm from the wall or septum into the cyst lumen, excluding blood products and dermoid contents";
-export const confirmedCystTissue = [
-  { value: "papillae_1_3_confirmed", label: `1–3 true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
-  { value: "papillae_4_plus_confirmed", label: `4 or more true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
-  { value: "nonpapillary_confirmed", label: `No papillary projections, but a solid component is present (${tissueDefinition})` },
-  { value: "tissue_confirmed", label: `A solid component is present, but papillary count has not been established (${tissueDefinition})` },
-];
-const hasConfirmedTissue = vals => confirmedCystTissue.some(option => option.value === vals.us_solid_component);
 export const usesLesionColorScore = vals => isReclassifiedUS(vals) && vals.us_finding === "multilocular" && hasConfirmedTissue(vals);
 const showSeparateFindings = vals => usesScopedUSExam(vals) || hasUSExamContext(vals);
 
@@ -349,6 +343,7 @@ function positiveNumber(raw) {
   return number > 0 && Number.isFinite(number) ? number : NaN;
 }
 
+const managementContext = "Initial management guidance is for average-risk patients without acute symptoms.";
 const lowRiskPlan = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
 const intermediateRiskPlan = "Evaluation by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist. Imaging options include specialist ultrasound if available, MRI with an O-RADS MRI score, or imaging per gynecologic oncology protocol.";
 const highRiskPlan = "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.";
@@ -362,25 +357,11 @@ const categories = {
   5: ["O-RADS US 5 - High Risk", "≥50%", "danger"],
 };
 
-// In an eligible cyst with confirmed solid tissue, both cystic pathways start at US 4.
-// Only the unilocular papillary count or the bi-/multilocular intralesional color score
-// can distinguish US 4 from US 5 on morphology alone (ACR assessment table, p. 1).
 function cystTissueAssessment(vals, info, peritoneum) {
-  const unilocular = vals.us_finding === "unilocular";
-  if (!unilocular && vals.us_finding !== "multilocular") return;
-  const component = vals.us_solid_component;
-  const confirmed = hasConfirmedTissue(vals);
-  const historical = ["solid", "papillary_1_3", "papillary_4_plus"].includes(component);
-  if (!confirmed && !historical) return;
-  const { current, qualifyingFindings, clearForCurrentLesion, peritonealCare } = peritoneum;
-  const competingSolid = Boolean(vals.us_solid_contour || vals.us_shadowing);
-  const count = ["papillae_4_plus_confirmed", "papillary_4_plus"].includes(component) ? 5 :
-    ["papillae_1_3_confirmed", "papillary_1_3", "nonpapillary_confirmed"].includes(component) ? 4 : null;
-  const colorGrade = ["lesion_1", "lesion_2"].includes(vals.us_color_score) ? 4 :
-    ["lesion_3", "lesion_4"].includes(vals.us_color_score) ? 5 : null;
-  const morphology = unilocular ? count : colorGrade;
-  const established = confirmed && !competingSolid;
-  const grade = established && (morphology === 5 || qualifyingFindings ? 5 : clearForCurrentLesion && morphology);
+  const decision = cystTissueRisk(vals, peritoneum);
+  if (!decision) return;
+  const { unilocular, morphology, competingSolid, established, grade } = decision;
+  const { current, qualifyingFindings, peritonealCare } = peritoneum;
   const common = { ...info, ...(peritonealCare && { "Separate peritoneal care": peritonealCare }), "Overall management": multipleLesionPlan };
   if (grade) {
     const [category, risk, severity] = categories[grade];
@@ -389,7 +370,7 @@ function cystTissueAssessment(vals, info, peritoneum) {
       : `The confirmed cyst morphology independently establishes O-RADS US ${grade}.`;
     return { "O-RADS Category": current ? `${category} (lesion #${current})` : category,
       "Lesion malignancy risk": risk, ...common, "Morphology assessment": basis,
-      Management: grade === 5 ? highRiskPlan : intermediateRiskPlan, _severity: severity };
+      Management: grade === 5 ? highRiskPlan : intermediateRiskPlan, "Management context": managementContext, _severity: severity };
   }
   const qualifier = established && morphology === 4
     ? "Clarify the outstanding peritoneal findings to distinguish final US 4 from US 5."
@@ -528,7 +509,7 @@ export function assessSimpleOvarianCyst(vals) {
   if (grade === 3 && !clearForCurrentLesion) return { ...pending("Resolve the outstanding peritoneal assessment before assigning the final category."),
     Lesion: lesion, "Morphology assessment": "O-RADS US 3 by cyst morphology. The final category depends on the peritoneal assessment.",
     "Conditional cyst plan": `Cyst-specific plan if peritoneal assessment confirms US 3 — ${lowRiskPlan}`,
-    "Management context": "Initial management guidance is for average-risk patients without acute symptoms." };
+    "Management context": managementContext };
   let management;
   if (grade === 5) management = highRiskPlan;
   else if (grade === 3) management = lowRiskPlan;
@@ -538,7 +519,7 @@ export function assessSimpleOvarianCyst(vals) {
   const [category, risk, severity] = categories[grade];
   const lesionCategory = otherLesion ? `${category} (lesion #${current})` : category;
   const riskLabel = otherLesion ? "Lesion malignancy risk" : (grade <= 2 && peritonealCare ? "Morphology malignancy risk" : "Malignancy Risk");
-  const context = { "Management context": "Initial management guidance is for average-risk patients without acute symptoms." };
+  const context = { "Management context": managementContext };
   if (grade <= 2 && !clearForCurrentLesion) {
     const conditional = `Cyst-specific plan if the ovarian finding remains independently managed as US ${grade} after the peritoneal evaluation — ${management}`;
     if (!nodulesClearForCurrentLesion) return {

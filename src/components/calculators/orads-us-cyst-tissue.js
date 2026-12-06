@@ -1,0 +1,39 @@
+// ACR O-RADS US v2022 assessment table, page 1, and US lexicon, page 2.
+const tissueDefinition = "solid tissue protruding ≥3 mm from the wall or septum into the cyst lumen, excluding blood products and dermoid contents";
+
+export const confirmedCystTissue = [
+  { value: "papillae_1_3_confirmed", unilocularGrade: 4, label: `1–3 true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
+  { value: "papillae_4_plus_confirmed", unilocularGrade: 5, label: `4 or more true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
+  { value: "nonpapillary_confirmed", unilocularGrade: 4, label: `No papillary projections, but a solid component is present (${tissueDefinition})` },
+  { value: "tissue_confirmed", unilocularGrade: null, label: `A solid component is present, but papillary count has not been established (${tissueDefinition})` },
+];
+
+const currentTissue = new Map(confirmedCystTissue.map(option => [option.value, option]));
+// Saved options used a less specific tissue definition. Their count informs conditional care.
+const historicalUnilocularGrades = new Map([["papillary_1_3", 4], ["papillary_4_plus", 5], ["solid", null]]);
+const septatedGradesByColor = new Map([["lesion_1", 4], ["lesion_2", 4], ["lesion_3", 5], ["lesion_4", 5]]);
+
+export const hasConfirmedTissue = values => currentTissue.has(values.us_solid_component);
+export const hasIntralesionalColor = values => septatedGradesByColor.has(values.us_color_score);
+
+export function cystTissueRisk(values, peritoneum) {
+  const unilocular = values.us_finding === "unilocular";
+  if (!unilocular && values.us_finding !== "multilocular") return null;
+
+  const component = values.us_solid_component;
+  const current = currentTissue.get(component);
+  if (!current && !historicalUnilocularGrades.has(component)) return null;
+
+  const papillaryGrade = current ? current.unilocularGrade : historicalUnilocularGrades.get(component);
+  const morphology = unilocular ? papillaryGrade : septatedGradesByColor.get(values.us_color_score) ?? null;
+  // A saved outer contour describes a primarily solid lesion. Cyst wall calcifications can shadow.
+  const competingSolid = Boolean(values.us_solid_contour);
+  const established = Boolean(current) && !competingSolid;
+
+  let grade = null;
+  if (established) {
+    if (morphology === 5 || peritoneum.qualifyingFindings) grade = 5;
+    else if (peritoneum.clearForCurrentLesion) grade = morphology;
+  }
+  return { unilocular, morphology, competingSolid, established, grade };
+}

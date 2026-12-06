@@ -569,6 +569,13 @@ for (const [component, baseline] of [["papillae_1_3_confirmed", 4], ["papillae_4
   noLesionDirectedAdvice(ORADS.compute(entered));
   const eligible = setField(entered, "us_simple_applicability", "diagnostic_adnexal");
   assert.ok(!eligible.us_size && !eligible.us_color_score);
+  for (const us_shadowing of ["no", "yes", "edge_only"]) {
+    const restored = ORADS.compute({ ...eligible, us_shadowing });
+    category(restored, baseline);
+    assert.match(restored["Management context"], /average.risk.*without acute symptoms/i);
+    if (baseline === 5) requireOncology(restored.Management);
+    else requireUS4Care(restored.Management);
+  }
   for (const [fluid, nodules, source, score] of [
     ["none", "none", "", baseline], ["qualifying_other_cause", "other_cause", "", baseline],
     ["none", "lesion_attributed", "1", baseline], ["none", "lesion_attributed", "2", 5],

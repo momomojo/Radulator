@@ -10,7 +10,29 @@
  * - ACR O-RADS Resources
  */
 
-import { assessSimpleOvarianCyst, assessReclassifiedUS, confirmedCystTissue, hasUSExamContext, hasScopeToReview, identifyUSLesion, scopeReviewContext, retainUSExamContext, isReclassifiedUS, isSimpleFinding, isSimpleUS, lesionNumber, resolvedScope, scopeDescriptorIds, menopauseRule, hasLegacyUSFinding, usesLesionColorScore, usesScopedUSExam, simpleApplicability, technicalScopeResolution, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
+import { confirmedCystTissue } from "./orads-us-cyst-tissue.js";
+import {
+  assessReclassifiedUS,
+  assessSimpleOvarianCyst,
+  hasLegacyUSFinding,
+  hasScopeToReview,
+  hasUSExamContext,
+  identifyUSLesion,
+  isReclassifiedUS,
+  isSimpleFinding,
+  isSimpleUS,
+  lesionNumber,
+  menopauseRule,
+  resolvedScope,
+  retainUSExamContext,
+  scopeDescriptorIds,
+  scopeReviewContext,
+  simpleApplicability,
+  simplePeritonealFields,
+  technicalScopeResolution,
+  usesLesionColorScore,
+  usesScopedUSExam,
+} from "./orads-simple-ovarian-cyst.js";
 
 const cystDescriptors = scopeDescriptorIds;
 
@@ -239,7 +261,7 @@ Key concepts:
           { value: "papillary_4_plus", label: "Papillary projections (≥4)" },
           { value: "solid", label: "Solid component present" },
         ].map(option => ({ ...option, showIf: vals => !isReclassifiedUS(vals) })),
-        ...confirmedCystTissue.map(option => ({ ...option, showIf: isReclassifiedUS })),
+        ...confirmedCystTissue.map(({ value, label }) => ({ value, label, showIf: isReclassifiedUS })),
       ],
     },
 
