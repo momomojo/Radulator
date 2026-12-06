@@ -429,7 +429,7 @@ export function assessReclassifiedUS(vals, lesion) {
   };
   let plan = plans[finding] || "Select and characterize the current ultrasound finding with the interpreting clinician.";
   if (finding === "unilocular" && vals.us_inner_wall === "smooth" && vals.us_solid_component === "none" &&
-    positiveNumber(vals.us_size) >= 10 && !vals.us_solid_contour && !vals.us_shadowing && !vals.us_color_score) {
+    positiveNumber(vals.us_size) >= 10 && !vals.us_solid_contour) {
     plan = "If confirmed, a smooth unilocular cyst measuring at least 10 cm without a solid component is O-RADS US 3 by ACR morphology criteria alone.";
   }
   let next;

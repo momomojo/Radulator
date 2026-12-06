@@ -6,7 +6,7 @@ export const confirmedCystTissue = [
   { value: "papillae_4_plus_confirmed", unilocularGrade: 5, label: `4 or more true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
   { value: "papillae_threshold_equivocal", unilocularGrade: 5, label: `True papillary projections are present. After assessing the count, fewer than 4 versus 4 or more remains equivocal (e.g., 3 definite and a possible fourth). A true papilla is ${tissueDefinition}, surrounded by fluid on three sides.` },
   { value: "nonpapillary_confirmed", unilocularGrade: 4, label: `No papillary projections, but a solid component is present (${tissueDefinition})` },
-  { value: "tissue_confirmed", unilocularGrade: null, label: `A solid component is present, but papillary count has not been established (${tissueDefinition})` },
+  { value: "tissue_confirmed", unilocularGrade: null, label: `A solid component is present and papillary count was not assessed (${tissueDefinition})` },
 ];
 
 const currentTissue = new Map(confirmedCystTissue.map(option => [option.value, option]));

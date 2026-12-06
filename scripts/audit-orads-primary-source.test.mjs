@@ -704,6 +704,8 @@ for (const saved of ["papillary_1_3", "papillary_4_plus", "solid", ""]) {
 let largeCyst = setField(setField(initialCyst, "us_lesion_number", "1"), "us_finding", "unilocular");
 largeCyst = setField(setField(setField(largeCyst, "us_size", "11"), "us_inner_wall", "smooth"), "us_solid_component", "none");
 largeCyst = setField(largeCyst, "us_simple_applicability", "diagnostic_adnexal");
+const restoredLargeCyst = ORADS.compute({ ...largeCyst, us_color_score: "2", us_shadowing: "no" });
+assert.match(restoredLargeCyst["Lesion management"], /at least 10 cm[^.]+O-RADS US 3/i);
 const highCare = /(?:gynecologic|gyn)[ -]?oncolog/i;
 for (const [fluid, nodules, source, qualifies] of [
   ["qualifying_unexplained", "none", "", true], ["none", "unexplained", "", true],
