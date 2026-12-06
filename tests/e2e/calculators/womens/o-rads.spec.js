@@ -261,10 +261,11 @@ test.describe("ACR O-RADS Calculator", () => {
         const pages = [];
         for (let n = 1; n <= pdf.numPages; n++) {
           const content = await (await pdf.getPage(n)).getTextContent();
-          pages.push(content.items.map(item => item.str + (item.hasEOL ? " " : "")).join(""));
+          pages.push(content.items.map(item => item.str + (item.hasEOL ? "\n" : "")).join(""));
         }
         // Print includes current form choices before the clinical report.
-        const printText = pages.join(" ").replace(/\s+/g, " ");
+        // Chromium can wrap a printed compound word immediately after its hyphen.
+        const printText = pages.join("\n").replace(/([a-z]-)\n+(?=[a-z])/gi, "$1").replace(/\s+/g, " ");
         const heading = copy.split("\n").find(line => /^(Assessment|O-RADS Category): /.test(line)).split(": ").slice(1).join(": ");
         const start = printText.indexOf(heading);
         const end = printText.indexOf("References", start);
