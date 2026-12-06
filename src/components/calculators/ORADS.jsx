@@ -10,13 +10,20 @@
  * - ACR O-RADS Resources
  */
 
-import { acceptsUSColorScore, ascitesOptions, assessUltrasound, diagnosticUS, isSeptated, isSolidUS, noduleOptions } from "./orads-ultrasound.js";
+import { assessSimpleOvarianCyst, isSimpleFinding, isSimpleUS, menopauseRule, simpleApplicability, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
 
-// Changing the lesion description or its diagnostic completeness is still the same US exam.
-function usLesionFields(vals, next) {
-  const keep = ["us_menopausal", "us_ascites", "us_peritoneal_nodules"];
-  if (vals?.us_finding === "solid" && next === "solid_confirmed") keep.push("us_size");
-  return ["us_morphology_baseline", ...ORADS.fields.map(({ id }) => id).filter(id => id.startsWith("us_") && !keep.includes(id))];
+const cystDescriptors = ["us_size", "us_inner_wall", "us_solid_component", "us_solid_contour", "us_color_score", "us_shadowing"];
+const peritonealFields = ["us_ascites", "us_peritoneal_nodules"];
+
+function clearOnPrimaryChange(vals, next) {
+  if (vals.us_finding === next || (!isSimpleFinding(vals.us_finding) && !isSimpleFinding(next))) return [];
+  // The scoped observations belong to the same US exam and survive a change of lesion description.
+  // An old combined answer must not activate a different lesion's legacy score.
+  const scoped = ["us_simple_applicability", "us_simple_age"];
+  if (vals.us_menopausal === "uncertain_or_uterus_absent") scoped.push("us_menopausal");
+  if (!isSimpleFinding(next)) return [...scoped, ...cystDescriptors, "peritoneal", "us_peritoneal"];
+  const descriptors = vals.us_finding === "simple_cyst" ? cystDescriptors.filter(id => id !== "us_size") : cystDescriptors;
+  return [...scoped, ...descriptors];
 }
 
 export const ORADS = {
@@ -24,7 +31,7 @@ export const ORADS = {
   category: "Women's Imaging",
   name: "ACR O-RADS",
   desc: "Ovarian-Adnexal Reporting and Data System for US and MRI",
-  guidelineVersion: "ACR O-RADS US / MRI",
+  guidelineVersion: "ACR O-RADS (simple ovarian cyst US v2022)",
   keywords: ["ovarian", "ovary", "adnexal", "ovarian mass", "cyst"],
   tags: ["Women's Imaging", "Radiology", "Oncology"],
   metaDesc:
@@ -34,11 +41,11 @@ export const ORADS = {
     text: `O-RADS (Ovarian-Adnexal Reporting and Data System) is the ACR standardized system for risk-stratifying adnexal lesions.
 
 ULTRASOUND (O-RADS US v2022):
-• Category 0: Technically inadequate evaluation of the lesion or an ovary expected to be visualized
-• Category 1: Normal ovary with no lesion at any menopausal status, or a physiologic follicle or corpus luteum in a premenopausal patient
+• Category 0: Incomplete evaluation
+• Category 1: Normal premenopausal ovary
 • Category 2: Almost certainly benign (<1% malignancy)
-• Category 3: Low risk (1% to <10% malignancy)
-• Category 4: Intermediate risk (10% to <50% malignancy)
+• Category 3: Low risk (1-10% malignancy)
+• Category 4: Intermediate risk (10-50% malignancy)
 • Category 5: High risk (≥50% malignancy)
 
 MRI (O-RADS MRI):
@@ -53,10 +60,10 @@ Key concepts:
 • US uses color score (1-4) for vascularity assessment
 • MRI uses time-intensity curves (TIC) for solid tissue
 • Solid tissue must be enhancing (not clot, fat, or debris)
-• On ultrasound, otherwise unexplained ascites or peritoneal nodules upgrade a morphology-based US 3 or 4 to US 5. Evaluate other causes with US 1 or 2.`,
+• With a simple ovarian cyst, otherwise unexplained ascites or peritoneal nodules upgrade US 3 to US 5. For US 1 or 2, investigate other causes.`,
     link: {
       label: "View ACR O-RADS Resources",
-      url: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/O-RADS",
+      url: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS",
     },
   },
 
@@ -66,7 +73,11 @@ Key concepts:
       id: "modality",
       label: "Imaging Modality",
       type: "radio",
-      clearOnChange: () => [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_morphology_baseline"],
+      clearOnChange: (vals, next) => {
+        if (vals.modality === next) return [];
+        if (isSimpleFinding(vals.us_finding)) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal"];
+        return peritonealFields.some(id => vals[id]) ? peritonealFields : [];
+      },
       opts: [
         { value: "us", label: "Ultrasound (O-RADS US)" },
         { value: "mri", label: "MRI (O-RADS MRI)" },
@@ -78,15 +89,10 @@ Key concepts:
       id: "study_complete",
       label: "Study Complete/Diagnostic",
       type: "radio",
-      clearOnChange: (vals, next) => vals.modality === "us" && !(diagnosticUS(vals) && diagnosticUS({ ...vals, study_complete: next })) ? usLesionFields() : [],
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
-        { value: "no", label: "No - Incomplete (Category 0)", showIf: vals => vals.modality === "mri" },
-        { value: "us_one_visualized", label: "Only one ovary visualized — assess that ovary or its lesion", showIf: vals => vals.modality === "us" },
-        { value: "us_technical", label: "Technical factors prevent accurate characterization of the lesion’s risk features (US 0)", showIf: vals => vals.modality === "us" },
-        { value: "us_expected_not_seen", label: "Technically inadequate — an ovary expected to be visualized for this indication was not seen (US 0)", showIf: vals => vals.modality === "us" },
-        { value: "us_not_applicable", label: "Ovary absent or not expected to be visualized, with no other assessable ovary or adnexal lesion (not applicable)", showIf: vals => vals.modality === "us" },
-        { value: "us_indeterminate", label: "Clinical descriptors missing or unassessed, without a specific pair of observed alternatives or technical inadequacy", showIf: vals => vals.modality === "us" },
+        { value: "no", label: "No - Incomplete (Category 0)", showIf: vals => !isSimpleUS(vals) },
+        { value: "us_simple_technical", label: "Technical factors prevent characterization of the lesion (US 0)", showIf: isSimpleUS },
       ],
     },
 
@@ -95,107 +101,91 @@ Key concepts:
     {
       id: "us_menopausal",
       label: "Menopausal Status",
-      clearOnChange: ["us_morphology_baseline"],
       type: "radio",
-      showIf: diagnosticUS,
+      clearOnChange: (vals, next) => isSimpleUS(vals) && vals.us_menopausal !== next ? ["us_simple_age"] : [],
+      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
       opts: [
         { value: "premenopausal", label: "Premenopausal" },
         { value: "postmenopausal", label: "Postmenopausal" },
+        { value: "uncertain_or_uterus_absent", label: `Status uncertain or uterus surgically absent — enter age. ${menopauseRule}`, showIf: isSimpleUS },
       ],
+    },
+
+    {
+      id: "us_simple_age", label: "Age in years for the ACR menopause criterion", type: "number", min: 0, step: "any",
+      subLabel: "Use the patient's age at this examination.",
+      showIf: vals => isSimpleUS(vals) && vals.study_complete === "yes" && vals.us_menopausal === "uncertain_or_uterus_absent",
     },
 
     // US FINDING TYPE
     {
       id: "us_finding",
       label: "Primary US Finding",
-      subLabel: "On a diagnostic study, if two observed imaging features cannot be distinguished, use the feature with the higher O-RADS risk category. If a required feature was not assessed, obtain or report the missing information. A complete septum extends from wall to wall in all planes. An incomplete septum does not create another locule.",
       type: "radio",
-      showIf: diagnosticUS,
-      clearOnChange: usLesionFields,
+      clearOnChange: clearOnPrimaryChange,
+      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
       opts: [
-        { value: "no_lesion", label: "Visualized normal ovary with no adnexal lesion" },
-        { value: "physiologic", label: "Physiologic ovarian follicle or corpus luteum in a premenopausal patient" },
+        {
+          value: "normal",
+          label: "Normal ovary / physiologic follicle or corpus luteum ≤3cm",
+        },
         {
           value: "simple_ovarian_cyst",
-          label: "Simple ovarian cyst (unilocular, anechoic, smooth thin wall, no solid component or internal flow)",
+          label: "Simple ovarian cyst assessment (confirm ovarian origin, anechoic unilocular contents, smooth thin wall, no solid tissue or internal Doppler flow). Enter the largest diameter in cm.",
         },
         {
           value: "classic_benign",
           label:
-            "Suspected classic benign lesion — subtype-specific ACR assessment required",
+            "Classic benign (hemorrhagic cyst, dermoid, endometrioma, hydrosalpinx)",
         },
-        { value: "unilocular", label: "Unilocular non-simple cyst (one locule, no complete septum)" },
-        { value: "bilocular", label: "Bilocular cyst (2 locules, one complete septation)" },
-        { value: "multilocular_3_plus", label: "Multilocular cyst (3 or more locules, at least 2 complete septations)" },
-        { value: "septated_count_uncertain", label: "Septated cyst assessed, uncertain between 2 and 3 or more locules" },
-        { value: "solid_confirmed", label: "Primarily solid adnexal lesion (at least 80% solid, excluding blood products and dermoid contents)" },
+        { value: "unilocular", label: "Unilocular non-simple cyst" },
+        { value: "multilocular", label: "Multilocular cyst" },
+        { value: "solid", label: "Solid lesion" },
       ],
     },
 
-    {
-      id: "us_physiologic_pattern",
-      label: "Physiologic ovarian pattern",
-      type: "radio",
-      showIf: vals => diagnosticUS(vals) && vals.us_finding === "physiologic",
-      clearOnChange: ["us_morphology_baseline"],
-      opts: [
-        { value: "follicle", label: "Follicle (simple unilocular, anechoic, smooth ovarian cyst with no solid component or internal flow)" },
-        { value: "corpus_luteum", label: "Corpus luteum (thick-walled cyst or apposed thick walls without visible central fluid, with circumferential peripheral flow and no internal flow)" },
-        { value: "uncertain", label: "Physiologic pattern unconfirmed or atypical; characterize the lesion using its actual features" },
-      ],
-    },
+    simpleApplicability,
 
     // US CYST SIZE
     {
       id: "us_size",
       label: "Lesion Size (cm)",
-      subLabel: "Enter the single largest lesion diameter in centimeters, measured in any plane.",
-      step: "any",
-      clearOnChange: ["us_morphology_baseline"],
       type: "number",
       showIf: (vals) =>
-        diagnosticUS(vals) &&
+        vals.modality === "us" &&
         vals.us_finding &&
-        !["no_lesion", "normal"].includes(vals.us_finding),
+        vals.us_finding !== "normal" && (!isSimpleUS(vals) || vals.study_complete === "yes"),
     },
 
     // US INNER WALL (for cystic lesions)
     {
       id: "us_inner_wall",
       label: "Inner Wall/Septation Morphology",
-      subLabel: "Assess the inner surface of the cyst wall and septa. Smooth means an even margin. Irregular means an uneven margin with a focal protrusion less than 3 mm high. Evaluate a protrusion measuring 3 mm or more using the solid-component question.",
-      clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
-        diagnosticUS(vals) &&
+        vals.modality === "us" &&
         (vals.us_finding === "unilocular" ||
-          isSeptated(vals.us_finding)),
+          vals.us_finding === "multilocular"),
       opts: [
         { value: "smooth", label: "Smooth" },
-        { value: "irregular_lt3", label: "Irregular inner wall or septum with thickening <3 mm high" },
+        { value: "irregular", label: "Irregular" },
       ],
     },
 
     // US SOLID COMPONENT
     {
       id: "us_solid_component",
-      label: "Solid or solid-appearing component of the cyst",
-      subLabel: "Qualifying tissue protrudes at least 3 mm from the cyst wall or a septum into the lumen. It may be avascular. Exclude blood products, clot and dermoid contents. A papillary projection is a qualifying protrusion surrounded by fluid on three sides. If the features suggest a classic benign lesion, use the ACR Classic Benign Lesions table before applying this general morphology pathway.",
-      clearOnChange: (vals, next) => vals.us_finding === "unilocular" && ["none", "excluded_contents"].includes(next)
-        ? ["us_morphology_baseline", "us_color_score"] : ["us_morphology_baseline"],
+      label: "Solid Component (≥3mm)",
       type: "radio",
       showIf: (vals) =>
-        diagnosticUS(vals) &&
+        vals.modality === "us" &&
         (vals.us_finding === "unilocular" ||
-          isSeptated(vals.us_finding)),
+          vals.us_finding === "multilocular"),
       opts: [
-        { value: "none", label: "No qualifying solid component" },
-        { value: "excluded_contents", label: "Only clot, other blood products or dermoid contents, with no qualifying solid component (classic benign pattern considered separately)" },
-        { value: "qualified_pp_1_3", label: "Papillary projections (1-3)" },
-        { value: "qualified_pp_4_plus", label: "Papillary projections (≥4)" },
-        { value: "qualified_nonpapillary", label: "Solid component present, confirmed nonpapillary" },
-        { value: "qualified_pp_uncertain", label: "Solid component assessed, uncertain whether there are at least 4 papillary projections", showIf: vals => vals.us_finding === "unilocular" },
-        { value: "qualified_solid", label: "Qualifying solid component present", showIf: vals => isSeptated(vals.us_finding) },
+        { value: "none", label: "None" },
+        { value: "papillary_1_3", label: "Papillary projections (1-3)" },
+        { value: "papillary_4_plus", label: "Papillary projections (≥4)" },
+        { value: "solid", label: "Solid component present" },
       ],
     },
 
@@ -203,10 +193,8 @@ Key concepts:
     {
       id: "us_solid_contour",
       label: "Solid Lesion Outer Contour",
-      subLabel: "Assess the external margin. A uniform, even contour is smooth. An uneven or lobulated contour is irregular.",
-      clearOnChange: ["us_morphology_baseline"],
       type: "radio",
-      showIf: (vals) => diagnosticUS(vals) && isSolidUS(vals.us_finding),
+      showIf: (vals) => vals.modality === "us" && vals.us_finding === "solid",
       opts: [
         { value: "smooth", label: "Smooth" },
         { value: "irregular", label: "Irregular" },
@@ -217,16 +205,17 @@ Key concepts:
     {
       id: "us_color_score",
       label: "Color Score (Doppler Vascularity)",
-      subLabel: "Use color or power Doppler to assess vascularity throughout the whole lesion, including its wall, septa and solid tissue. Exclude flow in surrounding ovarian parenchyma.",
-      clearOnChange: ["us_morphology_baseline"],
       type: "radio",
-      showIf: acceptsUSColorScore,
+      showIf: (vals) =>
+        vals.modality === "us" && !isSimpleUS(vals) &&
+        (vals.us_finding === "multilocular" ||
+          vals.us_finding === "solid" ||
+          (vals.us_solid_component && vals.us_solid_component !== "none")),
       opts: [
-        { value: "lesion_1", label: "CS 1 - No flow in the lesion" },
-        { value: "parenchymal_only", label: "CS 1 - No flow in the assessed lesion, including its wall and septa. Flow is confined to surrounding ovarian parenchyma" },
-        { value: "lesion_2", label: "CS 2 - Minimal flow" },
-        { value: "lesion_3", label: "CS 3 - Moderate flow" },
-        { value: "lesion_4", label: "CS 4 - Very strong flow" },
+        { value: "1", label: "CS 1 - No flow" },
+        { value: "2", label: "CS 2 - Minimal flow" },
+        { value: "3", label: "CS 3 - Moderate flow" },
+        { value: "4", label: "CS 4 - Very strong flow" },
       ],
     },
 
@@ -234,18 +223,14 @@ Key concepts:
     {
       id: "us_shadowing",
       label: "Acoustic Shadowing",
-      subLabel: "Qualifying shadowing is broad or diffuse attenuation behind the lesion. A narrow linear refractive artifact at or within its edge does not qualify.",
-      clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
-        diagnosticUS(vals) &&
-        isSolidUS(vals.us_finding) &&
+        vals.modality === "us" &&
+        vals.us_finding === "solid" &&
         vals.us_solid_contour === "smooth",
       opts: [
-        { value: "broad_diffuse", label: "Broad or diffuse acoustic shadowing" },
-        { value: "edge_only", label: "Refractive edge artifact only" },
+        { value: "yes", label: "Present" },
         { value: "no", label: "Absent" },
-        { value: "uncertain", label: "Unable to distinguish broad or diffuse shadowing from artifact" },
       ],
     },
 
@@ -342,28 +327,25 @@ Key concepts:
       ],
     },
 
-    {
-      id: "us_ascites",
-      label: "Peritoneal fluid and ascites on ultrasound",
-      subLabel: "For an anteverted or anteflexed uterus, fluid confined to the cul-de-sac below the fundus can be physiologic. Qualifying ascites extends beyond the cul-de-sac above the fundus. With a retroverted or retroflexed uterus, fluid confined between the uterus and urinary bladder can be physiologic. Qualifying ascites extends anterior and superior to the uterus. Select uncertain if the extent cannot be assessed.",
-      type: "radio",
-      showIf: (vals) => vals.modality === "us" && Boolean(vals.study_complete),
-      opts: ascitesOptions,
-    },
-    {
-      id: "us_peritoneal_nodules",
-      label: "Peritoneal nodules on ultrasound",
-      subLabel: "Look for nodularity or focal thickening along the peritoneal lining or the serosal surface of the bowel.",
-      type: "radio",
-      showIf: (vals) => vals.modality === "us" && Boolean(vals.study_complete),
-      opts: noduleOptions,
-    },
+    ...simplePeritonealFields,
+
+    // ========== COMMON FIELD ==========
+    // PERITONEAL FINDINGS
     {
       id: "peritoneal",
       label: "Peritoneal/Omental Findings",
       type: "radio",
-      showIf: (vals) => vals.study_complete === "yes" && vals.modality === "mri" &&
-        vals.mri_finding && vals.mri_finding !== "normal",
+      // A later combined reassessment does not identify which of the two separate findings changed.
+      clearOnChange: (vals, next) => vals.modality === "us" && vals.peritoneal !== next && peritonealFields.some(id => vals[id]) ? peritonealFields : [],
+      showIf: (vals) =>
+        vals.study_complete === "yes" &&
+        vals.modality &&
+        ((vals.modality === "us" && !isSimpleUS(vals) &&
+          vals.us_finding &&
+          vals.us_finding !== "normal") ||
+          (vals.modality === "mri" &&
+            vals.mri_finding &&
+            vals.mri_finding !== "normal")),
       opts: [
         { value: "none", label: "None" },
         { value: "present", label: "Ascites and/or peritoneal nodularity" },
@@ -378,8 +360,7 @@ Key concepts:
       return { Error: "Please select imaging modality (US or MRI)." };
     }
 
-    if (modality === "us") return assessUltrasound(vals);
-    if (modality === "mri" && typeof study_complete === "string" && study_complete.startsWith("us_")) return { Error: "Select MRI exam completeness." };
+    if (isSimpleUS(vals)) return assessSimpleOvarianCyst(vals);
 
     // Category 0: Incomplete
     if (study_complete === "no") {
@@ -391,15 +372,20 @@ Key concepts:
     }
 
     // Peritoneal disease -> Category 5
-    if (modality === "mri" && peritoneal === "present") {
+    if (peritoneal === "present") {
       return {
         "O-RADS Category": `O-RADS ${modality.toUpperCase()} 5 - High Risk`,
-        "Malignancy Risk": "~90%",
+        "Malignancy Risk": modality === "us" ? "≥50%" : "~90%",
         Management: "Referral to gynecologic oncologist",
         "Critical Finding":
           "Peritoneal disease (ascites/nodularity) indicates high malignancy risk",
         _severity: "danger",
       };
+    }
+
+    // ========== ULTRASOUND SCORING ==========
+    if (modality === "us") {
+      return computeORADSUS(vals);
     }
 
     // ========== MRI SCORING ==========
@@ -411,6 +397,18 @@ Key concepts:
   },
 
   refs: [
+    {
+      t: "ACR O-RADS US v2022 assessment categories, page 1. Simple ovarian cysts and peritoneal findings.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf",
+    },
+    {
+      t: "ACR O-RADS US v2022 Governing Concepts, items 1 and 4. Applicability and menopausal status.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Governing-Concepts.pdf",
+    },
+    {
+      t: "ACR O-RADS US FAQ-216. Ascites and uterine position.",
+      u: "https://radssupport.acr.org/support/solutions/articles/11000124644-lexicon-descriptors-and-definitions",
+    },
     {
       t: "Andreotti RF, Timmerman D, Strachowski LM, et al. O-RADS US Risk Stratification and Management System. Radiology. 2020;294(1):168-185.",
       u: "https://pubmed.ncbi.nlm.nih.gov/31687921/",
@@ -424,16 +422,8 @@ Key concepts:
       u: "https://pubmed.ncbi.nlm.nih.gov/35040672/",
     },
     {
-      t: "ACR O-RADS US v2022 Assessment Categories (page 1) and Classic Benign Lesions (page 2).",
-      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf",
-    },
-    {
-      t: "ACR O-RADS US v2022 Lexicon, lesion morphology and vascularity (pages 1–2).",
-      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Lexicon.pdf",
-    },
-    {
       t: "ACR O-RADS Ultrasound Resources.",
-      u: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/O-RADS/Ultrasound",
+      u: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS/Ultrasound",
     },
     {
       t: "ACR O-RADS MRI Resources.",
@@ -441,6 +431,176 @@ Key concepts:
     },
   ],
 };
+
+function computeORADSUS(vals) {
+  const {
+    us_finding = "",
+    us_size = "",
+    us_inner_wall = "",
+    us_solid_component = "",
+    us_solid_contour = "",
+    us_color_score = "",
+    us_shadowing = "",
+  } = vals;
+
+  if (!us_finding) {
+    return { Error: "Please select the primary US finding." };
+  }
+
+  const size = parseFloat(us_size) || 0;
+  const cs = parseInt(us_color_score) || 1;
+
+  // Category 1: Normal
+  if (us_finding === "normal") {
+    return {
+      "O-RADS Category": "O-RADS US 1 - Normal/Physiologic",
+      "Malignancy Risk": "0%",
+      Management: "No follow-up needed",
+      _severity: "success",
+    };
+  }
+
+  // Classic benign
+  if (us_finding === "classic_benign") {
+    if (size < 10) {
+      return {
+        "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
+        "Malignancy Risk": "<1%",
+        Management: "Symptomatic management; no imaging follow-up needed",
+        Lesion: `Classic benign lesion ${size}cm`,
+        _severity: "success",
+      };
+    } else {
+      return {
+        "O-RADS Category": "O-RADS US 3 - Low Risk",
+        "Malignancy Risk": "1-10%",
+        Management: "Gynecologist evaluation due to size",
+        Lesion: `Classic benign lesion ${size}cm (large)`,
+        _severity: "warning",
+      };
+    }
+  }
+
+  // Unilocular non-simple
+  if (us_finding === "unilocular") {
+    if (us_solid_component === "papillary_4_plus") {
+      return {
+        "O-RADS Category": "O-RADS US 5 - High Risk",
+        "Malignancy Risk": "≥50%",
+        Management: "Gynecologic oncologist referral",
+        Lesion: "Unilocular cyst with ≥4 papillary projections",
+        _severity: "danger",
+      };
+    }
+    if (us_solid_component === "papillary_1_3") {
+      return {
+        "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
+        "Malignancy Risk": "10-50%",
+        Management: "Gynecologist with gyn-oncology consultation",
+        Lesion: "Unilocular cyst with 1-3 papillary projections",
+        _severity: "danger",
+      };
+    }
+    if (us_inner_wall === "irregular" || size > 10) {
+      return {
+        "O-RADS Category": "O-RADS US 3 - Low Risk",
+        "Malignancy Risk": "1-10%",
+        Management: "6-month follow-up US or gynecologist evaluation",
+        Lesion: `Unilocular cyst, ${us_inner_wall} wall, ${size}cm`,
+        _severity: "warning",
+      };
+    }
+    return {
+      "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
+      "Malignancy Risk": "<1%",
+      Management: "Consider follow-up if symptomatic",
+      Lesion: `Unilocular cyst with smooth wall, ${size}cm`,
+      _severity: "success",
+    };
+  }
+
+  // Multilocular
+  if (us_finding === "multilocular") {
+    if (
+      us_solid_component === "solid" ||
+      us_solid_component === "papillary_4_plus"
+    ) {
+      if (cs >= 3) {
+        return {
+          "O-RADS Category": "O-RADS US 5 - High Risk",
+          "Malignancy Risk": "≥50%",
+          Management: "Gynecologic oncologist referral",
+          Lesion: `Multilocular with solid component, CS ${cs}`,
+          _severity: "danger",
+        };
+      } else {
+        return {
+          "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
+          "Malignancy Risk": "10-50%",
+          Management: "Gynecologist with gyn-oncology consultation",
+          Lesion: `Multilocular with solid component, CS ${cs}`,
+          _severity: "danger",
+        };
+      }
+    }
+    if (us_inner_wall === "irregular" || size >= 10 || cs === 4) {
+      return {
+        "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
+        "Malignancy Risk": "10-50%",
+        Management: "Gynecologist with gyn-oncology consultation; MRI may help",
+        Lesion: `Multilocular cyst, ${us_inner_wall} walls, ${size}cm, CS ${cs}`,
+        _severity: "danger",
+      };
+    }
+    return {
+      "O-RADS Category": "O-RADS US 3 - Low Risk",
+      "Malignancy Risk": "1-10%",
+      Management: "6-month follow-up US",
+      Lesion: `Multilocular cyst with smooth walls, ${size}cm, CS ${cs}`,
+      _severity: "warning",
+    };
+  }
+
+  // Solid
+  if (us_finding === "solid") {
+    if (us_solid_contour === "irregular") {
+      return {
+        "O-RADS Category": "O-RADS US 5 - High Risk",
+        "Malignancy Risk": "≥50%",
+        Management: "Gynecologic oncologist referral",
+        Lesion: "Solid lesion with irregular contour",
+        _severity: "danger",
+      };
+    }
+    if (cs === 4) {
+      return {
+        "O-RADS Category": "O-RADS US 5 - High Risk",
+        "Malignancy Risk": "≥50%",
+        Management: "Gynecologic oncologist referral",
+        Lesion: "Solid smooth lesion with CS 4",
+        _severity: "danger",
+      };
+    }
+    if (cs === 1 || (us_shadowing === "yes" && cs < 4)) {
+      return {
+        "O-RADS Category": "O-RADS US 3 - Low Risk",
+        "Malignancy Risk": "1-10%",
+        Management: "6-month follow-up; may represent fibroma",
+        Lesion: `Solid smooth lesion, CS ${cs}${us_shadowing === "yes" ? ", shadowing" : ""}`,
+        _severity: "warning",
+      };
+    }
+    return {
+      "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
+      "Malignancy Risk": "10-50%",
+      Management: "MRI for further characterization; gynecologist referral",
+      Lesion: `Solid smooth lesion, CS ${cs}`,
+      _severity: "danger",
+    };
+  }
+
+  return { Error: "Unable to classify US finding." };
+}
 
 function computeORADSMRI(vals) {
   const {

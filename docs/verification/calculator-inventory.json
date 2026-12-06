@@ -20,7 +20,7 @@
     },
     "compute": {
       "fixtureFiles": 13,
-      "cases": 555
+      "cases": 371
     },
     "browser": {
       "allSpecFiles": 48,
@@ -1495,7 +1495,7 @@
       "id": "orads",
       "name": "ACR O-RADS",
       "category": "Women's Imaging",
-      "guidelineVersion": "ACR O-RADS US / MRI",
+      "guidelineVersion": "ACR O-RADS (simple ovarian cyst US v2022)",
       "sourcePath": "src/components/calculators/ORADS.jsx",
       "registry": {
         "status": "seed-unverified",
@@ -1516,7 +1516,7 @@
         "fixturePaths": [
           "tests/fixtures/compute/orads.json"
         ],
-        "caseCount": 242
+        "caseCount": 58
       },
       "browser": {
         "specPaths": [
