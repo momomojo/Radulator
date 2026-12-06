@@ -397,6 +397,71 @@
       "id": "independent-high-morphology-with-both-findings-uncertain",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_size": "10", "us_ascites": "qualifying_cause_uncertain", "us_peritoneal_nodules": "uncertain", "us_solid_contour": "irregular"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Peritoneal findings", "includes": "Qualifying ascites is present, but its cause is uncertain"}, {"key": "Peritoneal findings", "includes": "presence of peritoneal nodules is uncertain"}, {"key": "Peritoneal findings", "includes": "independently"}]}
+    },
+    {
+      "id": "physiologic-fluid-in-retroverted-pelvis-at-ten",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_ascites": "nonqualifying", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3"}, {"key": "Peritoneal findings", "includes": "Fluid present below the threshold for O-RADS ascites"}, {"key": "Management", "includes": "within 6 months"}]}
+    },
+    {
+      "id": "nonqualifying-fluid-below-ten",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "9.99", "us_ascites": "nonqualifying", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Management", "includes": "12 months"}]}
+    },
+    {
+      "id": "nonqualifying-fluid-with-unexplained-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_ascites": "nonqualifying", "us_peritoneal_nodules": "unexplained"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Critical Finding", "includes": "Fluid present below the threshold"}, {"key": "Critical Finding", "includes": "Peritoneal nodules with no other identified cause"}]}
+    },
+    {
+      "id": "uncertain-fluid-extent-with-no-nodules-at-ten",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_ascites": "uncertain", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "presence or extent of ascites is uncertain"}]}
+    },
+    {
+      "id": "legacy-combined-separate-cause-alone",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_peritoneal": "other_cause"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "which finding it explained"}, {"key": "Error", "includes": "Reconfirm ascites and peritoneal nodules separately"}]}
+    },
+    {
+      "id": "legacy-combined-cause-with-current-attributed-fluid-only",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_peritoneal": "other_cause", "us_ascites": "qualifying_other_cause"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Qualifying ascites with a confirmed separate cause"}, {"key": "Error", "includes": "Confirm whether peritoneal nodules are present"}, {"key": "Error", "includes": "Reconfirm ascites and peritoneal nodules separately"}]}
+    },
+    {
+      "id": "legacy-combined-cause-with-current-negative-nodules-only",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_peritoneal": "other_cause", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm whether qualifying ascites is present"}, {"key": "Error", "includes": "No peritoneal nodules seen"}, {"key": "Error", "includes": "Reconfirm ascites and peritoneal nodules separately"}]}
+    },
+    {
+      "id": "legacy-combined-cause-with-current-independent-positive",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_peritoneal": "other_cause", "us_peritoneal_nodules": "unexplained"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Critical Finding", "includes": "Peritoneal nodules with no other identified cause"}]}
+    },
+    {
+      "id": "fresh-separate-observations-after-legacy-combined-cause",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_peritoneal": "other_cause", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3"}, {"key": "Peritoneal findings", "includes": "Qualifying ascites with a confirmed separate cause"}, {"key": "Peritoneal findings", "includes": "No peritoneal nodules seen"}]}
+    },
+    {
+      "id": "independent-high-risk-morphology-with-ambiguous-legacy-cause",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_size": "10", "us_peritoneal": "other_cause", "us_solid_contour": "irregular"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Peritoneal findings", "includes": "Reconfirm ascites and peritoneal nodules separately"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}]}
+    },
+    {
+      "id": "old-combined-negative-cannot-hide-old-shared-positive",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_peritoneal": "none", "peritoneal": "present"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm ascites and peritoneal nodules separately"}]}
+    },
+    {
+      "id": "old-unknown-does-not-imply-both-absent",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_peritoneal": "constructor", "peritoneal": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconfirm ascites and peritoneal nodules separately"}]}
+    },
+    {
+      "id": "complete-current-reassessment-after-old-uncertainty",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_ascites": "nonqualifying", "us_peritoneal_nodules": "none", "us_peritoneal": "uncertain"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3"}, {"key": "Peritoneal findings", "includes": "Fluid present below the threshold"}]}
     }
   ]
 }

@@ -7,7 +7,7 @@ const FINDINGS = ["normal", SIMPLE, "classic_benign", "unilocular", "multilocula
 // finding separately so that the cause of fluid cannot explain away nodules.
 export const ascitesOptions = [
   { value: "none", label: "No peritoneal fluid seen" },
-  { value: "cul_de_sac_only", label: "Fluid confined to the cul-de-sac (does not meet the O-RADS ascites definition)" },
+  { value: "nonqualifying", label: "Fluid present below the threshold for O-RADS ascites" },
   { value: "qualifying_unexplained", label: "Qualifying ascites with no other identified cause" },
   { value: "qualifying_other_cause", label: "Qualifying ascites with a confirmed separate cause" },
   { value: "qualifying_cause_uncertain", label: "Qualifying ascites is present, but its cause is uncertain" },
@@ -91,25 +91,27 @@ function peritonealBaseline(vals, size) {
 
 function peritonealAssessment(vals) {
   const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
-  const earlier = vals.us_peritoneal || vals.peritoneal;
-  const reconfirm = "Reconfirm the ultrasound peritoneal findings. The earlier answer does not establish which finding qualified or its cause.";
+  const earlier = [vals.us_peritoneal, vals.peritoneal].filter(Boolean);
+  const priorAbnormalOrUnknown = earlier.some(value => value !== "none");
+  const reconfirm = vals.us_peritoneal === "other_cause"
+    ? "The earlier answer recorded a separate cause without identifying which finding it explained. Reconfirm ascites and peritoneal nodules separately."
+    : "The earlier answer does not establish which finding qualified or its cause. Reconfirm ascites and peritoneal nodules separately.";
 
   if (!fluid && !nodules) {
-    if (!earlier) return { state: "missing", observation: "" };
-    if (earlier === "none") return { state: "clear", observation: "No ascites or peritoneal nodules were recorded." };
-    if (earlier === "other_cause" && vals.us_peritoneal === earlier) {
-      return { state: "clear", observation: "Ascites or peritoneal nodules had a confirmed separate cause in the earlier report." };
-    }
-    return { state: "unconfirmed", observation: reconfirm };
+    if (earlier.length === 0) return { state: "missing", observation: "" };
+    if (priorAbnormalOrUnknown) return { state: "unconfirmed", observation: reconfirm };
+    return { state: "clear", observation: "No ascites or peritoneal nodules were recorded." };
   }
 
-  const fluidText = ascitesOptions.find(({ value }) => value === fluid)?.label ?? "Confirm whether qualifying ascites is present and its cause";
+  const fluidText = fluid === "cul_de_sac_only" ? "Fluid confined to the cul-de-sac (does not meet the O-RADS ascites definition)"
+    : ascitesOptions.find(({ value }) => value === fluid)?.label ?? "Confirm whether qualifying ascites is present and its cause";
   const noduleText = noduleOptions.find(({ value }) => value === nodules)?.label ?? "Confirm whether peritoneal nodules are present and their cause";
   const observation = `${fluidText}. ${noduleText}.`;
   if (fluid === "qualifying_unexplained" || nodules === "unexplained") return { state: "positive", observation };
 
-  const clear = ["none", "cul_de_sac_only", "qualifying_other_cause"].includes(fluid) && ["none", "other_cause"].includes(nodules);
-  if (earlier && !["none", "other_cause"].includes(earlier)) {
+  const clear = ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(fluid) && ["none", "other_cause"].includes(nodules);
+  const earlierPositive = earlier.includes("present") || earlier.includes("us_unexplained_ascites_or_nodules");
+  if (earlierPositive || (priorAbnormalOrUnknown && (!fluid || !nodules))) {
     return { state: "unconfirmed", observation: `${observation} ${reconfirm}` };
   }
   return { state: clear ? "clear" : "uncertain", observation };

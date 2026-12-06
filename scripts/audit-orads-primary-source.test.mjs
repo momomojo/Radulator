@@ -48,8 +48,9 @@ await Promise.all([
     { 1: ["7. Single largest diameter", "9. Management recommendations", "average risk and no acute symptoms"] }),
   checkPages("O-RADS-Ultrasound-v2022-Lexicon.pdf", 226627,
     "965f0bc8f92fb71968b55c042e7f7494b8baa507bbc3558ecfc834c0fbc593d9",
-    { 3: ["above uterine fundus when anteverted/anteflexed", "anterior/superior to uterus when retroverted/retroflexed",
-      "peritoneal lining or along the serosal surface of bowel"] }),
+    { 3: ["pouch of Douglas and below uterine fundus", "between uterus and urinary bladder when retroverted/retroflexed",
+      "above uterine fundus when anteverted/anteflexed", "anterior/superior to uterus when retroverted/retroflexed",
+      "more suspicious for malignancy if echoes present", "peritoneal lining or along the serosal surface of bowel"] }),
   checkPages("O-RADS-Ultrasound-v2022-Report-Template.pdf", 279818,
     "5fdc5adf3f2a0416d077240aec794b37e4e4ac76f3338cfc5f6d09d9d3090f7d",
     { 5: ["O-RADS 3 Management", "for unexplained ascites or peritoneal nodules, upgrade to O-RADS 5"],
@@ -64,7 +65,12 @@ const noduleInstructions = [noduleField.subLabel, noduleField.helpText].join(" "
 assert.match(noduleInstructions, /peritoneal lining/i);
 assert.match(noduleInstructions, /bowel|serosa/i);
 const fluidInstructions = [fluidField.subLabel, fluidField.helpText, ...fluidField.opts.map(option => option.label)].join(" ");
-for (const phrase of [/cul-de-sac/i, /fundus/i, /antevert/i, /retrovert/i, /anterior/i, /superior|above/i]) {
+const nonqualifying = fluidField.opts.find(option => option.value === "nonqualifying");
+assert.ok(nonqualifying, "Definite fluid below the applicable ascites threshold needs its own answer");
+assert.match(nonqualifying.label, /fluid/i);
+assert.match(nonqualifying.label, /does not meet|nonqualifying|below.{0,30}threshold/i);
+for (const phrase of [/cul-de-sac|pouch of Douglas/i, /fundus/i, /antevert/i, /retrovert/i, /anterior/i,
+  /superior|above/i, /between.{0,30}uterus.{0,30}bladder/i]) {
   assert.match(fluidInstructions, phrase);
 }
 
@@ -107,9 +113,35 @@ for (const [fluid, nodularity] of [[ascites, "none"], ["none", nodules], ["quali
   assert.match(high.Management, /referral to gynecologic oncologist/i);
   assert.match(high.Management, /imaging per gynecologic oncology protocol/i);
 }
-for (const fluid of ["cul_de_sac_only", "qualifying_other_cause"]) {
-  const confinedOrExplained = simpleCyst("10", "", fluid);
-  assert.match(confinedOrExplained["O-RADS Category"], /US 3\b/);
-  assert.match(confinedOrExplained.Management, /within 6 months/i);
+for (const fluid of ["nonqualifying", "cul_de_sac_only", "qualifying_other_cause"]) {
+  const result = simpleCyst("10", "", fluid);
+  assert.match(result["O-RADS Category"], /US 3\b/);
+  assert.match(result.Management, /within 6 months/i);
+  if (fluid === "nonqualifying") assert.ok(result["Peritoneal findings"].includes(nonqualifying.label));
+}
+const historical = { us_peritoneal: "other_cause" };
+// A combined explanation cannot exclude an independently unexplained nodule or ascites.
+for (const [fluid, nodularity] of [
+  ["", ""], ["nonqualifying", ""], ["qualifying_other_cause", ""], ["", "other_cause"], ["", "none"],
+  ["uncertain", "none"], ["qualifying_cause_uncertain", "none"], ["nonqualifying", "uncertain"],
+]) {
+  const pending = simpleCyst("10", "", fluid, nodularity, historical);
+  assert.ok(pending.Error, JSON.stringify([fluid, nodularity, pending]));
+  assert.equal(pending["O-RADS Category"], undefined);
+  assert.equal(pending["Malignancy Risk"], undefined);
+  assert.equal(pending.Management, undefined);
+}
+for (const [fluid, nodularity, expected] of [
+  ["nonqualifying", "none", 3], ["qualifying_other_cause", "none", 3],
+  ["nonqualifying", nodules, 5], ["qualifying_other_cause", nodules, 5],
+  ["", nodules, 5], [ascites, "", 5],
+]) {
+  const result = simpleCyst("10", "", fluid, nodularity, historical);
+  assert.ok(result["O-RADS Category"]?.startsWith(`O-RADS US ${expected} -`), JSON.stringify([fluid, nodularity, result]));
+  if (expected === 3) assert.match(result.Management, /within 6 months/i);
+  else {
+    assert.match(result.Management, /referral to gynecologic oncologist/i);
+    assert.match(result.Management, /imaging per gynecologic oncology protocol/i);
+  }
 }
 console.log("O-RADS simple ovarian cyst thresholds, ascites, nodules and baseline eligibility agree with the reviewed ACR US sources.");

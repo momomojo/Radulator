@@ -314,7 +314,7 @@ Key concepts:
     {
       id: "us_ascites",
       label: "Peritoneal fluid and ascites on ultrasound",
-      subLabel: "ACR FAQ-216 defines qualifying ascites by uterine position. For an anteverted or anteflexed uterus, fluid extends beyond the cul-de-sac above the fundus. For a retroverted or retroflexed uterus, fluid extends anterior and superior to the uterus. Echoes in fluid do not determine risk. Select uncertain if the extent cannot be assessed.",
+      subLabel: "For an anteverted or anteflexed uterus, fluid confined to the cul-de-sac below the fundus can be physiologic. Qualifying ascites extends beyond the cul-de-sac above the fundus. With a retroverted or retroflexed uterus, fluid confined between the uterus and urinary bladder can be physiologic. Qualifying ascites extends anterior and superior to the uterus. Select uncertain if the extent cannot be assessed.",
       clearOnChange: ["us_morphology_baseline", "us_peritoneal", "peritoneal"],
       type: "radio",
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",

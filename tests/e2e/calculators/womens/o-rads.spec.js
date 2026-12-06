@@ -472,10 +472,12 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(definition).toBeVisible();
       await expect(definition).toContainText(/cul-de-sac/i);
       await expect(definition).toContainText(/retrovert.*anterior and superior/i);
+      await expect(definition).toContainText(/between the uterus and (?:the )?(?:urinary )?bladder.*physiologic/i);
+      await expect(question.getByRole("radio", { name: /fluid present below the threshold/i })).toBeVisible();
     });
 
     for (const [scenario, fluid, nodules, score, observation] of [
-      ["fluid confined to the cul-de-sac", "cul_de_sac_only", "none", 3, /cul-de-sac/i],
+      ["physiologic vesicouterine fluid in a retroverted uterus", "nonqualifying", "none", 3, /below the threshold for O-RADS ascites/i],
       ["separately explained ascites", "qualifying_other_cause", "none", 3, /separate cause/i],
       ["peritoneal nodules without ascites", "none", "unexplained", 5, /peritoneal nodules/i],
       ["explained ascites with unexplained nodules", "qualifying_other_cause", "unexplained", 5, /peritoneal nodules/i],
@@ -524,12 +526,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.getByRole("button", { name: /^print results$/i })).toHaveCount(0);
     });
 
-    test("copy and print include both US 5 management actions after a qualifying upgrade", async ({ page, context, browserName }) => {
-      test.skip(browserName !== "chromium", "Chromium supports the clipboard and rendered PDF check.");
-      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-      await startSimpleCyst(page, "premenopausal", "10");
-      await peritonealFindings(page, "qualifying_unexplained");
-      await calculate(page);
+    async function collectReports(page) {
       await page.getByRole("button", { name: /^copy results$/i }).click();
       const clipboard = await page.evaluate(() => navigator.clipboard.readText());
       await page.evaluate(() => { window.print = () => { document.body.dataset.printRequested = "yes"; }; });
@@ -544,16 +541,31 @@ test.describe("ACR O-RADS Calculator", () => {
           const content = await printedPage.getTextContent();
           pages.push(content.items.map((item) => item.str).join(" "));
         }
-        for (const text of [await result(page).innerText(), clipboard, pages.join(" ")]) {
-          const compact = text.replace(/\s+/g, "").toLowerCase();
-          expect(compact).toContain("o-radsus5");
-          expect(compact).toContain("referraltogynecologiconcologist");
-          expect(compact).toContain("imagingpergynecologiconcologyprotocol");
-        }
+        return [await result(page).innerText(), clipboard, pages.join(" ")];
       } finally {
         await pdf.destroy();
       }
-    });
+    }
+
+    for (const [fluid, score, reportText] of [
+      ["qualifying_unexplained", 5, ["Referral to gynecologic oncologist", "Imaging per gynecologic oncology protocol"]],
+      ["nonqualifying", 3, ["Fluid present below the threshold for O-RADS ascites", "Gynecologist evaluation", "within 6 months"]],
+    ]) {
+      test(`US ${score} with ${fluid} fluid agrees across screen, clipboard and print`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Chromium supports the clipboard and rendered PDF check.");
+        await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+        await startSimpleCyst(page, "premenopausal", "10");
+        await peritonealFindings(page, fluid);
+        await calculate(page);
+        for (const report of await collectReports(page)) {
+          const contents = report.replace(/\s+/g, "").toLowerCase();
+          expect(contents).toContain("o-radscategory:");
+          for (const phrase of [`O-RADS US ${score}`, ...reportText]) {
+            expect(contents).toContain(phrase.replace(/\s+/g, "").toLowerCase());
+          }
+        }
+      });
+    }
 
     test("ambiguous septated morphology needs a confirmed baseline before using positive peritoneal findings", async ({ page }) => {
       await choose(page, "modality-us");
