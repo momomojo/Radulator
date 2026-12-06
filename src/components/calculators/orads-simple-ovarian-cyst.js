@@ -290,7 +290,7 @@ function peritonealFindings(vals) {
     linked && "peritoneal nodules attributed to this lesion",
   ].filter(Boolean).join(" and ");
   const clearFluid = ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(fluid);
-  const clear = clearFluid && ["none", "other_cause"].includes(nodules);
+  const nodulesClearForCurrentLesion = ["none", "other_cause"].includes(nodules) || otherLesion;
   const fluidActions = {
     none: "", nonqualifying: "", cul_de_sac_only: "",
     qualifying_unexplained: "Investigate other causes of the unexplained ascites with the interpreting clinician.",
@@ -304,12 +304,12 @@ function peritonealFindings(vals) {
     unexplained: "Promptly evaluate the peritoneal nodules with the interpreting clinician, investigate other causes and determine their relationship to the adnexal finding.",
     present_cause_uncertain: "Promptly evaluate the peritoneal nodules with the interpreting clinician to determine their cause and relationship to the adnexal finding.",
     lesion_attributed: linked ? "Arrange specialist clinical and imaging review to reconcile the adnexal lesion with the peritoneal nodules attributed to it."
-      : otherLesion ? `Assess lesion #${source} and its attributed peritoneal nodules separately. Review the peritoneal findings in relation to the current lesion #${current}.`
+      : otherLesion ? `Assess lesion #${source} and its attributed peritoneal nodules separately from lesion #${current}.`
       : "Reconcile the peritoneal nodules with the interpreting clinician and confirm which lesion they are attributed to.",
   };
   const noduleCare = Object.hasOwn(noduleActions, nodules) ? noduleActions[nodules] : "Clarify whether peritoneal nodules are present and evaluate their cause if confirmed.";
   const peritonealCare = [fluidCare, noduleCare].filter(Boolean).join(" ");
-  return { current, qualifyingFindings, clear, clearForCurrentLesion: clear || (clearFluid && otherLesion),
+  return { current, otherLesion, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion: clearFluid && nodulesClearForCurrentLesion,
     observation: notes.join(". ") + ".", peritonealCare };
 }
 
@@ -340,6 +340,7 @@ function positiveNumber(raw) {
 }
 
 const lowRiskPlan = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
+const multipleLesionPlan = "Guide overall management by the lesion with the highest O-RADS US score after each eligible lesion has been assessed.";
 const categories = {
   1: ["O-RADS US 1 - Normal/Physiologic", "N/A", "success"],
   2: ["O-RADS US 2 - Almost Certainly Benign", "<1%", "success"],
@@ -350,7 +351,7 @@ const categories = {
 // These broader form choices do not document all v2022 descriptors. Report the new
 // target and the exam observations independently instead of applying the old combined shortcut.
 export function assessReclassifiedUS(vals, lesion) {
-  const { current, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare } = peritonealFindings(vals);
+  const { current, otherLesion, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare } = peritonealFindings(vals);
   const { eligible, earlier, outstanding } = scopeAssessment(vals);
   const finding = vals.us_finding;
   const info = { ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
@@ -386,18 +387,17 @@ export function assessReclassifiedUS(vals, lesion) {
   }
   return { Assessment: "Final O-RADS US category pending", ...info,
     Management: [next, peritonealCare].filter(Boolean).join(" "),
-    "Lesion management": plan, _severity: "warning" };
+    "Lesion management": plan, ...(otherLesion && { "Overall management": multipleLesionPlan }), _severity: "warning" };
 }
 
 export function assessSimpleOvarianCyst(vals) {
-  const { current, qualifyingFindings, clear, observation, peritonealCare } = peritonealFindings(vals);
+  const { current, otherLesion, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion,
+    observation, peritonealCare } = peritonealFindings(vals);
   const { earlier, eligible, outstanding } = scopeAssessment(vals);
   const info = { ...(earlier && { "Earlier target assessment": earlier }), ...(current && { "Assessed lesion number": String(current) }),
     "Peritoneal findings": observation, Guideline: "ACR O-RADS US v2022" };
   const anatomy = technicalTarget(vals);
   if (anatomy) info["Technical target"] = anatomy.label;
-  const nodules = vals.us_peritoneal_nodules;
-  const nodulesResolved = nodules === "none" || nodules === "other_cause";
   const pending = reason => ({ Assessment: "Final O-RADS US category pending", ...info,
     Management: [reason, peritonealCare].filter(Boolean).join(" "), _severity: "warning" });
 
@@ -423,6 +423,7 @@ export function assessSimpleOvarianCyst(vals) {
       Management: ["Technical limitations prevented assessment of the target. Repeat ultrasound or MRI.", peritonealCare].filter(Boolean).join(" "), _severity: "info" };
   }
   if (vals.study_complete !== "yes") return pending("Confirm whether the evaluation is diagnostic or whether technical limitations prevent characterization.");
+  if (otherLesion) info["Overall management"] = multipleLesionPlan;
   if (vals.us_finding === "simple_cyst") return pending("The earlier simple cyst entry did not establish ovarian origin or all simple features. Select the confirmed simple ovarian cyst or the applicable primary finding.");
   if (simpleMorphologyConflict(vals)) return pending("Recharacterize the lesion. Reconcile the recorded wall, tissue, Doppler or shadowing findings with a simple ovarian cyst before assigning a category.");
   const size = positiveNumber(vals.us_size);
@@ -441,13 +442,14 @@ export function assessSimpleOvarianCyst(vals) {
     const next = "Confirm menopausal status to distinguish a physiologic follicle from a simple ovarian cyst.";
     return { ...pending(next), Lesion: `Simple ovarian cyst ${size} cm`,
       "Morphology assessment": "US 1 if a premenopausal follicle; US 2 if postmenopausal.",
-      ...(peritonealCare && { Management: `${peritonealCare} ${next}`,
+      ...(clearForCurrentLesion ? { Management: `${next} Neither category requires routine imaging follow-up at this size.`,
+        ...(peritonealCare && { "Separate peritoneal care": peritonealCare }) } : peritonealCare && { Management: `${peritonealCare} ${next}`,
         "Conditional cyst plan": "If the cyst is independently managed after the peritoneal evaluation, neither category requires routine imaging follow-up at this size." }) };
   }
 
   const grade = size >= 10 ? (qualifyingFindings ? 5 : 3) : (pre && size <= 3 ? 1 : 2);
   const lesion = grade === 1 ? `Physiologic follicle ${size} cm` : `Simple ovarian cyst ${size} cm`;
-  if (grade === 3 && !clear) return { ...pending("Confirm ascites and peritoneal nodules and their attribution before final risk assignment."),
+  if (grade === 3 && !clearForCurrentLesion) return { ...pending("Resolve the outstanding peritoneal assessment before assigning the final category."),
     Lesion: lesion, "Morphology assessment": "O-RADS US 3 by cyst morphology. The final category depends on the peritoneal assessment.",
     "Conditional cyst plan": `Cyst-specific plan if peritoneal assessment confirms US 3 — ${lowRiskPlan}`,
     "Management context": "Initial management guidance is for average-risk patients without acute symptoms." };
@@ -458,19 +460,19 @@ export function assessSimpleOvarianCyst(vals) {
   else if (size > 5 || (!pre && size > 3)) management = "Follow-up ultrasound in 12 months";
   else management = "No routine imaging follow-up";
   const [category, risk, severity] = categories[grade];
+  const lesionCategory = otherLesion ? `${category} (lesion #${current})` : category;
+  const riskLabel = otherLesion ? "Lesion malignancy risk" : (grade <= 2 && peritonealCare ? "Morphology malignancy risk" : "Malignancy Risk");
   const context = { "Management context": "Initial management guidance is for average-risk patients without acute symptoms." };
-  if (grade <= 2) {
+  if (grade <= 2 && !clearForCurrentLesion) {
     const conditional = `Cyst-specific plan if the ovarian finding remains independently managed as US ${grade} after the peritoneal evaluation — ${management}`;
-    if (!nodulesResolved) return {
+    if (!nodulesClearForCurrentLesion) return {
       Assessment: "Final O-RADS US category pending", Lesion: lesion,
       "Morphology assessment": `${category} by ovarian morphology alone. The overall assessment requires review of the peritoneal findings.`,
       ...info, Management: peritonealCare, "Conditional cyst plan": conditional, ...context, _severity: "warning",
     };
-    const separateWorkup = Boolean(peritonealCare);
-    return { "O-RADS Category": category, [separateWorkup ? "Morphology malignancy risk" : "Malignancy Risk"]: risk, Lesion: lesion, ...info,
-      Management: peritonealCare || management,
-      ...(separateWorkup && { "Conditional cyst plan": conditional }), ...context,
-      _severity: separateWorkup ? "warning" : severity };
+    return { "O-RADS Category": lesionCategory, [riskLabel]: risk, Lesion: lesion, ...info,
+      Management: peritonealCare, "Conditional cyst plan": conditional, ...context, _severity: "warning" };
   }
-  return { "O-RADS Category": category, "Malignancy Risk": risk, Lesion: lesion, ...info, Management: management, ...(peritonealCare && { "Separate peritoneal care": peritonealCare }), ...context, _severity: severity };
+  return { "O-RADS Category": lesionCategory, [riskLabel]: risk, Lesion: lesion, ...info, Management: management,
+    ...(peritonealCare && { "Separate peritoneal care": peritonealCare }), ...context, _severity: grade <= 2 && peritonealCare ? "warning" : severity };
 }

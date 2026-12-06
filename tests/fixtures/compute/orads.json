@@ -386,7 +386,7 @@
     {
       "id": "eight-cm-nodules-have-a-separate-cause",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "other_cause", "us_simple_applicability": "applicable"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Peritoneal findings", "includes": "separate cause"}, {"key": "Management", "includes": "separate cause"}, {"key": "Conditional cyst plan", "includes": "12 months"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Management", "includes": "12 months"}, {"key": "Separate peritoneal care", "includes": "separate cause"}]}
     },
     {
       "id": "ten-cm-nodules-demonstrably-linked-to-target",
@@ -449,9 +449,14 @@
       "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "US 3"}, {"key": "Conditional cyst plan", "includes": "within 6 months"}]}
     },
     {
+      "id": "eight-cm-different-lesion",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "lesion_attributed", "us_simple_applicability": "applicable", "us_lesion_number": "2", "us_nodule_target": "1"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "O-RADS Category", "includes": "lesion #2"}, {"key": "Management", "includes": "12 months"}, {"key": "Separate peritoneal care", "includes": "lesion #1"}, {"key": "Overall management", "includes": "highest"}]}
+    },
+    {
       "id": "ten-cm-different-lesion",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "10", "us_ascites": "none", "us_peritoneal_nodules": "lesion_attributed", "us_simple_applicability": "applicable", "us_lesion_number": "2", "us_nodule_target": "1"},
-      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "US 3"}, {"key": "Conditional cyst plan", "includes": "within 6 months"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3"}, {"key": "O-RADS Category", "includes": "lesion #2"}, {"key": "Management", "includes": "within 6 months"}, {"key": "Separate peritoneal care", "includes": "lesion #1"}, {"key": "Overall management", "includes": "highest"}]}
     },
     {
       "id": "ten-cm-old-unbound-confirmation",
