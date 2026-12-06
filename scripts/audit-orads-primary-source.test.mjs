@@ -302,6 +302,10 @@ const nowDiagnostic = selectRadio(eligibleTechnical, "study_complete", "yes");
 assert.equal(nowDiagnostic.us_peritoneal_nodules, "unexplained");
 assert.ok(!nowDiagnostic.us_finding, "resolving the technical limitation does not identify a simple cyst");
 pending(ORADS.compute(nowDiagnostic));
+const reclassified = selectRadio({ ...nowDiagnostic, peritoneal: "present" }, "us_finding", "unilocular");
+assert.equal(reclassified.peritoneal, "", "an old combined positive cannot score a newly selected lesion");
+assert.equal(reclassified.us_peritoneal_nodules, nowDiagnostic.us_peritoneal_nodules);
+assert.doesNotMatch(ORADS.compute(reclassified)["O-RADS Category"] || "", /US 5/);
 for (const scope of ["pid", "no_assessable_target", "uncertain", undefined]) {
   const report = ORADS.compute(scope ? selectRadio(seenNodules, "us_simple_applicability", scope) : seenNodules);
   pending(report);

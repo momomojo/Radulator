@@ -16,7 +16,9 @@ const cystDescriptors = ["us_size", "us_inner_wall", "us_solid_component", "us_s
 const peritonealFields = ["us_ascites", "us_peritoneal_nodules"];
 
 function clearOnPrimaryChange(vals, next) {
-  if (vals.us_finding === next || (!isSimpleFinding(vals.us_finding) && !isSimpleFinding(next))) return [];
+  const wasScoped = isSimpleFinding(vals.us_finding) || (offersTechnicalUS(vals) &&
+    (vals.us_simple_applicability || peritonealFields.some(id => vals[id])));
+  if (vals.us_finding === next || (!wasScoped && !isSimpleFinding(next))) return [];
   // The scoped observations belong to the same US exam and survive a change of lesion description.
   // An old combined answer must not activate a different lesion's legacy score.
   const scoped = ["us_simple_applicability", "us_simple_age"];

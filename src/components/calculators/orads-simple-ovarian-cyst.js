@@ -106,8 +106,10 @@ export function assessSimpleOvarianCyst(vals) {
     : ["unexplained", "present_cause_uncertain"].includes(nodules) ? "Promptly evaluate the peritoneal nodules with the interpreting clinician, investigate other causes and determine their relationship to the adnexal finding."
     : positive ? "Investigate other causes of the unexplained peritoneal findings with the interpreting clinician."
     : "Clarify the peritoneal findings and evaluate other causes of any abnormalities.";
+  const separateCause = nodules === "other_cause" ? "Continue clinical evaluation and management of the confirmed separate cause of the peritoneal nodules." : "";
+  const peritonealCare = [!clear && workup, separateCause].filter(Boolean).join(" ");
   const pending = reason => ({ Assessment: "Final O-RADS US category pending", ...info,
-    Management: [reason, !clear && workup].filter(Boolean).join(" "), _severity: "warning" });
+    Management: [reason, peritonealCare].filter(Boolean).join(" "), _severity: "warning" });
 
   const scope = vals.us_simple_applicability;
   const excluded = simpleApplicability.opts.find(option => option.value === scope && !["applicable", "uncertain"].includes(scope));
@@ -123,11 +125,11 @@ export function assessSimpleOvarianCyst(vals) {
     const care = scope === "no_assessable_target" ? "Evaluate any separate clinical or peritoneal findings on their own merits."
       : anotherTarget ? "Assess the identified lesion using the appropriate O-RADS US adnexal pathway." : "Evaluate and manage the identified condition using its clinical pathway.";
     return { Assessment: anotherTarget ? "Simple ovarian cyst pathway not applicable" : "O-RADS US not applicable",
-      "Assessment reason": excluded.label, ...info, Management: [care, !clear && workup].filter(Boolean).join(" "), _severity: "warning" };
+      "Assessment reason": excluded.label, ...info, Management: [care, peritonealCare].filter(Boolean).join(" "), _severity: "warning" };
   }
   if (vals.study_complete === "us_simple_technical") {
     return { "O-RADS Category": "O-RADS US 0 - Incomplete", ...info,
-      Management: ["Technical limitations prevented assessment of the target. Repeat ultrasound or MRI.", !clear && workup].filter(Boolean).join(" "), _severity: "info" };
+      Management: ["Technical limitations prevented assessment of the target. Repeat ultrasound or MRI.", peritonealCare].filter(Boolean).join(" "), _severity: "info" };
   }
   if (vals.study_complete !== "yes") return pending("Confirm whether the evaluation is diagnostic or whether technical limitations prevent characterization.");
   if (vals.us_finding === "simple_cyst") return pending("The earlier simple cyst entry did not establish ovarian origin or all simple features. Select the confirmed simple ovarian cyst or the applicable primary finding.");
@@ -148,7 +150,7 @@ export function assessSimpleOvarianCyst(vals) {
     const next = "Confirm menopausal status to distinguish a physiologic follicle from a simple ovarian cyst.";
     return { ...pending(next), Lesion: `Simple ovarian cyst ${size} cm`,
       "Morphology assessment": "US 1 if a premenopausal follicle; US 2 if postmenopausal.",
-      ...(!clear && { Management: `${workup} ${next}`,
+      ...(peritonealCare && { Management: `${peritonealCare} ${next}`,
         "Conditional cyst plan": "If the cyst is independently managed after the peritoneal evaluation, neither category requires routine imaging follow-up at this size." }) };
   }
 
@@ -173,12 +175,11 @@ export function assessSimpleOvarianCyst(vals) {
       "Morphology assessment": `${category} by ovarian morphology alone. The overall assessment requires review of the peritoneal findings.`,
       ...info, Management: workup, "Conditional cyst plan": conditional, ...context, _severity: "warning",
     };
-    const separateCause = nodules === "other_cause" ? "Continue clinical evaluation and management of the confirmed separate cause of the peritoneal nodules." : "";
-    const separateWorkup = !clear || Boolean(separateCause);
+    const separateWorkup = Boolean(peritonealCare);
     return { "O-RADS Category": category, [separateWorkup ? "Morphology malignancy risk" : "Malignancy Risk"]: risk, Lesion: lesion, ...info,
-      Management: separateWorkup ? [!clear && workup, separateCause].filter(Boolean).join(" ") : management,
+      Management: peritonealCare || management,
       ...(separateWorkup && { "Conditional cyst plan": conditional }), ...context,
       _severity: separateWorkup ? "warning" : severity };
   }
-  return { "O-RADS Category": category, "Malignancy Risk": risk, Lesion: lesion, ...info, Management: management, ...context, _severity: severity };
+  return { "O-RADS Category": category, "Malignancy Risk": risk, Lesion: lesion, ...info, Management: management, ...(separateCause && { "Separate peritoneal care": separateCause }), ...context, _severity: severity };
 }
