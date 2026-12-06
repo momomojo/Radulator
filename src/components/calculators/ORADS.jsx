@@ -1,3 +1,5 @@
+import { assessMRIExam, clearMRIExam, mriFields } from "./oradsMRI.js";
+
 /**
  * O-RADS Calculator
  *
@@ -34,17 +36,18 @@ ULTRASOUND (O-RADS US v2022):
 
 MRI (O-RADS MRI):
 • Category 0: Incomplete examination
-• Category 1: Normal ovaries
-• Category 2: Almost certainly benign (<0.5% PPV)
-• Category 3: Low risk (~5% PPV)
-• Category 4: Intermediate risk (~50% PPV)
-• Category 5: High risk (~90% PPV)
+• Category 1: Normal ovaries or premenopausal physiologic finding
+• Category 2: Almost certainly benign
+• Category 3: Low risk
+• Category 4: Intermediate risk
+• Category 5: High risk
 
 Key concepts:
 • US uses color score (1-4) for vascularity assessment
-• MRI uses time-intensity curves (TIC) for solid tissue
-• Solid tissue must be enhancing (not clot, fat, or debris)
-• Peritoneal findings upgrade to category 5`,
+• MRI risk percentages are category-level positive predictive values
+• Eligible enhancing solid tissue can be assessed with a DCE curve or a separately acquired non-DCE phase at 30–40 seconds.
+• On MRI, solid tissue must be enhancing (not clot, fat, or debris)
+• Qualifying peritoneal findings can indicate category 5`,
     link: {
       label: "View ACR O-RADS Resources",
       url: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS",
@@ -57,6 +60,7 @@ Key concepts:
       id: "modality",
       label: "Imaging Modality",
       type: "radio",
+      clearOnChange: () => ORADS.fields.map(({ id }) => id).filter(id => id !== "modality"),
       opts: [
         { value: "us", label: "Ultrasound (O-RADS US)" },
         { value: "mri", label: "MRI (O-RADS MRI)" },
@@ -68,6 +72,7 @@ Key concepts:
       id: "study_complete",
       label: "Study Complete/Diagnostic",
       type: "radio",
+      clearOnChange: vals => vals.modality === "mri" ? clearMRIExam(vals) : [],
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
         { value: "no", label: "No - Incomplete (Category 0)" },
@@ -201,98 +206,7 @@ Key concepts:
       ],
     },
 
-    // ========== MRI FIELDS ==========
-    // MRI FINDING TYPE
-    {
-      id: "mri_finding",
-      label: "Primary MRI Finding",
-      type: "radio",
-      showIf: (vals) =>
-        vals.modality === "mri" && vals.study_complete === "yes",
-      opts: [
-        { value: "normal", label: "Normal ovaries" },
-        { value: "unilocular_simple", label: "Unilocular cyst - simple fluid" },
-        {
-          value: "unilocular_nonsimple",
-          label:
-            "Unilocular cyst - non-simple fluid (hemorrhagic/endometriotic)",
-        },
-        { value: "multilocular", label: "Multilocular cyst" },
-        { value: "lipid", label: "Lipid-containing (dermoid)" },
-        {
-          value: "dark_t2_dwi",
-          label: "T2 dark/DWI dark solid (fibroma-type)",
-        },
-        { value: "solid_enhancing", label: "Enhancing solid tissue" },
-        { value: "paraovarian", label: "Paraovarian cyst / hydrosalpinx" },
-      ],
-    },
-
-    // MRI WALL ENHANCEMENT
-    {
-      id: "mri_wall_enhancement",
-      label: "Wall Enhancement",
-      type: "radio",
-      showIf: (vals) =>
-        vals.modality === "mri" &&
-        (vals.mri_finding === "unilocular_simple" ||
-          vals.mri_finding === "unilocular_nonsimple"),
-      opts: [
-        { value: "none", label: "No wall enhancement" },
-        { value: "smooth", label: "Smooth wall enhancement" },
-      ],
-    },
-
-    // MRI SOLID TISSUE
-    {
-      id: "mri_solid_tissue",
-      label: "Enhancing Solid Tissue",
-      type: "radio",
-      showIf: (vals) =>
-        vals.modality === "mri" &&
-        (vals.mri_finding === "unilocular_nonsimple" ||
-          vals.mri_finding === "multilocular"),
-      opts: [
-        { value: "none", label: "None" },
-        {
-          value: "present",
-          label:
-            "Present (papillary projections, mural nodules, irregular wall)",
-        },
-      ],
-    },
-
-    // MRI LIPID SOLID TISSUE
-    {
-      id: "mri_lipid_solid",
-      label: "Large Enhancing Solid Tissue in Dermoid",
-      type: "radio",
-      showIf: (vals) => vals.modality === "mri" && vals.mri_finding === "lipid",
-      opts: [
-        { value: "none", label: "None (small Rokitansky nodule OK)" },
-        { value: "present", label: "Large-volume enhancing solid tissue" },
-      ],
-    },
-
-    // MRI TIC TYPE
-    {
-      id: "mri_tic",
-      label: "Time-Intensity Curve (TIC)",
-      type: "radio",
-      showIf: (vals) =>
-        vals.modality === "mri" &&
-        (vals.mri_solid_tissue === "present" ||
-          vals.mri_finding === "solid_enhancing" ||
-          vals.mri_finding === "dark_t2_dwi"),
-      opts: [
-        { value: "low", label: "Low-risk TIC (gradual, no plateau)" },
-        {
-          value: "intermediate",
-          label: "Intermediate-risk TIC (slope ≤ myometrium, plateau)",
-        },
-        { value: "high", label: "High-risk TIC (slope > myometrium, plateau)" },
-      ],
-    },
+    ...mriFields,
 
     // ========== COMMON FIELD ==========
     // PERITONEAL FINDINGS
@@ -300,18 +214,26 @@ Key concepts:
       id: "peritoneal",
       label: "Peritoneal/Omental Findings",
       type: "radio",
-      showIf: (vals) =>
-        vals.study_complete === "yes" &&
-        vals.modality &&
-        ((vals.modality === "us" &&
-          vals.us_finding &&
-          vals.us_finding !== "normal") ||
-          (vals.modality === "mri" &&
-            vals.mri_finding &&
-            vals.mri_finding !== "normal")),
+      showIf: ({ modality, study_complete, us_finding }) =>
+        modality === "mri" || (modality === "us" && study_complete === "yes" && us_finding && us_finding !== "normal"),
       opts: [
-        { value: "none", label: "None" },
-        { value: "present", label: "Ascites and/or peritoneal nodularity" },
+        { value: "none", label: "None", showIf: ({ modality }) => modality === "us" },
+        { value: "present", label: "Ascites and/or peritoneal nodularity", showIf: ({ modality }) => modality === "us" },
+        {
+          value: "mri_no_nodules_or_thickening",
+          label: "No peritoneal, mesenteric, or omental nodules or irregular thickening (includes isolated ascites)",
+          showIf: ({ modality }) => modality === "mri",
+        },
+        {
+          value: "mri_nodules_or_thickening",
+          label: "Peritoneal, mesenteric, or omental nodules or irregular thickening, with or without ascites",
+          showIf: ({ modality }) => modality === "mri",
+        },
+        {
+          value: "uncertain",
+          label: "Uncertain whether qualifying nodules or irregular thickening are present",
+          showIf: ({ modality }) => modality === "mri",
+        },
       ],
     },
   ],
@@ -322,6 +244,8 @@ Key concepts:
     if (!modality) {
       return { Error: "Please select imaging modality (US or MRI)." };
     }
+
+    if (modality === "mri") return assessMRIExam(vals);
 
     // Category 0: Incomplete
     if (study_complete === "no") {
@@ -336,7 +260,7 @@ Key concepts:
     if (peritoneal === "present") {
       return {
         "O-RADS Category": `O-RADS ${modality.toUpperCase()} 5 - High Risk`,
-        "Malignancy Risk": modality === "us" ? "≥50%" : "~90%",
+        "Malignancy Risk": "≥50%",
         Management: "Referral to gynecologic oncologist",
         "Critical Finding":
           "Peritoneal disease (ascites/nodularity) indicates high malignancy risk",
@@ -347,11 +271,6 @@ Key concepts:
     // ========== ULTRASOUND SCORING ==========
     if (modality === "us") {
       return computeORADSUS(vals);
-    }
-
-    // ========== MRI SCORING ==========
-    if (modality === "mri") {
-      return computeORADSMRI(vals);
     }
 
     return { Error: "Unable to compute O-RADS category." };
@@ -367,16 +286,28 @@ Key concepts:
       u: "https://pubmed.ncbi.nlm.nih.gov/37698472/",
     },
     {
-      t: "Thomassin-Naggara I, Rockall A, Glanc P, et al. O-RADS MRI Risk Stratification System. Radiology. 2022;303(1):35-47.",
+      t: "Sadowski EA, Thomassin-Naggara I, Rockall A, et al. O-RADS MRI Risk Stratification System. Radiology. 2022;303(1):35-47.",
       u: "https://pubmed.ncbi.nlm.nih.gov/35040672/",
+    },
+    {
+      t: "Wengert GJ, et al. O-RADS MRI Classification of Indeterminate Adnexal Lesions: Time-Intensity Curve Analysis Is Better Than Visual Assessment. Radiology. 2022.",
+      u: "https://doi.org/10.1148/radiol.210342",
     },
     {
       t: "ACR O-RADS Ultrasound Resources.",
       u: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS/Ultrasound",
     },
     {
-      t: "ACR O-RADS MRI Resources.",
-      u: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS/MRI",
+      t: "ACR O-RADS MRI assessment categories and non-DCE criteria.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-MRI-Risk-Score-Assessment.pdf",
+    },
+    {
+      t: "ACR O-RADS MRI Governing Concepts, items 1 and 6: clinical population and minimum technical requirements.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-MRI-Risk-Score-Governing-Concepts.pdf",
+    },
+    {
+      t: "Thomassin-Naggara I, et al. Prospective O-RADS MRI validation in sonographically indeterminate adnexal masses. JAMA Network Open. 2020;3(1):e1919896.",
+      u: "https://pubmed.ncbi.nlm.nih.gov/31977064/",
     },
   ],
 };
@@ -574,165 +505,4 @@ function computeORADSUS(vals) {
   }
 
   return { Error: "Unable to classify US finding." };
-}
-
-function computeORADSMRI(vals) {
-  const {
-    mri_finding = "",
-    mri_wall_enhancement = "",
-    mri_solid_tissue = "",
-    mri_lipid_solid = "",
-    mri_tic = "",
-  } = vals;
-
-  if (!mri_finding) {
-    return { Error: "Please select the primary MRI finding." };
-  }
-
-  // Category 1: Normal
-  if (mri_finding === "normal") {
-    return {
-      "O-RADS Category": "O-RADS MRI 1 - Normal",
-      PPV: "0%",
-      Management: "No follow-up needed",
-      _severity: "success",
-    };
-  }
-
-  // Paraovarian/Hydrosalpinx
-  if (mri_finding === "paraovarian") {
-    return {
-      "O-RADS Category": "O-RADS MRI 2 - Almost Certainly Benign",
-      PPV: "<0.5%",
-      Management: "No follow-up needed",
-      Lesion: "Paraovarian cyst/hydrosalpinx",
-      _severity: "success",
-    };
-  }
-
-  // Unilocular simple
-  if (mri_finding === "unilocular_simple") {
-    if (mri_wall_enhancement === "none") {
-      return {
-        "O-RADS Category": "O-RADS MRI 2 - Almost Certainly Benign",
-        PPV: "<0.5%",
-        Management: "No follow-up needed",
-        Lesion: "Unilocular simple cyst without wall enhancement",
-        _severity: "success",
-      };
-    }
-    return {
-      "O-RADS Category": "O-RADS MRI 3 - Low Risk",
-      PPV: "~5%",
-      Management: "Follow-up imaging recommended",
-      Lesion: "Unilocular cyst with smooth wall enhancement",
-      _severity: "warning",
-    };
-  }
-
-  // Unilocular non-simple
-  if (mri_finding === "unilocular_nonsimple") {
-    if (mri_solid_tissue === "none") {
-      return {
-        "O-RADS Category": "O-RADS MRI 2 - Almost Certainly Benign",
-        PPV: "<0.5%",
-        Management:
-          "No follow-up needed for endometrioma/hemorrhagic cyst appearance",
-        Lesion: "Unilocular cyst with non-simple fluid, no solid tissue",
-        _severity: "success",
-      };
-    }
-    // Has solid tissue - use TIC
-    return computeByTIC(mri_tic, "Unilocular with solid tissue");
-  }
-
-  // Multilocular
-  if (mri_finding === "multilocular") {
-    if (mri_solid_tissue === "none") {
-      return {
-        "O-RADS Category": "O-RADS MRI 3 - Low Risk",
-        PPV: "~5%",
-        Management: "Follow-up imaging recommended",
-        Lesion: "Multilocular cyst without solid tissue",
-        _severity: "warning",
-      };
-    }
-    return computeByTIC(mri_tic, "Multilocular with solid tissue");
-  }
-
-  // Lipid-containing (dermoid)
-  if (mri_finding === "lipid") {
-    if (mri_lipid_solid === "none") {
-      return {
-        "O-RADS Category": "O-RADS MRI 2 - Almost Certainly Benign",
-        PPV: "<0.5%",
-        Management: "No follow-up needed; manage symptomatically",
-        Lesion: "Dermoid without significant solid tissue",
-        _severity: "success",
-      };
-    }
-    return {
-      "O-RADS Category": "O-RADS MRI 4 - Intermediate Risk",
-      PPV: "~50%",
-      Management: "Gynecologist with gyn-oncology consultation",
-      Lesion:
-        "Dermoid with large enhancing solid tissue - malignant transformation?",
-      _severity: "danger",
-    };
-  }
-
-  // T2 dark/DWI dark (fibroma-type)
-  if (mri_finding === "dark_t2_dwi") {
-    return {
-      "O-RADS Category": "O-RADS MRI 2 - Almost Certainly Benign",
-      PPV: "<0.5%",
-      Management: "No follow-up needed; consistent with fibroma/Brenner",
-      Lesion: "T2 dark/DWI dark solid tissue (fibrous)",
-      _severity: "success",
-    };
-  }
-
-  // Enhancing solid tissue
-  if (mri_finding === "solid_enhancing") {
-    return computeByTIC(mri_tic, "Enhancing solid tissue");
-  }
-
-  return { Error: "Unable to classify MRI finding." };
-}
-
-function computeByTIC(tic, lesionDesc) {
-  if (!tic) {
-    return {
-      "O-RADS Category": "O-RADS MRI 4 or 5 - TIC Needed",
-      Management: "TIC analysis required for definitive categorization",
-      Lesion: lesionDesc,
-      _severity: "danger",
-    };
-  }
-
-  if (tic === "low") {
-    return {
-      "O-RADS Category": "O-RADS MRI 3 - Low Risk",
-      PPV: "~5%",
-      Management: "Follow-up imaging or clinical management",
-      Lesion: `${lesionDesc}, low-risk TIC`,
-      _severity: "warning",
-    };
-  }
-  if (tic === "intermediate") {
-    return {
-      "O-RADS Category": "O-RADS MRI 4 - Intermediate Risk",
-      PPV: "~50%",
-      Management: "Gynecologist with gyn-oncology consultation",
-      Lesion: `${lesionDesc}, intermediate-risk TIC`,
-      _severity: "danger",
-    };
-  }
-  return {
-    "O-RADS Category": "O-RADS MRI 5 - High Risk",
-    PPV: "~90%",
-    Management: "Gynecologic oncologist referral",
-    Lesion: `${lesionDesc}, high-risk TIC`,
-    _severity: "danger",
-  };
 }
