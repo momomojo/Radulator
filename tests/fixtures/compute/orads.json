@@ -221,7 +221,7 @@
     {
       "id": "eligibility-other_adnexal",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_simple_applicability": "other_adnexal", "us_menopausal": "premenopausal", "us_size": "10", "us_ascites": "none", "us_peritoneal_nodules": "unexplained"},
-      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "not applicable"}, {"key": "Peritoneal findings", "includes": "nodules with no other identified cause"}]}
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "Simple ovarian cyst pathway not applicable"}, {"key": "Management", "includes": "appropriate O-RADS US adnexal pathway"}, {"key": "Peritoneal findings", "includes": "nodules with no other identified cause"}]}
     },
     {
       "id": "eligibility-uncertain",
@@ -297,6 +297,41 @@
       "id": "fresh-us-technical-applicable",
       "inputs": {"modality": "us", "study_complete": "us_simple_technical", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_simple_applicability": "applicable"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Management", "includes": "Repeat ultrasound or MRI"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Peritoneal findings", "includes": "separate cause"}]}
+    },
+    {
+      "id": "current-us-technical_ovarian",
+      "inputs": {"modality": "us", "study_complete": "us_simple_technical", "us_simple_applicability": "technical_ovarian", "us_ascites": "none", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Management", "includes": "Repeat ultrasound or MRI"}]}
+    },
+    {
+      "id": "current-us-technical_expected_ovary",
+      "inputs": {"modality": "us", "study_complete": "us_simple_technical", "us_simple_applicability": "technical_expected_ovary", "us_ascites": "none", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Management", "includes": "Repeat ultrasound or MRI"}]}
+    },
+    {
+      "id": "fresh-adnexal-technical_tubal",
+      "inputs": {"modality": "us", "study_complete": "us_simple_technical", "us_simple_applicability": "technical_tubal", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Technical target", "includes": "Fallopian-tube lesion"}, {"key": "Management", "includes": "Repeat ultrasound or MRI"}, {"key": "Peritoneal findings", "includes": "ascites with a confirmed separate cause"}, {"key": "Peritoneal findings", "includes": "nodules with no other identified cause"}]}
+    },
+    {
+      "id": "fresh-adnexal-technical_paraovarian",
+      "inputs": {"modality": "us", "study_complete": "us_simple_technical", "us_simple_applicability": "technical_paraovarian", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Technical target", "includes": "Paraovarian cyst"}, {"key": "Management", "includes": "Repeat ultrasound or MRI"}, {"key": "Peritoneal findings", "includes": "ascites with a confirmed separate cause"}, {"key": "Peritoneal findings", "includes": "nodules with no other identified cause"}]}
+    },
+    {
+      "id": "technical-legacy-unspecified-adnexal-target-needs-current-anatomy",
+      "inputs": {"modality": "us", "study_complete": "us_simple_technical", "us_simple_applicability": "other_adnexal", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Peritoneal findings", "includes": "nodules with no other identified cause"}]}
+    },
+    {
+      "id": "historical-incomplete-solid-cannot-establish-technical-inadequacy",
+      "inputs": {"modality": "us", "study_complete": "no", "us_finding": "solid"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Management", "includes": "technical"}]}
+    },
+    {
+      "id": "historical-incomplete-normal-cannot-establish-technical-inadequacy",
+      "inputs": {"modality": "us", "study_complete": "no", "us_finding": "normal"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Management", "includes": "technical"}]}
     },
     {
       "id": "fresh-us-technical-ectopic",

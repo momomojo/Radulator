@@ -281,6 +281,99 @@ test.describe("ACR O-RADS Calculator", () => {
       }
     }
 
+    for (const [target, name, description] of [
+      ["technical_tubal", "suspected tubal lesion", /tubal|fallopian[ -]tube/i],
+      ["technical_paraovarian", "paraovarian cyst", /paraovarian/i],
+      ["technical_expected_ovary", "expected but unseen ovary", /expected.*visualiz|ovar.*expected/i],
+    ]) {
+      test(`fresh technical assessment for ${name} yields US 0 and an imaging plan`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await choose(page, "modality-us");
+        const technical = page.locator('label[for="study_complete-us_simple_technical"]');
+        await expect(technical).toContainText(/tubal|fallopian[ -]tube/i);
+        await expect(technical).toContainText(/paraovarian/i);
+        await technical.click();
+        await expect(page.locator("#us_size")).toHaveCount(0);
+        await expect(page.locator('input[id^="us_finding-"]:checked')).toHaveCount(0);
+        await expect(page.locator("#us_simple_applicability-other_adnexal")).toHaveCount(0);
+        const intendedTarget = page.locator(`label[for="us_simple_applicability-${target}"]`);
+        await expect(intendedTarget).toContainText(description);
+        await intendedTarget.click();
+        await separateFindings(page, "qualifying_other_cause", "unexplained");
+        await calculate(page);
+        await checkReports(page, context, [
+          /O-RADS US 0 - Incomplete/i, /Technical target:/i, description, /repeat ultrasound or MRI/i,
+          /ascites.*separate cause/i, /nodules.*no other identified cause/i,
+        ], [/Malignancy Risk:|within 6 months|12 months|referral to gynecologic oncologist/i]);
+
+        await choose(page, "study_complete-yes");
+        await expect(page.locator(`#us_simple_applicability-${target}`)).toHaveCount(0);
+        await choose(page, "us_finding-simple_ovarian_cyst");
+        await page.locator("#us_size").fill("10");
+        await calculate(page);
+        await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:/i);
+        await expect(result(page)).toContainText(/nodules.*no other identified cause/i);
+      });
+    }
+
+    test("an independent tubal technical target preserves an earlier excluded lesion's care", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10", "");
+      await page.locator("#us_lesion_number").fill("1");
+      await choose(page, "us_simple_applicability-ectopic");
+      await page.locator("#us_lesion_number").fill("2");
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_tubal");
+      await separateFindings(page, "qualifying_other_cause", "unexplained");
+      await calculate(page);
+      await expect(result(page)).not.toContainText("O-RADS Category:");
+      await expect(result(page)).toContainText(/lesion #1.*ectopic pregnancy/i);
+      await expect(page.locator("#us_technical_scope_resolution-corrected_applicable")).toHaveCount(0);
+      await choose(page, "us_technical_scope_resolution-different_target_applicable");
+      await expect(page.locator("#us_simple_applicability-technical_tubal")).toBeChecked();
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 0 - Incomplete/i, /Technical target:.{0,120}(?:tubal|fallopian[ -]tube)/i,
+        /repeat ultrasound or MRI/i, /lesion #1.{0,100}ectopic pregnancy.{0,130}own clinical pathway/i,
+        /ascites.*separate cause/i, /nodules.*no other identified cause/i,
+      ], [/Malignancy Risk:|within 6 months|referral to gynecologic oncologist/i]);
+    });
+
+    test("a revised technical target requires fresh review of a previous exclusion on that lesion", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await choose(page, "modality-us");
+      await choose(page, "study_complete-us_simple_technical");
+      await page.locator("#us_lesion_number").fill("1");
+      await choose(page, "us_simple_applicability-ectopic");
+      await choose(page, "us_simple_applicability-technical_tubal");
+      await choose(page, "us_technical_scope_resolution-corrected_applicable");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 0 -");
+      await expect(result(page)).toContainText(/Technical target:.*fallopian[ -]tube/i);
+
+      await choose(page, "us_simple_applicability-technical_ovarian");
+      await expect(page.locator("#us_technical_scope_resolution-corrected_applicable")).not.toBeChecked();
+      await calculate(page);
+      await expect(result(page)).not.toContainText("O-RADS Category:");
+      await choose(page, "us_technical_scope_resolution-corrected_applicable");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 0 - Incomplete/i, /Technical target:.{0,120}ovar(?:y|ian)/i,
+        /lesion #1.{0,100}ectopic pregnancy.{0,100}explicitly corrected/i, /repeat ultrasound or MRI/i,
+      ], [/Technical target:.{0,70}(?:fallopian|tubal)/i, /Malignancy Risk:|own clinical pathway/i]);
+    });
+
+    test("a diagnostic paraovarian or tubal target uses its adnexal pathway instead of an ovarian cyst diameter", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "postmenopausal", "10", "other_adnexal");
+      await separateFindings(page, "qualifying_other_cause", "unexplained");
+      await calculate(page);
+      await checkReports(page, context, [
+        /simple ovarian cyst pathway not applicable/i, /appropriate O-RADS US adnexal pathway/i,
+        /ascites.*separate cause/i, /nodules.*no other identified cause/i,
+      ], [/O-RADS Category:|Malignancy Risk:|repeat ultrasound or MRI|within 6 months/i]);
+    });
+
     test("fresh technically limited US records observations before any lesion confirmation", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await choose(page, "modality-us");
@@ -288,16 +381,24 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.locator("#us_finding-simple_ovarian_cyst:checked")).toHaveCount(0);
       await expect(page.locator("#us_size")).toHaveCount(0);
       await separateFindings(page, "qualifying_other_cause", "unexplained");
-      for (const eligibility of ["", "uncertain", "ectopic", "no_assessable_target", "corrected_applicable"]) {
+      for (const eligibility of ["", "uncertain", "ectopic", "no_assessable_target"]) {
         if (eligibility) await choose(page, "us_simple_applicability-" + eligibility);
         await calculate(page);
         await expect(result(page)).toContainText(/ascites.*separate cause/i);
         await expect(result(page)).toContainText(/nodules.*no other identified cause/i);
-        if (eligibility !== "corrected_applicable") {
-          await expect(result(page)).not.toContainText(/O-RADS Category:|malignancy risk:|repeat ultrasound or MRI/i);
-          await expect(result(page)).toContainText(["ectopic", "no_assessable_target"].includes(eligibility) ? /not applicable/i : /pending/i);
+        await expect(result(page)).not.toContainText(/O-RADS Category:|malignancy risk:|repeat ultrasound or MRI/i);
+        const excluded = ["ectopic", "no_assessable_target"].includes(eligibility);
+        await expect(result(page)).toContainText(excluded ? /not applicable/i : /pending/i);
+        if (excluded) {
+          await checkReports(page, context, [
+            /O-RADS US not applicable/i, eligibility === "ectopic" ? /ectopic pregnancy/i : /absent|not expected/i,
+            /ascites.*separate cause/i, /nodules.*no other identified cause/i,
+          ], [/O-RADS Category:|Malignancy Risk:|repeat ultrasound or MRI/i]);
         }
       }
+      await choose(page, "us_simple_applicability-technical_expected_ovary");
+      await choose(page, "us_technical_scope_resolution-corrected_applicable");
+      await calculate(page);
       await checkReports(page, context, [/O-RADS US 0 -/i, /repeat ultrasound or MRI/i, /ascites.*separate cause/i, /nodules.*no other identified cause/i], [/malignancy risk:|referral to gynecologic oncologist/i]);
       await choose(page, "study_complete-yes");
       await expect(page.locator("#us_finding-simple_ovarian_cyst")).not.toBeChecked();
@@ -540,7 +641,7 @@ test.describe("ACR O-RADS Calculator", () => {
         if (start === "technical") {
           await choose(page, "modality-us");
           await choose(page, "study_complete-us_simple_technical");
-          await choose(page, "us_simple_applicability-applicable");
+          await choose(page, "us_simple_applicability-technical_ovarian");
         } else {
           await simple(page, "premenopausal", "8");
         }

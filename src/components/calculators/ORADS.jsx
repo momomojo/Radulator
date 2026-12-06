@@ -10,7 +10,7 @@
  * - ACR O-RADS Resources
  */
 
-import { assessSimpleOvarianCyst, assessReclassifiedUS, hasUSExamContext, hasScopeToReview, identifyUSLesion, scopeReviewContext, retainUSExamContext, isSimpleFinding, isSimpleUS, lesionNumber, resolvedScope, scopeDescriptorIds, menopauseRule, offersTechnicalUS, usesScopedUSExam, simpleApplicability, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
+import { assessSimpleOvarianCyst, assessReclassifiedUS, hasUSExamContext, hasScopeToReview, identifyUSLesion, scopeReviewContext, retainUSExamContext, isSimpleFinding, isSimpleUS, lesionNumber, resolvedScope, scopeDescriptorIds, menopauseRule, hasLegacyUSFinding, usesScopedUSExam, simpleApplicability, technicalScopeResolution, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
 
 const cystDescriptors = scopeDescriptorIds;
 
@@ -53,11 +53,11 @@ export const ORADS = {
     text: `O-RADS (Ovarian-Adnexal Reporting and Data System) is the ACR standardized system for risk-stratifying adnexal lesions.
 
 ULTRASOUND (O-RADS US v2022):
-• Category 0: Incomplete evaluation
-• Category 1: Normal premenopausal ovary
+• Category 0: Technical limitations prevent characterization of the target, including an expected ovary that cannot be visualized.
+• Category 1: Normal ovary without a lesion at either menopausal status, or an appropriate physiologic follicle or corpus luteum in a premenopausal patient.
 • Category 2: Almost certainly benign (<1% malignancy)
-• Category 3: Low risk (1-10% malignancy)
-• Category 4: Intermediate risk (10-50% malignancy)
+• Category 3: Low risk (1% to <10% malignancy)
+• Category 4: Intermediate risk (10% to <50% malignancy)
 • Category 5: High risk (≥50% malignancy)
 
 MRI (O-RADS MRI):
@@ -107,13 +107,15 @@ Key concepts:
       clearOnChange: (vals, next) => {
         if (vals.modality !== "us" || vals.study_complete === next) return [];
         if (vals.study_complete === "us_simple_technical" && next === "yes") return ["us_nodule_target", "us_finding", "us_simple_applicability", ...cystDescriptors];
-        if (resolvedScope(vals.us_simple_applicability) || (!lesionNumber(vals.us_lesion_number) && hasScopeToReview(vals))) return ["us_nodule_target", "us_simple_applicability"];
-        return vals.us_nodule_target ? ["us_nodule_target"] : [];
+        const clear = next === "us_simple_technical" ? ["us_finding", ...cystDescriptors] : [];
+        if (resolvedScope(vals.us_simple_applicability) || (!lesionNumber(vals.us_lesion_number) && hasScopeToReview(vals))) clear.push("us_simple_applicability");
+        if (vals.us_nodule_target) clear.push("us_nodule_target");
+        return clear;
       },
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
-        { value: "no", label: "No - Incomplete (Category 0)", showIf: vals => vals.modality === "mri" || (vals.modality === "us" && !offersTechnicalUS(vals) && !hasUSExamContext(vals)) },
-        { value: "us_simple_technical", label: "Technical factors prevent characterization of a suspected ovarian lesion, or an ovary expected for this indication cannot be visualized", showIf: vals => offersTechnicalUS(vals) || hasUSExamContext(vals) },
+        { value: "no", label: "No - Incomplete (Category 0)", showIf: vals => vals.modality === "mri" },
+        { value: "us_simple_technical", label: "Technical factors prevent characterization of an ovarian or tubal lesion (including suspected involvement) or a paraovarian cyst, or an ovary expected for this indication cannot be visualized", showIf: vals => vals.modality === "us" },
       ],
     },
 
@@ -183,6 +185,7 @@ Key concepts:
 
     scopeReviewContext,
     simpleApplicability,
+    technicalScopeResolution,
 
     // US CYST SIZE
     {
@@ -409,7 +412,7 @@ Key concepts:
     }
 
     const retainedUS = hasUSExamContext(vals) || peritoneal === "present" || peritoneal === "yes";
-    if (usesScopedUSExam(vals) || (offersTechnicalUS(vals) && retainedUS)) return assessSimpleOvarianCyst(vals);
+    if (usesScopedUSExam(vals) || (modality === "us" && !hasLegacyUSFinding(vals.us_finding) && retainedUS)) return assessSimpleOvarianCyst(vals);
 
     if (hasUSExamContext(vals)) {
       const descriptors = ORADS.fields.filter(field =>
