@@ -1,15 +1,26 @@
-const QUALIFYING_PERITONEUM = "us_unexplained_ascites_or_nodules";
 const HIGH_RISK = "O-RADS US 5 - High Risk";
 const HIGH_RISK_MANAGEMENT = "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.";
 const MANAGEMENT_CONTEXT = "Initial management guidance is for average-risk patients without acute symptoms.";
 const SIMPLE = "simple_ovarian_cyst";
 const FINDINGS = ["normal", SIMPLE, "classic_benign", "unilocular", "multilocular", "solid"];
-const OBSERVATIONS = {
-  [QUALIFYING_PERITONEUM]: "Ascites or peritoneal nodules are present with no other identified cause.",
-  other_cause: "Ascites or peritoneal nodules have a confirmed separate cause.",
-  uncertain: "The peritoneal findings or their cause are uncertain.",
-  unconfirmed: "Reconfirm the ultrasound peritoneal findings. The earlier answer does not establish their cause.",
-};
+// The same observation appears at selection and in the report. Record each
+// finding separately so that the cause of fluid cannot explain away nodules.
+export const ascitesOptions = [
+  { value: "none", label: "No peritoneal fluid seen" },
+  { value: "cul_de_sac_only", label: "Fluid confined to the cul-de-sac (does not meet the O-RADS ascites definition)" },
+  { value: "qualifying_unexplained", label: "Qualifying ascites with no other identified cause" },
+  { value: "qualifying_other_cause", label: "Qualifying ascites with a confirmed separate cause" },
+  { value: "qualifying_cause_uncertain", label: "Qualifying ascites is present, but its cause is uncertain" },
+  { value: "uncertain", label: "The presence or extent of ascites is uncertain" },
+];
+
+export const noduleOptions = [
+  { value: "none", label: "No peritoneal nodules seen" },
+  { value: "unexplained", label: "Peritoneal nodules with no other identified cause" },
+  { value: "other_cause", label: "Peritoneal nodules with a confirmed separate cause" },
+  { value: "present_cause_uncertain", label: "Peritoneal nodules are present, but their cause is uncertain" },
+  { value: "uncertain", label: "The presence of peritoneal nodules is uncertain" },
+];
 
 function positiveSize(value) {
   const raw = typeof value === "string" ? value.trim() : value;
@@ -60,8 +71,8 @@ function peritonealBaseline(vals, size) {
   const { us_finding: finding, us_solid_component: component, us_inner_wall: wall, us_solid_contour: contour } = vals;
   const color = String(vals.us_color_score);
   if (finding === SIMPLE) {
-    if (size >= 10) return "eligible";
-    return Number.isFinite(size) && !simpleCystConflict(vals) ? "low" : "";
+    if (!Number.isFinite(size) || simpleCystConflict(vals)) return "";
+    return size >= 10 ? "eligible" : "low";
   }
   if (finding === "normal" || (finding === "classic_benign" && size < 10)) return "low";
   if (finding === "solid") {
@@ -78,23 +89,39 @@ function peritonealBaseline(vals, size) {
   return "";
 }
 
+function peritonealAssessment(vals) {
+  const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
+  const earlier = vals.us_peritoneal || vals.peritoneal;
+  const reconfirm = "Reconfirm the ultrasound peritoneal findings. The earlier answer does not establish which finding qualified or its cause.";
+
+  if (!fluid && !nodules) {
+    if (!earlier) return { state: "missing", observation: "" };
+    if (earlier === "none") return { state: "clear", observation: "No ascites or peritoneal nodules were recorded." };
+    if (earlier === "other_cause" && vals.us_peritoneal === earlier) {
+      return { state: "clear", observation: "Ascites or peritoneal nodules had a confirmed separate cause in the earlier report." };
+    }
+    return { state: "unconfirmed", observation: reconfirm };
+  }
+
+  const fluidText = ascitesOptions.find(({ value }) => value === fluid)?.label ?? "Confirm whether qualifying ascites is present and its cause";
+  const noduleText = noduleOptions.find(({ value }) => value === nodules)?.label ?? "Confirm whether peritoneal nodules are present and their cause";
+  const observation = `${fluidText}. ${noduleText}.`;
+  if (fluid === "qualifying_unexplained" || nodules === "unexplained") return { state: "positive", observation };
+
+  const clear = ["none", "cul_de_sac_only", "qualifying_other_cause"].includes(fluid) && ["none", "other_cause"].includes(nodules);
+  if (earlier && !["none", "other_cause"].includes(earlier)) {
+    return { state: "unconfirmed", observation: `${observation} ${reconfirm}` };
+  }
+  return { state: clear ? "clear" : "uncertain", observation };
+}
+
 export function needsUSMorphologyConfirmation(vals) {
-  return vals.modality === "us" && vals.study_complete === "yes" && vals.us_peritoneal === QUALIFYING_PERITONEUM &&
+  return vals.modality === "us" && vals.study_complete === "yes" && peritonealAssessment(vals).state === "positive" &&
     FINDINGS.includes(vals.us_finding) && vals.us_finding !== SIMPLE && !peritonealBaseline(vals, positiveSize(vals.us_size));
 }
 
-function peritonealAnswer(vals) {
-  const answer = vals.us_peritoneal;
-  if (answer) return answer === "none" || Object.hasOwn(OBSERVATIONS, answer) ? answer : "unconfirmed";
-  // The shared old negative meant neither finding; "present" did not record
-  // another cause or establish whether the adnexal lesion qualified for US 5.
-  if (vals.peritoneal === "none") return "none";
-  return vals.peritoneal ? "unconfirmed" : "";
-}
-
 export function assessUltrasound(vals, computeOtherMorphology) {
-  const answer = peritonealAnswer(vals);
-  const observation = OBSERVATIONS[answer] || "";
+  const { state, observation } = peritonealAssessment(vals);
   const error = (reason) => ({ Error: [observation, reason].filter(Boolean).join(" ") });
   if (vals.study_complete === "no") {
     return {
@@ -112,7 +139,7 @@ export function assessUltrasound(vals, computeOtherMorphology) {
     if (vals.us_morphology_baseline === "eligible_baseline") range = "eligible";
     if (vals.us_morphology_baseline === "low_baseline") range = "low";
   }
-  if (range === "high" || (answer === QUALIFYING_PERITONEUM && range === "eligible")) {
+  if (range === "high" || (state === "positive" && range === "eligible")) {
     const high = {
       "O-RADS Category": HIGH_RISK, "Malignancy Risk": "≥50%", Management: HIGH_RISK_MANAGEMENT,
       Guideline: "ACR O-RADS US v2022", "Management context": MANAGEMENT_CONTEXT, _severity: "danger",
@@ -120,19 +147,17 @@ export function assessUltrasound(vals, computeOtherMorphology) {
     if (range === "high") {
       return { ...high, Lesion: vals.us_finding === "multilocular" ? `Septated cyst with a solid component and CS ${vals.us_color_score}` : baseline.Lesion, "Peritoneal findings": [observation, "The lesion independently meets US 5 criteria."].filter(Boolean).join(" ") };
     }
-    if (vals.us_finding === SIMPLE) {
-      high.Lesion = baseline.Error ? `Ovarian lesion ${size} cm` : baseline.Lesion;
-      if (baseline.Error) high["Lesion morphology"] = baseline.Error;
-    }
+    if (vals.us_finding === SIMPLE) high.Lesion = baseline.Lesion;
     return { ...high, "Critical Finding": `${observation} The qualifying adnexal lesion meets US 5 criteria.` };
   }
-  if (answer === QUALIFYING_PERITONEUM || answer === "uncertain") {
-    if (answer === QUALIFYING_PERITONEUM && !range) {
-      return error(baseline.Error || "Confirm the morphology category before using the peritoneal finding to assign a risk category.");
-    }
-    return error("Clarify the peritoneal findings and evaluate other causes before assigning a category or follow-up.");
+  if (state === "positive" && !range) {
+    return error(baseline.Error || "Confirm the morphology category before using the peritoneal finding to assign a risk category.");
+  }
+  if (state === "positive" || state === "uncertain") {
+    const clarify = vals.us_peritoneal_nodules === "unexplained" ? "Review the peritoneal nodules with the interpreting radiologist and" : "Clarify the peritoneal findings and";
+    return error(`${clarify} evaluate other causes before assigning a category or follow-up.`);
   }
   if (baseline.Error) return error(baseline.Error);
-  if (!answer || answer === "unconfirmed") return error("Select the current ultrasound peritoneal findings before assigning a category or follow-up.");
+  if (state !== "clear") return error("Select the current ultrasound peritoneal findings before assigning a category or follow-up.");
   return observation ? { ...baseline, "Peritoneal findings": observation } : baseline;
 }

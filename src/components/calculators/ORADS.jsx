@@ -10,7 +10,7 @@
  * - ACR O-RADS Resources
  */
 
-import { assessUltrasound, needsUSMorphologyConfirmation } from "./orads-ultrasound.js";
+import { ascitesOptions, assessUltrasound, needsUSMorphologyConfirmation, noduleOptions } from "./orads-ultrasound.js";
 
 export const ORADS = {
   id: "orads",
@@ -59,7 +59,7 @@ Key concepts:
       id: "modality",
       label: "Imaging Modality",
       type: "radio",
-      clearOnChange: () => ORADS.fields.map(({ id }) => id),
+      clearOnChange: () => [...ORADS.fields.map(({ id }) => id), "us_peritoneal"],
       opts: [
         { value: "us", label: "Ultrasound (O-RADS US)" },
         { value: "mri", label: "MRI (O-RADS MRI)" },
@@ -72,7 +72,7 @@ Key concepts:
       label: "Study Complete/Diagnostic",
       type: "radio",
       clearOnChange: (vals) => vals.modality === "us"
-        ? ORADS.fields.map(({ id }) => id).filter((id) => id.startsWith("us_") || id === "peritoneal")
+        ? [...ORADS.fields.map(({ id }) => id).filter((id) => id.startsWith("us_") || id === "peritoneal"), "us_peritoneal"]
         : [],
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
@@ -100,8 +100,8 @@ Key concepts:
       label: "Primary US Finding",
       type: "radio",
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
-      clearOnChange: () => ORADS.fields.map(({ id }) => id)
-        .filter((id) => (id.startsWith("us_") && id !== "us_menopausal") || id === "peritoneal"),
+      clearOnChange: () => [...ORADS.fields.map(({ id }) => id)
+        .filter((id) => (id.startsWith("us_") && id !== "us_menopausal") || id === "peritoneal"), "us_peritoneal"],
       opts: [
         {
           value: "normal",
@@ -312,17 +312,22 @@ Key concepts:
     },
 
     {
-      id: "us_peritoneal",
-      label: "Ultrasound peritoneal findings",
-      clearOnChange: ["us_morphology_baseline", "peritoneal"],
+      id: "us_ascites",
+      label: "Peritoneal fluid and ascites on ultrasound",
+      subLabel: "ACR FAQ-216 defines qualifying ascites by uterine position. For an anteverted or anteflexed uterus, fluid extends beyond the cul-de-sac above the fundus. For a retroverted or retroflexed uterus, fluid extends anterior and superior to the uterus. Echoes in fluid do not determine risk. Select uncertain if the extent cannot be assessed.",
+      clearOnChange: ["us_morphology_baseline", "us_peritoneal", "peritoneal"],
       type: "radio",
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
-      opts: [
-        { value: "none", label: "No ascites or peritoneal nodules" },
-        { value: "us_unexplained_ascites_or_nodules", label: "Ascites or peritoneal nodules with no other identified cause" },
-        { value: "other_cause", label: "Ascites or peritoneal nodules with a confirmed separate cause" },
-        { value: "uncertain", label: "Findings or cause are uncertain" },
-      ],
+      opts: ascitesOptions,
+    },
+    {
+      id: "us_peritoneal_nodules",
+      label: "Peritoneal nodules on ultrasound",
+      subLabel: "Look for nodularity or focal thickening along the peritoneal lining or the serosal surface of the bowel.",
+      clearOnChange: ["us_morphology_baseline", "us_peritoneal", "peritoneal"],
+      type: "radio",
+      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
+      opts: noduleOptions,
     },
     {
       id: "us_morphology_baseline",

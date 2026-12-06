@@ -12,7 +12,7 @@ assert.equal(pdfjsVersion, lock.packages["node_modules/pdfjs-dist"].version);
 assert.equal(pdfjsVersion, "4.10.38", "Review the parser before accepting a new version");
 
 // The digest binds each check to the complete reviewed ACR publication, including its table layout.
-async function checkPage(file, length, digest, passages) {
+async function checkPages(file, length, digest, pages) {
   const response = await fetch(new URL(file, base), { redirect: "error", signal: AbortSignal.timeout(30_000) });
   assert.equal(response.status, 200, file);
   assert.equal(response.headers.get("content-type")?.split(";")[0], "application/pdf", file);
@@ -21,34 +21,56 @@ async function checkPage(file, length, digest, passages) {
   assert.equal(createHash("sha256").update(bytes).digest("hex"), digest, file);
   const task = getDocument({ data: bytes, isEvalSupported: false, useSystemFonts: true, verbosity: VerbosityLevel.ERRORS });
   try {
-    const page = await (await task.promise).getPage(1);
-    const { items } = await page.getTextContent();
-    const text = compact(items.map(item => item.str).join(" "));
-    for (const phrase of passages) assert.ok(text.includes(compact(phrase)), file + " page 1: " + phrase);
-    console.log(file, "page 1, SHA-256", digest);
+    const pdf = await task.promise;
+    for (const [number, passages] of Object.entries(pages)) {
+      const { items } = await (await pdf.getPage(Number(number))).getTextContent();
+      const text = compact(items.map(item => item.str).join(" "));
+      for (const phrase of passages) assert.ok(text.includes(compact(phrase)), file + " page " + number + ": " + phrase);
+    }
+    console.log(file, "pages", Object.keys(pages).join(", "), "SHA-256", digest);
   } finally {
     await task.destroy();
   }
 }
 
 await Promise.all([
-  checkPage("O-RADS--Ultrasound-v2022-Assessment-Categories.pdf", 260436,
+  checkPages("O-RADS--Ultrasound-v2022-Assessment-Categories.pdf", 260436,
     "bf1bb1ef9c181db59357bd0ecb0c0f3c4d65886618ffb49755fafef613df2ddb",
-    ["Simple cyst ≤3 cm", ">3 cm to 5 cm None", ">5 cm but <10 cm Follow-up US in 12 months",
+    { 1: ["Simple cyst ≤3 cm", ">3 cm to 5 cm None", ">5 cm but <10 cm Follow-up US in 12 months",
       "Uni- or bilocular cyst, smooth, ≥10 cm", "If not surgically excised, consider follow-up US within 6 months",
-      "Clinical: Gynecologist", "Imaging: Per gyn-oncologist protocol Clinical: Gyn-oncologist"]),
-  checkPage("O-RADS-Ultrasound-v2022-Assessment-Categories-Algorithm.pdf", 172542,
+      "Clinical: Gynecologist", "Imaging: Per gyn-oncologist protocol Clinical: Gyn-oncologist"] }),
+  checkPages("O-RADS-Ultrasound-v2022-Assessment-Categories-Algorithm.pdf", 172542,
     "7a734e1894f70424e576078674869989d959075d7a6ba904bcc25010e52d2836",
-    ["not due to other malignant or non-malignant etiologies upgrades O-RADS 3 and 4",
-      "consider other etiologies of ascites in O-RADS categories 1 and 2"]),
-  checkPage("O-RADS-Ultrasound-v2022-Governing-Concepts.pdf", 152505,
+    { 1: ["not due to other malignant or non-malignant etiologies upgrades O-RADS 3 and 4",
+      "consider other etiologies of ascites in O-RADS categories 1 and 2"] }),
+  checkPages("O-RADS-Ultrasound-v2022-Governing-Concepts.pdf", 152505,
     "93f746a69e0fcfc960af1afa8facff5da21cc9760bbfde496109baf57353738d",
-    ["7. Single largest diameter", "9. Management recommendations", "average risk and no acute symptoms"]),
+    { 1: ["7. Single largest diameter", "9. Management recommendations", "average risk and no acute symptoms"] }),
+  checkPages("O-RADS-Ultrasound-v2022-Lexicon.pdf", 226627,
+    "965f0bc8f92fb71968b55c042e7f7494b8baa507bbc3558ecfc834c0fbc593d9",
+    { 3: ["above uterine fundus when anteverted/anteflexed", "anterior/superior to uterus when retroverted/retroflexed",
+      "peritoneal lining or along the serosal surface of bowel"] }),
+  checkPages("O-RADS-Ultrasound-v2022-Report-Template.pdf", 279818,
+    "5fdc5adf3f2a0416d077240aec794b37e4e4ac76f3338cfc5f6d09d9d3090f7d",
+    { 5: ["O-RADS 3 Management", "for unexplained ascites or peritoneal nodules, upgrade to O-RADS 5"],
+      7: ["O-RADS 4 Management", "for unexplained ascites or peritoneal nodules, upgrade to O-RADS 5"] }),
 ]);
 
-function simpleCyst(size, menopause, peritoneal = "none") {
+// Verify the positional definition in the question a clinician actually answers.
+const fluidField = ORADS.fields.find(field => field.id === "us_ascites");
+const noduleField = ORADS.fields.find(field => field.id === "us_peritoneal_nodules");
+assert.ok(fluidField && noduleField, "Fluid and nodules require separate observations");
+const noduleInstructions = [noduleField.subLabel, noduleField.helpText].join(" ");
+assert.match(noduleInstructions, /peritoneal lining/i);
+assert.match(noduleInstructions, /bowel|serosa/i);
+const fluidInstructions = [fluidField.subLabel, fluidField.helpText, ...fluidField.opts.map(option => option.label)].join(" ");
+for (const phrase of [/cul-de-sac/i, /fundus/i, /antevert/i, /retrovert/i, /anterior/i, /superior|above/i]) {
+  assert.match(fluidInstructions, phrase);
+}
+
+function simpleCyst(size, menopause, ascites = "none", nodules = "none", retained = {}) {
   return ORADS.compute({ modality: "us", study_complete: "yes", us_finding: "simple_ovarian_cyst",
-    us_size: size, us_menopausal: menopause, us_peritoneal: peritoneal });
+    us_size: size, us_menopausal: menopause, us_ascites: ascites, us_peritoneal_nodules: nodules, ...retained });
 }
 
 for (const [size, menopause, score, followUp] of [
@@ -67,14 +89,27 @@ for (const [size, menopause, score, followUp] of [
   if (score === 3) assert.match(result.Management, /gynecolog.*if not surgically excised/i);
 }
 
-const positive = "us_unexplained_ascites_or_nodules";
-for (const result of [simpleCyst("", "premenopausal"), simpleCyst("8", "premenopausal", positive)]) {
-  assert.ok(result.Error);
+const ascites = "qualifying_unexplained";
+const nodules = "unexplained";
+for (const result of [
+  simpleCyst("", "premenopausal"),
+  simpleCyst("8", "premenopausal", ascites),
+  simpleCyst("8", "premenopausal", "none", nodules),
+  simpleCyst("10", "premenopausal", ascites, "none", { us_inner_wall: "irregular" }),
+]) {
+  assert.ok(result.Error, JSON.stringify(result));
   assert.equal(result["O-RADS Category"], undefined);
   assert.equal(result.Management, undefined);
 }
-const high = simpleCyst("10", "", positive);
-assert.match(high["O-RADS Category"], /US 5\b/);
-assert.match(high.Management, /referral to gynecologic oncologist/i);
-assert.match(high.Management, /imaging per gynecologic oncology protocol/i);
-console.log("O-RADS simple ovarian cyst thresholds and peritoneal caveat agree with the reviewed ACR US sources.");
+for (const [fluid, nodularity] of [[ascites, "none"], ["none", nodules], ["qualifying_other_cause", nodules]]) {
+  const high = simpleCyst("10", "", fluid, nodularity);
+  assert.match(high["O-RADS Category"], /US 5\b/);
+  assert.match(high.Management, /referral to gynecologic oncologist/i);
+  assert.match(high.Management, /imaging per gynecologic oncology protocol/i);
+}
+for (const fluid of ["cul_de_sac_only", "qualifying_other_cause"]) {
+  const confinedOrExplained = simpleCyst("10", "", fluid);
+  assert.match(confinedOrExplained["O-RADS Category"], /US 3\b/);
+  assert.match(confinedOrExplained.Management, /within 6 months/i);
+}
+console.log("O-RADS simple ovarian cyst thresholds, ascites, nodules and baseline eligibility agree with the reviewed ACR US sources.");
