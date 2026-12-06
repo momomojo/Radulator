@@ -177,6 +177,26 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
+    test("diagnostic eligibility confirms the current cyst and intended malignancy risk assessment", async ({ page }) => {
+      await simple(page, "premenopausal", "8", "");
+      await separateFindings(page);
+      const diagnosticScope = page.locator('label[for="us_simple_applicability-applicable"]');
+      await expect(diagnosticScope).toContainText(/confirm.*current diagnostic simple ovarian cyst.*intended to assess this cyst.s malignancy risk/i);
+      await expect(diagnosticScope).not.toContainText(/expected|unseen|not visualized/i);
+      await expect(page.locator('label[for="us_simple_applicability-technical_expected_ovary"]')).toHaveCount(0);
+      await calculate(page);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|12 months/i);
+      await diagnosticScope.click();
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 2 -/);
+      await expect(result(page)).toContainText(/follow-up ultrasound in 12 months/i);
+      await choose(page, "study_complete-us_simple_technical");
+      await expect(diagnosticScope).toHaveCount(0);
+      await choose(page, "us_simple_applicability-technical_expected_ovary");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 0 - Incomplete/);
+    });
+
     test("menopause is defined at entry and the age fallback uses strictly over 50 years", async ({ page }) => {
       await simple(page, "uncertain_or_uterus_absent", "5");
       await expect(page.locator("body")).toContainText(/(?:≥|at least|one year|1 year).{0,30}amenorrhea|amenorrhea.{0,30}(?:≥|at least|one year|1 year)/i);
@@ -803,6 +823,40 @@ test.describe("ACR O-RADS Calculator", () => {
       await checkReports(page, context, [/O-RADS US 4 -/, /gynecologic oncolog/i, /(?:ultrasound|US) specialist|specialist ultrasound/i, /O-RADS MRI score/i]);
     });
 
+    test("a restored competing contour preserves both independent conditional US 5 pathways", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "8");
+      await separateFindings(page, "qualifying_unexplained", "none");
+      await choose(page, "us_finding-unilocular");
+      await choose(page, "us_solid_component-papillae_4_plus_confirmed");
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 5 -/);
+      await expect(page.locator("#us_solid_contour-smooth")).toHaveCount(0);
+
+      // This historical descriptor is hidden in the current cyst form. Restore
+      // it through the active calculator state, then calculate and export normally.
+      await page.locator("#modality-us").evaluate(node => {
+        const key = Object.keys(node).find(k => k.startsWith("__reactFiber$"));
+        for (let fiber = node[key]; fiber; fiber = fiber.return) {
+          const app = fiber.memoizedProps?.value;
+          if (app?.active === "orads" && app.vals?.us_finding === "unilocular" &&
+            app.vals?.us_solid_component === "papillae_4_plus_confirmed" && typeof app.batchUpdateFields === "function") {
+            app.batchUpdateFields({ us_solid_contour: "smooth" });
+            return;
+          }
+        }
+        throw new Error("Could not restore the retained contour to the active O-RADS form");
+      });
+      await expect(result(page)).toBeHidden();
+      await calculate(page);
+      await checkReports(page, context, [
+        /category pending/i, /reconcile the cystic finding with the recorded primarily solid lesion descriptors/i,
+        /Management:\s*If either a unilocular cyst with four or more true papillary projections or cystic solid tissue with unexplained qualifying ascites is confirmed for this target, assign US 5, refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
+        managementContext,
+      ], [/O-RADS Category:|Lesion malignancy risk:/i]);
+    });
+
     test("an assessed possible fourth papillary projection uses the higher category and records the uncertainty", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "8");
@@ -872,15 +926,23 @@ test.describe("ACR O-RADS Calculator", () => {
       ], noSurveillance);
 
       const noOncology = /gynecologic oncologist|oncology protocol/i;
-      for (const [fluid, observation] of [
-        ["qualifying_other_cause", /ascites with a confirmed separate cause/i],
-        ["qualifying_cause_uncertain", /ascites.{0,100}uncertain/i],
-      ]) {
-        await choose(page, "us_ascites-" + fluid);
-        await calculate(page);
-        await expect(result(page)).toContainText(observation);
-        await expect(result(page)).not.toContainText(noOncology);
-      }
+      await choose(page, "us_ascites-qualifying_other_cause");
+      await calculate(page);
+      await expect(result(page)).toContainText(/ascites with a confirmed separate cause/i);
+      await expect(result(page)).not.toContainText(noOncology);
+      await choose(page, "us_ascites-qualifying_cause_uncertain");
+      await calculate(page);
+      await expect(result(page)).toContainText(/ascites.{0,100}uncertain/i);
+      await expect(result(page)).toContainText(/if a peritoneal finding is confirmed to qualify for escalation, assign US 5/i);
+
+      await separateFindings(page, "none", "present_cause_uncertain");
+      await calculate(page);
+      await checkReports(page, context, [
+        /category pending/i, /nodules.{0,100}cause.*uncertain/i, /evaluate|clarify|investigate/i,
+        ...independentCare, managementContext,
+        /if these descriptors are confirmed and no peritoneal finding qualifies for escalation, follow the US 3 plan/i,
+        /if a peritoneal finding is confirmed to qualify for escalation, assign US 5 and refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
+      ], [noGrade]);
 
       await separateFindings(page, "none", "lesion_attributed");
       await page.locator("#us_nodule_target").fill("2");

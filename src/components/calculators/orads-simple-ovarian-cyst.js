@@ -226,7 +226,7 @@ export const simpleApplicability = {
     return scopeUpdates(vals, next);
   },
   opts: [
-    { value: "applicable", label: "O-RADS malignancy assessment is intended for an ovarian or suspected ovarian target, or for an ovary expected to be visualized for this indication.", showIf: vals => vals.study_complete === "yes" && isSimpleUS(vals) && !hasScopeToReview(vals) },
+    { value: "applicable", label: "I confirm this is the current diagnostic simple ovarian cyst and that the examination is intended to assess this cyst’s malignancy risk.", showIf: vals => vals.study_complete === "yes" && isSimpleUS(vals) && !hasScopeToReview(vals) },
     { value: "diagnostic_adnexal", label: "I confirm that the current diagnostic assessment concerns the ovary, a lesion involving or suspected to involve the ovary or fallopian tube, or a paraovarian cyst, and that malignancy risk assessment is intended.", showIf: vals => isReclassifiedUS(vals) && !hasRelevantScopeHistory(vals) },
     ...technicalTargets.map(option => ({ ...option, showIf: isTechnicalUS })),
     ...scopeResolutionOptions.map(option => ({ ...option,
@@ -402,9 +402,14 @@ function cystTissueAssessment(vals, info, peritoneum) {
     assessment = competingSolid ? "Reconcile the cystic finding with the recorded primarily solid lesion descriptors."
       : "The earlier solid-component selection needs confirmation using the ACR tissue definitions.";
     if (morphology === 5 || qualifyingFindings) {
-      let criterion = unilocular ? "a unilocular cyst with four or more true papillary projections" : "solid tissue in a bi- or multilocular cyst with intralesional CS 3–4";
-      if (equivocalCount) criterion = "a unilocular cyst with true papillary projections whose assessed count remains equivocal across the four-projection threshold";
-      if (qualifyingFindings) criterion = `cystic solid tissue with ${qualifyingFindings}`;
+      const morphologicCriterion = equivocalCount
+        ? "a unilocular cyst with true papillary projections whose assessed count remains equivocal across the four-projection threshold"
+        : unilocular ? "a unilocular cyst with four or more true papillary projections" : "solid tissue in a bi- or multilocular cyst with intralesional CS 3–4";
+      const criteria = [
+        morphology === 5 && morphologicCriterion,
+        qualifyingFindings && `cystic solid tissue with ${qualifyingFindings}`,
+      ].filter(Boolean);
+      const criterion = criteria.length === 2 ? `either ${criteria.join(" or ")}` : criteria[0];
       management = `If ${criterion} is confirmed for this target, assign US 5, ${conditionalHighRiskCare}.`;
     } else {
       const level = morphology === 4 ? "US 4 by morphology" : "at least US 4 by morphology";
@@ -441,7 +446,13 @@ export function assessReclassifiedUS(vals, lesion) {
   if (finding === "unilocular" && vals.us_inner_wall === "smooth" && vals.us_solid_component === "none" &&
     positiveNumber(vals.us_size) >= 10 && !vals.us_solid_contour) {
     plan = "If confirmed, a smooth unilocular cyst measuring at least 10 cm without a solid component is O-RADS US 3 by ACR morphology criteria alone.";
-    if (clearForCurrentLesion) plan += ` If these descriptors are confirmed, follow the US 3 plan. ${lowRiskPlan}`;
+    if (!qualifyingFindings) {
+      const condition = clearForCurrentLesion
+        ? "If these descriptors are confirmed"
+        : "If these descriptors are confirmed and no peritoneal finding qualifies for escalation";
+      plan += ` ${condition}, follow the US 3 plan. ${lowRiskPlan}`;
+      if (!clearForCurrentLesion) plan += ` If a peritoneal finding is confirmed to qualify for escalation, assign US 5 and ${conditionalHighRiskCare}.`;
+    }
   }
   let next;
   if (clearForCurrentLesion) {
