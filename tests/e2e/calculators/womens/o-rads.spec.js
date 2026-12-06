@@ -193,7 +193,9 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       await expect(page.locator("text=O-RADS US 3 - Low Risk")).toBeVisible();
-      await expect(page.getByText("Malignancy Risk: 1-10%")).toBeVisible();
+      const result = page.getByRole("status", { name: "Calculator results" });
+      await expect(result).toContainText("Malignancy Risk: 1% to <10%");
+      await expect(result).toContainText(/gynecologist evaluation.*within 6 months/i);
     });
 
     test("should return Category 3 for multilocular cyst with smooth walls, small size, low CS", async ({
@@ -230,7 +232,10 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       await expect(page.locator("text=O-RADS US 3 - Low Risk")).toBeVisible();
-      await expect(page.locator("text=may represent fibroma")).toBeVisible();
+      const result = page.getByRole("status", { name: "Calculator results" });
+      await expect(result).toContainText("Malignancy Risk: 1% to <10%");
+      await expect(result).toContainText(/gynecologist evaluation.*within 6 months/i);
+      await expect(result).toContainText(/solid lesion.*specialist ultrasound or MRI/i);
     });
   });
 
@@ -254,10 +259,10 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(
         page.locator("text=O-RADS US 4 - Intermediate Risk"),
       ).toBeVisible();
-      await expect(page.getByText("Malignancy Risk: 10-50%")).toBeVisible();
-      await expect(
-        page.locator("text=gyn-oncology consultation"),
-      ).toBeVisible();
+      const result = page.getByRole("status", { name: "Calculator results" });
+      await expect(result).toContainText("Malignancy Risk: 10% to <50%");
+      await expect(result).toContainText(/gynecologist with gynecologic oncology consultation/i);
+      await expect(result).toContainText(/imaging options include specialist ultrasound, MRI/i);
     });
 
     test("should return Category 4 for multilocular with irregular wall", async ({
@@ -278,7 +283,9 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(
         page.locator("text=O-RADS US 4 - Intermediate Risk"),
       ).toBeVisible();
-      await expect(page.getByText("Malignancy Risk: 10-50%")).toBeVisible();
+      const result = page.getByRole("status", { name: "Calculator results" });
+      await expect(result).toContainText("Malignancy Risk: 10% to <50%");
+      await expect(result).toContainText(/gynecologist with gynecologic oncology consultation/i);
     });
 
     test("should return Category 4 for multilocular with solid component and low CS", async ({
@@ -301,7 +308,7 @@ test.describe("ACR O-RADS Calculator", () => {
       ).toBeVisible();
     });
 
-    test("should return Category 4 for solid smooth lesion with CS 2-3", async ({
+    test("smooth solid lesion with CS 3 needs shadowing assessment before assigning Category 4", async ({
       page,
     }) => {
       await page.locator('label[for="modality-us"]').click();
@@ -313,14 +320,20 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator('label[for="us_color_score-3"]').click();
       await peritonealFindings(page);
 
+      const result = page.getByRole("status", { name: "Calculator results" });
+      await page.click('button:has-text("Calculate")');
+      await expect(result).toContainText(/broad or diffuse acoustic shadowing/i);
+      await expect(result).not.toContainText("O-RADS Category:");
+
+      await page.locator('label[for="us_shadowing-no"]').click();
       await page.click('button:has-text("Calculate")');
 
       await expect(
         page.locator("text=O-RADS US 4 - Intermediate Risk"),
       ).toBeVisible();
-      await expect(
-        page.locator("text=MRI for further characterization"),
-      ).toBeVisible();
+      await expect(result).toContainText("Malignancy Risk: 10% to <50%");
+      await expect(result).toContainText(/gynecologist with gynecologic oncology consultation/i);
+      await expect(result).toContainText(/imaging options include specialist ultrasound, MRI/i);
     });
   });
 
