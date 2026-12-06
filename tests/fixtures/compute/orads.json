@@ -206,7 +206,7 @@
     {
       "id": "legacy-shared-peritoneal-none",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "8", "peritoneal": "none"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 2 -"}, {"key": "Management", "includes": "12 months"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Peritoneal findings", "includes": "earlier combined negative is historical"}, {"key": "Management", "includes": "Clarify the separate peritoneal observations"}, {"key": "Conditional cyst plan", "includes": "independently managed as US 2"}, {"key": "Conditional cyst plan", "includes": "follow-up ultrasound in 12 months"}]}
     },
     {
       "id": "legacy-shared-peritoneal-present",
@@ -636,7 +636,7 @@
     {
       "id": "four-cm-without-menopause-and-unexplained-ascites",
       "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_finding": "simple_ovarian_cyst", "us_size": "4"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Peritoneal findings", "includes": "Qualifying ascites"}, {"key": "Cyst follow-up context", "includes": "Confirm menopausal status"}, {"key": "Management", "includes": "Investigate other causes"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Peritoneal findings", "includes": "Qualifying ascites"}, {"key": "Conditional cyst plan", "includes": "confirm menopausal status"}, {"key": "Management", "includes": "Investigate other causes"}]}
     },
     {
       "id": "three-cm-without-menopause-and-unexplained-ascites",
@@ -1147,6 +1147,71 @@
       "id": "older-irregular-wall-with-no-height-at-ten-cannot-establish-us3",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_size": "10", "us_solid_component": "none", "us_inner_wall": "irregular", "us_ascites": "none", "us_peritoneal_nodules": "none"},
       "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "category pending"}, {"key": "Morphology assessment", "includes": "US 3, 4 or 5"}, {"key": "Earlier US descriptors", "includes": "measure the height"}]}
+    },
+    {
+      "id": "unbound-peritoneal-negative-ten-cm-simple-cyst",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "category pending"}, {"key": "Morphology assessment", "includes": "US 3 on morphology"}, {"key": "Peritoneal findings", "includes": "earlier combined negative is historical"}]}
+    },
+    {
+      "id": "unbound-us_peritoneal-negative-ten-cm-simple-cyst",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "category pending"}, {"key": "Morphology assessment", "includes": "US 3 on morphology"}, {"key": "Peritoneal findings", "includes": "earlier combined negative is historical"}]}
+    },
+    {
+      "id": "unbound-negative-papillary-cyst-waits-for-peritoneal-assessment",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "qualified_pp_1_3", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "category pending"}, {"key": "Morphology assessment", "includes": "US 4 on morphology"}, {"key": "Peritoneal findings", "includes": "earlier combined negative is historical"}]}
+    },
+    {
+      "id": "unbound-negative-one-new-positive-can-establish-us5",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "us_peritoneal": "none", "us_peritoneal_nodules": "unexplained"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5 -"}, {"key": "Critical Finding", "includes": "nodules with no other identified cause"}, {"key": "Critical Finding", "includes": "earlier combined negative is historical"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "unbound-negative-both-current-findings-confirm-us3",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "10", "peritoneal": "none", "us_ascites": "none", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3 -"}, {"key": "Peritoneal findings", "includes": "supersede the earlier combined entry"}, {"key": "Management", "includes": "If not surgically excised"}]}
+    },
+    {
+      "id": "eight-cm-simple-cyst-with-nodules-has-priority-workup-and-conditional-plan",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "8", "us_menopausal": "premenopausal", "us_ascites": "none", "us_peritoneal_nodules": "unexplained"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Management", "includes": "Investigate other causes"}, {"key": "Peritoneal findings", "includes": "nodules with no other identified cause"}, {"key": "Conditional cyst plan", "includes": "independently managed as US 2"}, {"key": "Conditional cyst plan", "includes": "follow-up ultrasound in 12 months"}]}
+    },
+    {
+      "id": "bilocular-eight-cm-with-fluid-has-conditional-six-month-plan",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "bilocular", "us_size": "8", "us_inner_wall": "smooth", "us_solid_component": "none", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Management", "includes": "Investigate other causes"}, {"key": "Conditional cyst plan", "includes": "independently managed as US 2"}, {"key": "Conditional cyst plan", "includes": "follow-up ultrasound in 6 months"}]}
+    },
+    {
+      "id": "unseen-ovary-with-orphaned-parenchymal-only-doppler",
+      "inputs": {"modality": "us", "study_complete": "us_not_applicable", "us_color_score": "parenchymal_only"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "applicability needs clarification"}, {"key": "Unresolved US observations", "includes": "surrounding-parenchymal Doppler entry"}]}
+    },
+    {
+      "id": "technical-study-does-not-interpret-stored-cyst-or-doppler",
+      "inputs": {"modality": "us", "study_complete": "us_technical", "us_finding": "bilocular", "us_solid_component": "excluded_contents", "us_color_score": "parenchymal_only"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0 -"}, {"key": "Unresolved US observations", "includes": "cyst contents entry"}, {"key": "Unresolved US observations", "includes": "surrounding-parenchymal Doppler entry"}]}
+    },
+    {
+      "id": "technical-study-does-not-interpret-prior-uncertain-shadowing",
+      "inputs": {"modality": "us", "study_complete": "us_technical", "us_finding": "solid_confirmed", "us_solid_contour": "smooth", "us_shadowing": "uncertain"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0 -"}, {"key": "Unresolved US observations", "includes": "uncertain shadowing entry"}]}
+    },
+    {
+      "id": "crossed-lesion-shape-does-not-interpret-retained-doppler",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_solid_component": "qualified_pp_1_3", "us_solid_contour": "smooth", "us_color_score": "parenchymal_only"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "needs reconciliation"}, {"key": "Unresolved US observations", "includes": "surrounding-parenchymal Doppler entry"}]}
+    },
+    {
+      "id": "no-solid-tissue-unilocular-doppler-interpretation-inapplicable",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "unilocular", "us_size": "8", "us_inner_wall": "smooth", "us_solid_component": "none", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_color_score": "parenchymal_only"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Unresolved US observations", "includes": "surrounding-parenchymal Doppler entry"}]}
+    },
+    {
+      "id": "orphaned-feature-cannot-supply-current-papillary-count",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid_confirmed", "us_solid_component": "qualified_pp_uncertain", "us_solid_contour": "smooth"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "needs reconciliation"}, {"key": "Unresolved US observations", "includes": "uncertain papillary count"}]}
     }
   ]
 }

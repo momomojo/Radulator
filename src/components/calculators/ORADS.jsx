@@ -10,7 +10,7 @@
  * - ACR O-RADS Resources
  */
 
-import { ascitesOptions, assessUltrasound, diagnosticUS, isSeptated, isSolidUS, noduleOptions } from "./orads-ultrasound.js";
+import { acceptsUSColorScore, ascitesOptions, assessUltrasound, diagnosticUS, isSeptated, isSolidUS, noduleOptions } from "./orads-ultrasound.js";
 
 // Changing the lesion description or its diagnostic completeness is still the same US exam.
 function usLesionFields(vals, next) {
@@ -220,11 +220,7 @@ Key concepts:
       subLabel: "Use color or power Doppler to assess vascularity throughout the whole lesion, including its wall, septa and solid tissue. Exclude flow in surrounding ovarian parenchyma.",
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
-      showIf: (vals) =>
-        diagnosticUS(vals) &&
-        (isSeptated(vals.us_finding) ||
-          isSolidUS(vals.us_finding) ||
-          (vals.us_finding === "unilocular" && vals.us_solid_component && !["none", "excluded_contents"].includes(vals.us_solid_component))),
+      showIf: acceptsUSColorScore,
       opts: [
         { value: "lesion_1", label: "CS 1 - No flow in the lesion" },
         { value: "parenchymal_only", label: "CS 1 - No flow in the assessed lesion, including its wall and septa. Flow is confined to surrounding ovarian parenchyma" },

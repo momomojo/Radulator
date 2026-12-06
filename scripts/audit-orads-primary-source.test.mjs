@@ -89,6 +89,11 @@ function checkSimpleCystTable(cell) {
         const result = simpleCyst(size, status);
         assert.ok(result["O-RADS Category"]?.startsWith("O-RADS US " + score + " - "), JSON.stringify(result));
         assert.match(result.Management, action, size + " cm " + status);
+        if (size === 8) {
+          const withNodules = simpleCyst(size, status, "none", "unexplained");
+          investigateLow(withNodules, Number(score), "nodules");
+          conditionalCystPlan(withNodules, action);
+        }
       }
     }
   }
@@ -134,9 +139,15 @@ function checkSmoothCystFollowup(cell) {
     for (const us_finding of ["unilocular", "bilocular"]) {
       for (const [us_menopausal, action] of [["premenopausal", pre], ["postmenopausal", post]]) {
         for (const us_size of sizes) {
-          const report = ORADS.compute({ ...exam, us_finding, us_menopausal, us_size, us_solid_component: "none", us_inner_wall: "smooth" });
+          const cyst = { ...exam, us_finding, us_menopausal, us_size, us_solid_component: "none", us_inner_wall: "smooth" };
+          const report = ORADS.compute(cyst);
           assert.ok(report["O-RADS Category"]?.startsWith("O-RADS US " + score + " - "), JSON.stringify(report));
           assert.match(report.Management, actions.get(action), us_finding + " " + us_size + " cm " + us_menopausal);
+          if (us_size === 8) {
+            const withNodules = ORADS.compute({ ...cyst, us_peritoneal_nodules: "unexplained" });
+            investigateLow(withNodules, Number(score), "nodules");
+            conditionalCystPlan(withNodules, actions.get(action));
+          }
         }
       }
     }
@@ -299,6 +310,8 @@ await Promise.all([
     { 1: ["O-RADS US: [0 / 1 / 2 / 3 / 4 / 5] Ascites: [None / Small / Moderate / Large] Peritoneal nodules: [None / Present]"],
       5: ["O-RADS 0 Management 0, incomplete evaluation due to technical factors. Repeat US or MRI",
         "O-RADS 3 Management", "for unexplained ascites or peritoneal nodules, upgrade to O-RADS 5"],
+      6: [{ start: "Premenopausal > 5 cm but <10cm or Postmenopausal >3 cm but <10cm", end: "Unilocular Smooth Non-simple Cyst or Bilocular Smooth Cyst",
+        claims: ["2, almost certainly benign. Recommend US follow-up in 12 months or sooner as clinically indicated."] }],
       7: ["O-RADS 4 Management", "for unexplained ascites or peritoneal nodules, upgrade to O-RADS 5"] }),
 ]);
 
@@ -348,7 +361,8 @@ function selectAnswer(state, field, value) {
   const cleared = typeof field.clearOnChange === "function" ? field.clearOnChange(state, value) : field.clearOnChange;
   return { ...state, ...Object.fromEntries((cleared || []).map(key => [key, ""])), [field.id]: value };
 }
-const priorFindings = [{ peritoneal: "present" }, { us_peritoneal: "us_unexplained_ascites_or_nodules" }, { us_peritoneal: "other_cause" }];
+const priorFindings = [{ peritoneal: "present" }, { us_peritoneal: "us_unexplained_ascites_or_nodules" },
+  { us_peritoneal: "other_cause" }, { peritoneal: "none" }, { us_peritoneal: "none" }];
 for (const prior of priorFindings) {
   const before = { modality: "us", study_complete: "yes", us_finding: "simple_ovarian_cyst", us_size: 10, ...prior };
   for (const [fluid, nodularity] of [["none", "none"], ["nonqualifying", "none"], ["qualifying_other_cause", "other_cause"],
@@ -364,7 +378,7 @@ for (const prior of priorFindings) {
       const partial = selectAnswer(before, ...first);
       const result = ORADS.compute(partial);
       const partialFinding = result["Critical Finding"] ?? result["Peritoneal findings"];
-      assert.match(partialFinding, /earlier.*complete the remaining separate assessment/i);
+      assert.match(partialFinding, /(?:earlier|historical).*complete the remaining separate assessment/i);
       assert.doesNotMatch(partialFinding, /supersede/i);
       if ([ascites, nodules].includes(first[1])) highRisk(result);
       else pendingGrade(result, /US 3\b/);
@@ -387,6 +401,24 @@ const cyst = (finding, component, wall, size) => ({
 });
 const solid = (contour, color) => ({ us_finding: "solid_confirmed", us_solid_contour: contour, us_color_score: color ? "lesion_" + color : "" });
 
+// The old combined negative has no current US exam identifier. The template has
+// separate current observations, either of which could change a US 3 or 4 lesion to US 5.
+for (const [morphology, grade] of [[{ us_finding: "simple_ovarian_cyst", us_size: 10 }, 3],
+  [cyst("unilocular", "qualified_pp_1_3", "", 8), 4]]) {
+  for (const prior of [{ peritoneal: "none" }, { us_peritoneal: "none" }]) {
+    const restored = { modality: "us", study_complete: "yes", ...morphology, ...prior };
+    const earlier = ORADS.compute(restored);
+    pendingGrade(earlier, new RegExp("US " + grade + "\\b"));
+    assert.match(earlier["Peritoneal findings"], /earlier.*negative|historical.*negative/i);
+    assert.match(earlier.Management + " " + earlier["Peritoneal findings"], /(?:confirm|assess|record).*ascites.*nodules/i);
+    assert.doesNotMatch(earlier.Management, /within 6 months|referral to gynecologic oncologist/i);
+    const current = ORADS.compute({ ...restored, us_ascites: "none", us_peritoneal_nodules: "none" });
+    assert.match(current["O-RADS Category"], new RegExp("US " + grade + "\\b"));
+    highRisk(ORADS.compute({ ...restored, us_ascites: ascites }), ascitesPresent);
+    highRisk(ORADS.compute({ ...restored, us_peritoneal_nodules: nodules }), nodulePresent);
+  }
+}
+
 function deferred(result) {
   assert.ok(result.Error, JSON.stringify(result));
   for (const key of ["O-RADS Category", "Malignancy Risk", "Management"]) assert.equal(result[key], undefined, key);
@@ -408,7 +440,17 @@ function investigateLow(result, score, observed) {
   assert.equal(result["Morphology malignancy risk"], score === 1 ? "N/A" : "<1%");
   assert.ok(result["Peritoneal findings"].includes(observed));
   assert.match(result.Management, /other causes|another cause|separate cause/i);
-  assert.doesNotMatch(result.Management, /no routine imaging|follow-up ultrasound in 12 months|referral to gynecologic oncologist/i);
+  assert.doesNotMatch(result.Management, /^(?:no routine|follow-up (?:US|ultrasound))|referral to gynecologic oncologist/i);
+  if (score === 1) assert.equal(result["Conditional cyst plan"], undefined);
+}
+
+function conditionalCystPlan(result, action) {
+  assert.match(result.Management, /^(?:investigate|assess|clarify|evaluate|review)/i, "address the peritoneal finding first");
+  const plan = result["Conditional cyst plan"];
+  assert.match(plan, /if.*(?:independently|separately).*US\s*2.*peritoneal evaluat/i);
+  assert.match(plan, action, "retain the follow-up from the lesion's ACR table cell");
+  const order = Object.keys(result);
+  assert.ok(order.indexOf("Management") < order.indexOf("Conditional cyst plan"), "show the investigation before routine surveillance in the report");
 }
 
 function highRisk(result, observed) {
@@ -454,8 +496,19 @@ const vascularLesion = { ...unilocular, us_finding: "bilocular", us_solid_compon
 for (const [color, grade] of [["parenchymal_only", 4], ["lesion_1", 4], ["lesion_2", 4], ["lesion_3", 5], ["lesion_4", 5]]) {
   const report = ORADS.compute({ ...vascularLesion, us_color_score: color });
   assert.ok(report["O-RADS Category"]?.startsWith("O-RADS US " + grade + " - "), JSON.stringify(report));
+  if (color === "parenchymal_only") {
+    assert.equal(colorField.showIf(vascularLesion), true);
+    assert.match(report["Doppler assessment"], /no flow in the assessed lesion.*CS\s*1/i);
+  }
   if (grade === 5) highRisk(report);
 }
+const orphan = { modality: "us", study_complete: "us_not_applicable", us_color_score: "parenchymal_only" };
+assert.equal(colorField.showIf(orphan), false);
+const orphanReport = ORADS.compute(orphan);
+assert.match(orphanReport.Assessment, /applicability.*clarif/i);
+assert.equal(orphanReport["O-RADS Category"], undefined);
+assert.equal(orphanReport["Doppler assessment"], undefined, "a saved Doppler answer cannot identify a current assessable lesion");
+assert.match(orphanReport["Unresolved US observations"], /parenchym.*(?:assessable lesion|reconcil)/i);
 for (const input of [{ ...unilocular, us_solid_component: "papillary_4_plus" },
   { ...vascularLesion, us_color_score: "3" }, { ...unilocular, us_inner_wall: "irregular", us_solid_component: "none" }]) {
   const old = ORADS.compute(input);
@@ -507,7 +560,8 @@ for (const [fluid, nodularity] of [["", ""], ["uncertain", "none"], ["", "other_
   assert.equal(result["Morphology malignancy risk"], "<1%");
   assert.ok(result["Peritoneal findings"]);
   assert.match(result.Management, /assess|clarify/i);
-  assert.doesNotMatch(result.Management, /no routine|12 months|oncolog/i);
+  assert.doesNotMatch(result.Management, /oncolog/i);
+  conditionalCystPlan(result, /12 months/i);
 }
 // MRI continues to use its own pre-existing completeness control.
 const oldMRI = ORADS.compute({ modality: "mri", study_complete: "no" });

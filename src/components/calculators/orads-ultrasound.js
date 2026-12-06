@@ -1,3 +1,4 @@
+const ALMOST_CERTAINLY_BENIGN = "O-RADS US 2 - Almost Certainly Benign";
 const HIGH_RISK = "O-RADS US 5 - High Risk";
 const LOW_RISK_MANAGEMENT = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
 const HIGH_RISK_MANAGEMENT = "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.";
@@ -69,7 +70,7 @@ function simpleCyst(vals, size) {
     };
   }
   return {
-    ...details, "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign", "Malignancy Risk": "<1%",
+    ...details, "O-RADS Category": ALMOST_CERTAINLY_BENIGN, "Malignancy Risk": "<1%",
     Management: size <= 5 && menopauseUnknown ? MENOPAUSE_FOLLOWUP
       : size > 5 || (!pre && size > 3) ? "Follow-up ultrasound in 12 months" : "No routine imaging follow-up",
     _severity: "success",
@@ -81,7 +82,7 @@ function smoothCyst(vals, size) {
   const management = size > 3 ? "Follow-up ultrasound in 6 months"
     : vals.us_menopausal === "premenopausal" ? "No routine imaging follow-up"
     : vals.us_menopausal === "postmenopausal" ? "Follow-up ultrasound in 12 months" : MENOPAUSE_FOLLOWUP;
-  return { "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign", "Malignancy Risk": "<1%",
+  return { "O-RADS Category": ALMOST_CERTAINLY_BENIGN, "Malignancy Risk": "<1%",
     Lesion: `${LESION_NAMES[vals.us_finding]} ${size} cm`, Management: management, Guideline: "ACR O-RADS US v2022",
     "Management context": MANAGEMENT_CONTEXT, _severity: "success" };
 }
@@ -196,27 +197,28 @@ function peritonealBaseline(vals, size) {
 function peritonealAssessment(vals) {
   const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
   const earlier = [vals.us_peritoneal, vals.peritoneal].filter(Boolean);
-  const priorAbnormalOrUnknown = earlier.some(value => value !== "none");
-  const priorFinding = earlier.includes("other_cause")
+  const hasHistory = earlier.length > 0;
+  const priorFinding = hasHistory && earlier.every(value => value === "none")
+    ? "The earlier combined negative is historical and is not linked to this ultrasound examination."
+    : earlier.includes("other_cause")
     ? "The earlier answer recorded a separate cause without identifying which finding it explained."
     : earlier.some(value => ["present", "us_unexplained_ascites_or_nodules"].includes(value))
       ? "The earlier combined answer recorded ascites or nodules without separate assessments."
       : "The earlier answer does not establish which finding qualified or its cause.";
 
   if (!fluid && !nodules) {
-    if (earlier.length === 0) return { state: "missing", observation: "" };
-    if (priorAbnormalOrUnknown) return { state: "unconfirmed", observation: `${priorFinding} Reconfirm ascites and peritoneal nodules separately.` };
-    return { state: "clear", observation: "No ascites or peritoneal nodules were recorded." };
+    if (!hasHistory) return { state: "missing", observation: "" };
+    return { state: "unconfirmed", observation: `${priorFinding} Reconfirm ascites and peritoneal nodules separately.` };
   }
 
   const fluidLabel = fluid === "cul_de_sac_only" ? "Fluid confined to the cul-de-sac (does not meet the O-RADS ascites definition)"
     : ascitesOptions.find(({ value }) => value === fluid)?.label;
   const noduleLabel = noduleOptions.find(({ value }) => value === nodules)?.label;
-  const partialHistory = priorAbnormalOrUnknown && !(fluidLabel && noduleLabel);
+  const partialHistory = hasHistory && !(fluidLabel && noduleLabel);
   const current = `${fluidLabel || "Confirm whether qualifying ascites is present and its cause"}. ${noduleLabel || "Confirm whether peritoneal nodules are present and their cause"}.`;
   let observation = current;
   if (partialHistory) observation += ` ${priorFinding} Complete the remaining separate assessment.`;
-  else if (priorAbnormalOrUnknown) observation += " The current separate assessments supersede the earlier combined entry.";
+  else if (hasHistory) observation += " The current separate assessments supersede the earlier combined entry.";
   if (fluid === "qualifying_unexplained" || nodules === "unexplained") return { state: "positive", observation };
   if (partialHistory) return { state: "unconfirmed", observation };
   const clear = ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(fluid) && ["none", "other_cause"].includes(nodules);
@@ -281,6 +283,46 @@ function readUSDescriptors(raw) {
   return { vals, history };
 }
 
+// A retained value is a current observation only if its question applies to
+// this diagnostic target and the underlying assessment accepts its morphology.
+function addObservationNotes(result, raw, vals) {
+  const cyst = vals.us_finding === "unilocular" || isSeptated(vals.us_finding);
+  const solid = isSolidUS(vals.us_finding);
+  const current = diagnosticUS(vals) && (cyst || solid) && !result.Error && !result["Morphology discrepancy"];
+  const unresolved = [];
+  function note(applies, key, text, observation) {
+    if (current && applies) result[key] = text;
+    else unresolved.push(observation);
+  }
+
+  if (raw.us_solid_component === "excluded_contents") {
+    note(cyst, "Cyst contents", "Only clot, other blood products or dermoid contents were recorded. The general morphology assessment assumes a typical classic benign lesion was considered separately.", "the cyst contents entry");
+  }
+  if (raw.us_color_score === "parenchymal_only") {
+    note(acceptsUSColorScore(raw), "Doppler assessment", "No flow in the assessed lesion (CS 1). Flow is confined to the surrounding ovarian parenchyma.", "the surrounding-parenchymal Doppler entry");
+  }
+  const higher = " The higher-risk alternative is used when assigning the morphology category.";
+  if (raw.us_finding === "septated_count_uncertain") {
+    note(cyst, "Feature selection", "Two versus at least three locules could not be distinguished." + higher, "the uncertain locule count");
+  }
+  if (raw.us_solid_component === "qualified_pp_uncertain") {
+    note(vals.us_finding === "unilocular", "Feature selection", "It is uncertain whether the solid component contains at least four papillary projections." + higher, "the uncertain papillary count");
+  }
+  if (raw.us_shadowing === "uncertain") {
+    note(solid && vals.us_solid_contour === "smooth", "Feature selection", "Qualifying broad or diffuse shadowing could not be distinguished from edge artifact." + higher, "the uncertain shadowing entry");
+  }
+  if (unresolved.length) {
+    const context = `Verify ${unresolved.join(" and ")} against a current assessable lesion before applying it.`;
+    if (result.Error) result.Error += " " + context;
+    else result["Unresolved US observations"] = context;
+  }
+}
+
+export function acceptsUSColorScore(vals) {
+  return diagnosticUS(vals) && (isSeptated(vals.us_finding) || isSolidUS(vals.us_finding) ||
+    (vals.us_finding === "unilocular" && Object.hasOwn(QUALIFIED_COMPONENTS, vals.us_solid_component)));
+}
+
 export function assessUltrasound(raw) {
   const { vals, history } = readUSDescriptors(raw);
   const result = ultrasoundResult(vals);
@@ -288,23 +330,12 @@ export function assessUltrasound(raw) {
     if (result.Error) result.Error += " " + history.join(" ");
     else result["Earlier US descriptors"] = history.join(" ");
   }
-  if (raw.us_solid_component === "excluded_contents" && (vals.us_finding === "unilocular" || isSeptated(vals.us_finding)) && diagnosticUS(vals) && !result.Error) {
-    result["Cyst contents"] = "Only clot, other blood products or dermoid contents were recorded. The general morphology assessment assumes a typical classic benign lesion was considered separately.";
-  }
-  if (raw.us_color_score === "parenchymal_only" && !result.Error) {
-    result["Doppler assessment"] = "No flow in the assessed lesion (CS 1). Flow is confined to the surrounding ovarian parenchyma.";
-  }
+  addObservationNotes(result, raw, vals);
   if (vals.us_finding === "solid") {
-    const earlier = earlierSolidDetails(vals);
+    // A surrounding-only answer on an unconfirmed target has no lesion CS.
+    const earlier = earlierSolidDetails(raw.us_color_score === "parenchymal_only" ? { ...vals, us_color_score: "" } : vals);
     if (result.Error) result.Error += " " + Object.values(earlier).join(". ");
     else Object.assign(result, earlier);
-  }
-  if (diagnosticUS(vals) && !result.Error && !result["Morphology discrepancy"]) {
-    let uncertain;
-    if (vals.us_finding === "septated_count_uncertain") uncertain = "Two versus at least three locules could not be distinguished.";
-    if (vals.us_finding === "unilocular" && vals.us_solid_component === "solid_type_uncertain") uncertain = "It is uncertain whether the solid component contains at least four papillary projections.";
-    if (isSolidUS(vals.us_finding) && vals.us_solid_contour === "smooth" && vals.us_shadowing === "uncertain") uncertain = "Qualifying broad or diffuse shadowing could not be distinguished from edge artifact.";
-    if (uncertain) result["Feature selection"] = `${uncertain} The higher-risk alternative is used when assigning the morphology category.`;
   }
   const previous = vals.us_morphology_baseline;
   if (Object.hasOwn(PRIOR_ASSESSMENTS, previous)) {
@@ -432,10 +463,15 @@ function ultrasoundResult(vals) {
   // Record both assessments; routine lesion surveillance alone does not address the separate observation.
   if (range === "low") {
     if (state === "clear") return { ...baseline, "Peritoneal findings": observed };
-    const { "Malignancy Risk": risk, ...morphology } = baseline;
-    return { ...morphology, "Morphology malignancy risk": risk, "Peritoneal findings": observed,
-      ...(baseline.Management === MENOPAUSE_FOLLOWUP && { "Cyst follow-up context": MENOPAUSE_FOLLOWUP }),
+    const { "Malignancy Risk": risk, Management: lesionPlan, ...morphology } = baseline;
+    const report = { ...morphology, "Morphology malignancy risk": risk, "Peritoneal findings": observed,
       Management: workup, "Assessment scope": "The category and risk describe the ovarian or adnexal morphology.", _severity: "warning" };
+    if (baseline["O-RADS Category"] === ALMOST_CERTAINLY_BENIGN) {
+      const condition = "If the cyst remains independently managed as US 2 after the peritoneal evaluation,";
+      report["Conditional cyst plan"] = lesionPlan === MENOPAUSE_FOLLOWUP ? `${condition} confirm menopausal status before selecting follow-up.`
+        : `${condition} the cyst-specific plan is ${lesionPlan.toLowerCase()}.`;
+    }
+    return report;
   }
   const unresolvedRange = eligible && range !== "us3" && range !== "us4";
   if (eligible && (unresolvedRange || state !== "clear")) {

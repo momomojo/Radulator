@@ -428,7 +428,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await expect(result(page)).toContainText("O-RADS US 1");
         await expect(result(page)).toContainText(observation);
         await expect(result(page)).toContainText(/other causes/i);
-        await expect(result(page)).not.toContainText(/no routine imaging follow-up|referral to gynecologic oncologist/i);
+        await expect(result(page)).not.toContainText(/referral to gynecologic oncologist/i);
       }
       await choose(page, "us_finding-simple_ovarian_cyst");
       await page.locator("#us_size").fill("10");
@@ -543,9 +543,14 @@ test.describe("ACR O-RADS Calculator", () => {
           expect(compact).toContain(`o-radsus${score}`);
           expect(compact).toContain(finding.replace(/\s+/g, "").toLowerCase());
           expect(compact).toContain("othercauses");
+          if (score === 2) {
+            expect(compact).toContain("conditionalcystplan");
+            expect(compact).toContain("ifthecystremainsindependentlymanagedasus2aftertheperitonealevaluation");
+            expect(compact).toContain("follow-upultrasoundin12months");
+          }
         }
-        expect(copied).not.toMatch(/oncolog|no routine imaging follow-up/i);
-        expect(copied).not.toMatch(/^Management:\s*Follow-up ultrasound in 12 months\s*$/im);
+        expect(copied).not.toMatch(/referral to gynecologic oncologist/i);
+        expect(copied).not.toMatch(/^Management:\s*(?:Follow-up ultrasound in 12 months|No routine imaging follow-up)\.?\s*$/im);
       });
     }
 
@@ -849,9 +854,8 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
-    test("separate current peritoneal observations resolve the earlier combined finding on the same exam", async ({ page }) => {
-      await startSimpleCyst(page, "premenopausal", "9");
-      await expect(page.locator("#peritoneal-present")).toHaveCount(0);
+    async function restoreSharedPeritoneal(page, prior) {
+      await expect(page.locator(`#peritoneal-${prior}`)).toHaveCount(0);
       // This tab briefly presents the former combined field to restore its original value.
       // Restore the real visibility rule before exercising any current inputs or reports.
       const restoreVisibility = await page.evaluateHandle(async url => {
@@ -862,9 +866,14 @@ test.describe("ACR O-RADS Calculator", () => {
         return () => { earlier.showIf = original; };
       }, await loadedCalculatorModule(page));
       await page.locator("#us_size").fill("10");
-      await choose(page, "peritoneal-present");
+      await choose(page, `peritoneal-${prior}`);
       await restoreVisibility.evaluate(restore => restore());
       await restoreVisibility.dispose();
+    }
+
+    test("separate current peritoneal observations resolve the earlier combined finding on the same exam", async ({ page }) => {
+      await startSimpleCyst(page, "premenopausal", "9");
+      await restoreSharedPeritoneal(page, "present");
 
       await choose(page, "us_ascites-none");
       await calculate(page);
@@ -886,6 +895,50 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/nodules with no other identified cause/i);
       await expect(result(page)).toContainText(/imaging per gynecologic oncology protocol/i);
       await expect(page.locator("#us_size")).toHaveValue("10");
+    });
+
+    for (const [finding, category] of [["simple_ovarian_cyst", 3], ["unilocular", 4]]) {
+      test(`a stored shared negative cannot close the current US ${category} peritoneal assessment`, async ({ page }) => {
+        await choose(page, "modality-us");
+        await choose(page, "study_complete-yes");
+        await choose(page, `us_finding-${finding}`);
+        await page.locator("#us_size").fill("9");
+        if (finding === "unilocular") await choose(page, "us_solid_component-qualified_pp_1_3");
+        await restoreSharedPeritoneal(page, "none");
+        await calculate(page);
+        await expect(result(page)).not.toContainText("O-RADS Category:");
+        await expect(result(page)).toContainText(/ascites|peritoneal fluid/i);
+        await expect(result(page)).toContainText(/nodules/i);
+        // Keep both current entries blank until one independently qualifying feature is documented.
+        await choose(page, "us_peritoneal_nodules-unexplained");
+        await calculate(page);
+        await expect(result(page)).toContainText("O-RADS US 5 -");
+        await expect(result(page)).toContainText(/imaging per gynecologic oncology protocol/i);
+        await choose(page, "us_peritoneal_nodules-none");
+        await calculate(page);
+        await expect(result(page)).not.toContainText("O-RADS Category:");
+        for (const fluid of ["none", "qualifying_other_cause"]) {
+          await choose(page, `us_ascites-${fluid}`);
+          await calculate(page);
+          await expect(result(page)).toContainText(`O-RADS US ${category} -`);
+          await expect(result(page)).toContainText(category === 3 ? /gynecologist evaluation.*within 6 months/i : /gynecologic oncology consultation/i);
+        }
+      });
+    }
+
+    test("a restored Doppler answer without an assessable ovary cannot establish lesion flow", async ({ page }) => {
+      const results = await page.evaluate(async url => {
+        const def = Object.values(await import(url)).find(item => item?.id === "orads");
+        return ["us_not_applicable", "us_indeterminate"].map(study_complete => def.compute({
+          modality: "us", study_complete, us_color_score: "parenchymal_only",
+        }));
+      }, await loadedCalculatorModule(page));
+      for (const restored of results) {
+        expect(restored["O-RADS Category"]).toBeUndefined();
+        expect(restored["Doppler assessment"]).toBeUndefined();
+        expect(restored["Unresolved US observations"]).toMatch(/Doppler|flow/i);
+        expect(JSON.stringify(restored)).not.toMatch(/no flow in the assessed lesion/i);
+      }
     });
 
     test("the cystic tissue control distinguishes mimics from qualifying luminal tissue", async ({ page }) => {
@@ -925,6 +978,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await calculate(page);
         await expect(result(page)).toContainText(`O-RADS US ${score} -`);
         await expect(result(page)).toContainText(score === 4 ? /gynecologic oncology consultation/i : /imaging per gynecologic oncology protocol/i);
+        if (flow === "parenchymal_only") await expect(result(page)).toContainText(/no flow in the assessed lesion.*CS 1/i);
       }
     });
 
