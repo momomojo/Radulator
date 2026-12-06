@@ -100,14 +100,14 @@ Key concepts:
     {
       id: "study_complete",
       updatesOnChange: (vals, next) => vals.modality === "us" && vals.study_complete !== next &&
-        (vals.study_complete === "us_simple_technical" || next === "us_simple_technical" || hasUSExamContext(vals) || isSimpleUS(vals))
+        (vals.study_complete === "no" || vals.study_complete === "us_simple_technical" || next === "us_simple_technical" || hasUSExamContext(vals) || isSimpleUS(vals))
         ? retainUSExamContext(vals, true) : undefined,
       label: "Study Complete/Diagnostic",
       type: "radio",
       clearOnChange: (vals, next) => {
         if (vals.modality !== "us" || vals.study_complete === next) return [];
-        if (vals.study_complete === "us_simple_technical" && next === "yes") return ["us_nodule_target", "us_finding", "us_simple_applicability", ...cystDescriptors];
-        const clear = next === "us_simple_technical" ? ["us_finding", ...cystDescriptors] : [];
+        if (["no", "us_simple_technical"].includes(vals.study_complete) && next === "yes") return ["us_nodule_target", "us_finding", "us_simple_applicability", ...cystDescriptors];
+        const clear = next === "us_simple_technical" ? ["us_finding", "us_simple_applicability", ...cystDescriptors] : [];
         if (resolvedScope(vals.us_simple_applicability) || (!lesionNumber(vals.us_lesion_number) && hasScopeToReview(vals))) clear.push("us_simple_applicability");
         if (vals.us_nodule_target) clear.push("us_nodule_target");
         return clear;

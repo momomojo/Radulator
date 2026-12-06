@@ -194,7 +194,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText("O-RADS US 1 -");
     });
 
-    test("missing descriptors and incomplete examinations cannot yield an actionable lesion grade", async ({ page }) => {
+    test("diagnostic eligibility and incomplete descriptors do not establish a technical US target", async ({ page, context, browserName }) => {
       await simple(page, "", "");
       await separateFindings(page);
       await calculate(page);
@@ -209,6 +209,13 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/menopaus/i);
       await choose(page, "us_peritoneal_nodules-unexplained");
       await choose(page, "study_complete-us_simple_technical");
+      await calculate(page);
+      const pending = [/pending/i, /technical target/i, /nodules.*no other identified cause/i];
+      const withheld = [/O-RADS Category:|Malignancy Risk:|repeat ultrasound or MRI/i];
+      for (const pattern of pending) await expect(result(page)).toContainText(pattern);
+      for (const pattern of withheld) await expect(result(page)).not.toContainText(pattern);
+      if (browserName === "chromium") await checkReports(page, context, pending, withheld);
+      await choose(page, "us_simple_applicability-technical_ovarian");
       await calculate(page);
       await expect(result(page)).toContainText("O-RADS US 0 -");
       await expect(result(page)).toContainText(/nodules.*no other identified cause/i);
@@ -315,6 +322,25 @@ test.describe("ACR O-RADS Calculator", () => {
         await expect(result(page)).toContainText(/nodules.*no other identified cause/i);
       });
     }
+
+    test("correcting an absent target requires an actual technical target before an incomplete grade", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await choose(page, "modality-us");
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-no_assessable_target");
+      await separateFindings(page, "qualifying_other_cause", "unexplained");
+      await expect(page.locator("#us_simple_applicability-diagnostic_corrected_applicable")).toHaveCount(0);
+      await expect(page.locator("#us_technical_scope_resolution-corrected_applicable")).toHaveCount(0);
+      await calculate(page);
+      await checkReports(page, context, [/not applicable/i, /absent|not expected/i, /ascites.*separate cause/i, /nodules.*no other identified cause/i],
+        [/O-RADS Category:|Malignancy Risk:|repeat ultrasound or MRI/i]);
+      await choose(page, "us_simple_applicability-technical_expected_ovary");
+      await calculate(page);
+      await expect(result(page)).not.toContainText("O-RADS Category:");
+      await choose(page, "us_technical_scope_resolution-corrected_applicable");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 0 - Incomplete/i);
+    });
 
     test("an independent tubal technical target preserves an earlier excluded lesion's care", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
@@ -449,7 +475,42 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
-    for (const resolution of ["corrected_applicable", "different_target_applicable"]) {
+    for (const [scope, diagnosis, finding] of [
+      ["ectopic", /ectopic pregnancy/i, "unilocular"],
+      ["pid", /pelvic inflammatory disease/i, "solid"],
+    ]) {
+      test(`an unretracted ${scope} exclusion withholds ACR lesion management after reclassification as ${finding}`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await simple(page, "premenopausal", "8", "");
+        await page.locator("#us_lesion_number").fill("1");
+        await choose(page, "us_simple_applicability-" + scope);
+        await separateFindings(page, "qualifying_other_cause", "unexplained");
+        await choose(page, "us_finding-" + finding);
+        await page.locator("#us_size").fill("8");
+        if (finding === "unilocular") await choose(page, "us_solid_component-papillary_1_3");
+        else await choose(page, "us_solid_contour-irregular");
+        await calculate(page);
+        const observations = [diagnosis, /clinical pathway/i, /ascites.*separate cause/i, /(?:evaluate|investigate).*nodules/i];
+        const lesionActions = [/Lesion management:|Conditional cyst plan:|O-RADS Category:|Malignancy Risk:/i,
+          /(?:apply|use|select).{0,55}ACR.{0,65}(?:table|row)/i, /\b(?:referral|refer to|oncolog\w*)|follow-up ultrasound/i];
+        await checkReports(page, context, observations, lesionActions);
+
+        if (finding === "solid") {
+          await page.locator("#us_lesion_number").fill("2");
+          await choose(page, "us_finding-solid");
+          await page.locator("#us_size").fill("8");
+          await choose(page, "us_solid_contour-irregular");
+          await choose(page, "us_simple_applicability-different_target_applicable");
+        } else {
+          await choose(page, "us_simple_applicability-diagnostic_corrected_applicable");
+        }
+        await calculate(page);
+        await checkReports(page, context, [diagnosis, /Lesion management:/i, /ACR.{0,70}(?:row|table)/i,
+          finding === "solid" ? /own clinical pathway/i : /explicitly corrected/i], [/O-RADS Category:|Malignancy Risk:/i]);
+      });
+    }
+
+    for (const resolution of ["diagnostic_corrected_applicable", "different_target_applicable"]) {
       test(`a prior ectopic diagnosis needs explicit ${resolution} before a diagnostic simple cyst can be graded`, async ({ page, context, browserName }) => {
         await simple(page, "premenopausal", "10", "");
         await page.locator("#us_lesion_number").fill("1");
@@ -466,7 +527,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await expect(result(page)).toContainText(/ectopic pregnancy/i);
         await expect(result(page)).not.toContainText("O-RADS Category:");
         if (resolution === "different_target_applicable") {
-          await expect(page.locator("#us_simple_applicability-corrected_applicable")).toHaveCount(0);
+          await expect(page.locator("#us_simple_applicability-diagnostic_corrected_applicable")).toHaveCount(0);
         }
         await choose(page, "us_simple_applicability-" + resolution);
         await calculate(page);
@@ -503,9 +564,9 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_finding-simple_ovarian_cyst");
       await page.locator("#us_size").fill("10");
       await separateFindings(page);
-      await expect(page.locator("#us_simple_applicability-corrected_applicable")).toBeVisible();
+      await expect(page.locator("#us_simple_applicability-diagnostic_corrected_applicable")).toBeVisible();
       await expect(page.locator("#us_simple_applicability-different_target_applicable")).toHaveCount(0);
-      await choose(page, "us_simple_applicability-corrected_applicable");
+      await choose(page, "us_simple_applicability-diagnostic_corrected_applicable");
       await calculate(page);
       await checkReports(page, context, [
         /O-RADS US 3 -/i, /lesion #?1.{0,100}ectopic pregnancy.{0,100}explicitly corrected/i,
@@ -520,14 +581,14 @@ test.describe("ACR O-RADS Calculator", () => {
       await identify("1");
       await choose(page, "us_simple_applicability-ectopic");
       await separateFindings(page);
-      await choose(page, "us_simple_applicability-corrected_applicable");
+      await choose(page, "us_simple_applicability-diagnostic_corrected_applicable");
       await calculate(page);
       await expect(result(page)).toContainText("O-RADS US 3 -");
 
       await identify("2");
       await choose(page, "us_finding-simple_ovarian_cyst");
       await page.locator("#us_size").fill("10");
-      await expect(page.locator("#us_simple_applicability-corrected_applicable")).toHaveCount(0);
+      await expect(page.locator("#us_simple_applicability-diagnostic_corrected_applicable")).toHaveCount(0);
       await choose(page, "us_simple_applicability-different_target_applicable");
       await calculate(page);
       await checkReports(page, context, [
@@ -560,8 +621,8 @@ test.describe("ACR O-RADS Calculator", () => {
           await page.locator("#us_size").fill("10");
         }
         await separateFindings(page);
-        const current = handoff ? "different_target_applicable" : "corrected_applicable";
-        const other = handoff ? "corrected_applicable" : "different_target_applicable";
+        const current = handoff ? "different_target_applicable" : "diagnostic_corrected_applicable";
+        const other = handoff ? "diagnostic_corrected_applicable" : "different_target_applicable";
         await expect(page.locator("#us_simple_applicability-" + other)).toHaveCount(0);
         await choose(page, "us_simple_applicability-" + current);
         await calculate(page);
@@ -576,6 +637,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await simple(page, "premenopausal", "8");
       await separateFindings(page);
       await choose(page, "us_finding-normal");
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
       await calculate(page);
       await checkReports(page, context, [
         /category pending/i, /(?:normal ovary|visualized ovary)/i, /follicle|corpus luteum/i,
@@ -651,6 +713,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await choose(page, "us_finding-" + finding);
         if (size) await page.locator("#us_size").fill(size);
         for (const choice of descriptors) await choose(page, choice);
+        await choose(page, "us_simple_applicability-diagnostic_adnexal");
         await expect(page.locator("#us_ascites-qualifying_other_cause")).toBeChecked();
         await expect(page.locator("#us_peritoneal_nodules-unexplained")).toBeChecked();
         await expect(page.locator("#peritoneal-present")).toHaveCount(0);
@@ -753,6 +816,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await choose(page, "us_color_score-" + color);
         for (const shadow of ["yes", "no"]) {
           await choose(page, "us_shadowing-" + shadow);
+          await choose(page, "us_simple_applicability-diagnostic_adnexal");
           await calculate(page);
           const neutral = [/category pending/i, /Lesion management:/i, /shadowing/i, /(?:specialist|ACR|source)/i];
           const premature = [/O-RADS Category:|Malignancy Risk:|gynecologic.oncology consultation|oncologist.s protocol/i];
@@ -781,6 +845,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator("#us_nodule_target").fill("2");
       await calculate(page);
       await expect(result(page)).toContainText(/pending/i);
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
       await matchNodulesToTarget(page);
       await calculate(page);
       await expect(result(page)).toContainText(/nodules.*(?:attributed|linked)/i);
