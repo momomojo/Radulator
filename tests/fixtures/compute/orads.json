@@ -737,6 +737,151 @@
       "id": "direct-us4-papillae-with-oncology-consultation",
       "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "unilocular", "us_solid_component": "papillary_1_3"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4"}, {"key": "Malignancy Risk", "includes": "10% to <50%"}, {"key": "Management", "includes": "gynecologic oncology consultation"}, {"key": "Management", "includes": "specialist ultrasound"}]}
+    },
+    {
+      "id": "bilocular-3-premenopausal",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "bilocular", "us_size": "3", "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none", "us_menopausal": "premenopausal"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Management", "includes": "No routine imaging follow-up"}]}
+    },
+    {
+      "id": "bilocular-3-postmenopausal",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "bilocular", "us_size": "3", "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none", "us_menopausal": "postmenopausal"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Management", "includes": "12 months"}]}
+    },
+    {
+      "id": "bilocular-3-menopause-unknown",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "bilocular", "us_size": "3", "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none", "us_menopausal": ""},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Management", "includes": "Confirm menopausal status"}]}
+    },
+    {
+      "id": "bilocular-3.01-menopause-unknown",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "bilocular", "us_size": "3.01", "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none", "us_menopausal": ""},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Management", "includes": "6 months"}]}
+    },
+    {
+      "id": "nonsimple-unilocular-under-ten-source-surveillance",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "unilocular", "us_size": "9.99", "us_color_score": "1", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Management", "includes": "6 months"}]}
+    },
+    {
+      "id": "bilocular-small-at-cs4-with-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "unexplained", "us_finding": "bilocular", "us_size": 8, "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2 -"}, {"key": "Peritoneal findings", "includes": "nodules with no other identified cause"}, {"key": "Management", "includes": "Investigate other causes"}]}
+    },
+    {
+      "id": "bilocular-exactly-ten-with-explained-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "other_cause", "us_finding": "bilocular", "us_size": 10, "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3 -"}, {"key": "Management", "includes": "within 6 months"}]}
+    },
+    {
+      "id": "three-locules-under-ten-cs2",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "multilocular_3_plus", "us_size": "9.99", "us_color_score": "2", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3 -"}, {"key": "Management", "includes": "Gynecologist evaluation"}]}
+    },
+    {
+      "id": "three-locules-under-ten-cs4",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "multilocular_3_plus", "us_size": "9.99", "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4 -"}, {"key": "Management", "includes": "MRI with O-RADS MRI scoring"}]}
+    },
+    {
+      "id": "three-locules-at-ten-without-cs",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "multilocular_3_plus", "us_size": 10, "us_color_score": "", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4 -"}, {"key": "Management", "includes": "gynecologic oncology consultation"}]}
+    },
+    {
+      "id": "three-locules-with-cs4-without-size",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "multilocular_3_plus", "us_size": "", "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4 -"}, {"key": "Management", "includes": "specialist ultrasound if available"}]}
+    },
+    {
+      "id": "three-locules-at-ten-with-cs4-and-unexplained-fluid",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_finding": "multilocular_3_plus", "us_size": "10.01", "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5 -"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "three-locules-under-ten-cs-unknown",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "multilocular_3_plus", "us_size": 8, "us_color_score": "", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Morphology assessment", "includes": "US 3 or 4"}, {"key": "Management", "includes": "Doppler color score"}]}
+    },
+    {
+      "id": "grouped-uncertain-count-under-ten-cs2-none",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "multilocular", "us_size": 8, "us_color_score": "2", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Count the locules"}]}
+    },
+    {
+      "id": "grouped-uncertain-count-under-ten-cs4-qualifying_other_cause",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "none", "us_finding": "multilocular", "us_size": 8, "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Count the locules"}]}
+    },
+    {
+      "id": "grouped-uncertain-count-under-ten-cs4-qualifying_unexplained",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_finding": "multilocular", "us_size": 8, "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Count the locules"}]}
+    },
+    {
+      "id": "bilocular-confirmed-nonpapillary-cs2",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "bilocular", "us_size": 8, "us_color_score": "2", "us_inner_wall": "smooth", "us_solid_component": "nonpapillary"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4 -"}]}
+    },
+    {
+      "id": "multilocular_3_plus-confirmed-nonpapillary-cs3",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "multilocular_3_plus", "us_size": 8, "us_color_score": "3", "us_inner_wall": "smooth", "us_solid_component": "nonpapillary"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5 -"}]}
+    },
+    {
+      "id": "bilocular-irregular-septum-no-solid",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "bilocular", "us_size": 8, "us_color_score": "1", "us_inner_wall": "irregular", "us_solid_component": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4 -"}, {"key": "Management", "includes": "MRI with O-RADS MRI scoring"}]}
+    },
+    {
+      "id": "unilocular-nonpapillary-solid-vs-unknown-type",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "unilocular", "us_size": 8, "us_color_score": "2", "us_inner_wall": "smooth", "us_solid_component": "nonpapillary"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4 -"}, {"key": "Management", "includes": "gynecologic oncology consultation"}]}
+    },
+    {
+      "id": "smooth-solid-broad_diffuse-cs2",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "solid", "us_solid_contour": "smooth", "us_color_score": "2", "us_shadowing": "broad_diffuse"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3 -"}]}
+    },
+    {
+      "id": "smooth-solid-edge_only-cs2",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "solid", "us_solid_contour": "smooth", "us_color_score": "2", "us_shadowing": "edge_only"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4 -"}]}
+    },
+    {
+      "id": "smooth-solid-broad_diffuse-cs3",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "solid", "us_solid_contour": "smooth", "us_color_score": "3", "us_shadowing": "broad_diffuse"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3 -"}]}
+    },
+    {
+      "id": "smooth-solid-no-cs3",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "solid", "us_solid_contour": "smooth", "us_color_score": "3", "us_shadowing": "no"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 4 -"}]}
+    },
+    {
+      "id": "smooth-solid-broad-shadow-with-unexplained-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "unexplained", "us_finding": "solid", "us_solid_contour": "smooth", "us_color_score": "3", "us_shadowing": "broad_diffuse"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5 -"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
+    },
+    {
+      "id": "smooth-solid-uncertain-shadow-quality-cs2",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "solid", "us_solid_contour": "smooth", "us_color_score": "2", "us_shadowing": "uncertain"},
+      "expect": {"noError": true, "fields": [{"key": "Morphology assessment", "includes": "US 3 or 4"}, {"key": "Management", "includes": "edge artifact"}]}
+    },
+    {
+      "id": "stored-grouped-no-solid-cannot-support-intrinsic-us5",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "unexplained", "us_finding": "multilocular", "us_size": 8, "us_color_score": "4", "us_inner_wall": "smooth", "us_solid_component": "none", "us_morphology_baseline": "high_baseline"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the recorded morphology"}, {"key": "Error", "includes": "nodules with no other identified cause"}]}
+    },
+    {
+      "id": "stored-bilocular-low-with-incompatible-high-score",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "bilocular", "us_size": 8, "us_color_score": "2", "us_inner_wall": "smooth", "us_solid_component": "none", "us_morphology_baseline": "high_baseline"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Reconcile the recorded morphology"}]}
+    },
+    {
+      "id": "both-recorded-interpretations-qualify-with-positive-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_ascites": "none", "us_peritoneal_nodules": "unexplained", "us_finding": "multilocular_3_plus", "us_size": 8, "us_color_score": "2", "us_inner_wall": "smooth", "us_solid_component": "none", "us_morphology_baseline": "high_baseline"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5 -"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Morphology discrepancy", "includes": "Reconcile the recorded morphology"}, {"key": "Critical Finding", "includes": "nodules with no other identified cause"}]}
     }
   ]
 }

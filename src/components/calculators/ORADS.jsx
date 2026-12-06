@@ -10,7 +10,7 @@
  * - ACR O-RADS Resources
  */
 
-import { ascitesOptions, assessUltrasound, diagnosticUS, needsUSMorphologyConfirmation, noduleOptions } from "./orads-ultrasound.js";
+import { ascitesOptions, assessUltrasound, compatibleMorphologyChoice, diagnosticUS, isSeptated, needsUSMorphologyConfirmation, noduleOptions } from "./orads-ultrasound.js";
 
 // Changing the lesion description or its diagnostic completeness is still the same US exam.
 function usLesionFields() {
@@ -123,7 +123,9 @@ Key concepts:
             "Classic benign (hemorrhagic cyst, dermoid, endometrioma, hydrosalpinx)",
         },
         { value: "unilocular", label: "Unilocular non-simple cyst" },
-        { value: "multilocular", label: "Multilocular cyst" },
+        { value: "bilocular", label: "Bilocular cyst (2 locules, one complete septation)" },
+        { value: "multilocular_3_plus", label: "Multilocular cyst (3 or more locules)" },
+        { value: "multilocular", label: "Septated cyst, count uncertain (2 versus 3 or more locules)" },
         { value: "solid", label: "Solid lesion" },
       ],
     },
@@ -164,7 +166,7 @@ Key concepts:
       showIf: (vals) =>
         diagnosticUS(vals) &&
         (vals.us_finding === "unilocular" ||
-          vals.us_finding === "multilocular"),
+          isSeptated(vals.us_finding)),
       opts: [
         { value: "smooth", label: "Smooth" },
         { value: "irregular", label: "Irregular" },
@@ -180,12 +182,13 @@ Key concepts:
       showIf: (vals) =>
         diagnosticUS(vals) &&
         (vals.us_finding === "unilocular" ||
-          vals.us_finding === "multilocular"),
+          isSeptated(vals.us_finding)),
       opts: [
         { value: "none", label: "None" },
         { value: "papillary_1_3", label: "Papillary projections (1-3)" },
         { value: "papillary_4_plus", label: "Papillary projections (≥4)" },
-        { value: "solid", label: "Solid component present" },
+        { value: "nonpapillary", label: "Solid component present, confirmed nonpapillary" },
+        { value: "solid", label: "Solid component present, papillary number or type unconfirmed" },
       ],
     },
 
@@ -210,7 +213,7 @@ Key concepts:
       type: "radio",
       showIf: (vals) =>
         diagnosticUS(vals) &&
-        (vals.us_finding === "multilocular" ||
+        (isSeptated(vals.us_finding) ||
           vals.us_finding === "solid" ||
           (vals.us_solid_component && vals.us_solid_component !== "none")),
       opts: [
@@ -232,8 +235,10 @@ Key concepts:
         vals.us_finding === "solid" &&
         vals.us_solid_contour === "smooth",
       opts: [
-        { value: "yes", label: "Present" },
+        { value: "broad_diffuse", label: "Broad or diffuse acoustic shadowing" },
+        { value: "edge_only", label: "Refractive edge artifact only" },
         { value: "no", label: "Absent" },
+        { value: "uncertain", label: "Unable to distinguish broad or diffuse shadowing from artifact" },
       ],
     },
 
@@ -355,9 +360,9 @@ Key concepts:
       type: "radio",
       showIf: needsUSMorphologyConfirmation,
       opts: [
-        { value: "us2", label: "US 2 on morphology" },
-        { value: "us3_4", label: "US 3 or 4 on morphology" },
-        { value: "high_baseline", label: "US 5 on morphology alone" },
+        { value: "us2", label: "US 2 on morphology", showIf: vals => compatibleMorphologyChoice(vals, "us2") },
+        { value: "us3_4", label: "US 3 or 4 on morphology", showIf: vals => compatibleMorphologyChoice(vals, "us3_4") },
+        { value: "high_baseline", label: "US 5 on morphology alone", showIf: vals => compatibleMorphologyChoice(vals, "high_baseline") },
         { value: "unconfirmed", label: "Morphology category is unconfirmed" },
       ],
     },
@@ -381,7 +386,7 @@ Key concepts:
       return { Error: "Please select imaging modality (US or MRI)." };
     }
 
-    if (modality === "us") return assessUltrasound(vals, computeORADSUS);
+    if (modality === "us") return assessUltrasound(vals, classicBenign);
     if (modality === "mri" && typeof study_complete === "string" && study_complete.startsWith("us_")) return { Error: "Select MRI exam completeness." };
 
     // Category 0: Incomplete
@@ -441,164 +446,25 @@ Key concepts:
   ],
 };
 
-function computeORADSUS(vals) {
-  const {
-    us_finding = "",
-    us_size = "",
-    us_inner_wall = "",
-    us_solid_component = "",
-    us_solid_contour = "",
-    us_color_score = "",
-    us_shadowing = "",
-  } = vals;
-
-  if (!us_finding) {
-    return { Error: "Please select the primary US finding." };
-  }
-
-  const size = parseFloat(us_size) || 0;
-  const cs = parseInt(us_color_score) || 1;
-
-  // Classic benign
-  if (us_finding === "classic_benign") {
-    if (size < 10) {
-      return {
-        "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
-        "Malignancy Risk": "<1%",
-        Management: "Symptomatic management; no imaging follow-up needed",
-        Lesion: `Classic benign lesion ${size}cm`,
-        _severity: "success",
-      };
-    } else {
-      return {
-        "O-RADS Category": "O-RADS US 3 - Low Risk",
-        "Malignancy Risk": "1-10%",
-        Management: "Gynecologist evaluation due to size",
-        Lesion: `Classic benign lesion ${size}cm (large)`,
-        _severity: "warning",
-      };
-    }
-  }
-
-  // Unilocular non-simple
-  if (us_finding === "unilocular") {
-    if (us_solid_component === "papillary_4_plus") {
-      return {
-        "O-RADS Category": "O-RADS US 5 - High Risk",
-        "Malignancy Risk": "≥50%",
-        Management: "Gynecologic oncologist referral",
-        Lesion: "Unilocular cyst with ≥4 papillary projections",
-        _severity: "danger",
-      };
-    }
-    if (us_solid_component === "papillary_1_3") {
-      return {
-        "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
-        "Malignancy Risk": "10-50%",
-        Management: "Gynecologist with gyn-oncology consultation",
-        Lesion: "Unilocular cyst with 1-3 papillary projections",
-        _severity: "danger",
-      };
-    }
-    if (us_inner_wall === "irregular" || size > 10) {
-      return {
-        "O-RADS Category": "O-RADS US 3 - Low Risk",
-        "Malignancy Risk": "1-10%",
-        Management: "6-month follow-up US or gynecologist evaluation",
-        Lesion: `Unilocular cyst, ${us_inner_wall} wall, ${size}cm`,
-        _severity: "warning",
-      };
-    }
+function classicBenign(vals) {
+  const size = parseFloat(vals.us_size) || 0;
+  if (size < 10) {
     return {
       "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
       "Malignancy Risk": "<1%",
-      Management: "Consider follow-up if symptomatic",
-      Lesion: `Unilocular cyst with smooth wall, ${size}cm`,
+      Management: "Symptomatic management; no imaging follow-up needed",
+      Lesion: `Classic benign lesion ${size}cm`,
       _severity: "success",
     };
-  }
-
-  // Multilocular
-  if (us_finding === "multilocular") {
-    if (
-      us_solid_component === "solid" ||
-      us_solid_component === "papillary_4_plus"
-    ) {
-      if (cs >= 3) {
-        return {
-          "O-RADS Category": "O-RADS US 5 - High Risk",
-          "Malignancy Risk": "≥50%",
-          Management: "Gynecologic oncologist referral",
-          Lesion: `Multilocular with solid component, CS ${cs}`,
-          _severity: "danger",
-        };
-      } else {
-        return {
-          "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
-          "Malignancy Risk": "10-50%",
-          Management: "Gynecologist with gyn-oncology consultation",
-          Lesion: `Multilocular with solid component, CS ${cs}`,
-          _severity: "danger",
-        };
-      }
-    }
-    if (us_inner_wall === "irregular" || size >= 10 || cs === 4) {
-      return {
-        "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
-        "Malignancy Risk": "10-50%",
-        Management: "Gynecologist with gyn-oncology consultation; MRI may help",
-        Lesion: `Multilocular cyst, ${us_inner_wall} walls, ${size}cm, CS ${cs}`,
-        _severity: "danger",
-      };
-    }
+  } else {
     return {
       "O-RADS Category": "O-RADS US 3 - Low Risk",
       "Malignancy Risk": "1-10%",
-      Management: "6-month follow-up US",
-      Lesion: `Multilocular cyst with smooth walls, ${size}cm, CS ${cs}`,
+      Management: "Gynecologist evaluation due to size",
+      Lesion: `Classic benign lesion ${size}cm (large)`,
       _severity: "warning",
     };
   }
-
-  // Solid
-  if (us_finding === "solid") {
-    if (us_solid_contour === "irregular") {
-      return {
-        "O-RADS Category": "O-RADS US 5 - High Risk",
-        "Malignancy Risk": "≥50%",
-        Management: "Gynecologic oncologist referral",
-        Lesion: "Solid lesion with irregular contour",
-        _severity: "danger",
-      };
-    }
-    if (cs === 4) {
-      return {
-        "O-RADS Category": "O-RADS US 5 - High Risk",
-        "Malignancy Risk": "≥50%",
-        Management: "Gynecologic oncologist referral",
-        Lesion: "Solid smooth lesion with CS 4",
-        _severity: "danger",
-      };
-    }
-    if (cs === 1 || (us_shadowing === "yes" && cs < 4)) {
-      return {
-        "O-RADS Category": "O-RADS US 3 - Low Risk",
-        "Malignancy Risk": "1-10%",
-        Management: "6-month follow-up; may represent fibroma",
-        Lesion: `Solid smooth lesion, CS ${cs}${us_shadowing === "yes" ? ", shadowing" : ""}`,
-        _severity: "warning",
-      };
-    }
-    return {
-      "O-RADS Category": "O-RADS US 4 - Intermediate Risk",
-      "Malignancy Risk": "10-50%",
-      Management: "MRI for further characterization; gynecologist referral",
-      Lesion: `Solid smooth lesion, CS ${cs}`,
-      _severity: "danger",
-    };
-  }
-
-  return { Error: "Unable to classify US finding." };
 }
 
 function computeORADSMRI(vals) {

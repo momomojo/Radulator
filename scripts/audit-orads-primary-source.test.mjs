@@ -47,11 +47,17 @@ async function checkPages(file, length, digest, pages, checkFirstPageLayout) {
 // PDF points on the pinned US assessment table, page 1 (612 × 792, origin at bottom left).
 // Read each column under its actual header. In the printed table a single postmenopausal
 // cell spans the two bands above 3 cm and below 10 cm. The premenopausal cells are separate.
-function checkSimpleCystTable(items) {
+function checkAssessmentTable(items) {
   function cell(left, right, bottom, top) {
     const contents = items.filter(({ transform: [, , , , x, y] }) => left <= x && x < right && bottom <= y && y < top);
     return compact(contents.map(({ str }) => str).join(" "));
   }
+  checkSimpleCystTable(cell);
+  checkSmoothCystFollowup(cell);
+  checkIntermediateRisk(cell);
+}
+
+function checkSimpleCystTable(cell) {
   const pre = (bottom, top) => cell(403, 508, bottom, top);
   const post = (bottom, top) => cell(508, 588, bottom, top);
   assert.equal(pre(675, 697).toLowerCase(), "pre-menopausal");
@@ -102,6 +108,74 @@ function checkSimpleCystTable(items) {
   }
 }
 
+// These two named cyst types share the same US 2 management row, with separate
+// menopause columns at ≤3 cm and a single merged cell above 3 and below 10 cm.
+function checkSmoothCystFollowup(cell) {
+  const findingCell = cell(149, 295, 515, 558);
+  assert.ok(findingCell.includes(compact("Unilocular, smooth, non–simple cyst")));
+  assert.ok(findingCell.includes(compact("Bilocular, smooth cyst")));
+  const score = cell(40, 65, 536, 546);
+  assert.equal(score, "2");
+  const preSmall = cell(403, 508, 545, 560);
+  const postSmall = cell(508, 588, 545, 560);
+  const bothLarger = cell(403, 588, 521, 533);
+  assert.equal(preSmall, "None");
+  assert.equal(postSmall, compact("Follow-up US in 12 months*"));
+  assert.equal(bothLarger, compact("Follow-up US in 6 months*"));
+  const actions = new Map([
+    [preSmall, /no routine|no imaging follow-up/i], [postSmall, /(?:US|ultrasound) in 12 months/i],
+    [bothLarger, /(?:US|ultrasound) in 6 months/i],
+  ]);
+  for (const [band, label, pre, post, sizes] of [
+    [cell(295, 403, 549, 556), "≤3 cm", preSmall, postSmall, [2.99, 3]],
+    [cell(295, 403, 521, 533), ">3 cm but <10 cm", bothLarger, bothLarger, [3.01, 8, 9.99]],
+  ]) {
+    assert.equal(band, compact(label));
+    for (const us_finding of ["unilocular", "bilocular"]) {
+      for (const [us_menopausal, action] of [["premenopausal", pre], ["postmenopausal", post]]) {
+        for (const us_size of sizes) {
+          const report = ORADS.compute({ ...exam, us_finding, us_menopausal, us_size, us_solid_component: "none", us_inner_wall: "smooth" });
+          assert.ok(report["O-RADS Category"]?.startsWith("O-RADS US " + score + " - "), JSON.stringify(report));
+          assert.match(report.Management, actions.get(action), us_finding + " " + us_size + " cm " + us_menopausal);
+        }
+      }
+    }
+  }
+}
+
+// Compare each numbered descriptor/management cell of US 4 with the report
+// from that row. The alternative imaging and clinical paths must remain available.
+function checkIntermediateRisk(cell) {
+  const score = cell(40, 65, 328, 338);
+  assert.equal(score, "4");
+  const band = cell(68, 146, 316, 347);
+  assert.equal(band, compact("Intermediate Risk [10 – <50%]"));
+  const [, lower, upper] = band.match(/\[(\d+)–<(\d+)%\]/);
+  const referral = cell(403, 588, 296, 315);
+  assert.equal(referral, compact("Clinical: Gynecologist with gyn–oncologist consultation or solely by gyn–oncologist"));
+  assert.equal(cell(403, 588, 350, 370), compact("Imaging: Options include:"));
+  const imaging = [
+    [cell(403, 588, 342, 349), "• US specialist (if available) or", /(?:specialist ultrasound|ultrasound specialist|US specialist)\s*\(?if available/i],
+    [cell(403, 588, 332, 341), "• MRI (with O–RADS MRI score)† or", /MRI\s*\(?with (?:an? )?O-RADS MRI scor(?:e|ing)/i],
+    [cell(403, 588, 323, 331), "• Per gyn–oncologist protocol", /(?:gynecologic oncology|gynecologic oncologist|gyn.oncolog\w*) (?:imaging )?protocol/i],
+  ];
+  for (const [actual, literal] of imaging) assert.equal(actual, compact(literal));
+  for (const morphology of [
+    { us_finding: "unilocular", us_solid_component: "nonpapillary" },
+    { us_finding: "multilocular_3_plus", us_solid_component: "none", us_inner_wall: "smooth", us_size: 8, us_color_score: "4" },
+    { us_finding: "solid", us_solid_contour: "smooth", us_color_score: "2", us_shadowing: "no" },
+  ]) {
+    const report = ORADS.compute({ ...exam, ...morphology });
+    assert.ok(report["O-RADS Category"]?.startsWith("O-RADS US " + score + " - "), JSON.stringify(report));
+    assert.equal(report["Malignancy Risk"], lower + "% to <" + upper + "%");
+    assert.match(report.Management, /gynecologist with (?:gynecologic oncology|gyn.oncolog\w*) consultation or (?:referral to |care by |management by )?(?:a )?gynecologic oncologist/i);
+    assert.match(report.Management, /(?:options include|options for imaging).+\bor\b.+protocol/i);
+    for (const [, , output] of imaging) assert.match(report.Management, output);
+  }
+}
+
+const exam = { modality: "us", study_complete: "yes", us_ascites: "none", us_peritoneal_nodules: "none" };
+
 await Promise.all([
   checkPages("O-RADS--Ultrasound-v2022-Assessment-Categories.pdf", 260436,
     "bf1bb1ef9c181db59357bd0ecb0c0f3c4d65886618ffb49755fafef613df2ddb",
@@ -151,10 +225,11 @@ await Promise.all([
         ] },
         { start: "Typical Hydrosalpinx", end: "Endosalpingeal folds", claims: ["Anechoic, fluid–filled tubular structure"] },
       ],
-    }, checkSimpleCystTable),
+    }, checkAssessmentTable),
   checkPages("O-RADS-Ultrasound-v2022-Assessment-Categories-Algorithm.pdf", 172542,
     "7a734e1894f70424e576078674869989d959075d7a6ba904bcc25010e52d2836",
-    { 1: ["not due to other malignant or non-malignant etiologies upgrades O-RADS 3 and 4",
+    { 1: ["Bilocular = 2 locules; multilocular = ≥3 locules", "Shadowing: must be diffuse or broad to qualify; excludes refractive artifact",
+      "not due to other malignant or non-malignant etiologies upgrades O-RADS 3 and 4",
       "consider other etiologies of ascites in O-RADS categories 1 and 2"] }),
   checkPages("O-RADS-Ultrasound-v2022-Governing-Concepts.pdf", 152505,
     "93f746a69e0fcfc960af1afa8facff5da21cc9760bbfde496109baf57353738d",
@@ -266,7 +341,6 @@ assert.match(rangeInstructions, /confirm the typical descriptors, origin, size a
 assert.match(rangeInstructions, /reassess any atypical features or a presumed hemorrhagic cyst in late postmenopause \(≥5 years\) using the other lexicon descriptors/i);
 const nodulePresent = noduleField.opts.find(({ value }) => value === nodules).label;
 const ascitesPresent = fluidField.opts.find(({ value }) => value === ascites).label;
-const exam = { modality: "us", study_complete: "yes", us_ascites: "none", us_peritoneal_nodules: "none" };
 const cyst = (finding, component, wall, size) => ({
   us_finding: finding, us_solid_component: component, us_inner_wall: wall, us_size: size,
 });
@@ -402,6 +476,75 @@ const eligible = [
   ...["1", "2"].map(color => ({ ...cyst("multilocular", "solid", "", "8"), us_color_score: color })),
   ...["1", "2", "3"].map(color => solid("smooth", color)),
 ];
+// Table p. 1 and the algorithm distinguish two from ≥3 locules and broad/diffuse
+// from refractive shadowing. An explained observation and a negative examination
+// have the same morphology decision; either qualifying unexplained finding can escalate.
+function checkPeritonealDecisions(morphology, grade) {
+  for (const observations of [{}, { us_ascites: "qualifying_other_cause" }, { us_peritoneal_nodules: "other_cause" }]) {
+    const clear = ORADS.compute({ ...exam, ...morphology, ...observations });
+    assert.ok(clear["O-RADS Category"]?.startsWith("O-RADS US " + grade + " - "), JSON.stringify([morphology, clear]));
+  }
+  for (const [observations, label] of [[{ us_ascites: ascites }, ascitesPresent], [{ us_peritoneal_nodules: nodules }, nodulePresent]]) {
+    const result = ORADS.compute({ ...exam, ...morphology, ...observations });
+    if (grade === 2) investigateLow(result, 2, label);
+    else highRisk(result, label);
+  }
+}
+for (const us_color_score of ["2", "4"]) {
+  for (const [size, bi, multi] of [[8, 2, us_color_score === "2" ? 3 : 4],
+    [9.99, 2, us_color_score === "2" ? 3 : 4], [10, 3, 4], [10.01, 3, 4]]) {
+    for (const [count, grade] of [["bilocular", bi], ["multilocular_3_plus", multi]]) {
+      checkPeritonealDecisions({ ...cyst(count, "none", "smooth", size), us_color_score }, grade);
+    }
+  }
+  for (const [observations, observed] of [[{}, ""], [{ us_ascites: "qualifying_other_cause" }, "confirmed separate cause"],
+    [{ us_peritoneal_nodules: "other_cause" }, "confirmed separate cause"],
+    [{ us_ascites: ascites }, ascitesPresent], [{ us_peritoneal_nodules: nodules }, nodulePresent]]) {
+    const legacy = ORADS.compute({ ...exam, ...cyst("multilocular", "none", "smooth", 8), us_color_score, ...observations });
+    assert.equal(legacy["O-RADS Category"], undefined, JSON.stringify(legacy));
+    assert.equal(legacy["Malignancy Risk"], undefined);
+    const message = Object.values(legacy).join(" ");
+    assert.match(message, /locul/i);
+    if (observed) assert.ok(message.includes(observed), message);
+  }
+}
+for (const us_color_score of ["2", "3"]) {
+  for (const [us_shadowing, grade] of [["broad_diffuse", 3], ["edge_only", 4], ["no", 4]]) {
+    checkPeritonealDecisions({ ...solid("smooth", us_color_score), us_shadowing }, grade);
+  }
+  for (const us_shadowing of ["yes", "uncertain"]) {
+    const morphology = { ...solid("smooth", us_color_score), us_shadowing };
+    pendingGrade(ORADS.compute({ ...exam, ...morphology }), /US 3 or 4/);
+    highRisk(ORADS.compute({ ...exam, ...morphology, us_peritoneal_nodules: nodules }), nodulePresent);
+  }
+}
+for (const us_shadowing of ["broad_diffuse", "edge_only", "no", "yes"]) {
+  checkPeritonealDecisions({ ...solid("smooth", "1"), us_shadowing }, 3);
+  checkPeritonealDecisions({ ...solid("smooth", "4"), us_shadowing }, 5);
+}
+// A retained competing assessment never supplies a missing clinical descriptor.
+// Test a genuine disagreement and a shared final US 5 with the same positive finding.
+for (const [count, disputed, commonHigh] of [["bilocular", "us3_4", false],
+  ["multilocular_3_plus", "high_baseline", true]]) {
+  const raw = { ...exam, ...cyst(count, "none", "smooth", 8), us_color_score: "2",
+    us_morphology_baseline: disputed, us_peritoneal_nodules: nodules };
+  const result = ORADS.compute(raw);
+  const details = Object.values(result).join(" ");
+  assert.ok(details.includes(nodulePresent));
+  assert.match(details, /reconcil|conflict|disagree|inconsisten/i);
+  if (commonHigh) highRisk(result, nodulePresent);
+  else {
+    assert.equal(result["O-RADS Category"], undefined);
+    assert.equal(result["Malignancy Risk"], undefined);
+  }
+}
+checkPeritonealDecisions(cyst("unilocular", "nonpapillary", "", 8), 4);
+for (const count of ["bilocular", "multilocular_3_plus", "multilocular"]) {
+  for (const [us_color_score, grade] of [["2", 4], ["3", 5]]) {
+    checkPeritonealDecisions({ ...cyst(count, "nonpapillary", "", 8), us_color_score }, grade);
+  }
+}
+
 const independentlyHigh = [
   cyst("unilocular", "papillary_4_plus", "", "8"),
   ...["3", "4"].map(color => ({ ...cyst("multilocular", "solid", "", "8"), us_color_score: color })),
@@ -476,8 +619,16 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
     // qualifying peritoneal finding. Neither answer alone proves a baseline of US 5.
     for (const range of ["us3_4", "eligible_baseline"]) highRisk(assess(morphology, range), observed);
     const high = assess(morphology, "high_baseline");
-    highRisk(high, observed);
-    assert.match(Object.values(high).join(" "), /independently|morphology alone/i);
+    if (morphology.us_finding === "multilocular" && morphology.us_solid_component === "none") {
+      // Smooth septated cysts without solid tissue cannot be US 5 on morphology
+      // alone; a small bilocular cyst could still be US 2 even with these findings.
+      assert.equal(high["O-RADS Category"], undefined, JSON.stringify(high));
+      assert.ok(Object.values(high).join(" ").includes(observed));
+      assert.match(Object.values(high).join(" "), /reconcil|conflict|disagree|inconsisten/i);
+    } else {
+      highRisk(high, observed);
+      assert.match(Object.values(high).join(" "), /independently|morphology alone/i);
+    }
   }
 }
 // The ACR morphology row is fixed even if the cause of fluid or nodules is unresolved.
