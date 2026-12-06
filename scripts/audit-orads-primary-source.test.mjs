@@ -161,10 +161,10 @@ function checkIntermediateRisk(cell) {
   ];
   for (const [actual, literal] of imaging) assert.equal(actual, compact(literal));
   for (const morphology of [
-    { us_finding: "unilocular", us_solid_component: "nonpapillary" },
-    { us_finding: "multilocular_3_plus", us_solid_component: "none", us_inner_wall: "smooth", us_size: 8, us_color_score: "4" },
-    { us_finding: "solid_confirmed", us_solid_contour: "smooth", us_color_score: "2", us_shadowing: "no" },
-    { us_finding: "solid_confirmed", us_solid_contour: "smooth", us_color_score: "3", us_shadowing: "uncertain" },
+    { us_finding: "unilocular", us_solid_component: "qualified_nonpapillary" },
+    { us_finding: "multilocular_3_plus", us_solid_component: "none", us_inner_wall: "smooth", us_size: 8, us_color_score: "lesion_4" },
+    { us_finding: "solid_confirmed", us_solid_contour: "smooth", us_color_score: "lesion_2", us_shadowing: "no" },
+    { us_finding: "solid_confirmed", us_solid_contour: "smooth", us_color_score: "lesion_3", us_shadowing: "uncertain" },
   ]) {
     const report = ORADS.compute({ ...exam, ...morphology });
     assert.ok(report["O-RADS Category"]?.startsWith("O-RADS US " + score + " - "), JSON.stringify(report));
@@ -184,6 +184,9 @@ await Promise.all([
       1: [
         "must consider other etiologies of ascites in categories 1–2",
         "Solid: excludes blood products and dermoid contents; solid lesion = ≥80% solid",
+        "solid component = protrudes ≥3 mm (height) into cyst lumen off wall or septation",
+        "pp = papillary projection; subtype of solid component surrounded by fluid on 3 sides",
+        "CS = color score; degree of intralesional vascularity",
         { start: "0 Incomplete Evaluation", end: "1 Normal Ovary", claims: [
           "cannot be accurately characterized due to technical factors", "Repeat US study or MRI",
         ] },
@@ -267,7 +270,20 @@ await Promise.all([
         "Thick-walled cyst typically ≤3 cm", "with peripheral flow in premenopausal group", "No internal flow",
       ] },
       "Solid (≥80%) Lesion with at least 80% solid tissue (based on echogenicity and echotexture)",
-    ], 2: ["Peripheral flow Circumferential flow on color or power Doppler"], 3: [
+    ], 2: [
+      "Focal wall or septal thickening <3 mm in height",
+      { start: "Solid or Solid-Appearing Component", end: "Vascularity Color Score", claims: [
+        "Focal wall thickening or solid tissue arising from cyst wall/septation that protrudes into cyst cavity ≥3 mm in height",
+        "Excludes blood products and dermoid cyst contents", "May use term solid-appearing if no internal vascularity",
+        "Papillary projection As above and surrounded by fluid on 3 sides",
+      ] },
+      { start: "Vascularity Color Score", end: "Peripheral flow Circumferential flow", claims: [
+        "Numeric overall subjective assessment of lesion vascularity on color or power Doppler",
+        "CS 1 = No flow", "CS 2 = Minimal flow", "CS 3 = Moderate flow", "CS 4 = Very strong flow",
+        "Does not include flow in surrounding ovarian parenchyma",
+      ] },
+      "Peripheral flow Circumferential flow on color or power Doppler",
+    ], 3: [
       { start: "Peritoneal Fluid Physiologic", end: "Ascites Fluid extends", claims: [
         "pouch of Douglas and below uterine fundus when anteverted/anteflexed",
         "between uterus and urinary bladder when retroverted/retroflexed",
@@ -326,24 +342,44 @@ for (const fluid of ["nonqualifying", "cul_de_sac_only", "qualifying_other_cause
   assert.match(result.Management, /within 6 months/i);
   if (fluid === "nonqualifying") assert.ok(result["Peritoneal findings"].includes(nonqualifying.label));
 }
-const historical = { us_peritoneal: "other_cause" };
-// A combined explanation cannot exclude an independently unexplained nodule or ascites.
-for (const [fluid, nodularity] of [
-  ["", ""], ["nonqualifying", ""], ["qualifying_other_cause", ""], ["", "other_cause"], ["", "none"],
-  ["uncertain", "none"], ["qualifying_cause_uncertain", "none"], ["nonqualifying", "uncertain"],
-]) {
-  const pending = simpleCyst("10", "", fluid, nodularity, historical);
-  pendingGrade(pending, /US 3\b/);
+// A single current negative only describes one observation. Both separate current
+// answers supersede an older combined answer for this exam, in either entry order.
+function selectAnswer(state, field, value) {
+  const cleared = typeof field.clearOnChange === "function" ? field.clearOnChange(state, value) : field.clearOnChange;
+  return { ...state, ...Object.fromEntries((cleared || []).map(key => [key, ""])), [field.id]: value };
 }
-for (const [fluid, nodularity, expected] of [
-  ["nonqualifying", "none", 3], ["qualifying_other_cause", "none", 3],
-  ["nonqualifying", nodules, 5], ["qualifying_other_cause", nodules, 5],
-  ["", nodules, 5], [ascites, "", 5],
-]) {
-  const result = simpleCyst("10", "", fluid, nodularity, historical);
-  assert.ok(result["O-RADS Category"]?.startsWith(`O-RADS US ${expected} -`), JSON.stringify([fluid, nodularity, result]));
-  if (expected === 3) assert.match(result.Management, /within 6 months/i);
-  else highRisk(result);
+const priorFindings = [{ peritoneal: "present" }, { us_peritoneal: "us_unexplained_ascites_or_nodules" }, { us_peritoneal: "other_cause" }];
+for (const prior of priorFindings) {
+  const before = { modality: "us", study_complete: "yes", us_finding: "simple_ovarian_cyst", us_size: 10, ...prior };
+  for (const [fluid, nodularity] of [["none", "none"], ["nonqualifying", "none"], ["qualifying_other_cause", "other_cause"],
+    ["qualifying_cause_uncertain", "none"], ["none", "uncertain"], [ascites, "none"], ["qualifying_other_cause", nodules]]) {
+    const clinical = simpleCyst(10, "", fluid, nodularity);
+    const raw = ORADS.compute({ ...before, us_ascites: fluid, us_peritoneal_nodules: nodularity });
+    const observationKey = raw["Critical Finding"] ? "Critical Finding" : "Peritoneal findings";
+    const resolutionNote = / [^.]*supersede[^.]*earlier combined entry\./i;
+    assert.match(raw[observationKey], resolutionNote);
+    assert.deepEqual({ ...raw, [observationKey]: raw[observationKey].replace(resolutionNote, "") }, clinical,
+      "two current observations resolve the earlier entry without changing their clinical interpretation");
+    for (const [first, second] of [[[fluidField, fluid], [noduleField, nodularity]], [[noduleField, nodularity], [fluidField, fluid]]]) {
+      const partial = selectAnswer(before, ...first);
+      const result = ORADS.compute(partial);
+      if ([ascites, nodules].includes(first[1])) {
+        highRisk(result);
+        assert.match(Object.values(result).join(" "), /earlier|previous|prior|histor/i);
+      }
+      else {
+        pendingGrade(result, /US 3\b/);
+        assert.match(result["Peritoneal findings"], /earlier|previous|prior|histor/i);
+      }
+      assert.deepEqual(ORADS.compute(selectAnswer(partial, ...second)), raw, "fluid and nodule entry order");
+    }
+    if (fluid === ascites || nodularity === nodules) highRisk(clinical);
+    else if (fluid.includes("uncertain") || nodularity.includes("uncertain")) pendingGrade(clinical, /US 3\b/);
+    else {
+      assert.match(clinical["O-RADS Category"], /US 3\b/);
+      assert.match(clinical.Management, /gynecolog.*if not surgically excised.*within 6 months/i);
+    }
+  }
 }
 assert.equal(ORADS.fields.some(field => field.id === "us_morphology_baseline"), false,
   "The final assessment must be derived from the recorded morphology.");
@@ -352,7 +388,7 @@ const ascitesPresent = fluidField.opts.find(({ value }) => value === ascites).la
 const cyst = (finding, component, wall, size) => ({
   us_finding: finding, us_solid_component: component, us_inner_wall: wall, us_size: size,
 });
-const solid = (contour, color) => ({ us_finding: "solid_confirmed", us_solid_contour: contour, us_color_score: color });
+const solid = (contour, color) => ({ us_finding: "solid_confirmed", us_solid_contour: contour, us_color_score: color ? "lesion_" + color : "" });
 
 function deferred(result) {
   assert.ok(result.Error, JSON.stringify(result));
@@ -383,6 +419,51 @@ function highRisk(result, observed) {
   assert.match(result.Management, /referral to gynecologic oncologist/i);
   assert.match(result.Management, /imaging per gynecologic oncology protocol/i);
   if (observed) assert.ok(Object.values(result).some(text => String(text).includes(observed)), JSON.stringify(result));
+}
+
+// Verify the clinical distinctions where they are actually selected, then apply
+// those very answers to the same cyst so a label/value swap also breaks the audit.
+const componentField = ORADS.fields.find(field => field.id === "us_solid_component");
+const colorField = ORADS.fields.find(field => field.id === "us_color_score");
+const controlText = field => [field.label, field.subLabel, field.helpText].filter(Boolean).join(" ");
+const answerText = (field, value) => field.opts.find(option => option.value === value)?.label || "";
+const wallField = ORADS.fields.find(field => field.id === "us_inner_wall");
+assert.match(answerText(wallField, "irregular_lt3"), /<\s*3\s*mm/i);
+const componentText = controlText(componentField);
+assert.match(componentText, /(?:≥|at least)\s*3\s*mm/i);
+assert.match(componentText, /wall.{0,30}sept(?:um|ation|a)/i);
+assert.match(componentText, /(?:protru|project|extend).{0,125}(?:lumen|cavity)/i);
+assert.match(componentText, /exclud.{0,60}(?:blood products|clot).{0,60}dermoid/i);
+assert.match(componentText, /(?:surrounded|bordered) by fluid on (?:3|three) sides/i);
+assert.match(controlText(colorField), /(?:lesion vascularity|vascularity (?:of|throughout|within) the (?:whole )?lesion|flow (?:in|within) the lesion|intralesional)/i);
+assert.match(controlText(colorField), /(?:exclud|ignore|do not (?:include|count)).{0,55}(?:surrounding )?ovarian parenchym/i);
+assert.match(answerText(componentField, "excluded_contents"), /(?:clot|blood products).*dermoid/i);
+assert.match(answerText(colorField, "parenchymal_only"), /(?:surrounding|parenchym).*(?:only|flow)|(?:only|confined to).*(?:surrounding|parenchym)/i);
+const unilocular = { ...exam, us_finding: "unilocular", us_size: 8, us_inner_wall: "smooth" };
+for (const [component, grade, wording] of [["excluded_contents", 2, /clot|blood products/i],
+  ["qualified_pp_1_3", 4, /1\s*[-–]\s*3|1 to 3/], ["qualified_pp_4_plus", 5, /≥\s*4|4 or more|at least 4/i]]) {
+  assert.match(answerText(componentField, component), wording);
+  const report = ORADS.compute({ ...unilocular, us_solid_component: component });
+  assert.ok(report["O-RADS Category"]?.startsWith("O-RADS US " + grade + " - "), JSON.stringify(report));
+  if (grade === 2) assert.match(report.Management, /in 6 months/i);
+  if (grade === 5) highRisk(report);
+}
+const irregularNoTissue = ORADS.compute({ ...unilocular, us_inner_wall: "irregular_lt3", us_solid_component: "excluded_contents" });
+assert.match(irregularNoTissue["O-RADS Category"], /US 3\b/);
+highRisk(ORADS.compute({ ...unilocular, us_solid_component: "qualified_pp_4_plus", us_color_score: "lesion_1" }));
+for (const [score, wording] of [["lesion_1", /no (?:lesion )?flow/i], ["lesion_2", /minimal/i],
+  ["lesion_3", /moderate/i], ["lesion_4", /very strong/i]]) assert.match(answerText(colorField, score), wording);
+const vascularLesion = { ...unilocular, us_finding: "bilocular", us_solid_component: "qualified_solid" };
+for (const [color, grade] of [["parenchymal_only", 4], ["lesion_1", 4], ["lesion_2", 4], ["lesion_3", 5], ["lesion_4", 5]]) {
+  const report = ORADS.compute({ ...vascularLesion, us_color_score: color });
+  assert.ok(report["O-RADS Category"]?.startsWith("O-RADS US " + grade + " - "), JSON.stringify(report));
+  if (grade === 5) highRisk(report);
+}
+for (const input of [{ ...unilocular, us_solid_component: "papillary_4_plus" },
+  { ...vascularLesion, us_color_score: "3" }, { ...unilocular, us_inner_wall: "irregular", us_solid_component: "none" }]) {
+  const old = ORADS.compute(input);
+  assert.equal(old["O-RADS Category"], undefined, JSON.stringify(old));
+  assert.equal(old["Malignancy Risk"], undefined);
 }
 
 // A numeric score requires an applicable target or the explicit technical indication
@@ -464,9 +545,9 @@ for (const pattern of ["follicle", "corpus_luteum"]) {
   const typical = { ...exam, us_finding: "physiologic", us_physiologic_pattern: pattern, us_menopausal: "premenopausal", us_size: 3 };
   verifyNormal(typical);
   // The older color-score question did not identify where lesion flow was seen.
-  deferred(ORADS.compute({ ...typical, us_color_score: "3" }));
+  deferred(ORADS.compute({ ...typical, us_color_score: "lesion_3" }));
   for (const discordant of [{ us_menopausal: "postmenopausal" }, { us_menopausal: "" }, { us_size: "" },
-    { us_size: 3.01 }, { us_physiologic_pattern: "uncertain" }, { us_solid_component: "papillary_4_plus" }]) {
+    { us_size: 3.01 }, { us_physiologic_pattern: "uncertain" }, { us_solid_component: "qualified_pp_4_plus" }]) {
     deferred(ORADS.compute({ ...typical, ...discordant }));
   }
 }
@@ -477,11 +558,11 @@ const establishedLow = [
 const eligible = [
   cyst("unilocular", "none", "smooth", "10"),
   cyst("multilocular", "none", "smooth", "10"),
-  cyst("unilocular", "none", "irregular", "8"),
-  cyst("multilocular", "none", "irregular", "8"),
-  cyst("unilocular", "papillary_1_3", "", "8"),
-  cyst("unilocular", "solid", "", "8"),
-  ...["1", "2"].map(color => ({ ...cyst("multilocular", "solid", "", "8"), us_color_score: color })),
+  cyst("unilocular", "none", "irregular_lt3", "8"),
+  cyst("multilocular", "none", "irregular_lt3", "8"),
+  cyst("unilocular", "qualified_pp_1_3", "", "8"),
+  cyst("unilocular", "qualified_solid", "", "8"),
+  ...["1", "2"].map(color => ({ ...cyst("multilocular", "qualified_solid", "", "8"), us_color_score: "lesion_" + color })),
   ...["1", "2", "3"].map(color => solid("smooth", color)),
 ];
 // Table p. 1 and the algorithm distinguish two from ≥3 locules and broad/diffuse
@@ -498,17 +579,17 @@ function checkPeritonealDecisions(morphology, grade) {
     else highRisk(result, label);
   }
 }
-for (const us_color_score of ["2", "4"]) {
-  for (const [size, bi, multi] of [[8, 2, us_color_score === "2" ? 3 : 4],
-    [9.99, 2, us_color_score === "2" ? 3 : 4], [10, 3, 4], [10.01, 3, 4]]) {
+for (const cs of ["2", "4"]) {
+  for (const [size, bi, multi] of [[8, 2, cs === "2" ? 3 : 4],
+    [9.99, 2, cs === "2" ? 3 : 4], [10, 3, 4], [10.01, 3, 4]]) {
     for (const [count, grade] of [["bilocular", bi], ["multilocular_3_plus", multi]]) {
-      checkPeritonealDecisions({ ...cyst(count, "none", "smooth", size), us_color_score }, grade);
+      checkPeritonealDecisions({ ...cyst(count, "none", "smooth", size), us_color_score: "lesion_" + cs }, grade);
     }
   }
   for (const [observations, observed] of [[{}, ""], [{ us_ascites: "qualifying_other_cause" }, "confirmed separate cause"],
     [{ us_peritoneal_nodules: "other_cause" }, "confirmed separate cause"],
     [{ us_ascites: ascites }, ascitesPresent], [{ us_peritoneal_nodules: nodules }, nodulePresent]]) {
-    const legacy = ORADS.compute({ ...exam, ...cyst("multilocular", "none", "smooth", 8), us_color_score, ...observations });
+    const legacy = ORADS.compute({ ...exam, ...cyst("multilocular", "none", "smooth", 8), us_color_score: "lesion_" + cs, ...observations });
     assert.equal(legacy["O-RADS Category"], undefined, JSON.stringify(legacy));
     assert.equal(legacy["Malignancy Risk"], undefined);
     const message = Object.values(legacy).join(" ");
@@ -533,13 +614,13 @@ for (const us_shadowing of ["broad_diffuse", "edge_only", "no", "yes"]) {
 // A current diagnostic examination with two plausible observed features takes
 // the higher of those two categories. Unrecorded descriptors do not establish either.
 for (const [size, color, grade] of [[8, "2", 3], [8, "4", 4], [10, "2", 4]]) {
-  checkPeritonealDecisions({ ...cyst("septated_count_uncertain", "none", "smooth", size), us_color_score: color }, grade);
+  checkPeritonealDecisions({ ...cyst("septated_count_uncertain", "none", "smooth", size), us_color_score: "lesion_" + color }, grade);
 }
-const papillaryDoubt = cyst("unilocular", "solid_type_uncertain", "", 8);
+const papillaryDoubt = cyst("unilocular", "qualified_pp_uncertain", "", 8);
 checkPeritonealDecisions(papillaryDoubt, 5);
 assert.match(Object.values(ORADS.compute({ ...exam, ...papillaryDoubt })).join(" "), /higher.risk|higher.*category/i);
 for (const morphology of [solid("", "1"), { ...solid("smooth", ""), us_shadowing: "broad_diffuse" },
-  { ...cyst("multilocular_3_plus", "", "smooth", 8), us_color_score: "3" }]) {
+  { ...cyst("multilocular_3_plus", "", "smooth", 8), us_color_score: "lesion_3" }]) {
   const pending = ORADS.compute({ ...exam, ...morphology });
   pendingGrade(pending, /US 3 or 5|at least US 3|US 3 or higher/i);
   assert.doesNotMatch(pending["Morphology assessment"], /\b4\b/);
@@ -554,16 +635,16 @@ assert.doesNotMatch(technical.Management, /oncolog/i);
 const unknownPeritoneum = ORADS.compute({ ...uncertainShadow, us_peritoneal_nodules: "uncertain" });
 pendingGrade(unknownPeritoneum, /US 4 on morphology/);
 
-checkPeritonealDecisions(cyst("unilocular", "nonpapillary", "", 8), 4);
+checkPeritonealDecisions(cyst("unilocular", "qualified_nonpapillary", "", 8), 4);
 for (const count of ["bilocular", "multilocular_3_plus", "multilocular"]) {
-  for (const [us_color_score, grade] of [["2", 4], ["3", 5]]) {
-    checkPeritonealDecisions({ ...cyst(count, "nonpapillary", "", 8), us_color_score }, grade);
+  for (const [cs, grade] of [["2", 4], ["3", 5]]) {
+    checkPeritonealDecisions({ ...cyst(count, "qualified_nonpapillary", "", 8), us_color_score: "lesion_" + cs }, grade);
   }
 }
 
 const independentlyHigh = [
-  cyst("unilocular", "papillary_4_plus", "", "8"),
-  ...["3", "4"].map(color => ({ ...cyst("multilocular", "solid", "", "8"), us_color_score: color })),
+  cyst("unilocular", "qualified_pp_4_plus", "", "8"),
+  ...["3", "4"].map(color => ({ ...cyst("multilocular", "qualified_solid", "", "8"), us_color_score: "lesion_" + color })),
   solid("irregular", "1"),
   solid("smooth", "4"),
   solid("", "4"), // Smooth CS 4 and irregular at any color score both independently establish US 5.
@@ -613,7 +694,7 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
     const low = assess(smooth, historical);
     investigateLow(low, 2, observed);
     if (historical) assert.ok(low["Historical morphology entry"], "retain prior input separately from current morphology");
-    const leftoverColor = assess({ ...smooth, us_color_score: "3" }, historical);
+    const leftoverColor = assess({ ...smooth, us_color_score: "lesion_3" }, historical);
     assert.ok(Object.values(leftoverColor).join(" ").includes(observed));
     if (leftoverColor["O-RADS Category"]) investigateLow(leftoverColor, 2, observed);
     else {
@@ -625,7 +706,7 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
     assert.equal(clear["O-RADS Category"], undefined);
     assert.equal(clear["Malignancy Risk"], undefined);
 
-    const contradiction = assess({ ...cyst("unilocular", "papillary_1_3", "", 8), us_solid_contour: "smooth" }, historical);
+    const contradiction = assess({ ...cyst("unilocular", "qualified_pp_1_3", "", 8), us_solid_contour: "smooth" }, historical);
     assert.equal(contradiction["O-RADS Category"], undefined);
     assert.equal(contradiction["Malignancy Risk"], undefined);
     const observations = Object.values(contradiction).join(" ");
@@ -665,11 +746,11 @@ for (const [observations, label] of [[{ us_ascites: ascites }, ascitesPresent], 
 // demonstrates which examination actually established the ACR solid-lesion definition.
 for (const [features, observations, observed, currentGrade] of [
   [{ us_solid_contour: "smooth" }, { us_peritoneal_nodules: nodules }, nodulePresent, 5],
-  [{ us_solid_contour: "smooth", us_color_score: "2", us_shadowing: "broad_diffuse" }, { us_ascites: ascites }, ascitesPresent, 5],
+  [{ us_solid_contour: "smooth", us_color_score: "lesion_2", us_shadowing: "broad_diffuse" }, { us_ascites: ascites }, ascitesPresent, 5],
   [{ us_solid_contour: "irregular" }, {}, "", 5],
-  [{ us_color_score: "4" }, {}, "", 5],
-  [{ us_solid_contour: "smooth", us_color_score: "2", us_shadowing: "broad_diffuse" }, {}, "", 3],
-  [{ us_solid_contour: "smooth", us_color_score: "2", us_shadowing: "no" }, {}, "", 4],
+  [{ us_color_score: "lesion_4" }, {}, "", 5],
+  [{ us_solid_contour: "smooth", us_color_score: "lesion_2", us_shadowing: "broad_diffuse" }, {}, "", 3],
+  [{ us_solid_contour: "smooth", us_color_score: "lesion_2", us_shadowing: "no" }, {}, "", 4],
 ]) {
   const input = { ...exam, ...solidTarget, ...features, ...observations };
   const current = ORADS.compute(input);
@@ -698,9 +779,9 @@ for (const observations of [{}, { us_ascites: "qualifying_other_cause" }, { us_p
 // The reported grade is final only after determining whether the peritoneal criterion applies.
 for (const [grade, morphology] of [
   [3, cyst("unilocular", "none", "smooth", 10)], [3, cyst("unilocular", "none", "smooth", 10.01)],
-  [3, cyst("unilocular", "none", "irregular", 8)],
-  [4, cyst("multilocular", "none", "irregular", 8)], [4, cyst("unilocular", "papillary_1_3", "", 8)],
-  [4, { ...cyst("multilocular", "solid", "", 8), us_color_score: "2" }],
+  [3, cyst("unilocular", "none", "irregular_lt3", 8)],
+  [4, cyst("multilocular", "none", "irregular_lt3", 8)], [4, cyst("unilocular", "qualified_pp_1_3", "", 8)],
+  [4, { ...cyst("multilocular", "qualified_solid", "", 8), us_color_score: "lesion_2" }],
   [3, solid("smooth", "1")], [4, { ...solid("smooth", "2"), us_shadowing: "no" }],
 ]) {
   for (const finding of [{ us_ascites: "qualifying_cause_uncertain" }, { us_peritoneal_nodules: "present_cause_uncertain" }]) {
@@ -720,7 +801,7 @@ for (const [grade, morphology] of [
 for (const [morphology, possible, discriminator] of [
   [cyst("multilocular", "none", "smooth", 10), /US 3 or 4/, /locules/i],
   [{ ...solid("smooth", "2"), us_shadowing: "yes" }, /US 3 or 4/, /broad or diffuse.*artifact/i],
-  [cyst("unilocular", "solid", "", 8), /US 4 or 5/, /papillary projections/i],
+  [cyst("unilocular", "qualified_solid", "", 8), /US 4 or 5/, /papillary projections/i],
 ]) {
   const clear = ORADS.compute({ ...exam, ...morphology });
   pendingGrade(clear, possible);

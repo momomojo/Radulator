@@ -108,7 +108,7 @@ Key concepts:
     {
       id: "us_finding",
       label: "Primary US Finding",
-      subLabel: "On a diagnostic study, if two observed imaging features cannot be distinguished, use the feature with the higher O-RADS risk category. If a required feature was not assessed, obtain or report the missing information.",
+      subLabel: "On a diagnostic study, if two observed imaging features cannot be distinguished, use the feature with the higher O-RADS risk category. If a required feature was not assessed, obtain or report the missing information. A complete septum extends from wall to wall in all planes. An incomplete septum does not create another locule.",
       type: "radio",
       showIf: diagnosticUS,
       clearOnChange: usLesionFields,
@@ -124,9 +124,9 @@ Key concepts:
           label:
             "Suspected classic benign lesion — subtype-specific ACR assessment required",
         },
-        { value: "unilocular", label: "Unilocular non-simple cyst" },
+        { value: "unilocular", label: "Unilocular non-simple cyst (one locule, no complete septum)" },
         { value: "bilocular", label: "Bilocular cyst (2 locules, one complete septation)" },
-        { value: "multilocular_3_plus", label: "Multilocular cyst (3 or more locules)" },
+        { value: "multilocular_3_plus", label: "Multilocular cyst (3 or more locules, at least 2 complete septations)" },
         { value: "septated_count_uncertain", label: "Septated cyst assessed, uncertain between 2 and 3 or more locules" },
         { value: "solid_confirmed", label: "Primarily solid adnexal lesion (at least 80% solid, excluding blood products and dermoid contents)" },
       ],
@@ -149,7 +149,7 @@ Key concepts:
     {
       id: "us_size",
       label: "Lesion Size (cm)",
-      helpText: "Enter the single largest lesion diameter in centimeters.",
+      subLabel: "Enter the single largest lesion diameter in centimeters, measured in any plane.",
       step: "any",
       clearOnChange: ["us_morphology_baseline"],
       type: "number",
@@ -163,6 +163,7 @@ Key concepts:
     {
       id: "us_inner_wall",
       label: "Inner Wall/Septation Morphology",
+      subLabel: "Assess the inner surface of the cyst wall and septa. Smooth means an even margin. Irregular means an uneven margin with a focal protrusion less than 3 mm high. Evaluate a protrusion measuring 3 mm or more using the solid-component question.",
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
@@ -171,15 +172,16 @@ Key concepts:
           isSeptated(vals.us_finding)),
       opts: [
         { value: "smooth", label: "Smooth" },
-        { value: "irregular", label: "Irregular" },
+        { value: "irregular_lt3", label: "Irregular inner wall or septum with thickening <3 mm high" },
       ],
     },
 
     // US SOLID COMPONENT
     {
       id: "us_solid_component",
-      label: "Solid Component (≥3mm)",
-      clearOnChange: (vals, next) => vals.us_finding === "unilocular" && next === "none"
+      label: "Solid or solid-appearing component of the cyst",
+      subLabel: "Qualifying tissue protrudes at least 3 mm from the cyst wall or a septum into the lumen. It may be avascular. Exclude blood products, clot and dermoid contents. A papillary projection is a qualifying protrusion surrounded by fluid on three sides. If the features suggest a classic benign lesion, use the ACR Classic Benign Lesions table before applying this general morphology pathway.",
+      clearOnChange: (vals, next) => vals.us_finding === "unilocular" && ["none", "excluded_contents"].includes(next)
         ? ["us_morphology_baseline", "us_color_score"] : ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
@@ -187,12 +189,13 @@ Key concepts:
         (vals.us_finding === "unilocular" ||
           isSeptated(vals.us_finding)),
       opts: [
-        { value: "none", label: "None" },
-        { value: "papillary_1_3", label: "Papillary projections (1-3)" },
-        { value: "papillary_4_plus", label: "Papillary projections (≥4)" },
-        { value: "nonpapillary", label: "Solid component present, confirmed nonpapillary" },
-        { value: "solid_type_uncertain", label: "Solid component assessed, uncertain whether there are at least 4 papillary projections", showIf: vals => vals.us_finding === "unilocular" },
-        { value: "solid", label: "Solid component present", showIf: vals => isSeptated(vals.us_finding) },
+        { value: "none", label: "No qualifying solid component" },
+        { value: "excluded_contents", label: "Only clot, other blood products or dermoid contents, with no qualifying solid component (classic benign pattern considered separately)" },
+        { value: "qualified_pp_1_3", label: "Papillary projections (1-3)" },
+        { value: "qualified_pp_4_plus", label: "Papillary projections (≥4)" },
+        { value: "qualified_nonpapillary", label: "Solid component present, confirmed nonpapillary" },
+        { value: "qualified_pp_uncertain", label: "Solid component assessed, uncertain whether there are at least 4 papillary projections", showIf: vals => vals.us_finding === "unilocular" },
+        { value: "qualified_solid", label: "Qualifying solid component present", showIf: vals => isSeptated(vals.us_finding) },
       ],
     },
 
@@ -200,6 +203,7 @@ Key concepts:
     {
       id: "us_solid_contour",
       label: "Solid Lesion Outer Contour",
+      subLabel: "Assess the external margin. A uniform, even contour is smooth. An uneven or lobulated contour is irregular.",
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) => diagnosticUS(vals) && isSolidUS(vals.us_finding),
@@ -213,18 +217,20 @@ Key concepts:
     {
       id: "us_color_score",
       label: "Color Score (Doppler Vascularity)",
+      subLabel: "Use color or power Doppler to assess vascularity throughout the whole lesion, including its wall, septa and solid tissue. Exclude flow in surrounding ovarian parenchyma.",
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
         diagnosticUS(vals) &&
         (isSeptated(vals.us_finding) ||
           isSolidUS(vals.us_finding) ||
-          (vals.us_solid_component && vals.us_solid_component !== "none")),
+          (vals.us_finding === "unilocular" && vals.us_solid_component && !["none", "excluded_contents"].includes(vals.us_solid_component))),
       opts: [
-        { value: "1", label: "CS 1 - No flow" },
-        { value: "2", label: "CS 2 - Minimal flow" },
-        { value: "3", label: "CS 3 - Moderate flow" },
-        { value: "4", label: "CS 4 - Very strong flow" },
+        { value: "lesion_1", label: "CS 1 - No flow in the lesion" },
+        { value: "parenchymal_only", label: "CS 1 - No flow in the assessed lesion, including its wall and septa. Flow is confined to surrounding ovarian parenchyma" },
+        { value: "lesion_2", label: "CS 2 - Minimal flow" },
+        { value: "lesion_3", label: "CS 3 - Moderate flow" },
+        { value: "lesion_4", label: "CS 4 - Very strong flow" },
       ],
     },
 
@@ -232,6 +238,7 @@ Key concepts:
     {
       id: "us_shadowing",
       label: "Acoustic Shadowing",
+      subLabel: "Qualifying shadowing is broad or diffuse attenuation behind the lesion. A narrow linear refractive artifact at or within its edge does not qualify.",
       clearOnChange: ["us_morphology_baseline"],
       type: "radio",
       showIf: (vals) =>
@@ -343,7 +350,6 @@ Key concepts:
       id: "us_ascites",
       label: "Peritoneal fluid and ascites on ultrasound",
       subLabel: "For an anteverted or anteflexed uterus, fluid confined to the cul-de-sac below the fundus can be physiologic. Qualifying ascites extends beyond the cul-de-sac above the fundus. With a retroverted or retroflexed uterus, fluid confined between the uterus and urinary bladder can be physiologic. Qualifying ascites extends anterior and superior to the uterus. Select uncertain if the extent cannot be assessed.",
-      clearOnChange: ["us_peritoneal", "peritoneal"],
       type: "radio",
       showIf: (vals) => vals.modality === "us" && Boolean(vals.study_complete),
       opts: ascitesOptions,
@@ -352,7 +358,6 @@ Key concepts:
       id: "us_peritoneal_nodules",
       label: "Peritoneal nodules on ultrasound",
       subLabel: "Look for nodularity or focal thickening along the peritoneal lining or the serosal surface of the bowel.",
-      clearOnChange: ["us_peritoneal", "peritoneal"],
       type: "radio",
       showIf: (vals) => vals.modality === "us" && Boolean(vals.study_complete),
       opts: noduleOptions,
@@ -425,6 +430,10 @@ Key concepts:
     {
       t: "ACR O-RADS US v2022 Assessment Categories (page 1) and Classic Benign Lesions (page 2).",
       u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf",
+    },
+    {
+      t: "ACR O-RADS US v2022 Lexicon, lesion morphology and vascularity (pages 1–2).",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Lexicon.pdf",
     },
     {
       t: "ACR O-RADS Ultrasound Resources.",

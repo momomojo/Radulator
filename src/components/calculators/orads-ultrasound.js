@@ -197,27 +197,29 @@ function peritonealAssessment(vals) {
   const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
   const earlier = [vals.us_peritoneal, vals.peritoneal].filter(Boolean);
   const priorAbnormalOrUnknown = earlier.some(value => value !== "none");
-  const reconfirm = vals.us_peritoneal === "other_cause"
-    ? "The earlier answer recorded a separate cause without identifying which finding it explained. Reconfirm ascites and peritoneal nodules separately."
-    : "The earlier answer does not establish which finding qualified or its cause. Reconfirm ascites and peritoneal nodules separately.";
+  const priorFinding = earlier.includes("other_cause")
+    ? "The earlier answer recorded a separate cause without identifying which finding it explained."
+    : earlier.some(value => ["present", "us_unexplained_ascites_or_nodules"].includes(value))
+      ? "The earlier combined answer recorded ascites or nodules without separate assessments."
+      : "The earlier answer does not establish which finding qualified or its cause.";
 
   if (!fluid && !nodules) {
     if (earlier.length === 0) return { state: "missing", observation: "" };
-    if (priorAbnormalOrUnknown) return { state: "unconfirmed", observation: reconfirm };
+    if (priorAbnormalOrUnknown) return { state: "unconfirmed", observation: `${priorFinding} Reconfirm ascites and peritoneal nodules separately.` };
     return { state: "clear", observation: "No ascites or peritoneal nodules were recorded." };
   }
 
-  const fluidText = fluid === "cul_de_sac_only" ? "Fluid confined to the cul-de-sac (does not meet the O-RADS ascites definition)"
-    : ascitesOptions.find(({ value }) => value === fluid)?.label ?? "Confirm whether qualifying ascites is present and its cause";
-  const noduleText = noduleOptions.find(({ value }) => value === nodules)?.label ?? "Confirm whether peritoneal nodules are present and their cause";
-  const observation = `${fluidText}. ${noduleText}.`;
+  const fluidLabel = fluid === "cul_de_sac_only" ? "Fluid confined to the cul-de-sac (does not meet the O-RADS ascites definition)"
+    : ascitesOptions.find(({ value }) => value === fluid)?.label;
+  const noduleLabel = noduleOptions.find(({ value }) => value === nodules)?.label;
+  const partialHistory = priorAbnormalOrUnknown && !(fluidLabel && noduleLabel);
+  const current = `${fluidLabel || "Confirm whether qualifying ascites is present and its cause"}. ${noduleLabel || "Confirm whether peritoneal nodules are present and their cause"}.`;
+  let observation = current;
+  if (partialHistory) observation += ` ${priorFinding} Complete the remaining separate assessment.`;
+  else if (priorAbnormalOrUnknown) observation += " The current separate assessments supersede the earlier combined entry.";
   if (fluid === "qualifying_unexplained" || nodules === "unexplained") return { state: "positive", observation };
-
+  if (partialHistory) return { state: "unconfirmed", observation };
   const clear = ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(fluid) && ["none", "other_cause"].includes(nodules);
-  const earlierPositive = earlier.includes("present") || earlier.includes("us_unexplained_ascites_or_nodules");
-  if (earlierPositive || (priorAbnormalOrUnknown && (!fluid || !nodules))) {
-    return { state: "unconfirmed", observation: `${observation} ${reconfirm}` };
-  }
   return { state: clear ? "clear" : "uncertain", observation };
 }
 
@@ -238,7 +240,7 @@ function earlierSolidDetails(vals) {
     edge_only: "refractive edge artifact only", uncertain: "uncertain between broad/diffuse shadowing and edge artifact" };
   if (vals.us_shadowing) parts.push(Object.hasOwn(shadows, vals.us_shadowing) ? shadows[vals.us_shadowing] : "unrecognized shadowing entry");
   if (vals.us_inner_wall) parts.push(["smooth", "irregular"].includes(vals.us_inner_wall) ? `${vals.us_inner_wall} cyst wall or septation` : "unrecognized cyst wall entry");
-  const components = { none: "no cyst solid component", solid: "cyst solid component present", nonpapillary: "nonpapillary solid component",
+  const components = { excluded_contents: "only blood products or dermoid contents without qualifying solid tissue", none: "no cyst solid component", solid: "cyst solid component present", nonpapillary: "nonpapillary solid component",
     papillary_1_3: "1–3 papillary projections", papillary_4_plus: "at least 4 papillary projections", solid_type_uncertain: "papillary count uncertain" };
   if (vals.us_solid_component) parts.push(Object.hasOwn(components, vals.us_solid_component) ? components[vals.us_solid_component] : "unrecognized cyst solid-component entry");
   if (vals.us_physiologic_pattern) parts.push(["follicle", "corpus_luteum"].includes(vals.us_physiologic_pattern)
@@ -246,8 +248,52 @@ function earlierSolidDetails(vals) {
   return { Lesion: lesion, ...(parts.length > 0 && { "Earlier lesion descriptors": parts.join(". ") }) };
 }
 
-export function assessUltrasound(vals) {
+const QUALIFIED_COMPONENTS = { qualified_pp_1_3: "papillary_1_3", qualified_pp_4_plus: "papillary_4_plus",
+  qualified_nonpapillary: "nonpapillary", qualified_solid: "solid", qualified_pp_uncertain: "solid_type_uncertain" };
+const LESION_COLOR = { lesion_1: "1", lesion_2: "2", lesion_3: "3", lesion_4: "4", parenchymal_only: "1" };
+
+// Earlier positive answers did not distinguish the ACR criteria from mimics.
+// They can flag a discordant record, but cannot establish qualifying tissue or flow.
+function readUSDescriptors(raw) {
+  const vals = { ...raw };
+  const history = [];
+  const cyst = raw.us_finding === "unilocular" || isSeptated(raw.us_finding);
+  const component = raw.us_solid_component;
+  if (Object.hasOwn(QUALIFIED_COMPONENTS, component)) vals.us_solid_component = QUALIFIED_COMPONENTS[component];
+  else if (component === "excluded_contents" && cyst) vals.us_solid_component = "none";
+  else if (cyst && Object.values(QUALIFIED_COMPONENTS).includes(component)) {
+    vals.us_solid_component = "";
+    history.push("The earlier cyst component entry did not distinguish qualifying tissue from blood products or dermoid contents, or confirm the three-sided fluid criterion for papillae. Reassess the component.");
+  }
+  if (raw.us_inner_wall === "irregular_lt3") vals.us_inner_wall = "irregular";
+  else if (cyst && raw.us_inner_wall === "irregular") {
+    vals.us_inner_wall = "";
+    if (component === "none") vals.us_solid_component = "";
+    history.push("Reassess the earlier irregular wall or septum and measure the height of the focal thickening to distinguish irregularity from a qualifying solid component.");
+  }
+  if (Object.hasOwn(LESION_COLOR, raw.us_color_score)) vals.us_color_score = LESION_COLOR[raw.us_color_score];
+  else if (["2", "3", "4"].includes(String(raw.us_color_score)) && (cyst || isSolidUS(raw.us_finding))) {
+    // A positive color value retained on a unilocular record with no component
+    // still requires reconciliation. It is never evidence for a higher score.
+    if (raw.us_finding !== "unilocular" || (component && component !== "none" && component !== "excluded_contents")) vals.us_color_score = "";
+    history.push(`Earlier CS ${raw.us_color_score} did not localize flow to the lesion. Reassess whole-lesion Doppler separately from surrounding ovarian blood flow.`);
+  }
+  return { vals, history };
+}
+
+export function assessUltrasound(raw) {
+  const { vals, history } = readUSDescriptors(raw);
   const result = ultrasoundResult(vals);
+  if (history.length) {
+    if (result.Error) result.Error += " " + history.join(" ");
+    else result["Earlier US descriptors"] = history.join(" ");
+  }
+  if (raw.us_solid_component === "excluded_contents" && (vals.us_finding === "unilocular" || isSeptated(vals.us_finding)) && diagnosticUS(vals) && !result.Error) {
+    result["Cyst contents"] = "Only clot, other blood products or dermoid contents were recorded. The general morphology assessment assumes a typical classic benign lesion was considered separately.";
+  }
+  if (raw.us_color_score === "parenchymal_only" && !result.Error) {
+    result["Doppler assessment"] = "No flow in the assessed lesion (CS 1). Flow is confined to the surrounding ovarian parenchyma.";
+  }
   if (vals.us_finding === "solid") {
     const earlier = earlierSolidDetails(vals);
     if (result.Error) result.Error += " " + Object.values(earlier).join(". ");
