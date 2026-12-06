@@ -280,12 +280,12 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.locator("#us_finding-simple_ovarian_cyst:checked")).toHaveCount(0);
       await expect(page.locator("#us_size")).toHaveCount(0);
       await separateFindings(page, "qualifying_other_cause", "unexplained");
-      for (const eligibility of ["", "uncertain", "ectopic", "no_assessable_target", "applicable"]) {
+      for (const eligibility of ["", "uncertain", "ectopic", "no_assessable_target", "corrected_applicable"]) {
         if (eligibility) await choose(page, "us_simple_applicability-" + eligibility);
         await calculate(page);
         await expect(result(page)).toContainText(/ascites.*separate cause/i);
         await expect(result(page)).toContainText(/nodules.*no other identified cause/i);
-        if (eligibility !== "applicable") {
+        if (eligibility !== "corrected_applicable") {
           await expect(result(page)).not.toContainText(/O-RADS Category:|malignancy risk:|repeat ultrasound or MRI/i);
           await expect(result(page)).toContainText(["ectopic", "no_assessable_target"].includes(eligibility) ? /not applicable/i : /pending/i);
         }
@@ -298,6 +298,83 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/nodules.*no other identified cause/i);
       await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:/i);
     });
+
+    for (const [start, exclusion, diagnosis, next, olderPositive] of [
+      ["simple", "ectopic", /ectopic pregnancy/i, "normal", false],
+      ["technical", "pid", /pelvic inflammatory disease/i, "solid", false],
+      ["simple", "ectopic", /ectopic pregnancy/i, "unilocular", true],
+      ["simple", "applicable", null, "classic_benign", true],
+    ]) {
+      test(`changing ${start} to ${next} preserves its earlier ${exclusion} decision and unconfirmed exam history`, async ({ page, context, browserName }) => {
+        await choose(page, "modality-us");
+        await choose(page, start === "technical" ? "study_complete-us_simple_technical" : "study_complete-yes");
+        if (olderPositive) {
+          await choose(page, "us_finding-unilocular");
+          await choose(page, "peritoneal-present");
+        }
+        if (start === "simple") await choose(page, "us_finding-simple_ovarian_cyst");
+        await choose(page, "us_simple_applicability-" + exclusion);
+        if (start === "technical") await choose(page, "study_complete-yes");
+        await choose(page, "us_finding-" + next);
+        await calculate(page);
+        const required = [/(?:pending|not applicable)/i];
+        if (diagnosis) required.push(diagnosis, /(?:clinical|assess|confirm|eligib)/i);
+        if (olderPositive) required.push(/earlier combined answer recorded ascites or nodules/i);
+        const excluded = [/O-RADS Category:|Malignancy Risk:/i];
+        for (const text of required) await expect(result(page)).toContainText(text);
+        for (const text of excluded) await expect(result(page)).not.toContainText(text);
+        if (browserName === "chromium" && (next === "normal" || next === "unilocular" || next === "classic_benign")) {
+          await checkReports(page, context, required, excluded);
+        }
+        if (olderPositive) {
+          await choose(page, "us_ascites-none");
+          await calculate(page);
+          await expect(result(page)).toContainText(/earlier combined answer recorded ascites or nodules/i);
+          await expect(result(page)).not.toContainText("O-RADS Category:");
+          await choose(page, "us_peritoneal_nodules-none");
+          await calculate(page);
+          await expect(result(page)).toContainText(/separate assessments supersede the earlier combined entry/i);
+          if (diagnosis) await expect(result(page)).toContainText(diagnosis);
+          await expect(result(page)).not.toContainText(/O-RADS Category:|earlier combined answer recorded ascites or nodules/i);
+        }
+      });
+    }
+
+    for (const resolution of ["corrected_applicable", "different_target_applicable"]) {
+      test(`a prior ectopic diagnosis needs explicit ${resolution} before a diagnostic simple cyst can be graded`, async ({ page }) => {
+        await simple(page, "premenopausal", "10", "");
+        await page.locator("#us_lesion_number").fill("1");
+        await choose(page, "us_simple_applicability-ectopic");
+        await choose(page, "us_finding-normal");
+        await calculate(page);
+        await expect(result(page)).toContainText(/ectopic pregnancy/i);
+        await expect(result(page)).not.toContainText("O-RADS Category:");
+        if (resolution === "different_target_applicable") await page.locator("#us_lesion_number").fill("2");
+        await choose(page, "us_finding-simple_ovarian_cyst");
+        await page.locator("#us_size").fill("10");
+        await separateFindings(page);
+        await calculate(page);
+        await expect(result(page)).toContainText(/ectopic pregnancy/i);
+        await expect(result(page)).not.toContainText("O-RADS Category:");
+        await choose(page, "us_simple_applicability-" + resolution);
+        await calculate(page);
+        await expect(result(page)).toContainText("O-RADS US 3 -");
+        await expect(result(page)).toContainText(/ectopic pregnancy/i);
+        await expect(result(page)).toContainText(/gynecologist.*within 6 months/i);
+        await choose(page, "modality-mri");
+        await choose(page, "study_complete-yes");
+        await choose(page, "mri_finding-paraovarian");
+        await choose(page, "peritoneal-none");
+        await calculate(page);
+        await expect(result(page)).toContainText("O-RADS MRI 2 -");
+        await expect(result(page)).not.toContainText(/ectopic|earlier target assessment|ascites or nodules/i);
+        await simple(page, "premenopausal", "8");
+        await separateFindings(page);
+        await calculate(page);
+        await expect(result(page)).toContainText("O-RADS US 2 -");
+        await expect(result(page)).not.toContainText(/ectopic|earlier target assessment/i);
+      });
+    }
 
     test("the 8 cm cyst plan stays conditional until the cause of observed nodules is determined", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");

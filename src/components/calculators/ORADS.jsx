@@ -10,22 +10,25 @@
  * - ACR O-RADS Resources
  */
 
-import { assessSimpleOvarianCyst, assessReclassifiedUS, hasUSPeritonealFindings, isSimpleFinding, isSimpleUS, lesionNumber, menopauseRule, offersTechnicalUS, usesScopedUSExam, simpleApplicability, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
+import { assessSimpleOvarianCyst, assessReclassifiedUS, hasUSExamContext, retainUSExamContext, isSimpleFinding, isSimpleUS, lesionNumber, resolvedScope, scopeDescriptorIds, menopauseRule, offersTechnicalUS, usesScopedUSExam, simpleApplicability, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
 
-const cystDescriptors = ["us_size", "us_inner_wall", "us_solid_component", "us_solid_contour", "us_color_score", "us_shadowing"];
+const cystDescriptors = scopeDescriptorIds;
 
 // A confirmed nodule association describes one lesion as documented on imaging.
-const clearAttributionOnChange = id => (vals, next) =>
-  vals.us_nodule_target && String(vals[id] ?? "") !== String(next ?? "") ? ["us_nodule_target"] : [];
+const clearOnDescriptorChange = id => (vals, next) => {
+  if (String(vals[id] ?? "") === String(next ?? "")) return [];
+  if (vals[id] && resolvedScope(vals.us_simple_applicability)) return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target"];
+  return vals.us_nodule_target ? ["us_nodule_target"] : [];
+};
 
 function clearOnPrimaryChange(vals, next) {
-  const wasScoped = isSimpleFinding(vals.us_finding) || vals.us_lesion_number || hasUSPeritonealFindings(vals) || (offersTechnicalUS(vals) && vals.us_simple_applicability);
+  const wasScoped = isSimpleFinding(vals.us_finding) || hasUSExamContext(vals);
   if (vals.us_finding === next || (!wasScoped && !isSimpleFinding(next))) return [];
   // The scoped observations belong to the same US exam and survive a change of lesion description.
-  // An old combined answer must not activate a different lesion's legacy score.
+  // Earlier combined answers remain available as history in the scoped assessment.
   const scoped = ["us_simple_applicability", "us_simple_age", "us_nodule_target"];
   if (vals.us_menopausal === "uncertain_or_uterus_absent") scoped.push("us_menopausal");
-  if (!isSimpleFinding(next)) return [...scoped, ...cystDescriptors, "peritoneal", "us_peritoneal"];
+  if (!isSimpleFinding(next)) return [...scoped, ...cystDescriptors];
   const descriptors = vals.us_finding === "simple_cyst" ? cystDescriptors.filter(id => id !== "us_size") : cystDescriptors;
   return [...scoped, ...descriptors];
 }
@@ -79,7 +82,7 @@ Key concepts:
       type: "radio",
       clearOnChange: (vals, next) => {
         if (vals.modality === next) return [];
-        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || vals.us_simple_applicability || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_lesion_number) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal"];
+        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || hasUSExamContext(vals) || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_exam_context || vals.us_scope_history || vals.us_scope_decision_target) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_exam_context", "us_scope_history", "us_scope_decision_target"];
         return vals.peritoneal || vals.us_peritoneal ? ["peritoneal", "us_peritoneal"] : [];
       },
       opts: [
@@ -91,29 +94,36 @@ Key concepts:
     // STUDY COMPLETE
     {
       id: "study_complete",
+      updatesOnChange: (vals, next) => vals.modality === "us" && vals.study_complete !== next &&
+        (vals.study_complete === "us_simple_technical" || next === "us_simple_technical" || hasUSExamContext(vals) || isSimpleUS(vals))
+        ? retainUSExamContext(vals) : undefined,
       label: "Study Complete/Diagnostic",
       type: "radio",
       clearOnChange: (vals, next) => {
         if (vals.modality !== "us" || vals.study_complete === next) return [];
-        if (vals.study_complete === "us_simple_technical" && next === "yes") return ["us_nodule_target", "us_finding", ...cystDescriptors];
+        if (vals.study_complete === "us_simple_technical" && next === "yes") return ["us_nodule_target", "us_finding", "us_simple_applicability", ...cystDescriptors];
+        if (resolvedScope(vals.us_simple_applicability)) return ["us_nodule_target", "us_simple_applicability"];
         return vals.us_nodule_target ? ["us_nodule_target"] : [];
       },
       opts: [
         { value: "yes", label: "Yes - Complete evaluation" },
-        { value: "no", label: "No - Incomplete (Category 0)", showIf: vals => vals.modality === "mri" || (vals.modality === "us" && !offersTechnicalUS(vals) && !hasUSPeritonealFindings(vals)) },
-        { value: "us_simple_technical", label: "Technical factors prevent characterization of a suspected ovarian lesion, or an ovary expected for this indication cannot be visualized", showIf: vals => offersTechnicalUS(vals) || hasUSPeritonealFindings(vals) },
+        { value: "no", label: "No - Incomplete (Category 0)", showIf: vals => vals.modality === "mri" || (vals.modality === "us" && !offersTechnicalUS(vals) && !hasUSExamContext(vals)) },
+        { value: "us_simple_technical", label: "Technical factors prevent characterization of a suspected ovarian lesion, or an ovary expected for this indication cannot be visualized", showIf: vals => offersTechnicalUS(vals) || hasUSExamContext(vals) },
       ],
     },
 
     // ========== ULTRASOUND FIELDS ==========
     {
+      updatesOnChange: (vals, next) => lesionNumber(vals.us_lesion_number) && lesionNumber(vals.us_lesion_number) !== lesionNumber(next)
+        ? retainUSExamContext(vals) : undefined,
       id: "us_lesion_number", label: "Lesion number on this ultrasound examination", type: "number", min: 1, step: 1,
       subLabel: "Use a different positive whole number for each lesion, including lesions with identical size or appearance. To start another lesion, change this number first. The previous lesion details are cleared; this exam’s ascites and nodules are retained. A number is required to link nodules to a specific lesion.",
-      showIf: vals => vals.modality === "us" && (usesScopedUSExam(vals) || hasUSPeritonealFindings(vals) || Boolean(vals.us_lesion_number)),
+      showIf: vals => vals.modality === "us" && (usesScopedUSExam(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number)),
       clearOnChange: (vals, next) => {
         const previous = lesionNumber(vals.us_lesion_number);
         if (previous && previous === lesionNumber(next)) return [];
-        if (previous) return ["us_finding", "us_simple_applicability", "us_nodule_target", ...cystDescriptors, "peritoneal", "us_peritoneal"];
+        if (previous) return ["us_finding", "us_simple_applicability", "us_nodule_target", ...cystDescriptors];
+        if (resolvedScope(vals.us_simple_applicability)) return ["us_simple_applicability", "us_scope_decision_target", "us_nodule_target"];
         return vals.us_nodule_target ? ["us_nodule_target"] : [];
       },
     },
@@ -144,6 +154,8 @@ Key concepts:
       label: "Primary US Finding",
       type: "radio",
       clearOnChange: clearOnPrimaryChange,
+      updatesOnChange: (vals, next) => vals.us_finding !== next && (isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals))
+        ? retainUSExamContext(vals) : undefined,
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
       opts: [
         {
@@ -171,7 +183,7 @@ Key concepts:
     {
       id: "us_size",
       clearOnChange: (vals, next) => Number(vals.us_size) > 0 && Number(vals.us_size) === Number(next)
-        ? [] : clearAttributionOnChange("us_size")(vals, next),
+        ? [] : clearOnDescriptorChange("us_size")(vals, next),
       label: "Lesion Size (cm)",
       type: "number",
       showIf: (vals) =>
@@ -183,7 +195,7 @@ Key concepts:
     // US INNER WALL (for cystic lesions)
     {
       id: "us_inner_wall",
-      clearOnChange: clearAttributionOnChange("us_inner_wall"),
+      clearOnChange: clearOnDescriptorChange("us_inner_wall"),
       label: "Inner Wall/Septation Morphology",
       type: "radio",
       showIf: (vals) =>
@@ -199,7 +211,7 @@ Key concepts:
     // US SOLID COMPONENT
     {
       id: "us_solid_component",
-      clearOnChange: clearAttributionOnChange("us_solid_component"),
+      clearOnChange: clearOnDescriptorChange("us_solid_component"),
       label: "Solid Component (≥3mm)",
       type: "radio",
       showIf: (vals) =>
@@ -217,7 +229,7 @@ Key concepts:
     // US SOLID CONTOUR
     {
       id: "us_solid_contour",
-      clearOnChange: clearAttributionOnChange("us_solid_contour"),
+      clearOnChange: clearOnDescriptorChange("us_solid_contour"),
       label: "Solid Lesion Outer Contour",
       type: "radio",
       showIf: (vals) => vals.modality === "us" && vals.us_finding === "solid",
@@ -230,7 +242,7 @@ Key concepts:
     // US COLOR SCORE
     {
       id: "us_color_score",
-      clearOnChange: clearAttributionOnChange("us_color_score"),
+      clearOnChange: clearOnDescriptorChange("us_color_score"),
       label: "Color Score (Doppler Vascularity)",
       type: "radio",
       showIf: (vals) =>
@@ -249,7 +261,7 @@ Key concepts:
     // US ACOUSTIC SHADOWING (for solid)
     {
       id: "us_shadowing",
-      clearOnChange: clearAttributionOnChange("us_shadowing"),
+      clearOnChange: clearOnDescriptorChange("us_shadowing"),
       label: "Acoustic Shadowing",
       type: "radio",
       showIf: (vals) =>
@@ -366,7 +378,7 @@ Key concepts:
       showIf: (vals) =>
         vals.study_complete === "yes" &&
         vals.modality &&
-        ((vals.modality === "us" && !isSimpleUS(vals) && !hasUSPeritonealFindings(vals) &&
+        ((vals.modality === "us" && !isSimpleUS(vals) && !hasUSExamContext(vals) &&
           vals.us_finding &&
           vals.us_finding !== "normal") ||
           (vals.modality === "mri" &&
@@ -386,10 +398,10 @@ Key concepts:
       return { Error: "Please select imaging modality (US or MRI)." };
     }
 
-    const retainedUS = vals.us_simple_applicability || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_peritoneal || peritoneal === "present";
+    const retainedUS = hasUSExamContext(vals) || peritoneal === "present" || peritoneal === "yes";
     if (usesScopedUSExam(vals) || (offersTechnicalUS(vals) && retainedUS)) return assessSimpleOvarianCyst(vals);
 
-    if (hasUSPeritonealFindings(vals)) {
+    if (hasUSExamContext(vals)) {
       const descriptors = ORADS.fields.filter(field =>
         (field.id === "us_finding" || cystDescriptors.includes(field.id)) && vals[field.id] && field.showIf(vals));
       const lesion = descriptors.flatMap(field => {

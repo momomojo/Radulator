@@ -457,6 +457,76 @@
       "id": "reclassified-smooth-solid-cs3-shadow-no",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_menopausal": "premenopausal", "us_size": "8", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "applicable", "us_solid_contour": "smooth", "us_color_score": "3", "us_shadowing": "no"},
       "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Lesion management", "includes": "shadow"}, {"key": "Lesion management", "includes": "ACR"}]}
+    },
+    {
+      "id": "handoff-excluded-and-combined-without-current-findings-normal",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "normal", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "1", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Peritoneal findings", "includes": "earlier combined answer recorded ascites or nodules"}]}
+    },
+    {
+      "id": "handoff-excluded-and-combined-without-current-findings-classic_benign",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "classic_benign", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "1", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Peritoneal findings", "includes": "earlier combined answer recorded ascites or nodules"}]}
+    },
+    {
+      "id": "handoff-excluded-and-combined-without-current-findings-unilocular",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "unilocular", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "1", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Peritoneal findings", "includes": "earlier combined answer recorded ascites or nodules"}]}
+    },
+    {
+      "id": "handoff-excluded-and-combined-without-current-findings-multilocular",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "multilocular", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "1", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Peritoneal findings", "includes": "earlier combined answer recorded ascites or nodules"}]}
+    },
+    {
+      "id": "handoff-excluded-and-combined-without-current-findings-solid",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "solid", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "1", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Peritoneal findings", "includes": "earlier combined answer recorded ascites or nodules"}]}
+    },
+    {
+      "id": "handoff-only-former-exclusion-no-recorded-fluid-or-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "normal", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "1"},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}]}
+    },
+    {
+      "id": "handoff-only-former-positive-no-current-peritoneum",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "normal", "us_lesion_number": "1", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Peritoneal findings", "includes": "earlier combined answer recorded ascites or nodules"}]}
+    },
+    {
+      "id": "handoff-former-positive-one-current-negative",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "normal", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "1", "peritoneal": "present", "us_ascites": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Peritoneal findings", "includes": "earlier combined answer recorded ascites or nodules"}]}
+    },
+    {
+      "id": "handoff-two-negatives-only-resolve-peritoneal",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "normal", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "1", "peritoneal": "present", "us_ascites": "none", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Peritoneal findings", "includes": "supersede the earlier combined entry"}]}
+    },
+    {
+      "id": "corrected_applicable-lesion-1-authorized",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "1", "peritoneal": "present", "us_menopausal": "premenopausal", "us_size": "10", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "corrected_applicable", "us_scope_decision_target": {"lesion": 1, "finding": "simple_ovarian_cyst", "study": "yes"}},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "O-RADS Category", "includes": "US 3"}]}
+    },
+    {
+      "id": "different_target_applicable-lesion-2-authorized",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "2", "peritoneal": "present", "us_menopausal": "premenopausal", "us_size": "10", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "different_target_applicable", "us_scope_decision_target": {"lesion": 2, "finding": "simple_ovarian_cyst", "study": "yes"}},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "O-RADS Category", "includes": "US 3"}]}
+    },
+    {
+      "id": "different_target_applicable-lesion-1-invalid",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "1", "peritoneal": "present", "us_menopausal": "premenopausal", "us_size": "10", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "different_target_applicable", "us_scope_decision_target": {"lesion": 1, "finding": "simple_ovarian_cyst", "study": "yes"}},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Assessment", "includes": "pending"}]}
+    },
+    {
+      "id": "corrected_applicable-lesion-2-invalid",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "2", "peritoneal": "present", "us_menopausal": "premenopausal", "us_size": "10", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "corrected_applicable", "us_scope_decision_target": {"lesion": 1, "finding": "simple_ovarian_cyst", "study": "yes"}},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Assessment", "includes": "pending"}]}
+    },
+    {
+      "id": "different_target_applicable-lesion-2-missing-stamp",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "2", "peritoneal": "present", "us_menopausal": "premenopausal", "us_size": "10", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "different_target_applicable"},
+      "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Assessment", "includes": "pending"}]}
     }
   ]
 }
