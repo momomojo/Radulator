@@ -7,6 +7,9 @@ export const offersTechnicalUS = vals => vals.modality === "us" && !otherUSFindi
 export const usesScopedUSExam = vals => isSimpleUS(vals) || (vals.modality === "us" &&
   (vals.study_complete === "us_simple_technical" || (vals.study_complete === "no" && offersTechnicalUS(vals))));
 
+export const hasUSPeritonealFindings = vals => vals.modality === "us" && Boolean(vals.us_ascites || vals.us_peritoneal_nodules);
+const showSeparateFindings = vals => usesScopedUSExam(vals) || hasUSPeritonealFindings(vals);
+
 export const menopauseRule = "Postmenopause means at least 1 year of amenorrhea. If status is uncertain or the uterus is surgically absent, use the postmenopausal pathway when age is greater than 50 years.";
 export const simpleApplicability = {
   id: "us_simple_applicability", label: "Does O-RADS US apply to this finding?", type: "radio", showIf: usesScopedUSExam,
@@ -34,7 +37,7 @@ const fluidOptions = [
 ];
 const noduleOptions = [
   { value: "none", label: "No peritoneal nodules seen" },
-  { value: "lesion_attributed", label: "Peritoneal nodules attributed on imaging to this adnexal lesion after other causes were considered" },
+  { value: "lesion_attributed", label: "Peritoneal nodules attributed on imaging to an adnexal lesion after other causes were considered — confirm the current target below" },
   { value: "unexplained", label: "Peritoneal nodules with no other identified cause" },
   { value: "other_cause", label: "Peritoneal nodules with a confirmed separate cause" },
   { value: "present_cause_uncertain", label: "Peritoneal nodules are present, but their cause is uncertain" },
@@ -44,12 +47,21 @@ export const simplePeritonealFields = [
   {
     id: "us_ascites", label: "Peritoneal fluid and ascites on ultrasound", type: "radio",
     subLabel: "For an anteverted or anteflexed uterus, fluid confined to the cul-de-sac below the fundus can be physiologic. Qualifying ascites extends beyond the cul-de-sac above the fundus. With a retroverted or retroflexed uterus, fluid confined between the uterus and urinary bladder can be physiologic. Qualifying ascites extends anterior and superior to the uterus. Select uncertain if the extent cannot be assessed.",
-    opts: fluidOptions, showIf: usesScopedUSExam,
+    opts: fluidOptions, showIf: showSeparateFindings,
   },
   {
     id: "us_peritoneal_nodules", label: "Peritoneal nodules on ultrasound", type: "radio",
     subLabel: "Look for nodularity or focal thickening along the peritoneal lining or the serosal surface of the bowel.",
-    opts: noduleOptions, showIf: usesScopedUSExam,
+    opts: noduleOptions, showIf: showSeparateFindings,
+    clearOnChange: (vals, next) => vals.us_peritoneal_nodules === next ? [] : ["us_nodule_target"],
+  },
+  {
+    id: "us_nodule_target", label: "Attribution to the currently assessed adnexal lesion", type: "radio",
+    showIf: vals => vals.modality === "us" && vals.study_complete === "yes" && Boolean(vals.us_finding) && vals.us_peritoneal_nodules === "lesion_attributed",
+    opts: [
+      { value: "confirmed_current", label: "Imaging confirms attribution to the currently assessed lesion after other causes were considered" },
+      { value: "unresolved", label: "The relationship to the currently assessed finding is unresolved" },
+    ],
   },
 ];
 
@@ -57,7 +69,10 @@ function peritonealFindings(vals) {
   const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
   const fluidLabel = fluid === "cul_de_sac_only" ? "Fluid confined to the cul-de-sac (below the O-RADS ascites threshold)"
     : fluidOptions.find(option => option.value === fluid)?.label;
-  const noduleLabel = noduleOptions.find(option => option.value === nodules)?.label;
+  const linked = nodules === "lesion_attributed" && vals.study_complete === "yes" && Boolean(vals.us_finding) && vals.us_nodule_target === "confirmed_current";
+  const noduleLabel = nodules === "lesion_attributed"
+    ? (linked ? "Peritoneal nodules attributed on imaging to this adnexal lesion after other causes were considered" : "Peritoneal nodules were attributed to an adnexal lesion. Reconfirm whether that attribution applies to the current finding")
+    : noduleOptions.find(option => option.value === nodules)?.label;
   const notes = [fluidLabel || "Confirm whether qualifying ascites is present and its cause", noduleLabel || "Confirm whether peritoneal nodules are present and their cause"];
   const earlier = [vals.peritoneal, vals.us_peritoneal].filter(Boolean);
   if (earlier.length) {
@@ -69,9 +84,18 @@ function peritonealFindings(vals) {
       notes.push("Reconfirm ascites and peritoneal nodules separately");
     }
   }
-  const positive = fluid === "qualifying_unexplained" || ["unexplained", "lesion_attributed"].includes(nodules);
+  const positive = fluid === "qualifying_unexplained" || nodules === "unexplained" || linked;
   const clear = ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(fluid) && ["none", "other_cause"].includes(nodules);
-  return { positive, clear, observation: notes.join(". ") + "." };
+  const workup = linked ? "Arrange specialist clinical and imaging review to reconcile the adnexal lesion with the peritoneal nodules attributed to it."
+    : ["unexplained", "present_cause_uncertain", "lesion_attributed"].includes(nodules) ? "Promptly evaluate the peritoneal nodules with the interpreting clinician, investigate other causes and determine their relationship to the adnexal finding."
+    : positive ? "Investigate other causes of the unexplained peritoneal findings with the interpreting clinician."
+    : "Clarify the peritoneal findings and evaluate other causes of any abnormalities.";
+  const separateCause = [
+    fluid === "qualifying_other_cause" && "Continue clinical evaluation and management of the confirmed separate cause of the ascites.",
+    nodules === "other_cause" && "Continue clinical evaluation and management of the confirmed separate cause of the peritoneal nodules.",
+  ].filter(Boolean).join(" ");
+  const peritonealCare = [!clear && workup, separateCause].filter(Boolean).join(" ");
+  return { positive, clear, observation: notes.join(". ") + ".", peritonealCare, separateCause };
 }
 
 function simpleMorphologyConflict(vals) {
@@ -96,18 +120,48 @@ const categories = {
   5: ["O-RADS US 5 - High Risk", "≥50%", "danger"],
 };
 
+// These broader form choices do not document all v2022 descriptors. Report the new
+// target and the exam observations independently instead of applying the old combined shortcut.
+export function assessReclassifiedUS(vals, lesion) {
+  const { positive, observation, peritonealCare } = peritonealFindings(vals);
+  const finding = vals.us_finding;
+  const plans = {
+    normal: "Clarify whether a visualized ovary has no lesion or a physiologic follicle or corpus luteum is present. Confirm the physiologic features and menopausal context if applicable.",
+    classic_benign: "Confirm the specific ovarian or extraovarian diagnosis and typical features. Use the ACR Classic Benign Lesions table on page 2 for subtype-specific management, or recharacterize atypical features.",
+    unilocular: "Confirm the cyst wall, size and any solid component, including the number of true papillary projections. Apply the corresponding ACR unilocular cyst row.",
+    multilocular: "Distinguish two from three or more locules. Confirm the walls, septa, solid components and intralesional vascularity to select the ACR cyst row.",
+    solid: "Confirm that at least 80% of the lesion is solid, excluding blood products and dermoid contents. Assess the outer contour, intralesional color score and broad or diffuse shadowing with the interpreting specialist.",
+  };
+  let plan = plans[finding] || "Select and characterize the current ultrasound finding with the interpreting clinician.";
+  const papillae = finding === "unilocular" && ["papillary_1_3", "papillary_4_plus"].includes(vals.us_solid_component);
+  const vascularSolid = finding === "multilocular" && ["papillary_1_3", "papillary_4_plus", "solid"].includes(vals.us_solid_component);
+  if (papillae) plan += " Confirm that each projection protrudes at least 3 mm and is surrounded by fluid on three sides.";
+  if ((papillae && vals.us_solid_component === "papillary_4_plus") ||
+      (vascularSolid && ["3", "4"].includes(String(vals.us_color_score))) ||
+      (finding === "solid" && (vals.us_solid_contour === "irregular" || String(vals.us_color_score) === "4"))) {
+    plan += " If these high-risk features are confirmed, refer to gynecologic oncology for care and imaging per its protocol.";
+  } else if (papillae || vascularSolid || (finding === "solid" && ["2", "3"].includes(String(vals.us_color_score)))) {
+    plan += " For confirmed intermediate-risk morphology, arrange gynecology with gynecologic-oncology consultation or care by a gynecologic oncologist. Imaging options include specialist ultrasound, O-RADS MRI or the oncologist’s protocol.";
+  } else if (finding === "unilocular" && vals.us_inner_wall === "smooth" && vals.us_solid_component === "none" && positiveNumber(vals.us_size) >= 10) {
+    plan += ` If confirmed smooth with no solid tissue and assessed independently of the peritoneal findings: ${lowRiskPlan}`;
+  }
+  if (positive && finding !== "normal" && plans[finding]) {
+    plan += " If specialist assessment establishes US 3 or 4 morphology with otherwise unexplained ascites or peritoneal nodules, refer to gynecologic oncology for care and imaging per its protocol.";
+  }
+  if (vals.study_complete !== "yes") plan = "Confirm whether the ultrasound is diagnostic. If technical limitations prevent characterization of the intended target, select the technical assessment option.";
+  const earlierScope = simpleApplicability.opts.find(option => option.value === vals.us_simple_applicability && !["applicable", "uncertain"].includes(option.value));
+  return { Assessment: "Final O-RADS US category pending", Lesion: lesion || "Current ultrasound finding needs characterization",
+    ...(earlierScope && { "Earlier target assessment": `${earlierScope.label}. Reassess applicability for the current target and address the earlier clinical finding separately.` }),
+    "Peritoneal findings": observation,
+    Management: peritonealCare || "Use the current lesion morphology to determine management. The separate peritoneal assessment does not establish an indication for escalation.",
+    "Lesion management": plan, Guideline: "ACR O-RADS US v2022", _severity: "warning" };
+}
+
 export function assessSimpleOvarianCyst(vals) {
-  const { positive, clear, observation } = peritonealFindings(vals);
+  const { positive, clear, observation, peritonealCare, separateCause } = peritonealFindings(vals);
   const info = { "Peritoneal findings": observation, Guideline: "ACR O-RADS US v2022" };
   const nodules = vals.us_peritoneal_nodules;
-  const linked = nodules === "lesion_attributed";
   const nodulesResolved = nodules === "none" || nodules === "other_cause";
-  const workup = linked ? "Arrange specialist clinical and imaging review to reconcile the adnexal lesion with the peritoneal nodules attributed to it."
-    : ["unexplained", "present_cause_uncertain"].includes(nodules) ? "Promptly evaluate the peritoneal nodules with the interpreting clinician, investigate other causes and determine their relationship to the adnexal finding."
-    : positive ? "Investigate other causes of the unexplained peritoneal findings with the interpreting clinician."
-    : "Clarify the peritoneal findings and evaluate other causes of any abnormalities.";
-  const separateCause = nodules === "other_cause" ? "Continue clinical evaluation and management of the confirmed separate cause of the peritoneal nodules." : "";
-  const peritonealCare = [!clear && workup, separateCause].filter(Boolean).join(" ");
   const pending = reason => ({ Assessment: "Final O-RADS US category pending", ...info,
     Management: [reason, peritonealCare].filter(Boolean).join(" "), _severity: "warning" });
 
@@ -173,7 +227,7 @@ export function assessSimpleOvarianCyst(vals) {
     if (!nodulesResolved) return {
       Assessment: "Final O-RADS US category pending", Lesion: lesion,
       "Morphology assessment": `${category} by ovarian morphology alone. The overall assessment requires review of the peritoneal findings.`,
-      ...info, Management: workup, "Conditional cyst plan": conditional, ...context, _severity: "warning",
+      ...info, Management: peritonealCare, "Conditional cyst plan": conditional, ...context, _severity: "warning",
     };
     const separateWorkup = Boolean(peritonealCare);
     return { "O-RADS Category": category, [separateWorkup ? "Morphology malignancy risk" : "Malignancy Risk"]: risk, Lesion: lesion, ...info,

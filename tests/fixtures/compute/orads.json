@@ -350,13 +350,58 @@
     },
     {
       "id": "ten-cm-nodules-demonstrably-linked-to-target",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "10", "us_peritoneal_nodules": "lesion_attributed", "us_simple_applicability": "applicable"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "10", "us_peritoneal_nodules": "lesion_attributed", "us_nodule_target": "confirmed_current", "us_simple_applicability": "applicable"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Management", "includes": "gynecologic oncology protocol"}]}
     },
     {
       "id": "physiologic-size-plus-nodules-unknown-origin",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_menopausal": "premenopausal", "us_size": "3", "us_ascites": "none", "us_peritoneal_nodules": "unexplained", "us_simple_applicability": "applicable"},
       "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "includes": "US 1"}]}
+    },
+    {
+      "id": "same-exam-normal-separate-findings",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_finding": "normal"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Lesion management", "includes": "physiologic features"}, {"key": "Peritoneal findings", "includes": "ascites"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Lesion", "includes": "Normal ovary"}]}
+    },
+    {
+      "id": "same-exam-classic_benign-separate-findings",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_finding": "classic_benign"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Lesion management", "includes": "typical features"}, {"key": "Peritoneal findings", "includes": "ascites"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Lesion", "includes": "Classic benign"}]}
+    },
+    {
+      "id": "same-exam-unilocular-separate-findings",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_finding": "unilocular", "us_size": "5", "us_inner_wall": "smooth", "us_solid_component": "papillary_1_3"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Lesion management", "includes": "papillary projections"}, {"key": "Peritoneal findings", "includes": "ascites"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Lesion", "includes": "Unilocular"}]}
+    },
+    {
+      "id": "same-exam-multilocular-separate-findings",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_finding": "multilocular", "us_size": "8", "us_inner_wall": "smooth", "us_solid_component": "none", "us_color_score": "2"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Lesion management", "includes": "locules"}, {"key": "Peritoneal findings", "includes": "ascites"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Lesion", "includes": "Multilocular"}]}
+    },
+    {
+      "id": "same-exam-solid-separate-findings",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_finding": "solid", "us_size": "8", "us_solid_contour": "smooth", "us_color_score": "2"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Lesion management", "includes": "solid"}, {"key": "Peritoneal findings", "includes": "ascites"}, {"key": "Peritoneal findings", "includes": "nodules"}, {"key": "Lesion", "includes": "Solid lesion"}]}
+    },
+    {
+      "id": "same-exam-normal-old-combined-present-cannot-overrule-nodule",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_finding": "normal", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Peritoneal findings", "includes": "no other identified cause"}]}
+    },
+    {
+      "id": "same-exam-normal-old-combined-none-cannot-overrule-nodule",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_ascites": "qualifying_other_cause", "us_peritoneal_nodules": "unexplained", "us_finding": "normal", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Peritoneal findings", "includes": "no other identified cause"}]}
+    },
+    {
+      "id": "same-exam-normal-old-combined-present-with-current-negatives",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "normal", "peritoneal": "present"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Peritoneal findings", "includes": "No peritoneal fluid"}, {"key": "Peritoneal findings", "includes": "No peritoneal nodules"}]}
+    },
+    {
+      "id": "same-exam-normal-old-combined-none-with-current-negatives",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_menopausal": "premenopausal", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_finding": "normal", "peritoneal": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Peritoneal findings", "includes": "No peritoneal fluid"}, {"key": "Peritoneal findings", "includes": "No peritoneal nodules"}]}
     }
   ]
 }

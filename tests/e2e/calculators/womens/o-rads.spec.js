@@ -304,6 +304,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:/i);
       await expect(result(page)).toContainText(/cause is uncertain/i);
       await choose(page, "us_peritoneal_nodules-lesion_attributed");
+      await choose(page, "us_nodule_target-confirmed_current");
       await calculate(page);
       await expect(result(page)).toContainText(/specialist.*review.*reconcile/i);
       await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:/i);
@@ -328,8 +329,117 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate(page);
       await checkReports(page, context, [/O-RADS US 5 -/i, /nodules with no other identified cause/i, /gynecologic oncologist/i, /imaging per gynecologic oncology protocol/i]);
       await choose(page, "us_peritoneal_nodules-lesion_attributed");
+      await choose(page, "us_nodule_target-confirmed_current");
       await calculate(page);
       await expect(result(page)).toContainText("O-RADS US 5 -");
+    });
+
+    // Every primary on the existing unscoped form can also be selected on the same US exam.
+    // Include a missing-size and an incompletely described cyst: their old outputs cannot resolve nodules.
+    for (const [finding, start, size, descriptors] of [
+      ["normal", "technical", null, []],
+      ["classic_benign", "simple", null, []],
+      ["unilocular", "technical", "5", ["us_inner_wall-smooth", "us_solid_component-papillary_1_3"]],
+      ["multilocular", "simple", "8", ["us_inner_wall-smooth", "us_solid_component-none", "us_color_score-2"]],
+      ["solid", "technical", "8", ["us_solid_contour-smooth", "us_color_score-2"]],
+    ]) {
+      test(`same-exam ${start} to ${finding} keeps ascites and nodules in the assessment`, async ({ page, context, browserName }) => {
+        if (start === "technical") {
+          await choose(page, "modality-us");
+          await choose(page, "study_complete-us_simple_technical");
+          await choose(page, "us_simple_applicability-applicable");
+        } else {
+          await simple(page, "premenopausal", "8");
+        }
+        await separateFindings(page, "qualifying_other_cause", "unexplained");
+        if (start === "technical") await choose(page, "study_complete-yes");
+        await choose(page, "us_menopausal-premenopausal");
+        await choose(page, "us_finding-" + finding);
+        if (size) await page.locator("#us_size").fill(size);
+        for (const choice of descriptors) await choose(page, choice);
+        await expect(page.locator("#us_ascites-qualifying_other_cause")).toBeChecked();
+        await expect(page.locator("#us_peritoneal_nodules-unexplained")).toBeChecked();
+        await expect(page.locator("#peritoneal-present")).toHaveCount(0);
+        await calculate(page);
+        const observations = [/ascites.{0,90}separate cause/i, /nodules.{0,90}no other identified cause/i];
+        const lesionName = finding === "classic_benign" ? /classic/i : new RegExp(finding, "i");
+        const pending = [/category pending/i, /Lesion:/i, lesionName, ...observations, /(?:evaluate|investigate|review|reconcile)/i];
+        const noFinal = [/O-RADS Category:|Malignancy Risk:/i];
+        for (const item of pending) await expect(result(page)).toContainText(item);
+        for (const item of noFinal) await expect(result(page)).not.toContainText(item);
+        if (browserName === "chromium" && ["normal", "unilocular"].includes(finding)) {
+          await checkReports(page, context, pending, noFinal);
+        }
+        await choose(page, "us_peritoneal_nodules-other_cause");
+        await calculate(page);
+        await expect(result(page)).toContainText(/nodules.{0,80}(?:confirmed )?separate cause/i);
+        await expect(result(page)).toContainText(/ascites.{0,80}(?:confirmed )?separate cause/i);
+        await expect(result(page)).toContainText(/category pending/i);
+        await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:|nodules with no other identified cause/i);
+        await separateFindings(page, "none", "none");
+        await calculate(page);
+        await expect(result(page)).toContainText(/No peritoneal fluid seen/i);
+        await expect(result(page)).toContainText(/No peritoneal nodules seen/i);
+        await expect(result(page)).toContainText(/category pending/i);
+        await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:|nodules with no other identified cause/i);
+        if (finding === "unilocular") await expect(result(page)).toContainText(/gynecologic oncolog/i);
+      });
+    }
+
+    test("an old lesion-specific nodule attribution must be reconfirmed for the reselected lesion", async ({ page }) => {
+      await simple(page, "premenopausal", "10");
+      await separateFindings(page, "none", "lesion_attributed");
+      await choose(page, "us_nodule_target-confirmed_current");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
+      await choose(page, "us_finding-unilocular");
+      await page.locator("#us_size").fill("5");
+      await choose(page, "us_inner_wall-smooth");
+      await choose(page, "us_solid_component-papillary_1_3");
+      await expect(page.locator("#us_peritoneal_nodules-lesion_attributed")).toBeChecked();
+      await expect(page.locator("#us_nodule_target-confirmed_current")).not.toBeChecked();
+      await calculate(page);
+      await expect(result(page)).toContainText(/nodules/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:/i);
+      await choose(page, "us_nodule_target-unresolved");
+      await calculate(page);
+      await expect(result(page)).toContainText(/pending/i);
+      await choose(page, "us_nodule_target-confirmed_current");
+      await calculate(page);
+      await expect(result(page)).toContainText(/nodules.*(?:attributed|linked)/i);
+      await expect(result(page)).toContainText(/gynecologic oncolog/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:/i);
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("10");
+      await expect(page.locator("#us_nodule_target-confirmed_current")).not.toBeChecked();
+      await calculate(page);
+      await expect(result(page)).not.toContainText(/O-RADS Category:/i);
+      await choose(page, "us_nodule_target-confirmed_current");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
+    });
+
+    test("switching a reclassified US exam to MRI clears the previous peritoneal findings", async ({ page }) => {
+      await simple(page, "premenopausal", "8");
+      await separateFindings(page, "qualifying_unexplained", "unexplained");
+      await choose(page, "us_finding-normal");
+      await calculate(page);
+      await expect(result(page)).toContainText(/nodules.*no other identified cause/i);
+      await choose(page, "modality-mri");
+      await choose(page, "study_complete-yes");
+      await choose(page, "mri_finding-paraovarian");
+      await expect(page.locator("#us_ascites-qualifying_unexplained")).toHaveCount(0);
+      await expect(page.locator("#peritoneal-present")).not.toBeChecked();
+      await choose(page, "peritoneal-none");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS MRI 2 -");
+      await expect(result(page)).not.toContainText(/Peritoneal findings:|qualifying ascites|nodules with no other identified cause/i);
+      await choose(page, "modality-us");
+      await choose(page, "study_complete-yes");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await expect(page.locator("#us_ascites-qualifying_unexplained")).not.toBeChecked();
+      await expect(page.locator("#us_peritoneal_nodules-unexplained")).not.toBeChecked();
     });
 
     test("eligibility must be explicitly established and excluded conditions retain observed nodules without a grade", async ({ page, context, browserName }) => {
