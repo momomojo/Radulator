@@ -363,14 +363,11 @@ for (const prior of priorFindings) {
     for (const [first, second] of [[[fluidField, fluid], [noduleField, nodularity]], [[noduleField, nodularity], [fluidField, fluid]]]) {
       const partial = selectAnswer(before, ...first);
       const result = ORADS.compute(partial);
-      if ([ascites, nodules].includes(first[1])) {
-        highRisk(result);
-        assert.match(Object.values(result).join(" "), /earlier|previous|prior|histor/i);
-      }
-      else {
-        pendingGrade(result, /US 3\b/);
-        assert.match(result["Peritoneal findings"], /earlier|previous|prior|histor/i);
-      }
+      const partialFinding = result["Critical Finding"] ?? result["Peritoneal findings"];
+      assert.match(partialFinding, /earlier.*complete the remaining separate assessment/i);
+      assert.doesNotMatch(partialFinding, /supersede/i);
+      if ([ascites, nodules].includes(first[1])) highRisk(result);
+      else pendingGrade(result, /US 3\b/);
       assert.deepEqual(ORADS.compute(selectAnswer(partial, ...second)), raw, "fluid and nodule entry order");
     }
     if (fluid === ascites || nodularity === nodules) highRisk(clinical);
