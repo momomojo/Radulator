@@ -436,7 +436,6 @@ function cystTissueAssessment(vals, info, peritoneum) {
       management = `If the reported cystic solid component and its descriptors are confirmed, the lesion is ${level}. In that case, arrange evaluation by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist. If morphology or qualifying peritoneal findings establish US 5, ${conditionalHighRiskCare}.`;
     }
   }
-  if (vals.us_solid_contour === "irregular") management = `${solidHighRiskCare("an irregular outer contour")} ${management}`;
   return { Assessment: "Final O-RADS US category pending", ...common, "Morphology assessment": assessment,
     Management: management, "Lesion management": qualifier, _severity: "warning" };
 }
@@ -454,8 +453,17 @@ export function assessReclassifiedUS(vals, lesion) {
     const next = "Confirm that this diagnostic target is eligible for O-RADS US malignancy risk assessment.";
     return { Assessment: "O-RADS US eligibility pending", ...info, Management: [next, peritonealCare].filter(Boolean).join(" "), _severity: "warning" };
   }
+  const cystFinding = ["unilocular", "multilocular"].includes(finding);
+  const irregularContour = vals.us_solid_contour === "irregular";
+  const conflictingContour = cystFinding && irregularContour;
+  if (conflictingContour) info["Competing solid finding"] = "A saved irregular outer contour conflicts with the current cyst description. Reconcile both observations for this lesion.";
+  const solidFeatures = [
+    (finding === "solid" || cystFinding) && irregularContour && "an irregular outer contour",
+    finding === "solid" && String(vals.us_color_score) === "4" && "very strong intralesional flow (CS 4, excluding adjacent ovarian flow)",
+  ].filter(Boolean);
+  const solidPlan = solidFeatures.length ? solidHighRiskCare(solidFeatures.join(" or ")) : "";
   const tissue = cystTissueAssessment(vals, info, peritoneum);
-  if (tissue) return tissue;
+  if (tissue) return { ...tissue, Management: [solidPlan, tissue.Management].filter(Boolean).join(" ") };
   const plans = {
     normal: "Clarify whether a visualized ovary has no lesion or a physiologic follicle or corpus luteum is present. Confirm the physiologic features and menopausal context if applicable.",
     classic_benign: "Confirm the specific ovarian or extraovarian diagnosis and typical features using the ACR Classic Benign Lesions table on page 2. Recharacterize atypical features.",
@@ -487,14 +495,8 @@ export function assessReclassifiedUS(vals, lesion) {
   } else {
     next = "Confirm whether unexplained qualifying ascites or peritoneal nodules apply to this lesion before finalizing its category and management.";
   }
-  if (finding === "solid" && (vals.us_solid_contour === "irregular" || String(vals.us_color_score) === "4")) {
-    const features = [vals.us_solid_contour === "irregular" && "an irregular outer contour",
-      String(vals.us_color_score) === "4" && "very strong intralesional flow (CS 4, excluding adjacent ovarian flow)"].filter(Boolean).join(" or ");
-    const high = solidHighRiskCare(features);
-    next = `${high} ${next}`;
-  }
   return { Assessment: "Final O-RADS US category pending", ...info,
-    Management: [next, peritonealCare].filter(Boolean).join(" "),
+    Management: [solidPlan, next, peritonealCare].filter(Boolean).join(" "),
     "Lesion management": plan, "Overall management": multipleLesionPlan, _severity: "warning" };
 }
 

@@ -665,6 +665,18 @@ pending(conflictingIrregular);
 assert.match(conflictingIrregular["Morphology assessment"], /reconcile.*primarily solid/i);
 assert.match(conflictingIrregular.Management, /if.{0,120}(?:at least|≥)\s*80%.*solid tissue.*exclud.*blood.*dermoid.*irregular outer contour.*assign US 5/i);
 requireOncology(conflictingIrregular.Management);
+for (const cysticTissue of ["none", undefined]) {
+  let interpretedCyst = setField(setField(nextLesion, "us_size", "11"), "us_inner_wall", "smooth");
+  if (cysticTissue) interpretedCyst = setField(interpretedCyst, "us_solid_component", cysticTissue);
+  interpretedCyst = setField(interpretedCyst, "us_simple_applicability", "diagnostic_adnexal");
+  const retainedIrregularContour = ORADS.compute({ ...interpretedCyst, us_solid_contour: "irregular",
+    us_unilocular_management_row: "generic_confirmed" });
+  pending(retainedIrregularContour);
+  assert.match(retainedIrregularContour["Competing solid finding"], /saved irregular outer contour.*conflicts.*cyst description.*reconcile/i);
+  assert.match(retainedIrregularContour.Management, /if.{0,120}(?:at least|≥)\s*80%.*solid tissue.*exclud.*blood.*dermoid.*irregular outer contour.*assign US 5/i);
+  requireOncology(retainedIrregularContour.Management);
+  assert.doesNotMatch(retainedIrregularContour["Lesion management"], /US 3 by .*morphology|within 6 months/i);
+}
 // In a septated cyst with confirmed tissue, lesion vascularity determines the
 // morphology category, even when four or more papillae are present.
 const septatedTarget = setField(nextLesion, "us_finding", "multilocular");

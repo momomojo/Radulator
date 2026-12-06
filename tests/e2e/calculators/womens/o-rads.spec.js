@@ -859,24 +859,34 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [/O-RADS Category:|Lesion malignancy risk:/i]);
     });
 
-    test("a restored irregular solid contour retains its independent conditional US 5 pathway", async ({ page, context, browserName }) => {
-      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
-      await simple(page, "premenopausal", "8");
-      await separateFindings(page);
-      await choose(page, "us_finding-unilocular");
-      await choose(page, "us_solid_component-papillae_1_3_confirmed");
-      await choose(page, "us_simple_applicability-diagnostic_adnexal");
-      await calculate(page);
-      await expect(result(page)).toContainText(/O-RADS US 4 -/);
-      await expect(page.locator("#us_solid_contour-irregular")).toHaveCount(0);
-      await restoreSolidContour(page, "irregular");
-      await calculate(page);
-      await checkReports(page, context, [
-        /category pending/i, /reconcile the cystic finding with the recorded primarily solid lesion descriptors/i,
-        /Management:.{0,850}If at least 80% of the lesion is confirmed as solid tissue excluding blood products and dermoid contents, and an irregular outer contour is confirmed, assign US 5 and refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
-        managementContext,
-      ], [/O-RADS Category:|Lesion malignancy risk:/i]);
-    });
+    for (const [component, description] of [["papillae_1_3_confirmed", "1–3 papillae"], ["none", "no cystic solid component"], ["", "unanswered cystic tissue"]]) {
+      test(`a restored irregular contour preserves conditional US 5 care with ${description}`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await simple(page, "premenopausal", "11");
+        await separateFindings(page);
+        await choose(page, "us_finding-unilocular");
+        await page.locator("#us_size").fill("11");
+        await choose(page, "us_inner_wall-smooth");
+        if (component) await choose(page, "us_solid_component-" + component);
+        await choose(page, "us_simple_applicability-diagnostic_adnexal");
+        if (component === "none") await choose(page, "us_unilocular_management_row-generic_confirmed");
+        await calculate(page);
+        if (component === "papillae_1_3_confirmed") {
+          await expect(result(page)).toContainText(/O-RADS US 4 -/);
+        } else {
+          await expect(result(page)).toContainText(/category pending/i);
+          if (component === "none") await expect(result(page)).toContainText(/within 6 months/i);
+        }
+        await expect(page.locator("#us_solid_contour-irregular")).toHaveCount(0);
+        await restoreSolidContour(page, "irregular");
+        await calculate(page);
+        await checkReports(page, context, [
+          /category pending/i, /Competing solid finding:\s*A saved irregular outer contour conflicts with the current cyst description. Reconcile both observations for this lesion/i,
+          /Management:.{0,950}If at least 80% of the lesion is confirmed as solid tissue excluding blood products and dermoid contents, and an irregular outer contour is confirmed, assign US 5 and refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
+          managementContext,
+        ], [/O-RADS Category:|Lesion malignancy risk:|within 6 months/i]);
+      });
+    }
 
     test("an assessed possible fourth papillary projection uses the higher category and records the uncertainty", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
