@@ -164,6 +164,7 @@ await Promise.all([
       "Some O-RADS US management recommendations include the involvement of a physician whose practice includes a focus on ultrasound assessment of adnexal lesions",
       "The postmenopausal category is defined as amenorrhea ≥1 year",
       "If uncertain or the uterus is absent, manage as per the postmenopausal status if age is >50",
+      "When uncertain about feature selection, (eg, smooth versus irregular, color score, etc.) use the higher risk category to score the lesion.",
       "average risk and no acute symptoms"] }),
   checkPdf("O-RADS-Ultrasound-v2022-Lexicon.pdf", 226627,
     "965f0bc8f92fb71968b55c042e7f7494b8baa507bbc3558ecfc834c0fbc593d9",
@@ -654,6 +655,40 @@ pending(unresolvedCount);
 assert.equal(unresolvedCount["Lesion malignancy risk"], undefined);
 requireUS4Care(unresolvedCount.Management);
 category(ORADS.compute(setField(unknownCount, "us_peritoneal_nodules", "unexplained")), 5);
+
+// Governing Concept 8 applies when the operator assessed the count and the fourth
+// projection is equivocal. A count that has never been assessed is covered above.
+const equivocal = setField(nextLesion, "us_solid_component", "papillae_threshold_equivocal");
+const optionLabel = solidField.opts.find(option => option.value === equivocal.us_solid_component).label;
+assert.match(optionLabel, /(?:uncertain|equivocal|possible|indeterminate|cannot distinguish)/i);
+assert.match(optionLabel, /fourth|four|4/i);
+const threshold = setField(equivocal, "us_simple_applicability", "diagnostic_adnexal");
+const thresholdReport = ORADS.compute(threshold);
+category(thresholdReport, 5);
+requireOncology(thresholdReport.Management);
+assert.match(thresholdReport["Morphology assessment"], /(?:uncertain|equivocal|possible fourth|threshold)/i);
+
+// The unilocular rows apply at any color score. A saved color measurement, unlike
+// a changed target, cannot invalidate the eligible lesion or its verified nodule link.
+const doppler = ORADS.fields.find(field => field.id === "us_color_score");
+for (const component of ["papillae_1_3_confirmed", "papillae_threshold_equivocal"]) {
+  const findings = setField(nextLesion, "us_solid_component", component);
+  const reviewed = setField(findings, "us_simple_applicability", "diagnostic_adnexal");
+  assert.ok(!doppler.showIf(reviewed));
+  const linked = setField(setField(reviewed, "us_peritoneal_nodules", "lesion_attributed"), "us_nodule_target", "2");
+  for (const record of [reviewed, linked]) {
+    const stamp = record.us_scope_decision_target;
+    const previous = { ...stamp, descriptors: { ...stamp.descriptors, us_color_score: "1" } };
+    const restored = { ...record, us_scope_decision_target: previous, us_color_score: "3" };
+    assert.ok(!doppler.showIf(restored));
+    const result = ORADS.compute(restored);
+    const expected = record === linked || component === "papillae_threshold_equivocal" ? 5 : 4;
+    category(result, expected);
+    if (expected === 5) requireOncology(result.Management);
+    else requireUS4Care(result.Management);
+    if (record === linked) assert.match(result["Peritoneal findings"], /attributed.*this.*lesion #2/i);
+  }
+}
 for (const saved of ["papillary_1_3", "papillary_4_plus", "solid", ""]) {
   const result = ORADS.compute({ ...eligibleUnknown, us_solid_component: saved });
   pending(result);

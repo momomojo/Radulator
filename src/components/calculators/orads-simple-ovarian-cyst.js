@@ -45,10 +45,13 @@ const scopeReasons = [
 ];
 const scopeReason = value => scopeReasons.find(option => option.value === value);
 export const scopeDescriptorIds = ["us_size", "us_inner_wall", "us_solid_component", "us_solid_contour", "us_color_score", "us_shadowing"];
+// Unilocular cyst rows do not use Doppler to distinguish papillary risk categories.
+export const scopeDescriptorApplies = (vals, id) =>
+  id !== "us_color_score" || vals.us_finding !== "unilocular" || !isReclassifiedUS(vals);
 export const resolvedScope = value => ["corrected_applicable", "diagnostic_corrected_applicable", "different_target_applicable", "diagnostic_adnexal"].includes(value);
 
 function targetIdentity(vals) {
-  const descriptors = Object.fromEntries(scopeDescriptorIds.filter(id => vals[id] !== undefined && vals[id] !== "" && vals[id] !== null)
+  const descriptors = Object.fromEntries(scopeDescriptorIds.filter(id => scopeDescriptorApplies(vals, id) && vals[id] !== undefined && vals[id] !== "" && vals[id] !== null)
     .map(id => [id, id === "us_size" ? Number(vals[id]) : String(vals[id])]));
   return { lesion: lesionNumber(vals.us_lesion_number), finding: vals.us_finding || "", study: vals.study_complete || "", descriptors,
     ...(technicalTarget(vals) && { anatomy: vals.us_simple_applicability }),
@@ -146,7 +149,7 @@ function scopeAssessment(vals) {
   const stamp = vals.us_scope_decision_target;
   const matchesTarget = (!technical || anatomy) && stamp && stamp.lesion === target.lesion && stamp.finding === target.finding && stamp.study === target.study && stamp.anatomy === target.anatomy &&
     (!target.context || stamp.context === target.context) &&
-    Object.entries(stamp.descriptors || {}).every(([id, value]) => target.descriptors[id] === value);
+    Object.entries(stamp.descriptors || {}).every(([id, value]) => !scopeDescriptorApplies(vals, id) || target.descriptors[id] === value);
   const scopeHistory = history.filter(row => needsScopeResolution(row, vals));
   const same = scopeHistory.filter(row => sameScopeTarget(row, vals));
   const reviewed = stamp?.reviewedScopes;
@@ -360,23 +363,26 @@ const categories = {
 function cystTissueAssessment(vals, info, peritoneum) {
   const decision = cystTissueRisk(vals, peritoneum);
   if (!decision) return;
-  const { unilocular, morphology, competingSolid, established, grade } = decision;
+  const { unilocular, morphology, equivocalCount, competingSolid, established, grade } = decision;
   const { current, qualifyingFindings, peritonealCare } = peritoneum;
   const common = { ...info, ...(peritonealCare && { "Separate peritoneal care": peritonealCare }), "Overall management": multipleLesionPlan };
   if (grade) {
     const [category, risk, severity] = categories[grade];
-    const basis = grade === 5 && morphology !== 5
-      ? `This cyst with confirmed solid tissue is at least US 4 by morphology. With ${qualifyingFindings}, the final category is US 5.`
-      : `The confirmed cyst morphology independently establishes O-RADS US ${grade}.`;
+    let basis = `The confirmed cyst morphology independently establishes O-RADS US ${grade}.`;
+    if (equivocalCount) {
+      basis = "The count of true papillary projections remains equivocal between fewer than four and four or more after assessment. ACR Governing Concept 8 selects the higher-risk category, O-RADS US 5.";
+    } else if (grade === 5 && morphology !== 5) {
+      basis = `This cyst with confirmed solid tissue is at least US 4 by morphology. With ${qualifyingFindings}, the final category is US 5.`;
+    }
     return { "O-RADS Category": current ? `${category} (lesion #${current})` : category,
       "Lesion malignancy risk": risk, ...common, "Morphology assessment": basis,
       Management: grade === 5 ? highRiskPlan : intermediateRiskPlan, "Management context": managementContext, _severity: severity };
   }
-  const qualifier = established && morphology === 4
-    ? "Clarify the outstanding peritoneal findings to distinguish final US 4 from US 5."
-    : unilocular
+  let qualifier = unilocular
     ? "Confirm the number of true papillary projections. Four or more establish US 5 at any size or color score."
     : "Confirm the intralesional color score. CS 1–2 indicates US 4 and CS 3–4 indicates US 5 when a solid component is confirmed.";
+  if (established && morphology === 4) qualifier = "Clarify the outstanding peritoneal findings to distinguish final US 4 from US 5.";
+  if (equivocalCount) qualifier = "The papillary count was assessed and remains equivocal at the four-projection threshold. Retain this observation when reconciling the lesion morphology.";
   let assessment, management;
   if (established) {
     assessment = morphology === 4 ? "O-RADS US 4 by morphology. The final category depends on the peritoneal findings."
@@ -386,8 +392,9 @@ function cystTissueAssessment(vals, info, peritoneum) {
     assessment = competingSolid ? "Reconcile the cystic finding with the recorded primarily solid lesion descriptors."
       : "The earlier solid-component selection needs confirmation using the ACR tissue definitions.";
     if (morphology === 5 || qualifyingFindings) {
-      const criterion = qualifyingFindings ? `cystic solid tissue with ${qualifyingFindings}` :
-        unilocular ? "a unilocular cyst with four or more true papillary projections" : "solid tissue in a bi- or multilocular cyst with intralesional CS 3–4";
+      let criterion = unilocular ? "a unilocular cyst with four or more true papillary projections" : "solid tissue in a bi- or multilocular cyst with intralesional CS 3–4";
+      if (equivocalCount) criterion = "a unilocular cyst with true papillary projections whose assessed count remains equivocal across the four-projection threshold";
+      if (qualifyingFindings) criterion = `cystic solid tissue with ${qualifyingFindings}`;
       management = `If ${criterion} is confirmed for this target, assign US 5, ${conditionalHighRiskCare}.`;
     } else {
       const level = morphology === 4 ? "US 4 by morphology" : "at least US 4 by morphology";

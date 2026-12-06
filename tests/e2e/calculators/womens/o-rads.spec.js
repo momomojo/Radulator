@@ -783,6 +783,26 @@ test.describe("ACR O-RADS Calculator", () => {
       await checkReports(page, context, [/O-RADS US 4 -/, /gynecologic oncolog/i, /(?:ultrasound|US) specialist|specialist ultrasound/i, /O-RADS MRI score/i]);
     });
 
+    test("an assessed possible fourth papillary projection uses the higher category and records the uncertainty", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "8");
+      await separateFindings(page);
+      await choose(page, "us_finding-unilocular");
+      await choose(page, "us_solid_component-tissue_confirmed");
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
+      await calculate(page);
+      await expect(result(page)).toContainText(/at least O-RADS US 4/i);
+      await expect(result(page)).not.toContainText("O-RADS Category:");
+
+      await choose(page, "us_solid_component-papillae_threshold_equivocal");
+      await expect(page.locator("input[name=us_color_score]")).toHaveCount(0);
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 5 -/, /possible fourth/i, /higher.risk/i, /gynecologic oncologist/i, /imaging per gynecologic oncology protocol/i,
+      ], [/four confirmed papillary projections|at least four definite papillary projections/i]);
+    });
+
     test("a septated cyst with confirmed tissue uses lesion Doppler flow to distinguish intermediate and high risk", async ({ page }) => {
       await simple(page, "premenopausal", "8");
       await separateFindings(page);
@@ -790,6 +810,11 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_solid_component-tissue_confirmed");
       for (const [score, grade] of [[1, 4], [2, 4], [3, 5], [4, 5]]) {
         await choose(page, "us_color_score-lesion_" + score);
+        if (score === 3) {
+          await calculate(page);
+          await expect(result(page)).toContainText(/eligibility pending/i);
+          await expect(result(page)).not.toContainText("O-RADS Category:");
+        }
         await choose(page, "us_simple_applicability-diagnostic_adnexal");
         await calculate(page);
         await expect(result(page)).toContainText(`O-RADS US ${grade} -`);

@@ -4,6 +4,7 @@ const tissueDefinition = "solid tissue protruding ≥3 mm from the wall or septu
 export const confirmedCystTissue = [
   { value: "papillae_1_3_confirmed", unilocularGrade: 4, label: `1–3 true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
   { value: "papillae_4_plus_confirmed", unilocularGrade: 5, label: `4 or more true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
+  { value: "papillae_threshold_equivocal", unilocularGrade: 5, label: `True papillary projections are present. After assessing the count, fewer than 4 versus 4 or more remains equivocal (e.g., 3 definite and a possible fourth). A true papilla is ${tissueDefinition}, surrounded by fluid on three sides.` },
   { value: "nonpapillary_confirmed", unilocularGrade: 4, label: `No papillary projections, but a solid component is present (${tissueDefinition})` },
   { value: "tissue_confirmed", unilocularGrade: null, label: `A solid component is present, but papillary count has not been established (${tissueDefinition})` },
 ];
@@ -35,5 +36,6 @@ export function cystTissueRisk(values, peritoneum) {
     if (morphology === 5 || peritoneum.qualifyingFindings) grade = 5;
     else if (peritoneum.clearForCurrentLesion) grade = morphology;
   }
-  return { unilocular, morphology, competingSolid, established, grade };
+  const equivocalCount = unilocular && component === "papillae_threshold_equivocal";
+  return { unilocular, morphology, equivocalCount, competingSolid, established, grade };
 }

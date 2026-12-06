@@ -25,6 +25,7 @@ import {
   menopauseRule,
   resolvedScope,
   retainUSExamContext,
+  scopeDescriptorApplies,
   scopeDescriptorIds,
   scopeReviewContext,
   simpleApplicability,
@@ -37,8 +38,9 @@ import {
 const cystDescriptors = scopeDescriptorIds;
 
 // A confirmed nodule association describes one lesion as documented on imaging.
-const descriptorChanged = (vals, id, next) => id === "us_size" && Number(vals[id]) > 0 && Number(vals[id]) === Number(next)
-  ? false : String(vals[id] ?? "") !== String(next ?? "");
+const descriptorChanged = (vals, id, next) => scopeDescriptorApplies(vals, id) &&
+  !(id === "us_size" && Number(vals[id]) > 0 && Number(vals[id]) === Number(next)) &&
+  String(vals[id] ?? "") !== String(next ?? "");
 const newUnnumberedContext = (vals, id, next) => !lesionNumber(vals.us_lesion_number) && vals[id] && descriptorChanged(vals, id, next) && hasScopeToReview(vals);
 const keepDescriptorHistory = id => (vals, next) => newUnnumberedContext(vals, id, next) ? retainUSExamContext(vals, true) : undefined;
 const clearOnDescriptorChange = id => (vals, next) => {
@@ -287,7 +289,7 @@ Key concepts:
       label: "Color Score (Doppler Vascularity)",
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" && !isSimpleUS(vals) &&
+        vals.modality === "us" && !isSimpleUS(vals) && scopeDescriptorApplies(vals, "us_color_score") &&
         (vals.us_finding === "multilocular" ||
           vals.us_finding === "solid" ||
           (vals.us_solid_component && vals.us_solid_component !== "none")),
