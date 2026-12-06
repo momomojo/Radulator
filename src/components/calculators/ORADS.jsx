@@ -10,13 +10,18 @@
  * - ACR O-RADS Resources
  */
 
-import { assessSimpleOvarianCyst, assessReclassifiedUS, hasUSExamContext, retainUSExamContext, isSimpleFinding, isSimpleUS, lesionNumber, resolvedScope, scopeDescriptorIds, menopauseRule, offersTechnicalUS, usesScopedUSExam, simpleApplicability, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
+import { assessSimpleOvarianCyst, assessReclassifiedUS, hasUSExamContext, hasScopeToReview, identifyUSLesion, scopeReviewContext, retainUSExamContext, isSimpleFinding, isSimpleUS, lesionNumber, resolvedScope, scopeDescriptorIds, menopauseRule, offersTechnicalUS, usesScopedUSExam, simpleApplicability, simplePeritonealFields } from "./orads-simple-ovarian-cyst.js";
 
 const cystDescriptors = scopeDescriptorIds;
 
 // A confirmed nodule association describes one lesion as documented on imaging.
+const descriptorChanged = (vals, id, next) => id === "us_size" && Number(vals[id]) > 0 && Number(vals[id]) === Number(next)
+  ? false : String(vals[id] ?? "") !== String(next ?? "");
+const newUnnumberedContext = (vals, id, next) => !lesionNumber(vals.us_lesion_number) && vals[id] && descriptorChanged(vals, id, next) && hasScopeToReview(vals);
+const keepDescriptorHistory = id => (vals, next) => newUnnumberedContext(vals, id, next) ? retainUSExamContext(vals, true) : undefined;
 const clearOnDescriptorChange = id => (vals, next) => {
-  if (String(vals[id] ?? "") === String(next ?? "")) return [];
+  if (!descriptorChanged(vals, id, next)) return [];
+  if (newUnnumberedContext(vals, id, next)) return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target"];
   if (vals[id] && resolvedScope(vals.us_simple_applicability)) return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target"];
   return vals.us_nodule_target ? ["us_nodule_target"] : [];
 };
@@ -82,7 +87,7 @@ Key concepts:
       type: "radio",
       clearOnChange: (vals, next) => {
         if (vals.modality === next) return [];
-        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || hasUSExamContext(vals) || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_exam_context || vals.us_scope_history || vals.us_scope_decision_target) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_exam_context", "us_scope_history", "us_scope_decision_target"];
+        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || hasUSExamContext(vals) || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_exam_context || vals.us_scope_history || vals.us_scope_decision_target || vals.us_unnumbered_context) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_exam_context", "us_scope_history", "us_scope_decision_target", "us_unnumbered_context"];
         return vals.peritoneal || vals.us_peritoneal ? ["peritoneal", "us_peritoneal"] : [];
       },
       opts: [
@@ -96,13 +101,13 @@ Key concepts:
       id: "study_complete",
       updatesOnChange: (vals, next) => vals.modality === "us" && vals.study_complete !== next &&
         (vals.study_complete === "us_simple_technical" || next === "us_simple_technical" || hasUSExamContext(vals) || isSimpleUS(vals))
-        ? retainUSExamContext(vals) : undefined,
+        ? retainUSExamContext(vals, true) : undefined,
       label: "Study Complete/Diagnostic",
       type: "radio",
       clearOnChange: (vals, next) => {
         if (vals.modality !== "us" || vals.study_complete === next) return [];
         if (vals.study_complete === "us_simple_technical" && next === "yes") return ["us_nodule_target", "us_finding", "us_simple_applicability", ...cystDescriptors];
-        if (resolvedScope(vals.us_simple_applicability)) return ["us_nodule_target", "us_simple_applicability"];
+        if (resolvedScope(vals.us_simple_applicability) || (!lesionNumber(vals.us_lesion_number) && hasScopeToReview(vals))) return ["us_nodule_target", "us_simple_applicability"];
         return vals.us_nodule_target ? ["us_nodule_target"] : [];
       },
       opts: [
@@ -114,8 +119,7 @@ Key concepts:
 
     // ========== ULTRASOUND FIELDS ==========
     {
-      updatesOnChange: (vals, next) => lesionNumber(vals.us_lesion_number) && lesionNumber(vals.us_lesion_number) !== lesionNumber(next)
-        ? retainUSExamContext(vals) : undefined,
+      updatesOnChange: identifyUSLesion,
       id: "us_lesion_number", label: "Lesion number on this ultrasound examination", type: "number", min: 1, step: 1,
       subLabel: "Use a different positive whole number for each lesion, including lesions with identical size or appearance. To start another lesion, change this number first. The previous lesion details are cleared; this exam’s ascites and nodules are retained. A number is required to link nodules to a specific lesion.",
       showIf: vals => vals.modality === "us" && (usesScopedUSExam(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number)),
@@ -155,7 +159,7 @@ Key concepts:
       type: "radio",
       clearOnChange: clearOnPrimaryChange,
       updatesOnChange: (vals, next) => vals.us_finding !== next && (isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals))
-        ? retainUSExamContext(vals) : undefined,
+        ? retainUSExamContext(vals, true) : undefined,
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
       opts: [
         {
@@ -177,13 +181,14 @@ Key concepts:
       ],
     },
 
+    scopeReviewContext,
     simpleApplicability,
 
     // US CYST SIZE
     {
       id: "us_size",
-      clearOnChange: (vals, next) => Number(vals.us_size) > 0 && Number(vals.us_size) === Number(next)
-        ? [] : clearOnDescriptorChange("us_size")(vals, next),
+      updatesOnChange: keepDescriptorHistory("us_size"),
+      clearOnChange: clearOnDescriptorChange("us_size"),
       label: "Lesion Size (cm)",
       type: "number",
       showIf: (vals) =>
@@ -195,6 +200,7 @@ Key concepts:
     // US INNER WALL (for cystic lesions)
     {
       id: "us_inner_wall",
+      updatesOnChange: keepDescriptorHistory("us_inner_wall"),
       clearOnChange: clearOnDescriptorChange("us_inner_wall"),
       label: "Inner Wall/Septation Morphology",
       type: "radio",
@@ -211,6 +217,7 @@ Key concepts:
     // US SOLID COMPONENT
     {
       id: "us_solid_component",
+      updatesOnChange: keepDescriptorHistory("us_solid_component"),
       clearOnChange: clearOnDescriptorChange("us_solid_component"),
       label: "Solid Component (≥3mm)",
       type: "radio",
@@ -229,6 +236,7 @@ Key concepts:
     // US SOLID CONTOUR
     {
       id: "us_solid_contour",
+      updatesOnChange: keepDescriptorHistory("us_solid_contour"),
       clearOnChange: clearOnDescriptorChange("us_solid_contour"),
       label: "Solid Lesion Outer Contour",
       type: "radio",
@@ -242,6 +250,7 @@ Key concepts:
     // US COLOR SCORE
     {
       id: "us_color_score",
+      updatesOnChange: keepDescriptorHistory("us_color_score"),
       clearOnChange: clearOnDescriptorChange("us_color_score"),
       label: "Color Score (Doppler Vascularity)",
       type: "radio",
@@ -261,6 +270,7 @@ Key concepts:
     // US ACOUSTIC SHADOWING (for solid)
     {
       id: "us_shadowing",
+      updatesOnChange: keepDescriptorHistory("us_shadowing"),
       clearOnChange: clearOnDescriptorChange("us_shadowing"),
       label: "Acoustic Shadowing",
       type: "radio",

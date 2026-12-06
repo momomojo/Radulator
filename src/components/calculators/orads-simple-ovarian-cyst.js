@@ -41,40 +41,95 @@ function targetIdentity(vals) {
 function previousScopes(vals) {
   return Array.isArray(vals.us_scope_history) ? vals.us_scope_history.filter(row => row && scopeReason(row.scope)) : [];
 }
-function hasScopeToReview(vals) {
-  return Boolean(previousScopes(vals).length || scopeReason(vals.us_simple_applicability));
-}
+const unnumberedContext = vals => lesionNumber(vals.us_unnumbered_context) || 1;
+const sameScopeTarget = (row, vals) => {
+  const current = lesionNumber(vals.us_lesion_number);
+  return current ? lesionNumber(row.lesion) === current : row.lesion === null && row.context === unnumberedContext(vals);
+};
 
-// Save clinical history before clearing the current target's answers. One entry
-// per reason and lesion is sufficient even after several edits to the same exam.
-export function retainUSExamContext(vals) {
+function scopeRecords(vals) {
   const history = previousScopes(vals);
   const scope = vals.us_simple_applicability;
+  if (!scopeReason(scope)) return history;
+  if (history.some(row => row.scope === scope && sameScopeTarget(row, vals))) {
+    return history.map(row => row.scope === scope && sameScopeTarget(row, vals) && row.disposition === "corrected"
+      ? { ...row, disposition: "open" } : row);
+  }
   const lesion = lesionNumber(vals.us_lesion_number);
-  return { us_exam_context: true, us_scope_decision_target: "",
-    ...(scopeReason(scope) && !history.some(row => row.scope === scope && lesionNumber(row.lesion) === lesion)
-      ? { us_scope_history: [...history, { scope, lesion }] } : {}) };
+  return [...history, { scope, lesion, ...(!lesion && { context: unnumberedContext(vals) }) }];
 }
 
+function reviewableScopes(vals) {
+  return scopeRecords(vals).filter(row => sameScopeTarget(row, vals));
+}
+export const hasScopeToReview = vals => Boolean(previousScopes(vals).length || scopeReason(vals.us_simple_applicability));
+const canConfirmDistinctTarget = vals => hasScopeToReview(vals) && Boolean(lesionNumber(vals.us_lesion_number)) && !reviewableScopes(vals).length;
+
+// An unnumbered target can only be corrected within a continuous assessment.
+// Numbered lesions remain identifiable after switching away and returning.
+export function retainUSExamContext(vals, changesTarget = false) {
+  const history = scopeRecords(vals);
+  return { us_exam_context: true, us_scope_decision_target: "",
+    ...(changesTarget && { us_unnumbered_context: unnumberedContext(vals) + 1 }),
+    ...(history.length && { us_scope_history: history }) };
+}
+
+export function identifyUSLesion(vals, next) {
+  const previous = lesionNumber(vals.us_lesion_number);
+  const number = lesionNumber(next);
+  if (previous === number) return;
+  if (previous) return retainUSExamContext(vals, true);
+  if (number && reviewableScopes(vals).length) {
+    const history = scopeRecords(vals).map(row => sameScopeTarget(row, vals) ? { ...row, lesion: number } : row);
+    return { ...retainUSExamContext(vals, true), us_scope_history: history };
+  }
+}
+
+function scopeRowLabel(row) {
+  const number = lesionNumber(row.lesion);
+  return `${number ? `Lesion #${number}` : "Earlier unnumbered target"}: ${scopeReason(row.scope).label}.`;
+}
+
+function scopeDisposition(row, sameTarget) {
+  if (row.disposition === "corrected") return `${scopeRowLabel(row)} This entry was explicitly corrected for its target.`;
+  return sameTarget ? `${scopeRowLabel(row)} Review this unresolved entry and address it under the appropriate clinical pathway.`
+    : `${scopeRowLabel(row)} Address this earlier finding under its own clinical pathway.`;
+}
+
+export const scopeReviewContext = {
+  id: "us_scope_review_context", label: "Earlier assessments to review", type: "derived",
+  showIf: vals => vals.modality === "us" && hasScopeToReview(vals),
+  derive: vals => {
+    const records = scopeRecords(vals);
+    const same = records.filter(row => sameScopeTarget(row, vals));
+    const other = records.filter(row => !sameScopeTarget(row, vals));
+    const number = lesionNumber(vals.us_lesion_number);
+    const finding = vals.study_complete === "us_simple_technical" ? "technically limited assessment" : (typeof vals.us_finding === "string" ? vals.us_finding.replaceAll("_", " ") : "");
+    const size = positiveNumber(vals.us_size);
+    const details = [finding, Number.isFinite(size) && vals.study_complete === "yes" && `${size} cm`].filter(Boolean).join(", ");
+    const current = number ? `Lesion #${number}` : `Current unnumbered target in this uninterrupted assessment${details ? ` (${details})` : ""}`;
+    return [`${current}. ${same.length ? "Review every matching entry before correcting this target: " + same.map(row => scopeDisposition(row, true)).join(" ") : "No matching earlier exclusion can be corrected for this target."}`,
+      other.length && `Separate earlier assessments: ${other.map(row => scopeDisposition(row, false)).join(" ")}`].filter(Boolean).join(" ");
+  },
+};
+
 function scopeAssessment(vals) {
-  const history = previousScopes(vals);
+  const history = scopeRecords(vals);
   const scope = vals.us_simple_applicability;
   const target = targetIdentity(vals);
   const stamp = vals.us_scope_decision_target;
   const matchesTarget = stamp && stamp.lesion === target.lesion && stamp.finding === target.finding && stamp.study === target.study &&
     Object.entries(stamp.descriptors || {}).every(([id, value]) => target.descriptors[id] === value);
-  const different = scope === "different_target_applicable" && target.lesion && history.every(row => lesionNumber(row.lesion) !== target.lesion);
-  const reviewed = history.length > 0 && matchesTarget && (scope === "corrected_applicable" || different);
-  const eligible = history.length ? reviewed : scope === "applicable";
-  const earlier = history.map(row => {
-    const number = lesionNumber(row.lesion);
-    return `${number ? `Lesion #${number}` : "Earlier unnumbered target"}: ${scopeReason(row.scope).label}.`;
-  });
-  if (earlier.length) {
-    if (!reviewed) earlier.push("Address any unresolved earlier finding through its clinical pathway. Explicitly correct the earlier assessment for this target or establish eligibility for a distinct numbered target.");
-    else if (different) earlier.push(`Eligibility was confirmed separately for lesion #${target.lesion}. Address the earlier finding under its own clinical pathway.`);
-    else earlier.push("The earlier exclusion or uncertainty was explicitly corrected for the currently assessed target.");
-  }
+  const same = history.filter(row => sameScopeTarget(row, vals));
+  const reviewed = stamp?.reviewedScopes;
+  const corrected = scope === "corrected_applicable" && matchesTarget && same.length > 0 &&
+    (target.lesion || stamp.context === unnumberedContext(vals)) && Array.isArray(reviewed) &&
+    same.length === reviewed.length && same.every(row => row.disposition === "corrected" && reviewed.includes(row.scope));
+  const different = scope === "different_target_applicable" && matchesTarget && canConfirmDistinctTarget(vals);
+  const eligible = history.length ? Boolean(corrected || different) : scope === "applicable";
+  const earlier = history.map(row => scopeDisposition(row, sameScopeTarget(row, vals)));
+  if (different) earlier.push(`Eligibility was confirmed separately for lesion #${target.lesion}.`);
+  else if (history.length && !corrected) earlier.push("Confirm eligibility for the currently assessed target. Review any matching earlier entries or establish eligibility for a distinct numbered target.");
   return { eligible, earlier: earlier.join(" ") };
 }
 
@@ -83,12 +138,24 @@ export const simpleApplicability = {
   showIf: vals => usesScopedUSExam(vals) || (vals.modality === "us" && hasScopeToReview(vals)),
   subLabel: "Identify the intended target and any known alternative diagnosis. An ovary expected for this indication can be assessed for technical adequacy even when it is not visualized. For a different target, select its distinct lesion number first.",
   clearOnChange: (vals, next) => vals.us_simple_applicability !== next && vals.us_nodule_target ? ["us_nodule_target"] : [],
-  updatesOnChange: (vals, next) => vals.us_simple_applicability === next ? undefined :
-    { ...retainUSExamContext(vals), ...(resolvedScope(next) && { us_scope_decision_target: targetIdentity(vals) }) },
+  updatesOnChange: (vals, next) => {
+    if (vals.us_simple_applicability === next) return;
+    const updates = retainUSExamContext(vals);
+    if (scopeReason(next)) {
+      // Re-entering a previously corrected diagnosis reopens only that target's record.
+      updates.us_scope_history = scopeRecords({ ...vals, ...updates, us_simple_applicability: next });
+    } else if (next === "corrected_applicable" && reviewableScopes(vals).length) {
+      updates.us_scope_history = updates.us_scope_history.map(row => sameScopeTarget(row, vals) ? { ...row, disposition: "corrected" } : row);
+      updates.us_scope_decision_target = { ...targetIdentity(vals), context: unnumberedContext(vals), reviewedScopes: reviewableScopes(vals).map(row => row.scope) };
+    } else if (next === "different_target_applicable" && canConfirmDistinctTarget(vals)) {
+      updates.us_scope_decision_target = targetIdentity(vals);
+    }
+    return updates;
+  },
   opts: [
     { value: "applicable", label: "O-RADS malignancy assessment is intended for an ovarian or suspected ovarian target, or for an ovary expected to be visualized for this indication.", showIf: vals => !hasScopeToReview(vals) },
-    { value: "corrected_applicable", label: "The earlier exclusion or uncertainty was incorrect for this target. I have reviewed it and confirm O-RADS US applies.", showIf: hasScopeToReview },
-    { value: "different_target_applicable", label: "I independently confirmed O-RADS US applies to a different numbered target. The earlier finding remains a separate clinical assessment.", showIf: hasScopeToReview },
+    { value: "corrected_applicable", label: "I reviewed every matching entry, including any earlier corrections. I confirm the prior exclusion or uncertainty does not apply to this target.", showIf: vals => reviewableScopes(vals).length > 0 },
+    { value: "different_target_applicable", label: "I independently confirmed O-RADS US applies to a different numbered target. The earlier finding remains a separate clinical assessment.", showIf: canConfirmDistinctTarget },
     ...scopeReasons,
   ],
 };
@@ -204,17 +271,18 @@ const categories = {
 // These broader form choices do not document all v2022 descriptors. Report the new
 // target and the exam observations independently instead of applying the old combined shortcut.
 export function assessReclassifiedUS(vals, lesion) {
-  const { current, observation, peritonealCare } = peritonealFindings(vals);
+  const { current, clear, observation, peritonealCare } = peritonealFindings(vals);
   const finding = vals.us_finding;
   const plans = {
     normal: "Clarify whether a visualized ovary has no lesion or a physiologic follicle or corpus luteum is present. Confirm the physiologic features and menopausal context if applicable.",
     classic_benign: "Confirm the specific ovarian or extraovarian diagnosis and typical features. Use the ACR Classic Benign Lesions table on page 2 for subtype-specific management, or recharacterize atypical features.",
     unilocular: "Confirm the cyst wall, size and any solid component, including the number of true papillary projections. Apply the corresponding ACR unilocular cyst row.",
     multilocular: "Distinguish two from three or more locules. Confirm the walls, septa, solid components and intralesional vascularity to select the ACR cyst row.",
-    solid: "Confirm that at least 80% of the lesion is solid, excluding blood products and dermoid contents. Assess the outer contour, intralesional color score and broad or diffuse shadowing with the interpreting specialist.",
+    solid: "Confirm that at least 80% of the lesion is solid, excluding blood products and dermoid contents. Assess the outer contour, intralesional color score and broad or diffuse shadowing on ultrasound.",
   };
   let plan = plans[finding] || "Select and characterize the current ultrasound finding with the interpreting clinician.";
-  if (plans[finding]) plan += " Review the lesion with an ultrasound specialist and use the applicable ACR O-RADS US table row for clinical and imaging management.";
+  if (finding === "normal" && clear) plan += " If a normal ovary or an appropriate physiologic finding is confirmed as US 1, no lesion-directed management is indicated.";
+  else if (plans[finding] && finding !== "normal") plan += " Use the applicable ACR O-RADS US table row for clinical and imaging management.";
   if (vals.study_complete !== "yes") plan = "Confirm whether the ultrasound is diagnostic. If technical limitations prevent characterization of the intended target, select the technical assessment option.";
   const { earlier } = scopeAssessment(vals);
   const currentReason = scopeReason(vals.us_simple_applicability);

@@ -263,7 +263,14 @@ test.describe("ACR O-RADS Calculator", () => {
           const content = await (await pdf.getPage(n)).getTextContent();
           pages.push(content.items.map(item => item.str + (item.hasEOL ? " " : "")).join(""));
         }
-        for (const report of [await result(page).innerText(), copy, pages.join(" ")]) {
+        // Print includes current form choices before the clinical report.
+        const printText = pages.join(" ").replace(/\s+/g, " ");
+        const heading = copy.split("\n").find(line => /^(Assessment|O-RADS Category): /.test(line)).split(": ").slice(1).join(": ");
+        const start = printText.indexOf(heading);
+        const end = printText.indexOf("References", start);
+        expect(start).toBeGreaterThanOrEqual(0);
+        expect(end).toBeGreaterThan(start);
+        for (const report of [await result(page).innerText(), copy, printText.slice(start, end)]) {
           const text = report.replace(/\s+/g, " ");
           for (const pattern of expected) expect(text).toMatch(pattern);
           for (const pattern of excluded) expect(text).not.toMatch(pattern);
@@ -341,7 +348,7 @@ test.describe("ACR O-RADS Calculator", () => {
     }
 
     for (const resolution of ["corrected_applicable", "different_target_applicable"]) {
-      test(`a prior ectopic diagnosis needs explicit ${resolution} before a diagnostic simple cyst can be graded`, async ({ page }) => {
+      test(`a prior ectopic diagnosis needs explicit ${resolution} before a diagnostic simple cyst can be graded`, async ({ page, context, browserName }) => {
         await simple(page, "premenopausal", "10", "");
         await page.locator("#us_lesion_number").fill("1");
         await choose(page, "us_simple_applicability-ectopic");
@@ -356,11 +363,17 @@ test.describe("ACR O-RADS Calculator", () => {
         await calculate(page);
         await expect(result(page)).toContainText(/ectopic pregnancy/i);
         await expect(result(page)).not.toContainText("O-RADS Category:");
+        if (resolution === "different_target_applicable") {
+          await expect(page.locator("#us_simple_applicability-corrected_applicable")).toHaveCount(0);
+        }
         await choose(page, "us_simple_applicability-" + resolution);
         await calculate(page);
         await expect(result(page)).toContainText("O-RADS US 3 -");
         await expect(result(page)).toContainText(/ectopic pregnancy/i);
         await expect(result(page)).toContainText(/gynecologist.*within 6 months/i);
+        if (resolution === "different_target_applicable" && browserName === "chromium") {
+          await checkReports(page, context, [/O-RADS US 3 -/i, /lesion #?1.{0,100}ectopic pregnancy/i, /clinical pathway/i, /lesion #?2/i, /within 6 months/i], [/was explicitly corrected/i]);
+        }
         await choose(page, "modality-mri");
         await choose(page, "study_complete-yes");
         await choose(page, "mri_finding-paraovarian");
@@ -375,6 +388,102 @@ test.describe("ACR O-RADS Calculator", () => {
         await expect(result(page)).not.toContainText(/ectopic|earlier target assessment/i);
       });
     }
+
+    test("correcting the assessment for lesion one leaves the other excluded lesion's care open", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10", "");
+      await page.locator("#us_lesion_number").fill("1");
+      await choose(page, "us_simple_applicability-ectopic");
+      await page.locator("#us_lesion_number").fill("2");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await choose(page, "us_simple_applicability-pid");
+      await page.locator("#us_lesion_number").fill("1");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await page.locator("#us_size").fill("10");
+      await separateFindings(page);
+      await expect(page.locator("#us_simple_applicability-corrected_applicable")).toBeVisible();
+      await expect(page.locator("#us_simple_applicability-different_target_applicable")).toHaveCount(0);
+      await choose(page, "us_simple_applicability-corrected_applicable");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 3 -/i, /lesion #?1.{0,100}ectopic pregnancy.{0,100}explicitly corrected/i,
+        /lesion #?2.{0,100}pelvic inflammatory disease.{0,130}own clinical pathway/i, /within 6 months/i,
+      ]);
+    });
+
+    test("a corrected exclusion stays resolved on the next lesion until the original diagnosis is re-entered", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10", "");
+      const identify = number => page.locator("#us_lesion_number").fill(number);
+      await identify("1");
+      await choose(page, "us_simple_applicability-ectopic");
+      await separateFindings(page);
+      await choose(page, "us_simple_applicability-corrected_applicable");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 3 -");
+
+      await identify("2");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await page.locator("#us_size").fill("10");
+      await expect(page.locator("#us_simple_applicability-corrected_applicable")).toHaveCount(0);
+      await choose(page, "us_simple_applicability-different_target_applicable");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 3 -/i, /lesion #?1.{0,100}ectopic pregnancy.{0,160}corrected/i,
+        /lesion #?2/i, /within 6 months/i,
+      ], [/address this earlier finding under its own clinical pathway/i]);
+
+      await identify("1");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await choose(page, "us_simple_applicability-ectopic");
+      await calculate(page);
+      await checkReports(page, context, [/not applicable/i, /ectopic pregnancy/i, /clinical pathway/i], [/O-RADS Category:/i]);
+      await identify("2");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await page.locator("#us_size").fill("10");
+      await choose(page, "us_simple_applicability-different_target_applicable");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 3 -/i, /lesion #?1.{0,100}ectopic pregnancy.{0,160}own clinical pathway/i,
+      ], [/ectopic pregnancy.{0,160}explicitly corrected/i]);
+    });
+
+    for (const handoff of [false, true]) {
+      test(`numbering an unnumbered excluded lesion ${handoff ? "after handoff keeps its earlier pathway open" : "in place identifies the same lesion"}`, async ({ page }) => {
+        await simple(page, "premenopausal", "10", "ectopic");
+        if (handoff) await choose(page, "us_finding-normal");
+        await page.locator("#us_lesion_number").fill("1");
+        if (handoff) {
+          await choose(page, "us_finding-simple_ovarian_cyst");
+          await page.locator("#us_size").fill("10");
+        }
+        await separateFindings(page);
+        const current = handoff ? "different_target_applicable" : "corrected_applicable";
+        const other = handoff ? "corrected_applicable" : "different_target_applicable";
+        await expect(page.locator("#us_simple_applicability-" + other)).toHaveCount(0);
+        await choose(page, "us_simple_applicability-" + current);
+        await calculate(page);
+        await expect(result(page)).toContainText("O-RADS US 3 -");
+        await expect(result(page)).toContainText(/ectopic pregnancy/i);
+        await expect(result(page)).toContainText(handoff ? /unnumbered.{0,150}clinical pathway/i : /corrected/i);
+      });
+    }
+
+    test("a diagnostically clear peritoneum requires characterization of a grouped normal finding without automatic specialist referral", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "8");
+      await separateFindings(page);
+      await choose(page, "us_finding-normal");
+      await calculate(page);
+      await checkReports(page, context, [
+        /category pending/i, /(?:normal ovary|visualized ovary)/i, /follicle|corpus luteum/i,
+        /physiologic features/i, /no lesion-directed management/i, /no peritoneal fluid seen/i, /no peritoneal nodules seen/i,
+      ], [/specialist|oncolog|O-RADS Category:/i]);
+      await choose(page, "us_peritoneal_nodules-unexplained");
+      await calculate(page);
+      await expect(result(page)).toContainText(/(?:evaluate|investigate|review).{0,60}nodules/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|referral to gynecologic oncologist/i);
+    });
 
     test("the 8 cm cyst plan stays conditional until the cause of observed nodules is determined", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");

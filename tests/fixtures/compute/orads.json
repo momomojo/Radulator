@@ -505,7 +505,7 @@
     },
     {
       "id": "corrected_applicable-lesion-1-authorized",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "1", "peritoneal": "present", "us_menopausal": "premenopausal", "us_size": "10", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "corrected_applicable", "us_scope_decision_target": {"lesion": 1, "finding": "simple_ovarian_cyst", "study": "yes"}},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1, "disposition": "corrected"}], "us_lesion_number": "1", "peritoneal": "present", "us_menopausal": "premenopausal", "us_size": "10", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "corrected_applicable", "us_scope_decision_target": {"lesion": 1, "finding": "simple_ovarian_cyst", "study": "yes", "reviewedScopes": ["ectopic"]}},
       "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "O-RADS Category", "includes": "US 3"}]}
     },
     {
@@ -527,6 +527,36 @@
       "id": "different_target_applicable-lesion-2-missing-stamp",
       "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "2", "peritoneal": "present", "us_menopausal": "premenopausal", "us_size": "10", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_applicability": "different_target_applicable"},
       "expect": {"noError": true, "fields": [{"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Assessment", "includes": "pending"}]}
+    },
+    {
+      "id": "fresh-correction-stamped-for-new-lesion-cannot-resolve-other-ectopic",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_menopausal": "premenopausal", "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "2", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_size": "10", "us_simple_applicability": "corrected_applicable", "us_scope_decision_target": {"lesion": 2, "finding": "simple_ovarian_cyst", "study": "yes", "descriptors": {"us_size": 10}, "reviewedScopes": ["ectopic"]}},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}]}
+    },
+    {
+      "id": "distinct-eligibility-leaves-first-clinical-pathway-open",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_menopausal": "premenopausal", "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1}], "us_lesion_number": "2", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_size": "10", "us_simple_applicability": "different_target_applicable", "us_scope_decision_target": {"lesion": 2, "finding": "simple_ovarian_cyst", "study": "yes", "descriptors": {"us_size": 10}}},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3"}, {"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Earlier target assessment", "includes": "clinical pathway"}]}
+    },
+    {
+      "id": "two-numbered-exclusions-correct-only-one",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_menopausal": "premenopausal", "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1}, {"scope": "pid", "lesion": 2, "disposition": "corrected"}], "us_lesion_number": "2", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_size": "10", "us_simple_applicability": "corrected_applicable", "us_scope_decision_target": {"lesion": 2, "finding": "simple_ovarian_cyst", "study": "yes", "descriptors": {"us_size": 10}, "reviewedScopes": ["pid"]}},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3"}, {"key": "Earlier target assessment", "includes": "Pelvic inflammatory disease"}, {"key": "Earlier target assessment", "includes": "Ectopic pregnancy"}, {"key": "Earlier target assessment", "includes": "clinical pathway"}]}
+    },
+    {
+      "id": "ungroup-normal-choice-with-clear-peritoneum",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_menopausal": "premenopausal", "us_finding": "normal", "us_ascites": "none", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Lesion management", "includes": "physiologic"}, {"key": "Peritoneal findings", "includes": "No peritoneal nodules seen"}]}
+    },
+    {
+      "id": "preserve-corrected-exclusion-when-assessing-other-target",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_menopausal": "premenopausal", "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1, "disposition": "corrected"}], "us_lesion_number": "2", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_size": "10", "us_simple_applicability": "different_target_applicable", "us_scope_decision_target": {"lesion": 2, "finding": "simple_ovarian_cyst", "study": "yes", "descriptors": {"us_size": 10}}},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3"}, {"key": "Earlier target assessment", "includes": "explicitly corrected"}]}
+    },
+    {
+      "id": "preserve-open-exclusion-when-assessing-other-target",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_exam_context": true, "us_menopausal": "premenopausal", "us_finding": "simple_ovarian_cyst", "us_scope_history": [{"scope": "ectopic", "lesion": 1, "disposition": "open"}], "us_lesion_number": "2", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_size": "10", "us_simple_applicability": "different_target_applicable", "us_scope_decision_target": {"lesion": 2, "finding": "simple_ovarian_cyst", "study": "yes", "descriptors": {"us_size": 10}}},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 3"}, {"key": "Earlier target assessment", "includes": "own clinical pathway"}]}
     }
   ]
 }
