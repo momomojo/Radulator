@@ -844,6 +844,54 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
+    test("legacy solid findings require confirmation even with a contour or Doppler score", async ({ page }) => {
+      // The retired primary value cannot be selected in the current form. Replay its original fields
+      // through the calculator module loaded by this browser, then exercise the current form.
+      const samples = [
+        { contour: "smooth", color: "2", shadow: "broad_diffuse", nodules: "unexplained" },
+        { contour: "irregular", nodules: "none" },
+        { contour: "smooth", color: "4", nodules: "none" },
+      ];
+      const reports = await page.evaluate(async (samples) => {
+        const moduleUrl = performance.getEntriesByType("resource").map(entry => entry.name).find(url =>
+          /\/(?:assets\/ORADS-[^/]+\.js|src\/components\/calculators\/ORADS\.jsx)$/.test(new URL(url).pathname));
+        const definition = Object.values(await import(moduleUrl)).find(item => item?.id === "orads");
+        return samples.map(({ contour, color, shadow, nodules }) => definition.compute({
+          modality: "us", study_complete: "yes", us_finding: "solid", us_size: "8",
+          us_solid_contour: contour, us_color_score: color, us_shadowing: shadow,
+          us_ascites: "none", us_peritoneal_nodules: nodules,
+        }));
+      }, samples);
+      for (const [index, restored] of reports.entries()) {
+        expect(restored["O-RADS Category"]).toBeUndefined();
+        expect(restored["Malignancy Risk"]).toBeUndefined();
+        expect(restored.Management).toMatch(/confirm|reselect|select the current/i);
+        expect(JSON.stringify(restored)).toMatch(/80%/);
+        expect(restored.Management).not.toMatch(/oncolog/i);
+        if (samples[index].nodules === "unexplained") {
+          expect(restored["Peritoneal findings"]).toMatch(/nodules with no other identified cause/i);
+          expect(restored.Management).toMatch(/investigate other causes/i);
+        }
+      }
+
+      for (const { contour, color, shadow, nodules } of samples) {
+        await page.reload();
+        await choose(page, "modality-us");
+        await choose(page, "study_complete-yes");
+        await expect(page.locator("#us_finding-solid")).toHaveCount(0);
+        await choose(page, "us_finding-solid_confirmed");
+        await page.locator("#us_size").fill("8");
+        await choose(page, `us_solid_contour-${contour}`);
+        if (color) await choose(page, `us_color_score-${color}`);
+        if (shadow) await choose(page, `us_shadowing-${shadow}`);
+        await peritonealFindings(page, "none", nodules);
+        await calculate(page);
+        await expect(result(page)).toContainText("O-RADS US 5 -");
+        await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
+        await expect(result(page)).toContainText(/imaging per gynecologic oncology protocol/i);
+      }
+    });
+
     for (const color of [2, 3]) {
       test(`solid smooth lesion with CS ${color} distinguishes true shadowing from edge artifact`, async ({ page }) => {
         await choose(page, "modality-us");

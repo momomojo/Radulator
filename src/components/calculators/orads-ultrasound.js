@@ -6,11 +6,11 @@ const MENOPAUSE_FOLLOWUP = "Confirm menopausal status to determine the initial f
 const SIMPLE = "simple_ovarian_cyst";
 const SEPTATED = ["bilocular", "multilocular_3_plus", "septated_count_uncertain", "multilocular"];
 export const isSeptated = finding => SEPTATED.includes(finding);
-export const isSolidUS = finding => finding === "solid_confirmed" || finding === "solid";
-const OTHER_LESIONS = ["classic_benign", "unilocular", ...SEPTATED, "solid_confirmed", "solid"];
+export const isSolidUS = finding => finding === "solid_confirmed";
+const OTHER_LESIONS = ["classic_benign", "unilocular", ...SEPTATED, "solid_confirmed"];
 const LESION_NAMES = {
   unilocular: "Unilocular non-simple cyst", bilocular: "Bilocular cyst",
-  multilocular_3_plus: "Multilocular cyst (three or more locules)", multilocular: "Septated cyst", septated_count_uncertain: "Septated cyst (2 versus ≥3 locules on assessment)", solid: "Solid lesion",
+  multilocular_3_plus: "Multilocular cyst (three or more locules)", multilocular: "Septated cyst", septated_count_uncertain: "Septated cyst (2 versus ≥3 locules on assessment)",
   solid_confirmed: "Confirmed primarily solid adnexal lesion",
 };
 // The same observation appears at selection and in the report. Record each
@@ -180,7 +180,6 @@ function peritonealBaseline(vals, size) {
     const color = String(vals.us_color_score ?? "");
     if (contour === "irregular" || color === "4") return "high";
     if (!contour) {
-      if (finding === "solid" && !color && !vals.us_shadowing) return "";
       if (color === "1" || vals.us_shadowing === "broad_diffuse") return "us3_or_5";
       if (color && ["no", "edge_only", "uncertain"].includes(vals.us_shadowing)) return "us4_5";
       return "us3_5";
@@ -229,8 +228,31 @@ export function diagnosticUS(vals) {
 const PRIOR_ASSESSMENTS = { low_baseline: "US 1 or 2", us2: "US 2", us3_4: "US 3 or 4",
   eligible_baseline: "US 3 or higher", high_baseline: "US 5", unconfirmed: "unconfirmed" };
 
+function earlierSolidDetails(vals) {
+  const parts = [];
+  const size = positiveSize(vals.us_size);
+  const lesion = Number.isFinite(size) ? `Earlier solid lesion entry, ${size} cm, composition unconfirmed` : "Earlier solid lesion entry, composition and diameter unconfirmed";
+  if (vals.us_solid_contour) parts.push(["smooth", "irregular"].includes(vals.us_solid_contour) ? `${vals.us_solid_contour} outer contour` : "unrecognized outer contour");
+  if (vals.us_color_score) parts.push(["1", "2", "3", "4"].includes(String(vals.us_color_score)) ? `Doppler CS ${vals.us_color_score}` : "unrecognized color score");
+  const shadows = { yes: "shadowing present, type unconfirmed", no: "no shadowing", broad_diffuse: "broad or diffuse shadowing",
+    edge_only: "refractive edge artifact only", uncertain: "uncertain between broad/diffuse shadowing and edge artifact" };
+  if (vals.us_shadowing) parts.push(Object.hasOwn(shadows, vals.us_shadowing) ? shadows[vals.us_shadowing] : "unrecognized shadowing entry");
+  if (vals.us_inner_wall) parts.push(["smooth", "irregular"].includes(vals.us_inner_wall) ? `${vals.us_inner_wall} cyst wall or septation` : "unrecognized cyst wall entry");
+  const components = { none: "no cyst solid component", solid: "cyst solid component present", nonpapillary: "nonpapillary solid component",
+    papillary_1_3: "1–3 papillary projections", papillary_4_plus: "at least 4 papillary projections", solid_type_uncertain: "papillary count uncertain" };
+  if (vals.us_solid_component) parts.push(Object.hasOwn(components, vals.us_solid_component) ? components[vals.us_solid_component] : "unrecognized cyst solid-component entry");
+  if (vals.us_physiologic_pattern) parts.push(["follicle", "corpus_luteum"].includes(vals.us_physiologic_pattern)
+    ? `recorded physiologic pattern of ${vals.us_physiologic_pattern.replace("_", " ")}` : "unconfirmed physiologic pattern");
+  return { Lesion: lesion, ...(parts.length > 0 && { "Earlier lesion descriptors": parts.join(". ") }) };
+}
+
 export function assessUltrasound(vals) {
   const result = ultrasoundResult(vals);
+  if (vals.us_finding === "solid") {
+    const earlier = earlierSolidDetails(vals);
+    if (result.Error) result.Error += " " + Object.values(earlier).join(". ");
+    else Object.assign(result, earlier);
+  }
   if (diagnosticUS(vals) && !result.Error && !result["Morphology discrepancy"]) {
     let uncertain;
     if (vals.us_finding === "septated_count_uncertain") uncertain = "Two versus at least three locules could not be distinguished.";
@@ -283,6 +305,11 @@ function ultrasoundResult(vals) {
       _severity: "info" };
   }
   if (!diagnosticUS(vals)) return error(vals.study_complete === "no" ? "The earlier incomplete answer does not establish technical inadequacy. Select the current ultrasound exam status." : "Please select exam completeness.");
+  if (vals.us_finding === "solid") {
+    const next = "Confirm the primarily solid adnexal target (at least 80% solid, excluding blood products and dermoid contents). Select the current primary finding and enter its applicable descriptors before grading.";
+    return { Assessment: "Final O-RADS US category pending", "Peritoneal findings": observed,
+      Management: [next, state !== "clear" && workup].filter(Boolean).join(" "), _severity: "warning" };
+  }
   if (vals.us_finding === "simple_cyst") return error("Confirm ovarian origin. Reselect a simple ovarian cyst or the appropriate alternate finding.");
   const peritonealConcern = state === "positive" || state === "uncertain";
   const clarify = vals.us_peritoneal_nodules === "unexplained" ? "Review the peritoneal nodules with the interpreting radiologist and" : "Clarify the peritoneal findings and";
@@ -390,8 +417,7 @@ function ultrasoundResult(vals) {
       "Peritoneal findings": observed, Management: management, Guideline: "ACR O-RADS US v2022",
       "Management context": MANAGEMENT_CONTEXT, _severity: "warning" };
   }
-  const detail = vals.us_finding === "multilocular" ? " Count the locules to distinguish a bilocular cyst from a cyst with three or more locules."
-    : vals.us_finding === "solid" ? " Confirm the primarily solid adnexal target (at least 80% solid, excluding blood products and dermoid contents)." : "";
+  const detail = vals.us_finding === "multilocular" ? " Count the locules to distinguish a bilocular cyst from a cyst with three or more locules." : "";
   return { Assessment: "Final O-RADS US category pending", Lesion: LESION_NAMES[vals.us_finding],
     "Peritoneal findings": observed, Management: [`Confirm the morphology category using the applicable primary lesion descriptors.${detail}`, state !== "clear" && workup].filter(Boolean).join(" "),
     _severity: "warning" };

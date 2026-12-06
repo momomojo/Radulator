@@ -163,8 +163,8 @@ function checkIntermediateRisk(cell) {
   for (const morphology of [
     { us_finding: "unilocular", us_solid_component: "nonpapillary" },
     { us_finding: "multilocular_3_plus", us_solid_component: "none", us_inner_wall: "smooth", us_size: 8, us_color_score: "4" },
-    { us_finding: "solid", us_solid_contour: "smooth", us_color_score: "2", us_shadowing: "no" },
-    { us_finding: "solid", us_solid_contour: "smooth", us_color_score: "3", us_shadowing: "uncertain" },
+    { us_finding: "solid_confirmed", us_solid_contour: "smooth", us_color_score: "2", us_shadowing: "no" },
+    { us_finding: "solid_confirmed", us_solid_contour: "smooth", us_color_score: "3", us_shadowing: "uncertain" },
   ]) {
     const report = ORADS.compute({ ...exam, ...morphology });
     assert.ok(report["O-RADS Category"]?.startsWith("O-RADS US " + score + " - "), JSON.stringify(report));
@@ -638,6 +638,7 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
 // qualifying peritoneal observation therefore fixes US 5 even with all three secondary
 // descriptors absent. A historical unqualified primary did not establish the same threshold.
 const primaryChoices = ORADS.fields.find(field => field.id === "us_finding").opts;
+assert.equal(primaryChoices.some(({ value }) => value === "solid"), false, "the historical solid primary is not a current examination answer");
 const confirmedSolid = primaryChoices.find(({ value }) => value === "solid_confirmed");
 assert.match(confirmedSolid?.label || "", /(?:≥|at least)\s*80%/i);
 assert.match(confirmedSolid.label, /exclud.*blood products.*dermoid/i);
@@ -658,6 +659,35 @@ for (const [observations, label] of [[{ us_ascites: ascites }, ascitesPresent], 
   const absent = ORADS.compute({ ...exam, ...observations, study_complete: "us_not_applicable" });
   assert.equal(absent["O-RADS Category"], undefined);
   assert.match(absent.Assessment, /not applicable/i);
+}
+// Contour, Doppler score and shadowing describe a lesion. None measures its solid
+// proportion or excludes clot/dermoid contents. Changing only the primary answer
+// demonstrates which examination actually established the ACR solid-lesion definition.
+for (const [features, observations, observed, currentGrade] of [
+  [{ us_solid_contour: "smooth" }, { us_peritoneal_nodules: nodules }, nodulePresent, 5],
+  [{ us_solid_contour: "smooth", us_color_score: "2", us_shadowing: "broad_diffuse" }, { us_ascites: ascites }, ascitesPresent, 5],
+  [{ us_solid_contour: "irregular" }, {}, "", 5],
+  [{ us_color_score: "4" }, {}, "", 5],
+  [{ us_solid_contour: "smooth", us_color_score: "2", us_shadowing: "broad_diffuse" }, {}, "", 3],
+  [{ us_solid_contour: "smooth", us_color_score: "2", us_shadowing: "no" }, {}, "", 4],
+]) {
+  const input = { ...exam, ...solidTarget, ...features, ...observations };
+  const current = ORADS.compute(input);
+  assert.match(current["O-RADS Category"], new RegExp("US " + currentGrade + "\\b"));
+  if (currentGrade === 5) highRisk(current, observed);
+  for (const us_morphology_baseline of [undefined, "high_baseline"]) {
+    const pending = ORADS.compute({ ...input, us_finding: "solid", us_morphology_baseline });
+    assert.equal(pending["O-RADS Category"], undefined, JSON.stringify(pending));
+    assert.equal(pending["Malignancy Risk"], undefined);
+    assert.equal(pending["Morphology malignancy risk"], undefined);
+    assert.match([pending.Assessment, pending.Management].join(" "), /confirm|reselect/i);
+    assert.match(pending.Management, /(?:≥|at least)\s*80%/i);
+    assert.doesNotMatch(pending.Management, /oncolog|surveillance|no routine imaging/i);
+    if (observed) {
+      assert.ok(pending["Peritoneal findings"]?.includes(observed));
+      assert.match(pending.Management, /investigat.*other causes|evaluat.*peritoneal|peritoneal.*evaluat/i);
+    }
+  }
 }
 for (const observations of [{}, { us_ascites: "qualifying_other_cause" }, { us_peritoneal_nodules: "uncertain" }]) {
   const pending = ORADS.compute({ ...exam, ...solidTarget, ...observations });

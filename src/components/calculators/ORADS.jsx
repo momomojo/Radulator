@@ -13,9 +13,10 @@
 import { ascitesOptions, assessUltrasound, diagnosticUS, isSeptated, isSolidUS, noduleOptions } from "./orads-ultrasound.js";
 
 // Changing the lesion description or its diagnostic completeness is still the same US exam.
-function usLesionFields() {
-  return ["us_morphology_baseline", ...ORADS.fields.map(({ id }) => id).filter(id =>
-    id.startsWith("us_") && !["us_menopausal", "us_ascites", "us_peritoneal_nodules"].includes(id))];
+function usLesionFields(vals, next) {
+  const keep = ["us_menopausal", "us_ascites", "us_peritoneal_nodules"];
+  if (vals?.us_finding === "solid" && next === "solid_confirmed") keep.push("us_size");
+  return ["us_morphology_baseline", ...ORADS.fields.map(({ id }) => id).filter(id => id.startsWith("us_") && !keep.includes(id))];
 }
 
 export const ORADS = {
