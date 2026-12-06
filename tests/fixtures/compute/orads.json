@@ -289,9 +289,9 @@
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm the morphology category"}]}
     },
     {
-      "id": "premenopausal-normal-and-positive",
+      "id": "legacy-merged-normal-with-ascites-reselect",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_menopausal": "premenopausal"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "evaluate other causes"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "earlier finding combined"}, {"key": "Error", "includes": "evaluate other causes"}]}
     },
     {
       "id": "classic-ovarian-or-extraovarian-unconfirmed-positive",
@@ -300,7 +300,7 @@
     },
     {
       "id": "classic-ovarian-or-extraovarian-eligible-positive",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_benign", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_size": "10", "us_morphology_baseline": "eligible_baseline"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_benign", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_size": "10", "us_morphology_baseline": "us3_4"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 5 -"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Critical Finding", "includes": "qualifying adnexal lesion"}]}
     },
     {
@@ -310,7 +310,7 @@
     },
     {
       "id": "bilocular-or-multilocular-eligible-positive",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_inner_wall": "smooth", "us_solid_component": "none", "us_size": "8", "us_morphology_baseline": "eligible_baseline"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "multilocular", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_inner_wall": "smooth", "us_solid_component": "none", "us_size": "8", "us_morphology_baseline": "us3_4"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "O-RADS US 5 -"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}, {"key": "Critical Finding", "includes": "qualifying adnexal lesion"}]}
     },
     {
@@ -330,7 +330,7 @@
     },
     {
       "id": "presumed-classic-below-ten-recategorized-by-clinician",
-      "inputs": {"modality": "us", "study_complete": "yes", "us_size": "8", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_finding": "classic_benign", "us_morphology_baseline": "eligible_baseline", "us_shadowing": "yes"},
+      "inputs": {"modality": "us", "study_complete": "yes", "us_size": "8", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_finding": "classic_benign", "us_morphology_baseline": "us3_4", "us_shadowing": "yes"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Critical Finding", "includes": "qualifying adnexal lesion"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
     },
     {
@@ -484,9 +484,9 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 5"}, {"key": "Peritoneal findings", "includes": "independently meets US 5"}, {"key": "Management", "includes": "Referral to gynecologic oncologist"}, {"key": "Management", "includes": "Imaging per gynecologic oncology protocol"}]}
     },
     {
-      "id": "corrected-peritoneum-needs-exact-higher-morphology",
+      "id": "retired-eligible-range-after-corrected-peritoneum",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_benign", "us_size": "8", "us_menopausal": "postmenopausal", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_morphology_baseline": "eligible_baseline"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "US 3 or higher was recorded"}, {"key": "Error", "includes": "Select the primary lesion descriptors"}, {"key": "Error", "includes": "exact category and management"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "US 3 or higher was recorded in the earlier"}, {"key": "Error", "includes": "Reconfirm whether it independently meets US 5"}]}
     },
     {
       "id": "corrected-peritoneum-needs-exact-lower-morphology",
@@ -499,9 +499,9 @@
       "expect": {"noError": false, "fields": [{"key": "Error", "includes": "morphology category remains unconfirmed"}, {"key": "Error", "includes": "presence of peritoneal nodules is uncertain"}]}
     },
     {
-      "id": "normal-with-diameter-orphan-and-nodules",
+      "id": "legacy-normal-with-orphan-diameter-and-nodules",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal", "us_size": "8", "us_menopausal": "premenopausal", "us_ascites": "none", "us_peritoneal_nodules": "unexplained"},
-      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm the morphology category"}]}
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "earlier finding combined"}, {"key": "Error", "includes": "Peritoneal nodules"}, {"key": "Error", "includes": "evaluate other causes"}]}
     },
     {
       "id": "generic-septated-cyst-at-ten-without-wall-or-component",
@@ -542,6 +542,96 @@
       "id": "incomplete-with-ambiguous-historical-peritoneum",
       "inputs": {"modality": "us", "study_complete": "no", "us_finding": "classic_benign", "us_size": "8", "us_menopausal": "postmenopausal", "us_peritoneal": "other_cause", "peritoneal": "present"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 0"}, {"key": "Peritoneal findings", "includes": "Reconfirm ascites and peritoneal nodules separately"}]}
+    },
+    {
+      "id": "no-lesion-clear-pre",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "no_lesion", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_menopausal": "premenopausal"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 1"}, {"key": "Malignancy Risk", "includes": "N/A"}, {"key": "Management", "includes": "No routine imaging"}, {"key": "Finding", "includes": "no adnexal lesion"}]}
+    },
+    {
+      "id": "no-lesion-clear-post",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "no_lesion", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_menopausal": "postmenopausal"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 1"}, {"key": "Malignancy Risk", "includes": "N/A"}, {"key": "Management", "includes": "No routine imaging"}, {"key": "Finding", "includes": "no adnexal lesion"}]}
+    },
+    {
+      "id": "no-lesion-clear-unspecified",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "no_lesion", "us_ascites": "none", "us_peritoneal_nodules": "none"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 1"}, {"key": "Malignancy Risk", "includes": "N/A"}, {"key": "Management", "includes": "No routine imaging"}, {"key": "Finding", "includes": "no adnexal lesion"}]}
+    },
+    {
+      "id": "no-lesion-postmenopausal-unexplained-ascites",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "no_lesion", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_menopausal": "postmenopausal"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Qualifying ascites"}, {"key": "Error", "includes": "no adnexal lesion"}, {"key": "Error", "includes": "evaluate other causes"}]}
+    },
+    {
+      "id": "no-lesion-postmenopausal-nodules-no-manual-high",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "no_lesion", "us_ascites": "none", "us_peritoneal_nodules": "unexplained", "us_menopausal": "postmenopausal", "us_morphology_baseline": "high_baseline", "us_solid_contour": "irregular"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Peritoneal nodules"}, {"key": "Error", "includes": "If an adnexal lesion is present"}, {"key": "Error", "includes": "evaluate other causes"}]}
+    },
+    {
+      "id": "legacy-normal-postmenopausal-with-injected-high",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_menopausal": "postmenopausal", "us_morphology_baseline": "high_baseline"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "earlier finding combined"}, {"key": "Error", "includes": "Select no adnexal lesion"}]}
+    },
+    {
+      "id": "no-lesion-with-orphan-size",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "no_lesion", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_size": "8"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "lesion measurement"}, {"key": "Error", "includes": "Reconcile"}]}
+    },
+    {
+      "id": "typical-physiologic-follicle",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_menopausal": "premenopausal", "us_size": "3", "us_physiologic_pattern": "follicle"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 1"}, {"key": "Malignancy Risk", "includes": "N/A"}, {"key": "Management", "includes": "No routine imaging"}, {"key": "Finding", "includes": "Physiologic follicle 3 cm"}]}
+    },
+    {
+      "id": "typical-physiologic-corpus-luteum",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_menopausal": "premenopausal", "us_size": "3", "us_physiologic_pattern": "corpus_luteum"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 1"}, {"key": "Malignancy Risk", "includes": "N/A"}, {"key": "Management", "includes": "No routine imaging"}, {"key": "Finding", "includes": "Typical corpus luteum 3 cm"}]}
+    },
+    {
+      "id": "corpus-luteum-with-unlocalized-positive-color-score",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_menopausal": "premenopausal", "us_size": "3", "us_physiologic_pattern": "corpus_luteum", "us_color_score": "3"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm whether flow was circumferential and peripheral or internal"}]}
+    },
+    {
+      "id": "physiologic-follicle-with-nodules",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic", "us_ascites": "none", "us_peritoneal_nodules": "unexplained", "us_menopausal": "premenopausal", "us_size": "3", "us_physiologic_pattern": "follicle"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Physiologic follicle"}, {"key": "Error", "includes": "Peritoneal nodules"}, {"key": "Error", "includes": "evaluate other causes"}]}
+    },
+    {
+      "id": "unconfirmed-physiologic-subtype",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_menopausal": "premenopausal", "us_size": "3", "us_physiologic_pattern": "uncertain"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm the typical follicle or corpus luteum pattern"}]}
+    },
+    {
+      "id": "postmenopausal-physiologic-pattern-ineligible",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_menopausal": "postmenopausal", "us_size": "3", "us_physiologic_pattern": "follicle"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "Confirm premenopausal status"}, {"key": "Error", "includes": "Qualifying ascites"}, {"key": "Error", "includes": "evaluate other causes"}]}
+    },
+    {
+      "id": "corpus-luteum-larger-than-typical-needs-review",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_menopausal": "premenopausal", "us_size": "3.01", "us_physiologic_pattern": "corpus_luteum"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "can occasionally be larger"}, {"key": "Error", "includes": "individual characterization"}]}
+    },
+    {
+      "id": "physiologic-pattern-without-diameter",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "physiologic", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_menopausal": "premenopausal", "us_size": "", "us_physiologic_pattern": "corpus_luteum"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "positive largest diameter"}]}
+    },
+    {
+      "id": "fresh-us3-or-4-range-after-negative-attribution",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_benign", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_size": "8", "us_morphology_baseline": "us3_4"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "US 3 or 4 was recorded"}, {"key": "Error", "includes": "exact category and management"}]}
+    },
+    {
+      "id": "lesion-with-retained-physiologic-follicle-pattern",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "solid", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_menopausal": "premenopausal", "us_size": "3", "us_physiologic_pattern": "follicle", "us_solid_contour": "irregular"},
+      "expect": {"noError": false, "fields": [{"key": "Error", "includes": "physiologic ovarian pattern and a separate lesion"}, {"key": "Error", "includes": "Qualifying ascites"}]}
+    },
+    {
+      "id": "concordant-physiologic-follicle-and-simple-cyst",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_menopausal": "premenopausal", "us_size": "3", "us_physiologic_pattern": "follicle"},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 1"}, {"key": "Malignancy Risk", "includes": "N/A"}]}
     }
   ]
 }

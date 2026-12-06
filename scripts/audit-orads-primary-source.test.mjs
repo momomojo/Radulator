@@ -12,7 +12,7 @@ assert.equal(pdfjsVersion, lock.packages["node_modules/pdfjs-dist"].version);
 assert.equal(pdfjsVersion, "4.10.38", "Review the parser before accepting a new version");
 
 // The digest binds each check to the complete reviewed ACR publication, including its table layout.
-async function checkPages(file, length, digest, pages) {
+async function checkPages(file, length, digest, pages, checkFirstPageLayout) {
   const response = await fetch(new URL(file, base), { redirect: "error", signal: AbortSignal.timeout(30_000) });
   assert.equal(response.status, 200, file);
   assert.equal(response.headers.get("content-type")?.split(";")[0], "application/pdf", file);
@@ -24,6 +24,7 @@ async function checkPages(file, length, digest, pages) {
     const pdf = await task.promise;
     for (const [number, passages] of Object.entries(pages)) {
       const { items } = await (await pdf.getPage(Number(number))).getTextContent();
+      if (number === "1" && checkFirstPageLayout) checkFirstPageLayout(items);
       const text = compact(items.map(item => item.str).join(" "));
       for (const passage of passages) {
         const { start, end, claims } = typeof passage === "string" ? { claims: [passage] } : passage;
@@ -43,6 +44,64 @@ async function checkPages(file, length, digest, pages) {
   }
 }
 
+// PDF points on the pinned US assessment table, page 1 (612 × 792, origin at bottom left).
+// Read each column under its actual header. In the printed table a single postmenopausal
+// cell spans the two bands above 3 cm and below 10 cm. The premenopausal cells are separate.
+function checkSimpleCystTable(items) {
+  function cell(left, right, bottom, top) {
+    const contents = items.filter(({ transform: [, , , , x, y] }) => left <= x && x < right && bottom <= y && y < top);
+    return compact(contents.map(({ str }) => str).join(" "));
+  }
+  const pre = (bottom, top) => cell(403, 508, bottom, top);
+  const post = (bottom, top) => cell(508, 588, bottom, top);
+  assert.equal(pre(675, 697).toLowerCase(), "pre-menopausal");
+  assert.equal(post(675, 697).toLowerCase(), "post-menopausal");
+  assert.equal(cell(150, 295, 562, 610), "Simplecyst");
+  const normalScore = cell(40, 65, 620, 630);
+  const cystScore = cell(40, 65, 536, 546);
+  assert.deepEqual([normalScore, cystScore], ["1", "2"]);
+  assert.equal(cell(150, 400, 629, 635), "Noovarianlesion");
+  assert.equal(cell(403, 588, 620, 630), "None");
+
+  const sourceActions = new Map([
+    [compact("N/A (see follicle)"), [normalScore, /no routine imaging/i]],
+    ["None", [cystScore, /no routine imaging/i]],
+    [compact("Follow-up US in 12 months*"), [cystScore, /12 months/i]],
+  ]);
+  const sharedPost = post(562, 594);
+  assert.equal(sharedPost, compact("Follow-up US in 12 months*"), "right-hand merged cell");
+  for (const [band, sizeLabel, left, right, diameters] of [
+    [cell(295, 403, 596, 607), "≤3 cm", pre(596, 607), post(596, 607), [2.99, 3]],
+    [cell(295, 403, 579, 591), ">3 cm to 5 cm", pre(579, 591), sharedPost, [3.01, 5]],
+    [cell(295, 403, 564, 574), ">5 cm but <10 cm", pre(564, 574), sharedPost, [5.01, 8, 9.99]],
+  ]) {
+    assert.equal(band, compact(sizeLabel), "simple-cyst size cell");
+    for (const [status, managementCell] of [["premenopausal", left], ["postmenopausal", right]]) {
+      assert.ok(sourceActions.has(managementCell), sizeLabel + " " + status + ": unrecognized management cell " + managementCell);
+      const [score, action] = sourceActions.get(managementCell);
+      for (const size of diameters) {
+        const result = simpleCyst(size, status);
+        assert.ok(result["O-RADS Category"]?.startsWith("O-RADS US " + score + " - "), JSON.stringify(result));
+        assert.match(result.Management, action, size + " cm " + status);
+      }
+    }
+  }
+
+  const largeScore = cell(40, 65, 425, 435);
+  assert.equal(largeScore, "3");
+  assert.equal(cell(149, 400, 447, 453), compact("Uni- or bilocular cyst, smooth, ≥10 cm"));
+  const initial = cell(403, 588, 435, 458);
+  assert.ok(initial.includes(compact("If not surgically excised, consider follow-up US within 6 months")));
+  assert.equal(cell(403, 588, 399, 406), compact("Clinical: Gynecologist"));
+  for (const size of [10, 10.01]) {
+    for (const status of ["premenopausal", "postmenopausal", ""]) {
+      const result = simpleCyst(size, status);
+      assert.ok(result["O-RADS Category"]?.startsWith("O-RADS US " + largeScore + " - "), JSON.stringify(result));
+      assert.match(result.Management, /gynecolog.*if not surgically excised.*within 6 months/i);
+    }
+  }
+}
+
 await Promise.all([
   checkPages("O-RADS--Ultrasound-v2022-Assessment-Categories.pdf", 260436,
     "bf1bb1ef9c181db59357bd0ecb0c0f3c4d65886618ffb49755fafef613df2ddb",
@@ -53,7 +112,6 @@ await Promise.all([
         ] },
         { start: "1 Normal Ovary", end: "2 Almost Certainly Benign", claims: ["No ovarian lesion", "follicle (≤3 cm)"] },
         { start: "2 Almost Certainly Benign", end: "3 Low Risk", claims: [
-          "Simple cyst ≤3 cm", ">3 cm to 5 cm None", ">5 cm but <10 cm Follow-up US in 12 months",
           "Typical benign ovarian lesion (see “Classic Benign Lesions” table) <10 cm",
           "Typical benign extraovarian lesion (see “Classic Benign Lesions” table) Any size",
         ] },
@@ -92,7 +150,7 @@ await Promise.all([
         ] },
         { start: "Typical Hydrosalpinx", end: "Endosalpingeal folds", claims: ["Anechoic, fluid–filled tubular structure"] },
       ],
-    }),
+    }, checkSimpleCystTable),
   checkPages("O-RADS-Ultrasound-v2022-Assessment-Categories-Algorithm.pdf", 172542,
     "7a734e1894f70424e576078674869989d959075d7a6ba904bcc25010e52d2836",
     { 1: ["not due to other malignant or non-malignant etiologies upgrades O-RADS 3 and 4",
@@ -102,7 +160,12 @@ await Promise.all([
     { 1: ["7. Single largest diameter", "9. Management recommendations", "average risk and no acute symptoms"] }),
   checkPages("O-RADS-Ultrasound-v2022-Lexicon.pdf", 226627,
     "965f0bc8f92fb71968b55c042e7f7494b8baa507bbc3558ecfc834c0fbc593d9",
-    { 3: [
+    { 1: [
+      { start: "Physiologic (consistent with normal physiology)", end: "Lesion (not physiologic)", claims: [
+        "Follicle Simple cyst (unilocular, anechoic, smooth) ≤3 cm in premenopausal group",
+        "Thick-walled cyst typically ≤3 cm", "with peripheral flow in premenopausal group", "No internal flow",
+      ] },
+    ], 2: ["Peripheral flow Circumferential flow on color or power Doppler"], 3: [
       { start: "Peritoneal Fluid Physiologic", end: "Ascites Fluid extends", claims: [
         "pouch of Douglas and below uterine fundus when anteverted/anteflexed",
         "between uterus and urinary bladder when retroverted/retroflexed",
@@ -140,22 +203,6 @@ assert.match(fluidInstructions, /retroverted or retroflexed uterus, fluid confin
 function simpleCyst(size, menopause, ascites = "none", nodules = "none", retained = {}) {
   return ORADS.compute({ modality: "us", study_complete: "yes", us_finding: "simple_ovarian_cyst",
     us_size: size, us_menopausal: menopause, us_ascites: ascites, us_peritoneal_nodules: nodules, ...retained });
-}
-
-for (const [size, menopause, score, followUp] of [
-  ["3", "premenopausal", 1, /no routine imaging/i],
-  ["3", "postmenopausal", 2, /no routine imaging/i],
-  ["3.01", "postmenopausal", 2, /12 months/i],
-  ["5", "premenopausal", 2, /no routine imaging/i],
-  ["5.01", "premenopausal", 2, /12 months/i],
-  ["8", "premenopausal", 2, /12 months/i],
-  ["9.99", "postmenopausal", 2, /12 months/i],
-  ["10", "", 3, /within 6 months/i],
-]) {
-  const result = simpleCyst(size, menopause);
-  assert.ok(result["O-RADS Category"]?.startsWith("O-RADS US " + score + " - "), JSON.stringify(result));
-  assert.match(result.Management, followUp);
-  if (score === 3) assert.match(result.Management, /gynecolog.*if not surgically excised/i);
 }
 
 const ascites = "qualifying_unexplained";
@@ -198,6 +245,10 @@ for (const [fluid, nodularity, expected] of [
   else highRisk(result);
 }
 const confirmedRange = ORADS.fields.find(field => field.id === "us_morphology_baseline");
+const rangeLabels = Object.fromEntries(confirmedRange.opts.map(({ value, label }) => [value, label]));
+assert.equal(rangeLabels.us3_4, "US 3 or 4 on morphology");
+assert.equal(rangeLabels.high_baseline, "US 5 on morphology alone");
+assert.equal(rangeLabels.eligible_baseline, undefined, "the historical US 3-or-higher range is not a current choice");
 const rangeInstructions = [confirmedRange.subLabel, confirmedRange.helpText].join(" ");
 assert.match(rangeInstructions, /confirm the typical descriptors, origin, size and menopausal context/i);
 assert.match(rangeInstructions, /reassess any atypical features or a presumed hemorrhagic cyst in late postmenopause \(≥5 years\) using the other lexicon descriptors/i);
@@ -237,8 +288,33 @@ for (const [observation, description] of [
   assert.doesNotMatch(result.Management, /oncolog/i);
 }
 
+const physiologicField = ORADS.fields.find(field => field.id === "us_physiologic_pattern");
+const patterns = Object.fromEntries(physiologicField.opts.map(({ value, label }) => [value, label]));
+assert.match(patterns.follicle, /unilocular.*anechoic.*smooth/i);
+assert.match(patterns.corpus_luteum, /thick.wall.*circumferential peripheral flow and no internal flow/i);
+assert.match(ORADS.info.text, /Category 1: Normal ovary with no lesion at any menopausal status/i);
+function verifyNormal(input) {
+  const result = ORADS.compute(input);
+  assert.match(result["O-RADS Category"], /US 1\b/);
+  assert.equal(result["Malignancy Risk"], "N/A");
+  assert.match(result.Management, /no routine imaging/i);
+}
+for (const menopause of ["", "premenopausal", "postmenopausal"]) {
+  verifyNormal({ ...exam, us_finding: "no_lesion", us_menopausal: menopause });
+  deferred(ORADS.compute({ ...exam, us_finding: "normal", us_menopausal: menopause }));
+}
+for (const pattern of ["follicle", "corpus_luteum"]) {
+  const typical = { ...exam, us_finding: "physiologic", us_physiologic_pattern: pattern, us_menopausal: "premenopausal", us_size: 3 };
+  verifyNormal(typical);
+  // The older color-score question did not identify where lesion flow was seen.
+  deferred(ORADS.compute({ ...typical, us_color_score: "3" }));
+  for (const discordant of [{ us_menopausal: "postmenopausal" }, { us_menopausal: "" }, { us_size: "" },
+    { us_size: 3.01 }, { us_physiologic_pattern: "uncertain" }, { us_solid_component: "papillary_4_plus" }]) {
+    deferred(ORADS.compute({ ...typical, ...discordant }));
+  }
+}
+
 const establishedLow = [
-  { us_finding: "normal", us_menopausal: "premenopausal" },
   cyst("unilocular", "none", "smooth", "9.99"),
 ];
 const eligible = [
@@ -262,6 +338,20 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
   function assess(morphology, range) {
     return ORADS.compute({ ...exam, ...morphology, ...positive, us_morphology_baseline: range });
   }
+  for (const finding of ["no_lesion", "physiologic", "normal"]) {
+    for (const menopause of ["", "premenopausal", "postmenopausal"]) {
+      const target = { ...exam, ...positive, us_finding: finding, us_menopausal: menopause,
+        ...(finding === "physiologic" && { us_size: 3, us_physiologic_pattern: "follicle" }) };
+      for (const range of [undefined, "us3_4", "eligible_baseline", "high_baseline"]) {
+        const input = { ...target, us_morphology_baseline: range };
+        assert.equal(confirmedRange.showIf(input), false, JSON.stringify(input));
+        const result = ORADS.compute(input);
+        deferred(result);
+        assert.ok(result.Error.includes(observed));
+        assert.match(result.Error, /other causes/i);
+      }
+    }
+  }
   for (const morphology of establishedLow) {
     assert.equal(confirmedRange.showIf({ ...exam, ...morphology, ...positive }), false);
     const result = assess(morphology);
@@ -281,7 +371,6 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
     { us_finding: "classic_benign", us_size: "8", us_menopausal: "premenopausal" },
     { us_finding: "classic_benign", us_size: "10" },
     { us_finding: "classic_benign" },
-    { us_finding: "normal", us_menopausal: "postmenopausal" },
     cyst("multilocular", "none", "smooth", "9.99"),
     cyst("unilocular", "", "", "10"),
     { ...cyst("unilocular", "papillary_1_3", "", "8"), us_solid_contour: "smooth" },
@@ -298,8 +387,9 @@ for (const [positive, observed] of [[{ us_ascites: ascites }, ascitesPresent], [
     deferred(low);
     assert.ok(low.Error.includes(observed));
     assert.match(low.Error, /other causes/i);
-    const upgraded = assess(morphology, "eligible_baseline");
-    highRisk(upgraded, observed);
+    // Either the current 3/4 or the historical ≥3 range is sufficient only with a
+    // qualifying peritoneal finding. Neither answer alone proves a baseline of US 5.
+    for (const range of ["us3_4", "eligible_baseline"]) highRisk(assess(morphology, range), observed);
     const high = assess(morphology, "high_baseline");
     highRisk(high, observed);
     assert.match(Object.values(high).join(" "), /independently|morphology alone/i);
@@ -317,7 +407,7 @@ for (const morphology of independentlyHigh) {
 for (const fluid of ["none", "qualifying_other_cause", "uncertain"]) {
   const followup = { ...exam, us_finding: "classic_benign", us_size: "8", us_ascites: fluid };
   assert.equal(confirmedRange.showIf(followup), false);
-  for (const range of ["low_baseline", "eligible_baseline"]) {
+  for (const range of ["low_baseline", "us3_4", "eligible_baseline"]) {
     const retained = { ...followup, us_morphology_baseline: range };
     assert.equal(confirmedRange.showIf(retained), true);
     deferred(ORADS.compute(retained));

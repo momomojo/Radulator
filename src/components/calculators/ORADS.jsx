@@ -34,7 +34,7 @@ export const ORADS = {
 
 ULTRASOUND (O-RADS US v2022):
 • Category 0: Incomplete evaluation
-• Category 1: Normal premenopausal ovary
+• Category 1: Normal ovary with no lesion at any menopausal status, or a physiologic follicle or corpus luteum in a premenopausal patient
 • Category 2: Almost certainly benign (<1% malignancy)
 • Category 3: Low risk (1% to <10% malignancy)
 • Category 4: Intermediate risk (10% to <50% malignancy)
@@ -106,10 +106,8 @@ Key concepts:
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
       clearOnChange: usLesionFields,
       opts: [
-        {
-          value: "normal",
-          label: "Normal ovary / physiologic follicle or corpus luteum ≤3cm",
-        },
+        { value: "no_lesion", label: "Normal ovary with no adnexal lesion" },
+        { value: "physiologic", label: "Physiologic ovarian follicle or corpus luteum in a premenopausal patient" },
         {
           value: "simple_ovarian_cyst",
           label: "Simple ovarian cyst (unilocular, anechoic, smooth thin wall, no solid component or internal flow)",
@@ -125,6 +123,19 @@ Key concepts:
       ],
     },
 
+    {
+      id: "us_physiologic_pattern",
+      label: "Physiologic ovarian pattern",
+      type: "radio",
+      showIf: vals => vals.modality === "us" && vals.study_complete === "yes" && vals.us_finding === "physiologic",
+      clearOnChange: ["us_morphology_baseline"],
+      opts: [
+        { value: "follicle", label: "Follicle (simple unilocular, anechoic, smooth ovarian cyst with no solid component or internal flow)" },
+        { value: "corpus_luteum", label: "Corpus luteum (thick-walled cyst or apposed thick walls without visible central fluid, with circumferential peripheral flow and no internal flow)" },
+        { value: "uncertain", label: "Uncertain or atypical appearance" },
+      ],
+    },
+
     // US CYST SIZE
     {
       id: "us_size",
@@ -136,7 +147,7 @@ Key concepts:
       showIf: (vals) =>
         vals.modality === "us" && vals.study_complete === "yes" &&
         vals.us_finding &&
-        vals.us_finding !== "normal",
+        !["no_lesion", "normal"].includes(vals.us_finding),
     },
 
     // US INNER WALL (for cystic lesions)
@@ -340,7 +351,7 @@ Key concepts:
       showIf: needsUSMorphologyConfirmation,
       opts: [
         { value: "low_baseline", label: "US 1 or 2 on morphology" },
-        { value: "eligible_baseline", label: "US 3 or higher on morphology (grouped category)" },
+        { value: "us3_4", label: "US 3 or 4 on morphology" },
         { value: "high_baseline", label: "US 5 on morphology alone" },
         { value: "unconfirmed", label: "Morphology category is unconfirmed" },
       ],
@@ -441,16 +452,6 @@ function computeORADSUS(vals) {
 
   const size = parseFloat(us_size) || 0;
   const cs = parseInt(us_color_score) || 1;
-
-  // Category 1: Normal
-  if (us_finding === "normal") {
-    return {
-      "O-RADS Category": "O-RADS US 1 - Normal/Physiologic",
-      "Malignancy Risk": "0%",
-      Management: "No follow-up needed",
-      _severity: "success",
-    };
-  }
 
   // Classic benign
   if (us_finding === "classic_benign") {
