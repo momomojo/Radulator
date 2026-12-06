@@ -823,6 +823,22 @@ test.describe("ACR O-RADS Calculator", () => {
       await checkReports(page, context, [/O-RADS US 4 -/, /gynecologic oncolog/i, /(?:ultrasound|US) specialist|specialist ultrasound/i, /O-RADS MRI score/i]);
     });
 
+    async function restoreSolidContour(page, contour) {
+      // The current cyst form hides this historical descriptor.
+      await page.locator("#modality-us").evaluate((node, value) => {
+        const key = Object.keys(node).find(k => k.startsWith("__reactFiber$"));
+        for (let fiber = node[key]; fiber; fiber = fiber.return) {
+          const app = fiber.memoizedProps?.value;
+          if (app?.active === "orads" && app.vals?.us_finding === "unilocular" && typeof app.batchUpdateFields === "function") {
+            app.batchUpdateFields({ us_solid_contour: value });
+            return;
+          }
+        }
+        throw new Error("Could not restore the retained contour to the active O-RADS form");
+      }, contour);
+      await expect(result(page)).toBeHidden();
+    }
+
     test("a restored competing contour preserves both independent conditional US 5 pathways", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "8");
@@ -834,25 +850,30 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/O-RADS US 5 -/);
       await expect(page.locator("#us_solid_contour-smooth")).toHaveCount(0);
 
-      // This historical descriptor is hidden in the current cyst form. Restore
-      // it through the active calculator state, then calculate and export normally.
-      await page.locator("#modality-us").evaluate(node => {
-        const key = Object.keys(node).find(k => k.startsWith("__reactFiber$"));
-        for (let fiber = node[key]; fiber; fiber = fiber.return) {
-          const app = fiber.memoizedProps?.value;
-          if (app?.active === "orads" && app.vals?.us_finding === "unilocular" &&
-            app.vals?.us_solid_component === "papillae_4_plus_confirmed" && typeof app.batchUpdateFields === "function") {
-            app.batchUpdateFields({ us_solid_contour: "smooth" });
-            return;
-          }
-        }
-        throw new Error("Could not restore the retained contour to the active O-RADS form");
-      });
-      await expect(result(page)).toBeHidden();
+      await restoreSolidContour(page, "smooth");
       await calculate(page);
       await checkReports(page, context, [
         /category pending/i, /reconcile the cystic finding with the recorded primarily solid lesion descriptors/i,
         /Management:\s*If either a unilocular cyst with four or more true papillary projections or cystic solid tissue with unexplained qualifying ascites is confirmed for this target, assign US 5, refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
+        managementContext,
+      ], [/O-RADS Category:|Lesion malignancy risk:/i]);
+    });
+
+    test("a restored irregular solid contour retains its independent conditional US 5 pathway", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "8");
+      await separateFindings(page);
+      await choose(page, "us_finding-unilocular");
+      await choose(page, "us_solid_component-papillae_1_3_confirmed");
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 4 -/);
+      await expect(page.locator("#us_solid_contour-irregular")).toHaveCount(0);
+      await restoreSolidContour(page, "irregular");
+      await calculate(page);
+      await checkReports(page, context, [
+        /category pending/i, /reconcile the cystic finding with the recorded primarily solid lesion descriptors/i,
+        /Management:.{0,850}If at least 80% of the lesion is confirmed as solid tissue excluding blood products and dermoid contents, and an irregular outer contour is confirmed, assign US 5 and refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
         managementContext,
       ], [/O-RADS Category:|Lesion malignancy risk:/i]);
     });
@@ -897,6 +918,32 @@ test.describe("ACR O-RADS Calculator", () => {
       }
     });
 
+    test("an 11 cm paraovarian handoff requires a separate decision before using the generic cyst plan", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "postmenopausal", "11", "other_adnexal");
+      await separateFindings(page);
+      await choose(page, "us_finding-unilocular");
+      await page.locator("#us_size").fill("11");
+      await choose(page, "us_inner_wall-smooth");
+      await choose(page, "us_solid_component-none");
+      await expect(page.locator("#us_unilocular_management_row-generic_confirmed")).toHaveCount(0);
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
+      await expect(page.locator('label[for="us_unilocular_management_row-generic_confirmed"]')).toBeVisible();
+      const noGenericCare = [/O-RADS Category:|Gynecologist evaluation|within 6 months/i];
+      await calculate(page);
+      await expect(result(page)).not.toContainText(noGenericCare[0]);
+      await choose(page, "us_unilocular_management_row-classic_possible");
+      await calculate(page);
+      await checkReports(page, context, [
+        /category pending/i, /11 cm/i, /Earlier target assessment:.*paraovarian/i, /Lesion management:.*(?:classic|typical|paraovarian)/i,
+      ], noGenericCare);
+      await choose(page, "us_unilocular_management_row-generic_confirmed");
+      await calculate(page);
+      await checkReports(page, context, [
+        /category pending/i, /US 3 by ACR morphology criteria alone/i, /Gynecologist evaluation/i, /within 6 months/i,
+      ], [/O-RADS Category:/i]);
+    });
+
     test("a reclassified 11 cm non-simple cyst reports when peritoneal findings require US 5 management", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "11");
@@ -911,6 +958,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:|within 6 months/i);
       await choose(page, "us_solid_component-none");
       await choose(page, "us_simple_applicability-diagnostic_adnexal");
+      await choose(page, "us_unilocular_management_row-generic_confirmed");
       await calculate(page);
       const override = [/(?:if|when).{0,100}US 3.{0,35}5/i, /US 5/i,
         /gynecologic oncologist/i, /imaging.{0,70}(?:oncolog|protocol)/i];

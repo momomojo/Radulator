@@ -659,6 +659,12 @@ pending(conflictingMorphology);
 assert.match(conflictingMorphology["Morphology assessment"], /reconcile.*primarily solid/i);
 assert.match(conflictingMorphology.Management, /if either a unilocular cyst with four or more true papillary projections or cystic solid tissue with unexplained qualifying ascites is confirmed.*assign US 5/i);
 requireOncology(conflictingMorphology.Management);
+const confirmedOneToThree = setField(setField(nextLesion, "us_solid_component", "papillae_1_3_confirmed"), "us_simple_applicability", "diagnostic_adnexal");
+const conflictingIrregular = ORADS.compute({ ...confirmedOneToThree, us_solid_contour: "irregular" });
+pending(conflictingIrregular);
+assert.match(conflictingIrregular["Morphology assessment"], /reconcile.*primarily solid/i);
+assert.match(conflictingIrregular.Management, /if.{0,120}(?:at least|≥)\s*80%.*solid tissue.*exclud.*blood.*dermoid.*irregular outer contour.*assign US 5/i);
+requireOncology(conflictingIrregular.Management);
 // In a septated cyst with confirmed tissue, lesion vascularity determines the
 // morphology category, even when four or more papillae are present.
 const septatedTarget = setField(nextLesion, "us_finding", "multilocular");
@@ -759,6 +765,18 @@ for (const saved of ["papillary_1_3", "papillary_4_plus", "solid", ""]) {
 let largeCyst = setField(setField(initialCyst, "us_lesion_number", "1"), "us_finding", "unilocular");
 largeCyst = setField(setField(setField(largeCyst, "us_size", "11"), "us_inner_wall", "smooth"), "us_solid_component", "none");
 largeCyst = setField(largeCyst, "us_simple_applicability", "diagnostic_adnexal");
+const largeRow = ORADS.fields.find(field => field.id === "us_unilocular_management_row");
+assert.ok(largeRow.showIf(largeCyst));
+const genericRow = largeRow.opts.find(option => option.value === "generic_confirmed");
+assert.match(genericRow.label, /generic unilocular cyst row applies/i);
+assert.match(genericRow.label, /typical benign ovarian or extraovarian diagnosis does not explain this lesion/i);
+const classicRow = largeRow.opts.find(option => option.value === "classic_possible");
+assert.match(classicRow.label, /classic|typical|paraovarian/i);
+const unconfirmedLarge = ORADS.compute(setField(setField(largeCyst, "us_ascites", "none"), "us_peritoneal_nodules", "none"));
+pending(unconfirmedLarge);
+assert.doesNotMatch(unconfirmedLarge["Lesion management"], /US 3 by .*morphology|gynecologist evaluation|within 6 months/i);
+assert.match(unconfirmedLarge["Lesion management"], /classic|typical|paraovarian/i);
+largeCyst = setField(largeCyst, "us_unilocular_management_row", "generic_confirmed");
 const restoredLargeCyst = ORADS.compute({ ...largeCyst, us_color_score: "2", us_shadowing: "no" });
 assert.match(restoredLargeCyst["Lesion management"], /at least 10 cm[^.]+O-RADS US 3/i);
 const highCare = /(?:gynecologic|gyn)[ -]?oncolog/i;
@@ -813,7 +831,11 @@ for (const [fluid, nodules, source, qualifies] of [
   if (source === "2") assert.match(report["Peritoneal findings"], /lesion #2.*lesion #1/i);
 }
 for (const [diameter, meetsSize] of [["9.99", false], ["10", true]]) {
-  const revised = setField(setField(largeCyst, "us_size", diameter), "us_simple_applicability", "diagnostic_adnexal");
+  let revised = setField(setField(largeCyst, "us_size", diameter), "us_simple_applicability", "diagnostic_adnexal");
+  assert.ok(!revised.us_unilocular_management_row);
+  assert.doesNotMatch(ORADS.compute(revised)["Lesion management"], /US 3 by .*morphology|within 6 months/i);
+  if (meetsSize) revised = setField(revised, "us_unilocular_management_row", "generic_confirmed");
+  else assert.ok(!largeRow.showIf(revised));
   const report = ORADS.compute(setField(revised, "us_ascites", "qualifying_unexplained"));
   pending(report);
   assert.equal(/US 3 by .*morphology/i.test(report["Lesion management"]), meetsSize);
@@ -865,6 +887,7 @@ for (const origin of [initialLimited, { ...initialCyst, us_size: 8 }]) {
       for (const scope of ["applicable", "diagnostic_adnexal", "technical_ovarian"])
         noLesionDirectedAdvice(ORADS.compute({ ...state, us_simple_applicability: scope }));
       state = setField(state, "us_simple_applicability", "diagnostic_adnexal");
+      if (size === 11 && component === "none") state = setField(state, "us_unilocular_management_row", "generic_confirmed");
       const report = ORADS.compute(state);
       pending(report);
       assert.match(report.Assessment, /pending|reconcil|confirm/i);
@@ -1096,6 +1119,18 @@ assert.doesNotMatch(activeEctopic.Management, /(?:assess|use|refer).{0,70}O-RADS
 actionFor(activeEctopic.Management, /nodules/i, consider);
 const redirected = setField(setField(initialCyst, "us_lesion_number", "1"), "us_simple_applicability", "other_adnexal");
 const tubalCyst = setField(setField(redirected, "us_finding", "unilocular"), "us_peritoneal_nodules", "unexplained");
+let potentialParaovarianCyst = setField(setField(setField(tubalCyst, "us_size", "11"),
+  "us_inner_wall", "smooth"), "us_solid_component", "none");
+potentialParaovarianCyst = setField(setField(potentialParaovarianCyst, "us_ascites", "none"), "us_peritoneal_nodules", "none");
+potentialParaovarianCyst = setField(potentialParaovarianCyst, "us_simple_applicability", "diagnostic_adnexal");
+const paraovarianHandoff = ORADS.compute(setField(potentialParaovarianCyst, "us_unilocular_management_row", "classic_possible"));
+pending(paraovarianHandoff);
+assert.match(paraovarianHandoff["Earlier target assessment"], /paraovarian|tubal/i);
+assert.match(paraovarianHandoff["Lesion management"], /classic|typical|paraovarian/i);
+assert.doesNotMatch(paraovarianHandoff["Lesion management"], /US 3 by .*morphology|gynecologist evaluation|within 6 months/i);
+const nonClassicHandoff = ORADS.compute(setField(potentialParaovarianCyst, "us_unilocular_management_row", "generic_confirmed"));
+pending(nonClassicHandoff);
+assert.match(nonClassicHandoff["Lesion management"], /US 3.*gynecologist evaluation.*within 6 months/i);
 for (const state of [tubalCyst, { ...tubalCyst, us_simple_applicability: "other_adnexal" }]) {
   const report = ORADS.compute(state);
   noLesionDirectedAdvice(report);

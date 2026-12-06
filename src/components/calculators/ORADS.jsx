@@ -31,12 +31,14 @@ import {
   simpleApplicability,
   simplePeritonealFields,
   technicalScopeResolution,
+  unilocularManagementRow,
   usesLesionColorScore,
   usesScopedUSExam,
 } from "./orads-simple-ovarian-cyst.js";
 
 const cystDescriptors = scopeDescriptorIds;
-const newLesionFields = ["us_finding", "us_simple_applicability", "us_nodule_target", ...cystDescriptors];
+const lesionFindingFields = ["us_finding", "us_simple_applicability", unilocularManagementRow.id, ...cystDescriptors];
+const newLesionFields = ["us_nodule_target", ...lesionFindingFields];
 const canNumberUSLesion = vals => vals.modality === "us" &&
   (usesScopedUSExam(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number));
 const needsFirstLesionAction = vals => canNumberUSLesion(vals) && !lesionNumber(vals.us_lesion_number) &&
@@ -51,9 +53,9 @@ const newUnnumberedContext = (vals, id, next) => !lesionNumber(vals.us_lesion_nu
 const keepDescriptorHistory = id => (vals, next) => newUnnumberedContext(vals, id, next) ? retainUSExamContext(vals, true) : undefined;
 const clearOnDescriptorChange = id => (vals, next) => {
   if (!descriptorChanged(vals, id, next)) return [];
-  if (newUnnumberedContext(vals, id, next)) return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target"];
-  if (vals[id] && resolvedScope(vals.us_simple_applicability)) return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target"];
-  return vals.us_nodule_target ? ["us_nodule_target"] : [];
+  if (newUnnumberedContext(vals, id, next)) return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target", unilocularManagementRow.id];
+  if (vals[id] && resolvedScope(vals.us_simple_applicability)) return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target", unilocularManagementRow.id];
+  return ["us_nodule_target", unilocularManagementRow.id].filter(key => vals[key]);
 };
 
 function clearOnPrimaryChange(vals, next) {
@@ -61,7 +63,7 @@ function clearOnPrimaryChange(vals, next) {
   if (vals.us_finding === next || (!wasScoped && !isSimpleFinding(next))) return [];
   // The scoped observations belong to the same US exam and survive a change of lesion description.
   // Earlier combined answers remain available as history in the scoped assessment.
-  const scoped = ["us_simple_applicability", "us_simple_age", "us_nodule_target"];
+  const scoped = ["us_simple_applicability", "us_simple_age", "us_nodule_target", unilocularManagementRow.id];
   if (vals.us_menopausal === "uncertain_or_uterus_absent") scoped.push("us_menopausal");
   if (!isSimpleFinding(next)) return [...scoped, ...cystDescriptors];
   const descriptors = vals.us_finding === "simple_cyst" ? cystDescriptors.filter(id => id !== "us_size") : cystDescriptors;
@@ -136,8 +138,8 @@ Key concepts:
       type: "radio",
       clearOnChange: (vals, next) => {
         if (vals.modality !== "us" || vals.study_complete === next) return [];
-        if (["no", "us_simple_technical"].includes(vals.study_complete) && next === "yes") return ["us_nodule_target", "us_finding", "us_simple_applicability", ...cystDescriptors];
-        const clear = next === "us_simple_technical" ? ["us_finding", "us_simple_applicability", ...cystDescriptors] : [];
+        if (["no", "us_simple_technical"].includes(vals.study_complete) && next === "yes") return newLesionFields;
+        const clear = next === "us_simple_technical" ? [...lesionFindingFields] : [];
         if (resolvedScope(vals.us_simple_applicability) || (!lesionNumber(vals.us_lesion_number) && hasScopeToReview(vals))) clear.push("us_simple_applicability");
         if (vals.us_nodule_target) clear.push("us_nodule_target");
         return clear;
@@ -433,6 +435,7 @@ Key concepts:
       ],
     },
 
+    unilocularManagementRow,
     ...simplePeritonealFields,
 
     // ========== COMMON FIELD ==========

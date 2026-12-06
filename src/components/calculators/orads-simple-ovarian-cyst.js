@@ -219,7 +219,7 @@ export const simpleApplicability = {
   id: "us_simple_applicability", label: "Does O-RADS US apply to this finding?", type: "radio",
   showIf: vals => usesScopedUSExam(vals) || isReclassifiedUS(vals) || (vals.modality === "us" && hasScopeToReview(vals)),
   subLabel: "Identify the intended target and any known alternative diagnosis. An ovary expected for this indication can be assessed for technical adequacy even when it is not visualized. For a diagnostic assessment, confirm the current ovarian, suspected ovarian or tubal, or paraovarian target and the intent to assess malignancy risk. For a different lesion, select its distinct number first.",
-  clearOnChange: (vals, next) => vals.us_simple_applicability !== next ? ["us_nodule_target", "us_technical_scope_resolution"] : [],
+  clearOnChange: (vals, next) => vals.us_simple_applicability !== next ? ["us_nodule_target", "us_technical_scope_resolution", "us_unilocular_management_row"] : [],
   updatesOnChange: (vals, next) => {
     if (vals.us_simple_applicability === next) return;
     if (isTechnicalUS(vals) && resolvedScope(next)) return retainUSExamContext(vals);
@@ -356,11 +356,31 @@ function positiveNumber(raw) {
   return number > 0 && Number.isFinite(number) ? number : NaN;
 }
 
+function needsUnilocularManagementRow(vals) {
+  return isReclassifiedUS(vals) && vals.us_finding === "unilocular" &&
+    vals.us_inner_wall === "smooth" && vals.us_solid_component === "none" &&
+    positiveNumber(vals.us_size) >= 10 && !vals.us_solid_contour;
+}
+
+export const unilocularManagementRow = {
+  id: "us_unilocular_management_row", label: "Does the generic unilocular cyst row apply?", type: "radio",
+  showIf: vals => needsUnilocularManagementRow(vals) && scopeAssessment(vals).eligible,
+  opts: [
+    { value: "generic_confirmed", label: "I confirm the generic unilocular cyst row applies and a typical benign ovarian or extraovarian diagnosis does not explain this lesion." },
+    { value: "classic_possible", label: "A typical benign lesion is possible, such as a paraovarian cyst or hydrosalpinx, or the applicable row is uncertain." },
+  ],
+};
+
 const managementContext = { "Management context": "Initial management guidance is for average-risk patients without acute symptoms." };
 const lowRiskPlan = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
 const intermediateRiskPlan = "Evaluation by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist. Imaging options include specialist ultrasound if available, MRI with an O-RADS MRI score, or imaging per gynecologic oncology protocol.";
 const highRiskPlan = "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.";
 const conditionalHighRiskCare = "refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol";
+
+function solidHighRiskCare(feature) {
+  return `If at least 80% of the lesion is confirmed as solid tissue excluding blood products and dermoid contents, and ${feature} is confirmed, assign US 5 and ${conditionalHighRiskCare}.`;
+}
+
 const multipleLesionPlan = "This assessment covers one target. For multiple or bilateral lesions, record each eligible lesion’s own score and plan. Guide overall management by the lesion with the highest O-RADS US score and give separate recommendations when care is independent.";
 const categories = {
   1: ["O-RADS US 1 - Normal/Physiologic", "N/A", "success"],
@@ -416,6 +436,7 @@ function cystTissueAssessment(vals, info, peritoneum) {
       management = `If the reported cystic solid component and its descriptors are confirmed, the lesion is ${level}. In that case, arrange evaluation by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist. If morphology or qualifying peritoneal findings establish US 5, ${conditionalHighRiskCare}.`;
     }
   }
+  if (vals.us_solid_contour === "irregular") management = `${solidHighRiskCare("an irregular outer contour")} ${management}`;
   return { Assessment: "Final O-RADS US category pending", ...common, "Morphology assessment": assessment,
     Management: management, "Lesion management": qualifier, _severity: "warning" };
 }
@@ -443,8 +464,9 @@ export function assessReclassifiedUS(vals, lesion) {
     solid: "Confirm that at least 80% of the lesion is solid, excluding blood products and dermoid contents. Assess the outer contour, intralesional color score and broad or diffuse shadowing using the ACR solid lesion descriptors.",
   };
   let plan = plans[finding] || "Select and characterize the current ultrasound finding with the interpreting clinician.";
-  if (finding === "unilocular" && vals.us_inner_wall === "smooth" && vals.us_solid_component === "none" &&
-    positiveNumber(vals.us_size) >= 10 && !vals.us_solid_contour) {
+  if (needsUnilocularManagementRow(vals) && vals.us_unilocular_management_row !== "generic_confirmed") {
+    plan = "Confirm whether a typical benign diagnosis, such as a paraovarian cyst or hydrosalpinx, explains the finding. If confirmed, use the appropriate ACR Classic Benign Lesions pathway. Confirm the applicable row before giving follow-up guidance for this lesion.";
+  } else if (needsUnilocularManagementRow(vals)) {
     plan = "If confirmed, a smooth unilocular cyst measuring at least 10 cm without a solid component is O-RADS US 3 by ACR morphology criteria alone.";
     if (!qualifyingFindings) {
       const condition = clearForCurrentLesion
@@ -468,7 +490,7 @@ export function assessReclassifiedUS(vals, lesion) {
   if (finding === "solid" && (vals.us_solid_contour === "irregular" || String(vals.us_color_score) === "4")) {
     const features = [vals.us_solid_contour === "irregular" && "an irregular outer contour",
       String(vals.us_color_score) === "4" && "very strong intralesional flow (CS 4, excluding adjacent ovarian flow)"].filter(Boolean).join(" or ");
-    const high = `If at least 80% of the lesion is confirmed as solid tissue excluding blood products and dermoid contents, and ${features} is confirmed, assign US 5 and ${conditionalHighRiskCare}.`;
+    const high = solidHighRiskCare(features);
     next = `${high} ${next}`;
   }
   return { Assessment: "Final O-RADS US category pending", ...info,
