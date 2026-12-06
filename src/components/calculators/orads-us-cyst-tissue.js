@@ -1,5 +1,5 @@
 // ACR O-RADS US v2022 assessment table, page 1, and US lexicon, page 2.
-const tissueDefinition = "solid tissue protruding ≥3 mm from the wall or septum into the cyst lumen, excluding blood products and dermoid contents";
+const tissueDefinition = "a mural or septal finding measuring ≥3 mm in height into the cyst lumen, including focal thickening or a calcific protrusion, excluding clot and typical dermoid contents";
 
 export const confirmedCystTissue = [
   { value: "papillae_1_3_confirmed", unilocularGrade: 4, label: `1–3 true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },

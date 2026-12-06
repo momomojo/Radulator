@@ -267,6 +267,14 @@ Key concepts:
       ],
     },
 
+    {
+      id: "us_cyst_tissue_definition",
+      label: "How to measure a cyst wall or septal finding",
+      type: "derived",
+      showIf: vals => isReclassifiedUS(vals) && ["unilocular", "multilocular"].includes(vals.us_finding),
+      derive: () => "Measure height from the base into the cyst. Flat calcification can have a smooth margin. A protrusion under 3 mm is wall or septal irregularity. A focal thickening or protrusion of at least 3 mm counts as a solid component, including a calcific protrusion when typical dermoid features are absent. Count papillary projections only when fluid surrounds the projection on three sides.",
+    },
+
     // US SOLID COMPONENT
     {
       id: "us_solid_component",
@@ -321,7 +329,7 @@ Key concepts:
           (vals.us_solid_component && vals.us_solid_component !== "none")),
       opts: ["No", "Minimal", "Moderate", "Very strong"].flatMap((flow, i) => [
         { value: String(i + 1), label: `CS ${i + 1} - ${flow} flow`, showIf: vals => !usesLesionColorScore(vals) },
-        { value: `lesion_${i + 1}`, label: `CS ${i + 1} - ${flow} flow within the lesion (exclude adjacent ovarian flow)`, showIf: usesLesionColorScore },
+        { value: `lesion_${i + 1}`, label: `CS ${i + 1} - ${flow} flow within the lesion (exclude adjacent ovarian flow)${i === 2 ? ". Choose CS 3 if the assessed score is equivocal between CS 2 and CS 3. Leave the score blank if flow was not assessed." : ""}`, showIf: usesLesionColorScore },
       ]),
     },
 

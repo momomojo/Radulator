@@ -475,14 +475,19 @@ export function assessReclassifiedUS(vals, lesion) {
   if (needsUnilocularManagementRow(vals) && vals.us_unilocular_management_row !== "generic_confirmed") {
     plan = "Confirm whether a typical benign diagnosis, such as a paraovarian cyst or hydrosalpinx, explains the finding. If confirmed, use the appropriate ACR Classic Benign Lesions pathway. Confirm the applicable row before giving follow-up guidance for this lesion.";
   } else if (needsUnilocularManagementRow(vals)) {
-    plan = "If confirmed, a smooth unilocular cyst measuring at least 10 cm without a solid component is O-RADS US 3 by ACR morphology criteria alone.";
-    if (!qualifyingFindings) {
-      const condition = clearForCurrentLesion
-        ? "If these descriptors are confirmed"
-        : "If these descriptors are confirmed and no peritoneal finding qualifies for escalation";
-      plan += ` ${condition}, follow the US 3 plan. ${lowRiskPlan}`;
-      if (!clearForCurrentLesion) plan += ` If a peritoneal finding is confirmed to qualify for escalation, assign US 5 and ${conditionalHighRiskCare}.`;
+    const morphology = "The confirmed generic row for a smooth unilocular cyst measuring at least 10 cm without a solid component meets US 3 morphology criteria.";
+    if (qualifyingFindings || clearForCurrentLesion) {
+      const established = qualifyingFindings
+        ? `The recorded morphology and ${qualifyingFindings} meet the ACR O-RADS US 5 criteria.`
+        : "The recorded morphology and peritoneal findings meet the ACR O-RADS US 3 criteria.";
+      return { Assessment: "Manual O-RADS US scoring required", ...info,
+        Scoring: "This reclassified cyst pathway does not assign an automated grade. Use the ACR report to record the score.",
+        "ACR criteria met": established,
+        Management: qualifyingFindings ? highRiskPlan : lowRiskPlan,
+        ...(peritonealCare && { "Separate peritoneal care": peritonealCare }),
+        "Overall management": multipleLesionPlan, _severity: qualifyingFindings ? "danger" : "warning" };
     }
+    plan = `${morphology} If no peritoneal finding qualifies for escalation, follow the US 3 plan. ${lowRiskPlan} If a peritoneal finding is confirmed to qualify, assign US 5 and ${conditionalHighRiskCare}.`;
   }
   let next;
   if (clearForCurrentLesion) {

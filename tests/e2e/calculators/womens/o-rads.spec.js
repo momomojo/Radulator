@@ -801,6 +801,15 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_finding-unilocular");
       await page.locator("#us_size").fill("8");
       await choose(page, "us_inner_wall-smooth");
+      const tissueGuide = page.locator("#us_cyst_tissue_definition");
+      await expect(tissueGuide).toBeVisible();
+      for (const criterion of [
+        /flat calcification can have a smooth margin/i,
+        /under 3 mm is wall or septal irregularity/i,
+        /focal thickening or protrusion of at least 3 mm counts as a solid component/i,
+        /including a calcific protrusion when typical dermoid features are absent/i,
+        /fluid surrounds the projection on three sides/i,
+      ]) await expect(tissueGuide).toContainText(criterion);
       await choose(page, "us_solid_component-papillae_4_plus_confirmed");
       await calculate(page);
       await expect(result(page)).not.toContainText(/O-RADS Category:|gynecologic oncologist/i);
@@ -873,9 +882,11 @@ test.describe("ACR O-RADS Calculator", () => {
         await calculate(page);
         if (component === "papillae_1_3_confirmed") {
           await expect(result(page)).toContainText(/O-RADS US 4 -/);
+        } else if (component === "none") {
+          await expect(result(page)).toContainText(/Manual O-RADS US scoring required/i);
+          await expect(result(page)).toContainText(/within 6 months/i);
         } else {
           await expect(result(page)).toContainText(/category pending/i);
-          if (component === "none") await expect(result(page)).toContainText(/within 6 months/i);
         }
         await expect(page.locator("#us_solid_contour-irregular")).toHaveCount(0);
         await restoreSolidContour(page, "irregular");
@@ -914,6 +925,13 @@ test.describe("ACR O-RADS Calculator", () => {
       await separateFindings(page);
       await choose(page, "us_finding-multilocular");
       await choose(page, "us_solid_component-tissue_confirmed");
+      const equivocalScore = page.locator('label[for="us_color_score-lesion_3"]');
+      await expect(equivocalScore).toContainText(/choose CS 3 if the assessed score is equivocal between CS 2 and CS 3/i);
+      await expect(equivocalScore).toContainText(/leave the score blank if flow was not assessed/i);
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
+      await calculate(page);
+      await expect(result(page)).toContainText(/category pending/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:/i);
       for (const [score, grade] of [[1, 4], [2, 4], [3, 5], [4, 5]]) {
         await choose(page, "us_color_score-lesion_" + score);
         if (score === 3) {
@@ -950,7 +968,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_unilocular_management_row-generic_confirmed");
       await calculate(page);
       await checkReports(page, context, [
-        /category pending/i, /US 3 by ACR morphology criteria alone/i, /Gynecologist evaluation/i, /within 6 months/i,
+        /Manual O-RADS US scoring required/i, /does not assign an automated grade/i, /meet the ACR O-RADS US 3 criteria/i, /Gynecologist evaluation/i, /within 6 months/i,
       ], [/O-RADS Category:/i]);
     });
 
@@ -970,17 +988,17 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_simple_applicability-diagnostic_adnexal");
       await choose(page, "us_unilocular_management_row-generic_confirmed");
       await calculate(page);
-      const override = [/(?:if|when).{0,100}US 3.{0,35}5/i, /US 5/i,
-        /gynecologic oncologist/i, /imaging.{0,70}(?:oncolog|protocol)/i];
       const noGrade = /O-RADS Category:|Malignancy Risk:/i;
-      const noSurveillance = [noGrade, /within 6 months/i];
-      const independentCare = [
-        /If confirmed, a smooth unilocular cyst.{0,100}US 3 by ACR morphology criteria alone/i,
+      const noSurveillance = [noGrade, /within 6 months|confirm the morphology/i];
+      const manual = [/Manual O-RADS US scoring required/i, /does not assign an automated grade.*use the ACR report to record the score/i];
+      const establishedHighCare = [...manual, /meet the ACR O-RADS US 5 criteria/i,
+        /Management:\s*Referral to gynecologic oncologist\. Imaging per gynecologic oncology protocol/i];
+      const lowRiskCare = [
         /gynecologist evaluation/i, /if not (?:surgically )?excised.{0,30}consider.{0,30}ultrasound within 6 months/i,
       ];
+      const establishedLowCare = [...manual, /meet the ACR O-RADS US 3 criteria/i, ...lowRiskCare];
       await checkReports(page, context, [
-        /category pending/i, /11 cm/i, /ascites with no other identified cause/i, ...override,
-        independentCare[0], managementContext,
+        /11 cm/i, /ascites with no other identified cause/i, ...establishedHighCare, managementContext,
       ], noSurveillance);
 
       const noOncology = /gynecologic oncologist|oncology protocol/i;
@@ -991,37 +1009,37 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_ascites-qualifying_cause_uncertain");
       await calculate(page);
       await expect(result(page)).toContainText(/ascites.{0,100}uncertain/i);
-      await expect(result(page)).toContainText(/if a peritoneal finding is confirmed to qualify for escalation, assign US 5/i);
+      await expect(result(page)).toContainText(/if a peritoneal finding is confirmed to qualify, assign US 5/i);
 
       await separateFindings(page, "none", "present_cause_uncertain");
       await calculate(page);
       await checkReports(page, context, [
         /category pending/i, /nodules.{0,100}cause.*uncertain/i, /evaluate|clarify|investigate/i,
-        ...independentCare, managementContext,
-        /if these descriptors are confirmed and no peritoneal finding qualifies for escalation, follow the US 3 plan/i,
-        /if a peritoneal finding is confirmed to qualify for escalation, assign US 5 and refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
-      ], [noGrade]);
+        /at least 10 cm.*meets US 3 morphology criteria/i, ...lowRiskCare, managementContext,
+        /if no peritoneal finding qualifies for escalation, follow the US 3 plan/i,
+        /if a peritoneal finding is confirmed to qualify, assign US 5 and refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
+      ], [noGrade, /ACR criteria met:/i]);
 
       await separateFindings(page, "none", "lesion_attributed");
       await page.locator("#us_nodule_target").fill("2");
       await calculate(page);
       await checkReports(page, context, [
-        /nodules attributed on imaging to lesion #2/i, /current assessment is for lesion #1/i, ...independentCare, managementContext,
+        /nodules attributed on imaging to lesion #2/i, /current assessment is for lesion #1/i, ...establishedLowCare, managementContext,
       ], [noGrade, noOncology]);
       await choose(page, "us_peritoneal_nodules-none");
       await calculate(page);
-      for (const pattern of independentCare) await expect(result(page)).toContainText(pattern);
+      for (const pattern of establishedLowCare) await expect(result(page)).toContainText(pattern);
       await expect(result(page)).not.toContainText(noGrade);
       await expect(result(page)).not.toContainText(noOncology);
       await choose(page, "us_peritoneal_nodules-lesion_attributed");
       await page.locator("#us_nodule_target").fill("2");
       await choose(page, "us_ascites-qualifying_unexplained");
       await calculate(page);
-      for (const pattern of override) await expect(result(page)).toContainText(pattern);
+      for (const pattern of establishedHighCare) await expect(result(page)).toContainText(pattern);
       await choose(page, "us_ascites-none");
       await page.locator("#us_nodule_target").fill("1");
       await calculate(page);
-      await checkReports(page, context, [/nodules attributed on imaging to this adnexal lesion/i, ...override, managementContext], noSurveillance);
+      await checkReports(page, context, [/nodules attributed on imaging to this adnexal lesion/i, ...establishedHighCare, managementContext], noSurveillance);
 
       await choose(page, "us_finding-normal");
       await separateFindings(page, "qualifying_unexplained", "none");
