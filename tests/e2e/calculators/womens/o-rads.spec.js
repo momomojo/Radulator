@@ -473,12 +473,13 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_simple_applicability-technical_expected_ovary");
       await calculate(page);
       await expect(result(page)).not.toContainText("O-RADS Category:");
-      await choose(page, "us_technical_scope_resolution-corrected_applicable");
+      await expect(page.locator('label[for="us_technical_scope_resolution-corrected_applicable"]')).toHaveCount(0);
+      await choose(page, "us_technical_scope_resolution-corrected_expected_ovary");
       await calculate(page);
       await expect(result(page)).toContainText(/O-RADS US 0 - Incomplete/i);
     });
 
-    test("an expected unseen ovary cannot correct a prior unnumbered diagnostic exclusion", async ({ page, context, browserName }) => {
+    test("a distinct expected unseen ovary needs confirmation and preserves prior unnumbered PID", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "8", "pid");
       await separateFindings(page);
@@ -488,7 +489,8 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "study_complete-us_simple_technical");
       await choose(page, "us_simple_applicability-technical_expected_ovary");
       await expect(page.locator('label[for="us_technical_scope_resolution-corrected_applicable"]')).toHaveCount(0);
-      await expect(page.locator('label[for="us_technical_scope_resolution-separate_expected_ovary"]')).toHaveCount(0);
+      const separateOvary = "us_technical_scope_resolution-separate_expected_ovary";
+      await expect(page.locator("#" + separateOvary)).not.toBeChecked();
       await calculate(page);
       await checkReports(page, context, [
         /pending/i, /earlier unnumbered target.{0,130}pelvic inflammatory disease/i,
@@ -496,6 +498,14 @@ test.describe("ACR O-RADS Calculator", () => {
         /continue care for any unresolved earlier diagnosis under its own clinical pathway/i,
         /defer the O-RADS US category while the relationship remains uncertain/i,
       ], [/O-RADS Category:|O-RADS US 0 -|Malignancy Risk:|repeat ultrasound or MRI|explicitly corrected|(?:enter|assign) (?:its|a) lesion number/i]);
+
+      await choose(page, separateOvary);
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 0 - Incomplete/i,
+        /Earlier target assessment:.{0,150}earlier unnumbered target:.{0,90}pelvic inflammatory disease.{0,110}own clinical pathway/i,
+        /Eligibility was confirmed separately for the expected unseen ovary/i, /repeat ultrasound or MRI/i,
+      ], [/Assessed lesion number:|explicitly corrected|relationship.{0,40}remains uncertain|(?:enter|assign) (?:its|a) lesion number/i]);
     });
 
     test("a saved expected-unseen examination keeps prior ovarian care separate after PID and diagnostic reassessment", async ({ page, context, browserName }) => {
@@ -668,7 +678,7 @@ test.describe("ACR O-RADS Calculator", () => {
         }
       }
       await choose(page, "us_simple_applicability-technical_expected_ovary");
-      await choose(page, "us_technical_scope_resolution-corrected_applicable");
+      await choose(page, "us_technical_scope_resolution-corrected_expected_ovary");
       await calculate(page);
       await checkReports(page, context, [/O-RADS US 0 -/i, /repeat ultrasound or MRI/i, /ascites.*separate cause/i, /nodules.*no other identified cause/i], [/malignancy risk:|referral to gynecologic oncologist/i]);
       await choose(page, "study_complete-yes");
@@ -948,7 +958,10 @@ test.describe("ACR O-RADS Calculator", () => {
     });
 
     const reassessment = /O-RADS US reassessment required/i;
-    const withheld = [/O-RADS Category:|Malignancy Risk:|O-RADS US [0-5] -|Conditional cyst plan:|12 months|within 6 months|no routine imaging follow-up/i];
+    const withheldManagement = /O-RADS Category:|Malignancy Risk:|O-RADS US [0-5] -|Conditional cyst plan:|12 months|no routine imaging follow-up/i;
+    const withheld = [withheldManagement, /within 6 months/i];
+    const withheldDuringSolidReview = [withheldManagement, /within 6 months(?! if the lesion is not surgically excised)/i];
+    const conditionalSmoothSolidCare = /Gynecologic oncology care:\s*If reassessment confirms a primarily solid lesion with a smooth outer contour, no broad or diffuse shadowing, intralesional CS 2[–-]3, and no qualifying ascites or peritoneal nodules, arrange evaluation by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist, and consider specialist ultrasound if available, MRI with an O-RADS MRI score, or imaging per gynecologic oncology protocol/i;
     const selectReclassified = async (page, finding) => {
       await choose(page, "us_finding-" + finding);
       await choose(page, "us_simple_applicability-diagnostic_adnexal");
@@ -977,10 +990,12 @@ test.describe("ACR O-RADS Calculator", () => {
         await calculate(page);
         const required = [reassessment, /(?:earlier|previous).{0,100}simple ovarian cyst.{0,170}8 cm/i, /assessed lesion number:\s*1/i,
           /no peritoneal fluid seen/i, /no peritoneal nodules seen/i];
+        const withheldPlan = finding === "solid" ? withheldDuringSolidReview : withheld;
+        if (finding === "solid") required.push(conditionalSmoothSolidCare);
         for (const pattern of required) await expect(result(page)).toContainText(pattern);
-        for (const pattern of withheld) await expect(result(page)).not.toContainText(pattern);
-        if (browserName === "chromium" && finding === "unilocular") {
-          await checkReports(page, context, required, withheld);
+        for (const pattern of withheldPlan) await expect(result(page)).not.toContainText(pattern);
+        if (browserName === "chromium" && ["unilocular", "solid"].includes(finding)) {
+          await checkReports(page, context, required, withheldPlan);
         }
       });
     }
@@ -1083,6 +1098,24 @@ test.describe("ACR O-RADS Calculator", () => {
         /This is historical advice\. Reconcile it with the latest description/i,
       ], [...withheld, /O-RADS US not applicable|Recorded exclusion:/i]);
     });
+
+    for (const shadowing of ["no", "broad_diffuse"]) {
+      test(`reassessment of a restored smooth solid lesion respects shadowing ${shadowing}`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await simple(page, "premenopausal", "8");
+        await identifyLesion(page, "1");
+        await separateFindings(page);
+        await selectReclassified(page, "solid");
+        await restoreAssessment(page, { us_solid_contour: "smooth", us_color_score: "lesion_2", us_shadowing: shadowing }, true);
+        await calculate(page);
+        const recorded = [reassessment, /assessed lesion number:\s*1/i, /no peritoneal fluid seen.{0,40}no peritoneal nodules seen/i];
+        const care = shadowing === "no" ? conditionalSmoothSolidCare
+          : /Management:(?:(?!Gynecologic oncology care:).){0,650}If reassessment confirms a primarily solid lesion with a smooth outer contour, intralesional CS 2[–-]3 with broad or diffuse shadowing, and no qualifying ascites or peritoneal nodules, arrange gynecologist evaluation, consider follow-up ultrasound within 6 months if the lesion is not surgically excised/i;
+        const excluded = shadowing === "broad_diffuse"
+          ? [...withheldDuringSolidReview, /Gynecologic oncology care:|oncology consultation|gynecologic oncology protocol/i] : withheld;
+        await checkReports(page, context, [...recorded, care], excluded);
+      });
+    }
 
     test("a restored high-risk observation remains actionable without a new score", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
@@ -1262,7 +1295,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await checkReports(page, context, [
         reassessment, /earlier lesion assessment:.{0,120}simple ovarian cyst.{0,170}10 cm/i,
         /lesion referral:.{0,150}gynecolog/i,
-      ], withheld);
+      ], withheldDuringSolidReview);
 
       await identifyLesion(page, "2");
       await selectReclassified(page, "unilocular");
@@ -1282,7 +1315,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate(page);
       await expect(result(page)).toContainText(/assessed lesion number:\s*1/i);
       await expect(result(page)).toContainText(/lesion referral:.{0,150}gynecolog/i);
-      for (const pattern of withheld) await expect(result(page)).not.toContainText(pattern);
+      for (const pattern of withheldDuringSolidReview) await expect(result(page)).not.toContainText(pattern);
     });
 
     test("a diameter-only correction preserves attributed nodules and oncology care for the same numbered cyst", async ({ page, context, browserName }) => {
@@ -1470,7 +1503,7 @@ test.describe("ACR O-RADS Calculator", () => {
           reassessment, /assessed lesion number:\s*1/i, /\bLesion:\s*Solid lesion/i,
           /earlier lesion assessment:.{0,140}confirmed simple ovarian cyst.{0,40}10 cm/i,
           earlierReferral, /reconcile it with the latest description/i,
-        ], withheld);
+        ], grade === 3 ? withheldDuringSolidReview : withheld);
       });
     }
 

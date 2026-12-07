@@ -97,6 +97,13 @@ function clearOnPrimaryChange(vals, next) {
   return [...scoped, ...descriptors];
 }
 
+// Qualifiers supplied by a documented reassessment are more specific than the legacy yes/no field.
+const documentedShadowing = new Map([
+  ["broad_diffuse", "Broad or diffuse acoustic shadowing"],
+  ["edge_only", "Refractive edge artifact only"],
+  ["uncertain", "Uncertain between broad or diffuse shadowing and edge artifact"],
+]);
+
 function lesionDescription(vals) {
   const description = ORADS.fields.flatMap(field => {
     const value = vals[field.id];
@@ -106,6 +113,7 @@ function lesionDescription(vals) {
       return Number.isFinite(diameter) ? [`${diameter} cm`] : [];
     }
     const code = String(value);
+    if (field.id === "us_shadowing" && documentedShadowing.has(code)) return [documentedShadowing.get(code)];
     const localizedScore = field.id === "us_color_score" && /^lesion_[1-4]$/.test(code);
     const option = field.opts.find(item => item.value === (localizedScore ? code.slice(-1) : code)) ||
       (field.id === "us_solid_component" && confirmedCystTissue.find(item => item.value === code));

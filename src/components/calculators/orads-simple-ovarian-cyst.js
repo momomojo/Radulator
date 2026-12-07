@@ -134,7 +134,26 @@ function reviewableScopes(vals) {
 }
 export const hasScopeToReview = vals => Boolean(previousScopes(vals).length || scopeReason(vals.us_simple_applicability));
 const canConfirmSeparateOvary = vals => isTechnicalUS(vals) && vals.us_simple_applicability === "technical_expected_ovary" &&
-  previousScopes(vals).length > 0 && previousScopes(vals).every(row => lesionNumber(row.lesion));
+  hasScopeToReview(vals) && !reviewableScopes(vals).length;
+
+// Correcting a prior exclusion of this ovary requires verifying its presence and the exam indication.
+const technicalCorrectionFor = vals => vals.us_simple_applicability === "technical_expected_ovary"
+  ? "corrected_expected_ovary" : "corrected_applicable";
+
+// Compare the clinical entries, independent of JSON property order or display order.
+function reviewedOvaryScopes(history) {
+  return history.map(row => JSON.stringify([row.scope, lesionNumber(row.lesion), row.context ?? null,
+    recordedAnatomy(row), row.disposition === "corrected"])).sort();
+}
+
+function confirmedSeparateOvary(vals, history) {
+  if (!canConfirmSeparateOvary(vals)) return false;
+  const reviewed = vals.us_scope_decision_target?.separateOvaryScopes;
+  // The former attestation referred only to numbered lesions.
+  if (!Array.isArray(reviewed)) return history.every(row => lesionNumber(row.lesion));
+  const current = reviewedOvaryScopes(history);
+  return reviewed.length === current.length && current.every((entry, index) => entry === reviewed[index]);
+}
 const canConfirmDistinctTarget = vals => hasRelevantScopeHistory(vals) && Boolean(currentUSLesionNumber(vals)) && !reviewableScopes(vals).length;
 
 // An unnumbered target can only be corrected within a continuous assessment.
@@ -264,18 +283,22 @@ function scopeAssessment(vals) {
   const scopeHistory = history.filter(row => needsScopeResolution(row, vals));
   const same = scopeHistory.filter(row => sameScopeTarget(row, vals));
   const reviewed = stamp?.reviewedScopes;
-  const corrected = (technical ? scope === "corrected_applicable" : scope === "diagnostic_corrected_applicable" && stamp?.diagnosticEligibility === true) && matchesTarget && same.length > 0 &&
+  const correctionRecorded = technical ? scope === technicalCorrectionFor(vals) &&
+    (scope !== "corrected_expected_ovary" || stamp?.verifiedOvaryIndication === true)
+    : scope === "diagnostic_corrected_applicable" && stamp?.diagnosticEligibility === true;
+  const corrected = correctionRecorded && matchesTarget && same.length > 0 &&
     (target.lesion || stamp.context === unnumberedContext(vals)) && Array.isArray(reviewed) &&
     same.length === reviewed.length && same.every(row => row.disposition === "corrected" && reviewed.includes(row.scope));
   const different = matchesTarget && ((scope === "different_target_applicable" && canConfirmDistinctTarget(vals)) ||
-    (scope === "separate_expected_ovary" && canConfirmSeparateOvary(vals)));
+    (scope === "separate_expected_ovary" && confirmedSeparateOvary(vals, history)));
   const direct = isReclassifiedUS(vals) ? scope === "diagnostic_adnexal" && matchesTarget && stamp.diagnosticEligibility === true : isSimpleUS(vals) && scope === "applicable";
   // Eligibility for a technical examination requires an identified current target,
   // even when an earlier exclusion has been corrected.
   const eligible = technical
     ? Boolean(anatomy) && (!scopeHistory.length || Boolean(corrected || different))
     : vals.study_complete === "yes" && (scopeHistory.length ? Boolean(corrected || different) : Boolean(direct));
-  const unresolvedUnseenOvary = !eligible && anatomy?.anatomy === "expected_ovary" && !same.length && !canConfirmSeparateOvary(vals);
+  const unresolvedUnseenOvary = !eligible && anatomy?.anatomy === "expected_ovary" && !same.length &&
+    (scope === "unresolved_expected_ovary" || history.some(row => !lesionNumber(row.lesion)));
   const earlier = history.map(row => needsScopeResolution(row, vals) || !sameScopeTarget(row, vals)
     ? scopeDisposition(row, sameScopeTarget(row, vals)) : `${scopeRowLabel(row)} This earlier designation is compatible with the current adnexal target.`);
   if (different) earlier.push(target.lesion ? `Eligibility was confirmed separately for lesion #${target.lesion}.` : "Eligibility was confirmed separately for the expected unseen ovary.");
@@ -304,18 +327,21 @@ function scopeUpdates(vals, next) {
     updates.us_scope_history = scopeRecords({ ...vals, ...updates, us_simple_applicability: next });
   } else if (next === "diagnostic_adnexal" && isReclassifiedUS(vals) && !hasRelevantScopeHistory(vals)) {
     updates.us_scope_decision_target = { ...targetIdentity(vals), diagnosticEligibility: true };
-  } else if ((isTechnicalUS(vals) ? next === "corrected_applicable" && technicalTarget(vals) : next === "diagnostic_corrected_applicable" && vals.study_complete === "yes") && reviewableScopes(vals).length) {
+  } else if ((isTechnicalUS(vals) ? next === technicalCorrectionFor(vals) && technicalTarget(vals) : next === "diagnostic_corrected_applicable" && vals.study_complete === "yes") && reviewableScopes(vals).length) {
     updates.us_scope_history = updates.us_scope_history.map(row => sameScopeTarget(row, vals) && needsScopeResolution(row, vals) ? { ...row, disposition: "corrected" } : row);
     updates.us_scope_decision_target = { ...targetIdentity(vals), context: unnumberedContext(vals), reviewedScopes: reviewableScopes(vals).map(row => row.scope),
+      ...(next === "corrected_expected_ovary" && { verifiedOvaryIndication: true }),
       ...(!isTechnicalUS(vals) && { diagnosticEligibility: true }) };
-  } else if ((next === "different_target_applicable" && canConfirmDistinctTarget(vals)) || (next === "separate_expected_ovary" && canConfirmSeparateOvary(vals))) {
+  } else if (next === "separate_expected_ovary" && canConfirmSeparateOvary(vals)) {
+    updates.us_scope_decision_target = { ...targetIdentity(vals), separateOvaryScopes: reviewedOvaryScopes(previousScopes(vals)) };
+  } else if (next === "different_target_applicable" && canConfirmDistinctTarget(vals)) {
     updates.us_scope_decision_target = targetIdentity(vals);
   }
   return updates;
 }
 
 const scopeResolutionOptions = [
-  { value: "corrected_applicable", label: "I reviewed every matching entry, including any earlier corrections. I confirm the prior exclusion or uncertainty does not apply and this target is eligible for O-RADS US malignancy risk assessment.", showIf: vals => reviewableScopes(vals).length > 0 },
+  { value: "corrected_applicable", label: "I reviewed every matching entry, including any earlier corrections. I confirm the prior exclusion or uncertainty does not apply and this target is eligible for O-RADS US malignancy risk assessment.", showIf: vals => reviewableScopes(vals).length > 0 && technicalCorrectionFor(vals) === "corrected_applicable" },
   { value: "different_target_applicable", label: "I independently confirmed O-RADS US applies to a different numbered target. The earlier finding remains a separate clinical assessment.", showIf: canConfirmDistinctTarget },
 ];
 
@@ -324,8 +350,13 @@ export const technicalScopeResolution = {
   subLabel: "Keep the target selected above. Review a matching earlier assessment, or confirm that the current lesion or expected ovary is a distinct target.",
   showIf: vals => Boolean(technicalTarget(vals) && hasRelevantScopeHistory(vals) &&
     (reviewableScopes(vals).length || canConfirmDistinctTarget(vals) || canConfirmSeparateOvary(vals))),
-  opts: [...scopeResolutionOptions, { value: "separate_expected_ovary",
-    label: "I confirmed from the examination indication that this expected unseen ovary is a separate target from the previously recorded numbered lesions.",
+  opts: [...scopeResolutionOptions, { value: "corrected_expected_ovary",
+    label: "I verified the examination record for this same ovary. It is present, visualization was expected for this indication, and the earlier exclusion or uncertainty does not apply.",
+    showIf: vals => technicalCorrectionFor(vals) === "corrected_expected_ovary" && reviewableScopes(vals).length > 0
+  }, { value: "unresolved_expected_ovary",
+    label: "The examination record does not establish that this ovary is a separate target. Defer its category until the earlier finding is reconciled.",
+    showIf: canConfirmSeparateOvary }, { value: "separate_expected_ovary",
+    label: "I reviewed the examination record and indication. This ovary was expected to be seen and is separate from every earlier target listed here. Each earlier finding retains its own assessment.",
     showIf: canConfirmSeparateOvary }],
   updatesOnChange: (vals, next) => technicalTarget(vals) && vals.us_technical_scope_resolution !== next ? scopeUpdates(vals, next) : undefined,
 };
@@ -561,7 +592,9 @@ function unresolvedLesionActions(latest, earlier, qualifying, label) {
   const contour = competingSolidContour(observed);
   const reviewedTissue = !latest.eligible && tissue ? { ...tissue, confirmed: false, confirmedHighRisk: false } : tissue;
   const qualifyingFindings = describePeritonealBasis(qualifying, true);
-  const morphology = conditionalMorphologyReferrals(observed, reviewedTissue, qualifyingFindings);
+  const solid = latest.finding === "solid";
+  const morphology = solid ? Object.values(conditionalSolidCare(observed, qualifyingFindings)).filter(Boolean)
+    : conditionalMorphologyReferrals(observed, reviewedTissue, qualifyingFindings);
   if (isSimpleFinding(latest.finding) && !hasExplicitSimpleMorphology(latest)) {
     morphology.push(simpleMorphologyReview(latest.simpleMorphology));
   }
@@ -576,9 +609,9 @@ function unresolvedLesionActions(latest, earlier, qualifying, label) {
     const { action, kind } = referralPlan(earlier, qualifying);
     if (kind === "reconciliation") reasons.push(`The earlier recorded finding was ${earlier.description}. ${action} Confirm its current largest diameter as part of that review.`);
   }
-  if (qualifying.length && !reviewedTissue?.historical) {
+  if (!solid && qualifying.length && !reviewedTissue?.historical) {
     reasons.push(`Evaluate the current finding of ${qualifyingFindings} separately. If reassessment confirms O-RADS US 3–5 morphology, ${conditionalHighRiskCare}.`);
-  } else if (!latest.descriptors && latest.finding !== "normal") {
+  } else if (!solid && !latest.descriptors && latest.finding !== "normal") {
     reasons.push(`If reassessment confirms high-risk morphology, ${conditionalHighRiskCare}.`);
   }
   return reasons.join(" ");
@@ -832,13 +865,45 @@ function conditionalHistoricalTissueCare(tissue, qualifyingFindings) {
   ].join(" ");
 }
 
+function conditionalSolidCare(vals, qualifyingFindings) {
+  const contour = vals.us_solid_contour;
+  const color = /^lesion_([1-4])$/.exec(vals.us_color_score)?.[1];
+  const savedColor = /^[1-4]$/.exec(vals.us_color_score)?.[0];
+  const broadShadowingRecorded = vals.us_shadowing === "broad_diffuse";
+  const nonshadowingRecorded = ["no", "edge_only"].includes(vals.us_shadowing);
+  const shadowingEquivocal = vals.us_shadowing === "uncertain";
+  const colorVerification = savedColor ? `Verify that the recorded CS ${savedColor} reflects flow within the lesion.` : "Confirm the intralesional Doppler flow and its color score.";
+  const verification = ["Verify that the lesion contains at least 80% true solid tissue (excluding blood products and dermoid contents). Confirm the outer contour.",
+    colorVerification, "Assess whether shadowing is broad or diffuse. Exclude refractive artifact."].join(" ");
+  const mainlySolid = "a primarily solid lesion";
+  const documentedHighRisk = contour === "irregular" ? "an irregular outer contour"
+    : color === "4" ? "very strong intralesional flow (CS 4)" : "";
+  const highRiskCare = feature => `If reassessment confirms ${mainlySolid} with ${feature}, promptly ${conditionalHighRiskCare}.`;
+  if (documentedHighRisk) return { review: verification,
+    oncology: [highRiskCare(documentedHighRisk),
+      qualifyingFindings && `The current finding of ${qualifyingFindings} also supports that referral if O-RADS US 3–5 morphology is confirmed.`].filter(Boolean).join(" ") };
+  if (qualifyingFindings) return { review: verification,
+    oncology: `If reassessment confirms O-RADS US 3–5 morphology with ${qualifyingFindings}, ${conditionalHighRiskCare}. For US 1 or 2 morphology, investigate other causes.` };
+
+  const smoothSolid = `${mainlySolid} with a smooth outer contour`;
+  const noQualifyingPeritoneal = "no qualifying ascites or peritoneal nodules";
+  const possibleCS2or3 = !color || color === "2" || color === "3";
+  const lowerRiskFlow = [(!color || color === "1") && "intralesional CS 1",
+    possibleCS2or3 && !nonshadowingRecorded && !shadowingEquivocal && "intralesional CS 2–3 with broad or diffuse shadowing"].filter(Boolean).join(" or ");
+  const lowerCare = lowerRiskFlow && `If reassessment confirms ${smoothSolid}, ${lowerRiskFlow}, and ${noQualifyingPeritoneal}, arrange gynecologist evaluation, consider follow-up ultrasound within 6 months if the lesion is not surgically excised, and consider specialist ultrasound if available or MRI with an O-RADS MRI score.`;
+  const middleShadowing = shadowingEquivocal ? "no qualifying shadowing or shadowing that remains equivocal after assessment (ACR Governing Concept 8)"
+    : "no broad or diffuse shadowing";
+  const intermediateCare = possibleCS2or3 && !broadShadowingRecorded &&
+    `If reassessment confirms ${smoothSolid}, ${middleShadowing}, intralesional CS 2–3, and ${noQualifyingPeritoneal}, ${conditionalIntermediateRiskCare}`;
+  const missingHighRiskFeature = [contour !== "smooth" && "an irregular outer contour", !color && "very strong intralesional flow (CS 4)"].filter(Boolean).join(" or ");
+  return { review: [verification, lowerCare].filter(Boolean).join(" "),
+    oncology: [intermediateCare, missingHighRiskFeature && highRiskCare(missingHighRiskFeature)].filter(Boolean).join(" ") };
+}
+
 function conditionalMorphologyReferrals(vals, tissue, qualifyingFindings) {
   const findings = [];
-  if (["solid", "unilocular", "multilocular"].includes(vals.us_finding) && vals.us_solid_contour === "irregular") {
+  if (["unilocular", "multilocular"].includes(vals.us_finding) && vals.us_solid_contour === "irregular") {
     findings.push(`If a primarily solid lesion with an irregular outer contour is confirmed (at least 80% true solid tissue, excluding blood products and dermoid contents), ${conditionalHighRiskCare}.`);
-  }
-  if (vals.us_finding === "solid" && ["4", "lesion_4"].includes(String(vals.us_color_score))) {
-    findings.push(`If a primarily solid lesion is confirmed with very strong intralesional flow (CS 4), ${conditionalHighRiskCare}.`);
   }
   if (tissue?.historical) {
     findings.push(conditionalHistoricalTissueCare(tissue, qualifyingFindings));
@@ -893,10 +958,11 @@ export function assessReclassifiedUS(vals, lesion) {
   const { consultation, gynecology } = morphologyReferral;
   const oncology = oncologyReferral(morphologyReferral, qualifying).basis;
   const tissue = retainedCystTissue(vals);
+  const solidCare = vals.us_finding === "solid" ? conditionalSolidCare(vals, qualifyingFindings) : null;
   const oncologyCare = [
     oncology ? `The confirmed finding of ${oncology} supports oncology care. ${highRiskPlan}` : earlierCare,
     !oncology && consultation && intermediateRiskPlan,
-    ...conditionalReferrals(vals, tissue, oncology ? "" : qualifyingFindings, oncology || clearForCurrentLesion),
+    ...(solidCare ? [solidCare.oncology] : conditionalReferrals(vals, tissue, oncology ? "" : qualifyingFindings, oncology || clearForCurrentLesion)),
   ].filter(Boolean).join(" ");
   const referral = gynecology ? `Arrange gynecologist evaluation for ${gynecology}.` : previous.gynecology;
   const conflictingContour = competingSolidContour(vals);
@@ -905,7 +971,7 @@ export function assessReclassifiedUS(vals, lesion) {
     ? ["Confirm whether this is a normal ovary or a physiologic finding with the interpreting clinician. An established normal or physiologic finding requires no lesion-directed management.",
       qualifyingFindings && "If a normal ovary or physiologic finding is confirmed, investigate other causes of the peritoneal findings."].filter(Boolean).join(" ")
     : "Reassess the lesion with the interpreting clinician using the ACR O-RADS US lexicon and assessment table. Determine management from the reassessed morphology and peritoneal findings.";
-  return { Assessment: "O-RADS US reassessment required", ...info, Management: next,
+  return { Assessment: "O-RADS US reassessment required", ...info, Management: [next, solidCare?.review].filter(Boolean).join(" "),
     ...(conflictingContour && { "Competing solid finding": competingContourReview(conflictingContour) }),
     ...(referral && !oncology && { "Lesion referral": referral }),
     ...(oncologyCare && { "Gynecologic oncology care": oncologyCare }),
@@ -951,7 +1017,7 @@ export function assessSimpleOvarianCyst(vals) {
   if (!excluded && vals.study_complete === "no") return pending("The earlier incomplete response did not establish technical inadequacy. Confirm whether the evaluation is diagnostic or technical limitations prevent characterization, then identify the intended target.");
   if (!excluded && !isTechnicalUS(vals) && !isSimpleFinding(vals.us_finding)) return pending("Confirm examination status and select the primary ultrasound finding before assigning a category.");
   if (!eligible) {
-    if (unresolvedUnseenOvary) return pending("Review the examination record or consult the interpreting clinician to establish which target the earlier finding concerns and its relationship to the expected unseen ovary. Continue care for any unresolved earlier diagnosis under its own clinical pathway. Defer the O-RADS US category while the relationship remains uncertain.");
+    if (unresolvedUnseenOvary) return pending("Review the examination record or consult the interpreting clinician to establish which target the earlier finding concerns and its relationship to the expected unseen ovary. Continue care for any unresolved earlier diagnosis under its own clinical pathway. If the record confirms that the expected ovary is a separate target, record that confirmation in the eligibility question. Defer the O-RADS US category while the relationship remains uncertain.");
     if (anatomy) return pending(technicalScopeResolution.showIf(vals)
       ? "Review the earlier findings, then confirm eligibility for this technical target using the separate eligibility question."
       : "Review the earlier clinical findings and establish which target this assessment concerns. For a distinct lesion, enter its lesion number. If the linkage remains uncertain, defer risk assessment.");

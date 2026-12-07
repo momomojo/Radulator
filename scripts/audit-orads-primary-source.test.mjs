@@ -108,6 +108,8 @@ function checkTable(items) {
   assert.equal(cell(70, 148, 420, 427), compact("[1 – <10%]"));
   assert.equal(cell(149, 400, 447, 453), compact("Uni- or bilocular cyst, smooth, ≥10 cm"));
   assert.ok(cell(403, 588, 435, 458).includes(compact("If not surgically excised, consider follow-up US within 6 months")));
+  assert.ok(cell(403, 588, 408, 433).includes(compact(
+    "If solid, may consider US specialist (if available) or MRI (with O-RADS MRI score)")));
   assert.equal(cell(403, 588, 399, 406), compact("Clinical: Gynecologist"));
   assert.equal(cell(149, 403, 393, 400), compact("Solid lesion, shadowing, smooth, any size, CS 2–3"));
   assert.equal(cell(40, 65, 327, 335), "4");
@@ -193,6 +195,8 @@ await Promise.all([
   checkPdf("O-RADS-Ultrasound-v2022-Report-Template.pdf", 279818,
     "5fdc5adf3f2a0416d077240aec794b37e4e4ac76f3338cfc5f6d09d9d3090f7d",
     { 1: ["Ascites: [None / Small / Moderate / Large] Peritoneal nodules: [None / Present]"],
+      2: ["Ovary/ovaries not seen (O-RADS 0 uncommon)",
+        "incomplete due to technical factors. As the indication for this exam requires ovarian visualization, recommend [repeat US examination / MRI evaluation]."],
       5: ["O-RADS 3 Management (surveillance parameters are optional; for unexplained ascites or peritoneal nodules, upgrade to O-RADS 5.)",
         "3, low risk. If not surgically excised, consider US follow-up within 6 months."],
       6: ["Premenopausal > 5 cm but <10cm or Postmenopausal >3 cm but <10cm 2, almost certainly benign. Recommend US follow-up in 12 months or sooner as clinically indicated."],
@@ -594,25 +598,53 @@ for (const [number, decision, prior] of [["1", "corrected_applicable", /explicit
 }
 const unnumberedOvary = setField(setField(firstTechnical, "us_lesion_number", ""), "us_simple_applicability", "technical_expected_ovary");
 pending(ORADS.compute(unnumberedOvary));
-const separateOvary = ORADS.compute(setField(unnumberedOvary, "us_technical_scope_resolution", "separate_expected_ovary"));
+const affirmedSeparateOvary = setField(unnumberedOvary, "us_technical_scope_resolution", "separate_expected_ovary");
+const separateOvary = ORADS.compute(affirmedSeparateOvary);
 category(separateOvary, 0);
 assert.match(separateOvary["Earlier target assessment"], /ectopic pregnancy.*clinical pathway/i);
+const savedNumberedOvaryDecision = { ...affirmedSeparateOvary, us_scope_decision_target: {
+  ...affirmedSeparateOvary.us_scope_decision_target, separateOvaryScopes: undefined,
+} };
+category(ORADS.compute(savedNumberedOvaryDecision), 0);
 const excludedOvary = setField(setField(technical, "us_simple_applicability", "no_assessable_target"), "us_simple_applicability", "technical_expected_ovary");
-const separateOption = ORADS.fields.find(field => field.id === "us_technical_scope_resolution").opts.find(option => option.value === "separate_expected_ovary");
+const separateOption = technicalReviewField.opts.find(option => option.value === "separate_expected_ovary");
+const technicalCorrection = technicalReviewField.opts.find(option => option.value === "corrected_applicable");
 assert.equal(separateOption.showIf(excludedOvary), false);
-pending(ORADS.compute({ ...excludedOvary, us_technical_scope_resolution: "separate_expected_ovary" }));
+assert.equal(technicalCorrection.showIf(excludedOvary), false);
+for (const decision of ["separate_expected_ovary", "corrected_applicable"]) {
+  noTechnicalGrade({ ...excludedOvary,
+    ...technicalReviewField.updatesOnChange(excludedOvary, decision), us_technical_scope_resolution: decision });
+}
+noTechnicalGrade(excludedOvary);
+const indicationReview = technicalReviewField.opts.find(option => option.value === "corrected_expected_ovary");
+assert.ok(indicationReview.showIf(excludedOvary));
+assert.match(indicationReview.label, /examination record.*expected/i);
+const correctedIndication = setField(excludedOvary, "us_technical_scope_resolution", "corrected_expected_ovary");
+const correctedExpectedOvary = ORADS.compute(correctedIndication);
+category(correctedExpectedOvary, 0);
+assert.match(correctedExpectedOvary.Management, /repeat ultrasound or MRI/i);
+assert.match(correctedExpectedOvary["Earlier target assessment"], /not expected.*explicitly corrected/i);
+assert.equal(correctedExpectedOvary["Assessed lesion number"], undefined);
+noTechnicalGrade({ ...correctedIndication, us_scope_decision_target: {
+  ...correctedIndication.us_scope_decision_target, verifiedOvaryIndication: undefined,
+} });
 // Selecting an expected unseen ovary does not establish that it is the
 // earlier unnumbered PID target that the clinician intends to correct.
 const unnumberedPid = setField(diagnosticCyst, "us_simple_applicability", "pid");
 const pidOnTechnicallyLimitedStudy = setField(unnumberedPid, "study_complete", "us_simple_technical");
 const unseenAfterPid = setField(pidOnTechnicallyLimitedStudy, "us_simple_applicability", "technical_expected_ovary");
-const technicalCorrection = technicalReviewField.opts.find(option => option.value === "corrected_applicable");
-assert.ok(!technicalReviewField.showIf(unseenAfterPid) || !technicalCorrection.showIf(unseenAfterPid));
-assert.equal(separateOption.showIf(unseenAfterPid), false);
+assert.ok(technicalReviewField.showIf(unseenAfterPid) && separateOption.showIf(unseenAfterPid));
+assert.equal(technicalCorrection.showIf(unseenAfterPid), false);
+assert.match(separateOption.label, /examination record.*(?:separate|distinct)/i);
 const replayedPidCorrection = { ...unseenAfterPid,
   ...technicalReviewField.updatesOnChange(unseenAfterPid, "corrected_applicable"),
   us_technical_scope_resolution: "corrected_applicable" };
-for (const exam of [unseenAfterPid, replayedPidCorrection]) {
+const affirmedUnseenAfterPid = setField(unseenAfterPid, "us_technical_scope_resolution", "separate_expected_ovary");
+const unresolvedUnseenAfterPid = setField(unseenAfterPid, "us_technical_scope_resolution", "unresolved_expected_ovary");
+const oldUnseenDecision = { ...affirmedUnseenAfterPid, us_scope_decision_target: {
+  ...affirmedUnseenAfterPid.us_scope_decision_target, separateOvaryScopes: undefined,
+} };
+for (const exam of [unseenAfterPid, replayedPidCorrection, unresolvedUnseenAfterPid, oldUnseenDecision]) {
   const report = noTechnicalGrade(exam);
   assert.match(report["Earlier target assessment"], /pelvic inflammatory disease.*address.*its own clinical pathway/i);
   assert.doesNotMatch(report["Earlier target assessment"], /explicitly corrected/i);
@@ -624,6 +656,23 @@ for (const exam of [unseenAfterPid, replayedPidCorrection]) {
   }
   assert.ok(exam.us_scope_history.some(row => row.scope === "pid" && row.disposition !== "corrected"));
 }
+
+const independentlyUnseenOvary = ORADS.compute(affirmedUnseenAfterPid);
+category(independentlyUnseenOvary, 0);
+assert.match(independentlyUnseenOvary.Management, /repeat ultrasound or MRI/i);
+assert.match(independentlyUnseenOvary["Earlier target assessment"], /pelvic inflammatory disease.*its own clinical pathway/i);
+assert.match(independentlyUnseenOvary["Earlier target assessment"], /confirmed separately.*expected unseen ovary/i);
+assert.doesNotMatch(independentlyUnseenOvary["Earlier target assessment"], /explicitly corrected|remains uncertain/i);
+assert.equal(independentlyUnseenOvary["Assessed lesion number"], undefined);
+assert.deepEqual(affirmedUnseenAfterPid.us_scope_history, unseenAfterPid.us_scope_history);
+// Serializers can reorder object properties without changing the clinical evidence.
+const reorderedOvaryRecord = affirmedUnseenAfterPid.us_scope_history.map(row => Object.fromEntries(Object.entries(row).reverse()));
+category(ORADS.compute({ ...affirmedUnseenAfterPid, us_scope_history: reorderedOvaryRecord }), 0);
+const revokedOvaryIndependence = setField(affirmedUnseenAfterPid, "us_technical_scope_resolution", "unresolved_expected_ovary");
+assert.match(noTechnicalGrade(revokedOvaryIndependence)["Earlier target assessment"], /pelvic inflammatory disease.*its own clinical pathway/i);
+const changedEarlierScope = { ...affirmedUnseenAfterPid, us_scope_history: affirmedUnseenAfterPid.us_scope_history.map(row =>
+  row.scope === "pid" ? { ...row, scope: "ectopic" } : row) };
+assert.match(noTechnicalGrade(changedEarlierScope)["Earlier target assessment"], /ectopic pregnancy.*its own clinical pathway/i);
 
 const samePidTarget = setField(pidOnTechnicallyLimitedStudy, "us_simple_applicability", "technical_ovarian");
 const correctedPid = ORADS.compute(setField(samePidTarget, "us_technical_scope_resolution", "corrected_applicable"));
@@ -748,7 +797,9 @@ function reassessment(report) {
   for (const key of ["Lesion malignancy risk", "Morphology malignancy risk", "Morphology assessment",
     "ACR criteria met", "Conditional cyst plan"])
     assert.equal(report[key], undefined, JSON.stringify(report));
-  assert.doesNotMatch(Object.values(report).join(" "), /(?:6|12) months|no routine imaging follow.up/i);
+  const handoff = Object.values(report).join(" ").replace(
+    /(If reassessment confirms a primarily solid lesion[^.]*?)consider follow-up ultrasound within 6 months if the lesion is not surgically excised/gi, "$1");
+  assert.doesNotMatch(handoff, /(?:6|12) months|no routine imaging follow.up/i);
 }
 function requireOncology(plan) {
   assert.match(plan, /(?:refer|management by|managed by|clinical.{0,8})[^.]{0,70}(?:gynecologic|gyn)[ -]?oncolog|(?:gynecologic|gyn)[ -]?oncolog[^.]{0,45}referr?al/i);
@@ -1466,7 +1517,10 @@ for (const [first, grade, field, historicalAction] of [
     assert.equal(result["Assessed lesion number"], "1");
     assert.match(result["Earlier lesion assessment"], /simple ovarian cyst.*10 cm/i);
     assert.match(result[field] ?? "", historicalAction);
-    assert.doesNotMatch(result.Management, /gynecologist evaluation|oncology protocol/i);
+    assert.doesNotMatch(result.Management, /oncology protocol/i);
+    if (/gynecologist evaluation/i.test(result.Management)) {
+      actionFor(result.Management, /gynecologist evaluation/i, /if reassessment confirms a primarily solid lesion/i);
+    }
 
     if (invalidDiameter === "") {
       const next = ORADS.compute(assessSecondCyst(reclassified));
@@ -1838,6 +1892,73 @@ for (const [first, referral] of [
   assert.doesNotMatch(report.Management, /oncology|gynecologist|protocol/i);
   assert.match(report["Separate lesion referral"], referral);
   assert.match(report["Separate lesion referral"], /review|arrange|refer/i);
+}
+
+// ACR assessment table p. 1 splits smooth primarily solid CS 2–3 by
+// qualifying shadowing. Scoped reassessment gives only conditional care.
+const earlierSolid = setField(earlierSmall, "us_finding", "solid");
+const oncologyConsultation = /gynecologist with gynecologic oncology consultation or by a gynecologic oncologist/i;
+const solidReassessment = (shadowing, color, contour = "smooth") => setField({ ...earlierSolid,
+  us_solid_contour: contour, us_shadowing: shadowing, us_color_score: color,
+}, "us_simple_applicability", "diagnostic_adnexal");
+for (const [shadowing, color, ascites, gynecology, consultation] of [
+  ["no", "lesion_2", "none", false, true],
+  ["edge_only", "lesion_3", "none", false, true],
+  ["broad_diffuse", "lesion_2", "none", true, false],
+  ["yes", "lesion_2", "none", true, true],
+  ["uncertain", "lesion_2", "none", false, true],
+  ["no", "2", "none", true, true],
+  ["no", "lesion_3", "qualifying_unexplained", false, false],
+]) {
+  const solidTarget = solidReassessment(shadowing, color);
+  const report = ORADS.compute(setField(solidTarget, "us_ascites", ascites));
+  reassessment(report);
+  assert.equal(report["Assessed lesion number"], "1");
+  assert.match(report.Management, /at least 80% true solid tissue[^.]*excluding blood products and dermoid contents/i);
+  assert.match(report.Management, color === "2" ? /verify.*recorded CS 2.*flow within the lesion/i : /confirm the intralesional[^.]*color score/i);
+  const oncologicCare = report["Gynecologic oncology care"] ?? "";
+  if (gynecology) {
+    actionFor(report.Management, /gynecologist evaluation/i, /if reassessment confirms.*smooth.*intralesional/i);
+    actionFor(report.Management, /consider follow-up ultrasound within 6 months if the lesion is not surgically excised/i,
+      /if reassessment confirms.*smooth.*intralesional/i);
+    assert.match(report.Management, /specialist ultrasound if available or MRI with an O-RADS MRI score/i);
+    if (shadowing !== "no") assert.match(report.Management, /intralesional CS 2–3 with broad or diffuse shadowing/i);
+  } else assert.doesNotMatch(report.Management, /gynecologist evaluation/i);
+  if (consultation) {
+    actionFor(oncologicCare, oncologyConsultation, /if reassessment confirms.*primarily solid.*smooth.*intralesional CS 2–3/i);
+    assert.match(oncologicCare, shadowing === "uncertain" ? /shadowing.*remains equivocal after assessment/i : /no broad or diffuse shadowing/i);
+    assert.match(oncologicCare, /specialist ultrasound if available.*MRI with an O-RADS MRI score.*gynecologic oncology protocol/i);
+  } else assert.doesNotMatch(oncologicCare, oncologyConsultation);
+  assert.doesNotMatch(oncologicCare, /^the confirmed finding|^refer/i);
+  if (ascites === "qualifying_unexplained") {
+    assert.match(oncologicCare, /qualifying ascites/i);
+    requireOncology(oncologicCare);
+  }
+  if (shadowing === "no" && color === "lesion_2") {
+    const secondCyst = ORADS.compute(assessSecondCyst(solidTarget));
+    category(secondCyst, 2);
+    assert.equal(secondCyst["Assessed lesion number"], "2");
+    assert.match(secondCyst.Management, /ultrasound in 12 months/i);
+    assert.doesNotMatch(secondCyst.Management, /oncology/i);
+    assert.match(secondCyst["Separate lesion referral"], /lesion #1/i);
+    assert.match(secondCyst["Separate lesion referral"], oncologyConsultation);
+  }
+}
+
+// Qualifying fluid adds a reason for escalation without making independent
+// high-risk solid descriptors depend on that fluid remaining unexplained.
+for (const [contour, color, feature] of [["irregular", "lesion_2", /irregular outer contour/i],
+  ["smooth", "lesion_4", /very strong intralesional flow/i]]) {
+  const solidTarget = solidReassessment("no", color, contour);
+  for (const ascites of ["none", "qualifying_unexplained"]) {
+    const report = ORADS.compute(setField(solidTarget, "us_ascites", ascites));
+    reassessment(report);
+    const care = report["Gynecologic oncology care"];
+    actionFor(care, feature, /if reassessment confirms.*promptly refer/i);
+    requireOncology(care);
+    assert.doesNotMatch(care, oncologyConsultation);
+    assert.doesNotMatch(report.Management, /gynecologist evaluation/i);
+  }
 }
 
 // Confirmed tissue alone does not resolve the ACR table discriminator. A
