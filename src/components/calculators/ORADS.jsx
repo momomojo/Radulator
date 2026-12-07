@@ -15,11 +15,13 @@ import {
   assessReclassifiedUS,
   assessSimpleOvarianCyst,
   confirmedSimpleMorphologyCode,
+  currentUSLesionNumber,
   hasConfirmedSimpleAssessment,
   hasLegacyUSFinding,
   hasScopeToReview,
   hasUSExamContext,
   identifyUSLesion,
+  isExpectedUnseenOvary,
   isReclassifiedUS,
   isSimpleFinding,
   isSimpleUS,
@@ -51,7 +53,7 @@ const newLesionFields = ["us_finding", "us_simple_applicability", simpleMorpholo
 const legacyUSDescriptors = vals => vals.modality === "us" && !isSimpleUS(vals) && !hasUSExamContext(vals);
 const canNumberUSLesion = vals => vals.modality === "us" &&
   (usesScopedUSExam(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number));
-const needsFirstLesionAction = vals => canNumberUSLesion(vals) && !lesionNumber(vals.us_lesion_number) &&
+const needsFirstLesionAction = vals => canNumberUSLesion(vals) && !currentUSLesionNumber(vals) &&
   Boolean(vals.us_finding || vals.us_simple_applicability ||
     cystDescriptors.some(id => vals[id] !== undefined && vals[id] !== null && vals[id] !== ""));
 const proposedNumberInUse = vals => lesionNumberInUse(vals, vals.us_first_lesion_number);
@@ -257,7 +259,7 @@ Key concepts:
       id: "us_first_lesion_action", label: "Which lesion does this number identify?", type: "radio",
       showIf: vals => needsFirstLesionAction(vals) && Boolean(lesionNumber(vals.us_first_lesion_number)),
       opts: [
-        { value: "assign_current", label: "Number the current lesion and keep its entered details", showIf: vals => !proposedNumberInUse(vals) },
+        { value: "assign_current", label: "Number the current lesion and keep its entered details", showIf: vals => !isExpectedUnseenOvary(vals) && !proposedNumberInUse(vals) },
         { value: "new_target", label: "Start a different lesion and clear the current lesion’s details", showIf: vals => !proposedNumberInUse(vals) },
         { value: "new_target", label: "Return to the earlier lesion and clear the current lesion’s details", showIf: proposedNumberInUse },
       ],

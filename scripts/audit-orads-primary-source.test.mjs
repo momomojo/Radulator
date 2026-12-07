@@ -626,10 +626,30 @@ assert.match(correctedPid["Earlier target assessment"], /pelvic inflammatory dis
 
 const numberedPid = setField(unnumberedPid, "us_lesion_number", "1");
 const technicallyLimitedPid = setField(numberedPid, "study_complete", "us_simple_technical");
-const separatelyExpectedOvary = setField(setField(technicallyLimitedPid, "us_lesion_number", ""),
-  "us_simple_applicability", "technical_expected_ovary");
+assert.equal(technicallyLimitedPid.us_lesion_number, "1");
+const numberedOvarianTarget = setField(technicallyLimitedPid, "us_simple_applicability", "technical_ovarian");
+const correctedNumberedPid = ORADS.compute(setField(numberedOvarianTarget,
+  "us_technical_scope_resolution", "corrected_applicable"));
+category(correctedNumberedPid, 0);
+assert.equal(correctedNumberedPid["Assessed lesion number"], "1");
+assert.match(correctedNumberedPid["Earlier target assessment"], /lesion #1.*pelvic inflammatory disease.*explicitly corrected/i);
+
+const separatelyExpectedOvary = setField(technicallyLimitedPid, "us_simple_applicability", "technical_expected_ovary");
+assert.ok(!separatelyExpectedOvary.us_lesion_number);
+assert.ok(!technicalReviewField.showIf(separatelyExpectedOvary) || !technicalCorrection.showIf(separatelyExpectedOvary));
+const replayedNumberedCorrection = { ...separatelyExpectedOvary,
+  ...technicalReviewField.updatesOnChange(separatelyExpectedOvary, "corrected_applicable"),
+  us_technical_scope_resolution: "corrected_applicable" };
+for (const exam of [separatelyExpectedOvary, replayedNumberedCorrection,
+  { ...replayedNumberedCorrection, us_lesion_number: "1" }]) {
+  const report = noTechnicalGrade(exam);
+  assert.equal(report["Assessed lesion number"], undefined);
+  assert.match(report["Earlier target assessment"], /lesion #1.*pelvic inflammatory disease.*its own clinical pathway/i);
+  assert.ok(exam.us_scope_history.some(row => row.scope === "pid" && row.lesion === 1 && row.disposition !== "corrected"));
+}
 const unrelatedPid = ORADS.compute(setField(separatelyExpectedOvary, "us_technical_scope_resolution", "separate_expected_ovary"));
 category(unrelatedPid, 0);
+assert.equal(unrelatedPid["Assessed lesion number"], undefined);
 assert.match(unrelatedPid["Earlier target assessment"], /lesion #1.*pelvic inflammatory disease.*clinical pathway/i);
 assert.doesNotMatch(unrelatedPid["Earlier target assessment"], /explicitly corrected/i);
 
@@ -1689,6 +1709,25 @@ assert.match(sameTargetTechnicalReport["Peritoneal findings"], /nodules with no 
 assert.match(sameTargetTechnicalReport["Earlier lesion assessment"] ?? "", /simple ovarian cyst.*10 cm/i);
 assert.match(sameTargetTechnicalReport["Earlier lesion referral"] ?? "", /oncology referral and protocol imaging/i);
 assert.match(sameTargetTechnicalReport["Earlier lesion referral"], /review|reconcile/i);
+
+// Selecting an expected unseen ovary from the same form is a distinct
+// indication, even if the preceding visualized lesion was still numbered.
+assert.equal(nowTechnicallyLimited.us_lesion_number, "1");
+const expectedAfterNumberedCyst = setField(nowTechnicallyLimited, "us_simple_applicability", "technical_expected_ovary");
+assert.ok(!expectedAfterNumberedCyst.us_lesion_number);
+const unseenAfterNumberedCyst = ORADS.compute(expectedAfterNumberedCyst);
+category(unseenAfterNumberedCyst, 0);
+assert.equal(unseenAfterNumberedCyst["Assessed lesion number"], undefined);
+assert.equal(unseenAfterNumberedCyst["Earlier lesion referral"], undefined);
+assert.equal(unseenAfterNumberedCyst["Earlier lesion assessment"], undefined);
+assert.match(unseenAfterNumberedCyst["Technical target"], /expected.*(?:not be seen|not visualized)/i);
+assert.match(unseenAfterNumberedCyst.Management, /repeat (?:ultrasound|US) or MRI/i);
+assert.match(unseenAfterNumberedCyst["Separate lesion referral"], /lesion #1[^.!?]*oncology referral and protocol imaging/i);
+const restoredUnseenWithNumber = ORADS.compute({ ...expectedAfterNumberedCyst, us_lesion_number: "1" });
+assert.equal(restoredUnseenWithNumber["Assessed lesion number"], undefined);
+assert.equal(restoredUnseenWithNumber["Earlier lesion referral"], undefined);
+assert.match(restoredUnseenWithNumber["Separate lesion referral"], /lesion #1[^.!?]*oncology referral and protocol imaging/i);
+
 const correctedTechnicalReport = ORADS.compute(setField(qualifiedTechnicalTarget, "us_peritoneal_nodules", "other_cause"));
 category(correctedTechnicalReport, 0);
 assert.doesNotMatch(correctedTechnicalReport["Earlier lesion referral"] ?? "", /oncology|protocol/i);

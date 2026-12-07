@@ -24,7 +24,7 @@ export function lesionNumber(value) {
 
 const technicalTargets = [
   { value: "technical_ovarian", anatomy: "ovarian", label: "Ovarian lesion, confirmed or suspected. Malignancy risk assessment is intended." },
-  { value: "technical_expected_ovary", anatomy: "expected_ovary", label: "An ovary expected to be visualized for this examination indication could not be seen. A lesion number is not required." },
+  { value: "technical_expected_ovary", anatomy: "expected_ovary", label: "An ovary expected to be visualized for this examination indication could not be seen. Assess this ovary separately from any numbered lesion." },
   { value: "technical_tubal", anatomy: "tubal", label: "Fallopian-tube lesion, confirmed or suspected. Malignancy risk assessment is intended." },
   { value: "technical_paraovarian", anatomy: "paraovarian", label: "Paraovarian cyst. Malignancy risk assessment is intended." },
 ];
@@ -58,6 +58,7 @@ export const scopeDescriptorApplies = (vals, id) =>
 export const resolvedScope = value => ["corrected_applicable", "diagnostic_corrected_applicable", "different_target_applicable", "diagnostic_adnexal"].includes(value);
 
 function targetIdentity(vals) {
+  const lesion = currentUSLesionNumber(vals);
   const descriptors = Object.fromEntries(scopeDescriptorIds.flatMap(id => {
     const value = vals[id];
     if (!scopeDescriptorApplies(vals, id) || value === undefined || value === "" || value === null) return [];
@@ -65,9 +66,9 @@ function targetIdentity(vals) {
     const diameter = positiveNumber(value);
     return Number.isFinite(diameter) ? [[id, diameter]] : [];
   }));
-  return { lesion: lesionNumber(vals.us_lesion_number), finding: vals.us_finding || "", study: vals.study_complete || "", descriptors,
+  return { lesion, finding: vals.us_finding || "", study: vals.study_complete || "", descriptors,
     ...(technicalTarget(vals) && { anatomy: vals.us_simple_applicability }),
-    ...((technicalTarget(vals) || isReclassifiedUS(vals)) && !lesionNumber(vals.us_lesion_number) && { context: unnumberedContext(vals) }) };
+    ...((technicalTarget(vals) || isReclassifiedUS(vals)) && !lesion && { context: unnumberedContext(vals) }) };
 }
 function previousScopes(vals) {
   return Array.isArray(vals.us_scope_history) ? vals.us_scope_history.filter(row => row && scopeReason(row.scope)) : [];
@@ -97,8 +98,11 @@ function currentTargetAnatomy(vals) {
   return historicalContextAnatomy(vals) || selected || retained;
 }
 
+export const isExpectedUnseenOvary = vals => isTechnicalUS(vals) && currentTargetAnatomy(vals) === "expected_ovary";
+export const currentUSLesionNumber = vals => isExpectedUnseenOvary(vals) ? null : lesionNumber(vals.us_lesion_number);
+
 const sameScopeTarget = (row, vals) => {
-  const current = lesionNumber(vals.us_lesion_number);
+  const current = currentUSLesionNumber(vals);
   if (current) return lesionNumber(row.lesion) === current;
   if (!matchingUnnumberedContext(row, vals)) return false;
   // Older saved records may share a context across anatomically distinct targets.
@@ -114,7 +118,7 @@ function scopeRecords(vals) {
     return history.map(row => row.scope === scope && sameScopeTarget(row, vals) && row.disposition === "corrected"
       ? { ...row, disposition: "open" } : row);
   }
-  const lesion = lesionNumber(vals.us_lesion_number);
+  const lesion = currentUSLesionNumber(vals);
   const anatomy = currentTargetAnatomy(vals);
   return [...history, { scope, lesion, ...(!lesion && { context: unnumberedContext(vals), ...(anatomy && { anatomy }) }) }];
 }
@@ -130,23 +134,24 @@ function reviewableScopes(vals) {
 }
 export const hasScopeToReview = vals => Boolean(previousScopes(vals).length || scopeReason(vals.us_simple_applicability));
 const canConfirmSeparateOvary = vals => isTechnicalUS(vals) && vals.us_simple_applicability === "technical_expected_ovary" &&
-  !lesionNumber(vals.us_lesion_number) && previousScopes(vals).length > 0 && previousScopes(vals).every(row => lesionNumber(row.lesion));
-const canConfirmDistinctTarget = vals => hasRelevantScopeHistory(vals) && Boolean(lesionNumber(vals.us_lesion_number)) && !reviewableScopes(vals).length;
+  previousScopes(vals).length > 0 && previousScopes(vals).every(row => lesionNumber(row.lesion));
+const canConfirmDistinctTarget = vals => hasRelevantScopeHistory(vals) && Boolean(currentUSLesionNumber(vals)) && !reviewableScopes(vals).length;
 
 // An unnumbered target can only be corrected within a continuous assessment.
 // Numbered lesions remain identifiable after switching away and returning.
-export function retainUSExamContext(vals, changesTarget = false) {
+export function retainUSExamContext(vals, changesTarget = false, anatomy = "") {
   const history = scopeRecords(vals);
+  const detachNumber = anatomy === "expected_ovary" || (vals.us_lesion_number && isExpectedUnseenOvary(vals));
   return { us_exam_context: true, us_scope_decision_target: "",
     ...(changesTarget && { us_unnumbered_context: unnumberedContext(vals) + 1, us_technical_scope_resolution: "", us_technical_target_kind: "" }),
+    ...(detachNumber && { us_lesion_number: "", us_first_lesion_number: "", us_first_lesion_action: "" }),
     ...(history.length && { us_scope_history: history }) };
 }
 
 export function retainUSStudyContext(vals, next) {
   const becomingTechnical = vals.study_complete === "yes" && next === "us_simple_technical";
   const anatomy = currentTargetAnatomy(vals);
-  const unnumberedUnseenOvary = !lesionNumber(vals.us_lesion_number) && anatomy === "expected_ovary";
-  const becomingDiagnostic = vals.study_complete === "us_simple_technical" && next === "yes" && !unnumberedUnseenOvary;
+  const becomingDiagnostic = vals.study_complete === "us_simple_technical" && next === "yes" && !isExpectedUnseenOvary(vals);
   const existingDiagnosticTarget = becomingTechnical && !lesionNumber(vals.us_lesion_number) &&
     (vals.us_finding || vals.us_simple_applicability || previousScopes(vals).some(row => matchingUnnumberedContext(row, vals)));
   // Imaging adequacy alone does not select a different lesion.
@@ -171,10 +176,10 @@ export function lesionNumberInUse(vals, value) {
 }
 
 export function identifyUSLesion(vals, next, action) {
-  const previous = lesionNumber(vals.us_lesion_number);
+  const previous = currentUSLesionNumber(vals);
   const number = lesionNumber(next);
   if (previous === number) return;
-  if (action === "assign_current" && (!number || lesionNumberInUse(vals, number))) return;
+  if (action === "assign_current" && (!number || isExpectedUnseenOvary(vals) || lesionNumberInUse(vals, number))) return;
   if (previous || action === "new_target") return retainUSExamContext(vals, true);
   if (number && action === "assign_current") {
     const history = scopeRecords(vals).map(row => sameScopeTarget(row, vals) ? { ...row, lesion: number } : row);
@@ -207,11 +212,12 @@ export const scopeReviewContext = {
     const records = scopeRecords(vals).filter(row => needsScopeResolution(row, vals));
     const same = records.filter(row => sameScopeTarget(row, vals));
     const other = records.filter(row => !sameScopeTarget(row, vals));
-    const number = lesionNumber(vals.us_lesion_number);
+    const number = currentUSLesionNumber(vals);
     const finding = vals.study_complete === "us_simple_technical" ? "technically limited assessment" : (typeof vals.us_finding === "string" ? vals.us_finding.replaceAll("_", " ") : "");
     const size = positiveNumber(vals.us_size);
     const details = [finding, Number.isFinite(size) && vals.study_complete === "yes" && `${size} cm`].filter(Boolean).join(", ");
-    const current = number ? `Lesion #${number}` : `Current unnumbered target in this uninterrupted assessment${details ? ` (${details})` : ""}`;
+    const current = number ? `Lesion #${number}` : isExpectedUnseenOvary(vals) ? "Current expected unseen ovary"
+      : `Current unnumbered target in this uninterrupted assessment${details ? ` (${details})` : ""}`;
     return [`${current}. ${same.length ? "Review every matching entry before correcting this target: " + same.map(row => scopeDisposition(row, true)).join(" ") : "No matching earlier exclusion can be corrected for this target."}`,
       other.length && `Separate earlier assessments: ${other.map(row => scopeDisposition(row, false)).join(" ")}`].filter(Boolean).join(" ");
   },
@@ -285,8 +291,9 @@ function scopeUpdates(vals, next) {
   // recording a new scope answer for its selected technical target.
   const restoredMismatch = technical && (kind || scopeReason(next)) &&
     !compatibleAnatomy(historicalContextAnatomy(vals), previous);
-  const changesTarget = !lesionNumber(vals.us_lesion_number) && (!compatibleAnatomy(previous, kind) || restoredMismatch);
-  const updates = retainUSExamContext(vals, changesTarget);
+  const number = currentUSLesionNumber(vals);
+  const changesTarget = number ? kind === "expected_ovary" : (!compatibleAnatomy(previous, kind) || restoredMismatch);
+  const updates = retainUSExamContext(vals, changesTarget, kind);
   if (technical) updates.us_technical_target_kind = kind || previous;
   if (scopeReason(next)) {
     // Re-entering a previously corrected diagnosis reopens only that target's record.
@@ -616,7 +623,8 @@ function peritonealFindings(vals) {
   const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
   const fluidLabel = fluid === "cul_de_sac_only" ? "Fluid confined to the cul-de-sac (below the O-RADS ascites threshold)"
     : fluidOptions.find(option => option.value === fluid)?.label;
-  const current = lesionNumber(vals.us_lesion_number);
+  const current = currentUSLesionNumber(vals);
+  const unseenOvary = isExpectedUnseenOvary(vals);
   const source = lesionNumber(vals.us_nodule_target);
   const linked = nodules === "lesion_attributed" && current && source === current &&
     vals.study_complete === "yes" && Boolean(vals.us_finding);
@@ -625,6 +633,7 @@ function peritonealFindings(vals) {
   if (nodules === "lesion_attributed") {
     if (linked) noduleLabel = `Peritoneal nodules attributed on imaging to this adnexal lesion (lesion #${source}) after other causes were considered`;
     else if (otherLesion) noduleLabel = `Peritoneal nodules attributed on imaging to lesion #${source}. The current assessment is for lesion #${current}`;
+    else if (source && unseenOvary) noduleLabel = `Peritoneal nodules attributed on imaging to lesion #${source}. The expected unseen ovary is assessed separately`;
     else if (source) noduleLabel = `Peritoneal nodules attributed on imaging to lesion #${source}. Reconfirm the currently assessed lesion and its relationship to the nodules`;
     else noduleLabel = "Peritoneal nodules were attributed to an adnexal lesion. Reconfirm whether that attribution applies to the current finding";
   }
@@ -657,6 +666,7 @@ function peritonealFindings(vals) {
     present_cause_uncertain: "Promptly evaluate the peritoneal nodules with the interpreting clinician to determine their cause and relationship to the adnexal finding.",
     lesion_attributed: linked ? "Arrange specialist clinical and imaging review to reconcile the adnexal lesion with the peritoneal nodules attributed to it."
       : otherLesion ? `Assess lesion #${source} and its attributed peritoneal nodules separately from lesion #${current}.`
+      : source && unseenOvary ? `Assess lesion #${source} and its attributed peritoneal nodules separately from the expected unseen ovary.`
       : !current && source ? `Confirm whether the current lesion is the documented nodule source, lesion #${source}. If it is distinct, assign an unused lesion number.`
       : "Reconcile the peritoneal nodules with the interpreting clinician and confirm which lesion they are attributed to.",
   };

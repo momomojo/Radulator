@@ -386,7 +386,10 @@ test.describe("ACR O-RADS Calculator", () => {
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       await page.getByRole("button", { name: /^copy results$/i }).click();
       const copy = await page.evaluate(() => navigator.clipboard.readText());
-      await page.evaluate(() => { window.print = () => { document.body.dataset.printRequested = "yes"; }; });
+      await page.evaluate(() => {
+        delete document.body.dataset.printRequested;
+        window.print = () => { document.body.dataset.printRequested = "yes"; };
+      });
       await page.getByRole("button", { name: /^print results$/i }).click();
       await expect(page.locator("body")).toHaveAttribute("data-print-requested", "yes");
       const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -545,22 +548,43 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/repeat ultrasound or MRI/i);
     });
 
-    test("an independently identified expected unseen ovary keeps a numbered lesion's exclusion open", async ({ page }) => {
-      await simple(page, "premenopausal", "8", "");
-      await identifyLesion(page, "1");
-      await choose(page, "us_simple_applicability-pid");
-      await separateFindings(page);
-      await page.locator("#us_lesion_number").clear();
-      await choose(page, "study_complete-us_simple_technical");
-      await choose(page, "us_simple_applicability-technical_expected_ovary");
-      await expect(page.locator('label[for="us_technical_scope_resolution-corrected_applicable"]')).toHaveCount(0);
-      await choose(page, "us_technical_scope_resolution-separate_expected_ovary");
-      await calculate(page);
-      await expect(result(page)).toContainText(/O-RADS US 0 - Incomplete/i);
-      await expect(result(page)).toContainText(/lesion #1.{0,130}pelvic inflammatory disease.{0,130}clinical pathway/i);
-      await expect(result(page)).toContainText(/repeat ultrasound or MRI/i);
-      await expect(result(page)).not.toContainText(/explicitly corrected/i);
-    });
+    for (const clearNumber of [false, true]) {
+      test(`an expected unseen ovary keeps a numbered lesion's exclusion open ${clearNumber ? "after" : "without"} clearing its number`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await simple(page, "premenopausal", "8", "");
+        await identifyLesion(page, "1");
+        await choose(page, "us_simple_applicability-pid");
+        await separateFindings(page);
+        await calculate(page);
+        await expect(result(page)).toContainText(/O-RADS US not applicable/i);
+        if (clearNumber) await page.locator("#us_lesion_number").clear();
+
+        await choose(page, "study_complete-us_simple_technical");
+        await choose(page, "us_simple_applicability-technical_expected_ovary");
+        await expect(page.locator('label[for="us_technical_scope_resolution-corrected_applicable"]')).toHaveCount(0);
+        await choose(page, "us_technical_scope_resolution-separate_expected_ovary");
+        await calculate(page);
+        await checkReports(page, context, [
+          /O-RADS US 0 - Incomplete/i, /Technical target:.{0,120}expected.{0,80}(?:unseen|not (?:be )?seen|not visualized)/i,
+          /lesion #1.{0,130}pelvic inflammatory disease.{0,130}clinical pathway/i, /repeat ultrasound or MRI/i,
+        ], [/Assessed lesion number:|explicitly corrected/i]);
+
+        if (!clearNumber) {
+          const staged = page.locator("#us_first_lesion_number");
+          await staged.fill("2");
+          await expect(page.locator('label[for="us_first_lesion_action-assign_current"]')).toHaveCount(0);
+          await staged.fill("1");
+          await choose(page, "us_first_lesion_action-new_target");
+          await choose(page, "us_simple_applicability-technical_ovarian");
+          await choose(page, "us_technical_scope_resolution-corrected_applicable");
+          await calculate(page);
+          await checkReports(page, context, [
+            /O-RADS US 0 - Incomplete/i, /Assessed lesion number:\s*1/i, /Technical target:\s*Ovarian lesion/i,
+            /pelvic inflammatory disease.{0,130}explicitly corrected/i, /repeat ultrasound or MRI/i,
+          ], [/earlier finding under its own clinical pathway/i]);
+        }
+      });
+    }
 
     test("an independent tubal technical target preserves an earlier excluded lesion's care", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
@@ -1580,32 +1604,45 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [/O-RADS US 5 -|gynecologic oncology referral|protocol imaging/i]);
     });
 
-    test("a technically limited study preserves the same lesion's earlier diagnostic referral for reconciliation", async ({ page, context, browserName }) => {
-      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
-      await simple(page, "premenopausal", "10");
-      await identifyLesion(page, "1");
-      await separateFindings(page, "none", "unexplained");
-      await calculate(page);
-      await expect(result(page)).toContainText("O-RADS US 5 -");
-      await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
+    for (const target of ["ovarian", "expected_ovary"]) {
+      test(`technical ${target} keeps an earlier numbered oncology referral with the right target`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await simple(page, "premenopausal", "10");
+        await identifyLesion(page, "1");
+        await separateFindings(page, "none", "unexplained");
+        await calculate(page);
+        await expect(result(page)).toContainText("O-RADS US 5 -");
+        await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
 
-      await choose(page, "study_complete-us_simple_technical");
-      await choose(page, "us_simple_applicability-technical_ovarian");
-      await calculate(page);
-      const technical = [/O-RADS US 0 - Incomplete/i, /assessed lesion number:\s*1/i, /repeat ultrasound or MRI/i];
-      const earlierFinding = /earlier (?:diagnostic|lesion) assessment:.{0,150}confirmed simple ovarian cyst.{0,60}10 cm/i;
-      await checkReports(page, context, [
-        ...technical, earlierFinding, /nodules with no other identified cause/i,
-        /earlier lesion referral:.{0,220}current finding of unexplained peritoneal nodules support gynecologic oncology referral and protocol imaging.{0,200}(?:reconcile|review)/i,
-      ], [/O-RADS US 5 -|Malignancy Risk:|within 6 months|12 months/i]);
+        await choose(page, "study_complete-us_simple_technical");
+        await choose(page, "us_simple_applicability-technical_" + target);
+        await calculate(page);
+        const incomplete = [/O-RADS US 0 - Incomplete/i, /repeat ultrasound or MRI/i];
+        const noDiagnosticGrade = /O-RADS US 5 -|Malignancy Risk:|within 6 months|12 months/i;
+        if (target === "expected_ovary") {
+          await checkReports(page, context, [
+            ...incomplete, /Technical target:.{0,120}expected.{0,80}(?:unseen|not (?:be )?seen|not visualized)/i,
+            /nodules with no other identified cause/i,
+            /Separate lesion referral:.{0,220}lesion #1.{0,220}gynecologic oncology referral and protocol imaging/i,
+          ], [noDiagnosticGrade, /Assessed lesion number:|Earlier lesion referral:/i]);
+          return;
+        }
 
-      await choose(page, "us_peritoneal_nodules-other_cause");
-      await calculate(page);
-      await checkReports(page, context, [
-        ...technical, earlierFinding, /nodules with a confirmed separate cause/i,
-        /earlier lesion referral:.{0,160}gynecologist evaluation/i,
-      ], [/O-RADS US 5 -|gynecologic oncology referral|protocol imaging|within 6 months|12 months/i]);
-    });
+        const sameLesion = [...incomplete, /assessed lesion number:\s*1/i, /Technical target:\s*Ovarian lesion/i,
+          /earlier (?:diagnostic|lesion) assessment:.{0,150}confirmed simple ovarian cyst.{0,60}10 cm/i];
+        await checkReports(page, context, [
+          ...sameLesion, /nodules with no other identified cause/i,
+          /earlier lesion referral:.{0,220}current finding of unexplained peritoneal nodules support gynecologic oncology referral and protocol imaging.{0,200}(?:reconcile|review)/i,
+        ], [noDiagnosticGrade, /Separate lesion referral:/i]);
+
+        await choose(page, "us_peritoneal_nodules-other_cause");
+        await calculate(page);
+        await checkReports(page, context, [
+          ...sameLesion, /nodules with a confirmed separate cause/i,
+          /earlier lesion referral:.{0,160}gynecologist evaluation/i,
+        ], [noDiagnosticGrade, /gynecologic oncology referral|protocol imaging/i]);
+      });
+    }
 
     for (const [target, anatomy] of [
       ["ovarian", /Technical target:\s*Ovarian lesion/i],
