@@ -1327,6 +1327,22 @@ category(unnumberedConflictReport, 2);
 assert.match(unnumberedConflictReport["Separate lesion referral"] ?? "", /earlier unnumbered (?:target|lesion)/i);
 assert.match(unnumberedConflictReport["Separate lesion referral"], conditionalPapillaryReferral);
 
+// Updating technical adequacy does not start a different lesion assessment
+// just because this target has not been numbered.
+const unnumberedTwelve = setField(unnumberedWithAscites, "us_size", "12");
+category(ORADS.compute(unnumberedTwelve), 5);
+const unnumberedTechnical = setField(setField(unnumberedTwelve, "study_complete", "us_simple_technical"),
+  "us_simple_applicability", "technical_ovarian");
+const unnumberedTechnicalReport = ORADS.compute(unnumberedTechnical);
+category(unnumberedTechnicalReport, 0);
+assert.equal(unnumberedTechnicalReport["Assessed lesion number"], undefined);
+assert.equal(unnumberedTechnicalReport["Separate lesion referral"], undefined);
+assert.match(unnumberedTechnicalReport["Earlier lesion assessment"], /simple ovarian cyst.*12 cm/i);
+assert.match(unnumberedTechnicalReport["Earlier lesion referral"], /earlier assessment.*oncology referral and protocol imaging/i);
+assert.match(unnumberedTechnicalReport["Earlier lesion referral"], /reconcile.*technical limitations/i);
+assert.match(unnumberedTechnicalReport.Management, /repeat (?:ultrasound|US) or MRI/i);
+actionFor(unnumberedTechnicalReport.Management, /ascites/i, consider);
+
 const nowTechnicallyLimited = setField(firstWithNodules, "study_complete", "us_simple_technical");
 const unconfirmedTechnicalTarget = ORADS.compute(nowTechnicallyLimited);
 pending(unconfirmedTechnicalTarget);

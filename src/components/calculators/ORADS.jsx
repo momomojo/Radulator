@@ -21,6 +21,7 @@ import {
   isReclassifiedUS,
   isSimpleFinding,
   isSimpleUS,
+  isUnnumberedExpectedOvary,
   lesionNumber,
   lesionNumberInUse,
   menopauseRule,
@@ -109,8 +110,11 @@ function retainOnStudyChange(vals, next) {
   if (vals.modality !== "us" || vals.study_complete === next) return;
   if (vals.study_complete !== "no" && vals.study_complete !== "us_simple_technical" &&
     next !== "us_simple_technical" && !hasUSExamContext(vals) && !isSimpleUS(vals)) return;
-  const context = retainUSExamContext(vals, true);
-  return vals.study_complete === "yes" && next === "us_simple_technical" ? retainFindingWithContext(vals, context) : context;
+  const becomingTechnical = vals.study_complete === "yes" && next === "us_simple_technical";
+  const becomingDiagnostic = vals.study_complete === "us_simple_technical" && next === "yes" && !isUnnumberedExpectedOvary(vals);
+  // A change in imaging adequacy does not select a different lesion.
+  const context = { ...retainUSExamContext(vals, !becomingTechnical && !becomingDiagnostic), us_technical_scope_resolution: "" };
+  return becomingTechnical ? retainFindingWithContext(vals, context) : context;
 }
 
 function retainFindingWithContext(vals, context) {

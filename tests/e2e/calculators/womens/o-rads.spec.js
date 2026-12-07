@@ -1201,6 +1201,25 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [/O-RADS US 5 -|gynecologic oncology referral|protocol imaging|within 6 months|12 months/i]);
     });
 
+    test("technical limitation retains earlier oncology care for the same unnumbered ovarian target", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "12");
+      await separateFindings(page, "qualifying_unexplained", "none");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 5 -/i);
+      await expect(result(page)).not.toContainText(/assessed lesion number:/i);
+
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_ovarian");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 0 - Incomplete/i, /Technical target:\s*Ovarian lesion/i, /repeat ultrasound or MRI/i,
+        /Earlier lesion assessment:.{0,100}confirmed simple ovarian cyst.{0,40}12 cm/i,
+        /Earlier lesion referral:.{0,180}current finding of unexplained qualifying ascites support gynecologic oncology referral and protocol imaging/i,
+        /reconcile the earlier referral with the current technical limitations/i,
+      ], [/O-RADS US 5 -|Malignancy Risk:|assessed lesion number:|Separate lesion referral:/i]);
+    });
+
     test("an unnumbered cyst's established oncology referral survives starting a distinct numbered lesion", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "10");

@@ -30,6 +30,8 @@ const technicalTargets = [
 ];
 const isTechnicalUS = vals => vals.modality === "us" && vals.study_complete === "us_simple_technical";
 const technicalTarget = vals => isTechnicalUS(vals) && technicalTargets.find(option => option.value === vals.us_simple_applicability);
+export const isUnnumberedExpectedOvary = vals => isTechnicalUS(vals) && vals.us_simple_applicability === "technical_expected_ovary" &&
+  !lesionNumber(vals.us_lesion_number);
 
 export const menopauseRule = "Postmenopause means at least 1 year of amenorrhea. If status is uncertain or the uterus is surgically absent, use the postmenopausal pathway when age is greater than 50 years.";
 const scopeReasons = [
@@ -68,6 +70,7 @@ const sameScopeTarget = (row, vals) => {
   const current = lesionNumber(vals.us_lesion_number);
   return current ? lesionNumber(row.lesion) === current : row.lesion === null && row.context === unnumberedContext(vals);
 };
+const sameLesionHistoryTarget = (row, vals) => !isUnnumberedExpectedOvary(vals) && sameScopeTarget(row, vals);
 
 function scopeRecords(vals) {
   const history = previousScopes(vals);
@@ -120,7 +123,7 @@ export function identifyUSLesion(vals, next, action) {
   if (previous || action === "new_target") return retainUSExamContext(vals, true);
   if (number && action === "assign_current") {
     const history = scopeRecords(vals).map(row => sameScopeTarget(row, vals) ? { ...row, lesion: number } : row);
-    const findings = previousLesionFindings(vals).map(row => sameScopeTarget(row, vals) ? { ...row, lesion: number } : row);
+    const findings = previousLesionFindings(vals).map(row => sameLesionHistoryTarget(row, vals) ? { ...row, lesion: number } : row);
     const stamp = vals.us_scope_decision_target;
     return {
       ...retainUSExamContext(vals),
@@ -413,7 +416,7 @@ function separateLesionReferrals(vals) {
   const openScopes = previousScopes(vals).filter(row => row.disposition !== "corrected");
   for (const row of previousLesionFindings(vals)) {
     const target = referralTarget(row);
-    if (!target || sameScopeTarget(row, vals)) continue;
+    if (!target || sameLesionHistoryTarget(row, vals)) continue;
     if (!byTarget.has(target)) byTarget.set(target, []);
     byTarget.get(target).push(row);
   }
@@ -492,6 +495,7 @@ function peritonealFindings(vals) {
     present_cause_uncertain: "Promptly evaluate the peritoneal nodules with the interpreting clinician to determine their cause and relationship to the adnexal finding.",
     lesion_attributed: linked ? "Arrange specialist clinical and imaging review to reconcile the adnexal lesion with the peritoneal nodules attributed to it."
       : otherLesion ? `Assess lesion #${source} and its attributed peritoneal nodules separately from lesion #${current}.`
+      : !current && source ? `Confirm whether the current lesion is the documented nodule source, lesion #${source}. If it is distinct, assign an unused lesion number.`
       : "Reconcile the peritoneal nodules with the interpreting clinician and confirm which lesion they are attributed to.",
   };
   const noduleCare = Object.hasOwn(noduleActions, nodules) ? noduleActions[nodules] : "Clarify whether peritoneal nodules are present and evaluate their cause if confirmed.";
@@ -701,7 +705,7 @@ export function assessReclassifiedUS(vals, lesion) {
 }
 
 function priorSimpleAssessmentInfo(vals, current) {
-  const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
+  const history = previousLesionFindings(vals).filter(row => sameLesionHistoryTarget(row, vals));
   if (!history.length) return {};
   const info = { "Earlier lesion assessment": [...new Set(history.map(row => row.description))].join(". ") };
   const currentAssessment = vals.study_complete === "yes" && vals.us_finding ? lesionAssessment(vals, "") : undefined;
