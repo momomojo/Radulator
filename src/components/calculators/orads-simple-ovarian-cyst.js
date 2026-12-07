@@ -58,8 +58,13 @@ export const scopeDescriptorApplies = (vals, id) =>
 export const resolvedScope = value => ["corrected_applicable", "diagnostic_corrected_applicable", "different_target_applicable", "diagnostic_adnexal"].includes(value);
 
 function targetIdentity(vals) {
-  const descriptors = Object.fromEntries(scopeDescriptorIds.filter(id => scopeDescriptorApplies(vals, id) && vals[id] !== undefined && vals[id] !== "" && vals[id] !== null)
-    .map(id => [id, id === "us_size" ? Number(vals[id]) : String(vals[id])]));
+  const descriptors = Object.fromEntries(scopeDescriptorIds.flatMap(id => {
+    const value = vals[id];
+    if (!scopeDescriptorApplies(vals, id) || value === undefined || value === "" || value === null) return [];
+    if (id !== "us_size") return [[id, String(value)]];
+    const diameter = positiveNumber(value);
+    return Number.isFinite(diameter) ? [[id, diameter]] : [];
+  }));
   return { lesion: lesionNumber(vals.us_lesion_number), finding: vals.us_finding || "", study: vals.study_complete || "", descriptors,
     ...(technicalTarget(vals) && { anatomy: vals.us_simple_applicability }),
     ...((technicalTarget(vals) || isReclassifiedUS(vals)) && !lesionNumber(vals.us_lesion_number) && { context: unnumberedContext(vals) }) };
@@ -226,8 +231,9 @@ export function retainNumberedSizeDecision(vals, next) {
     !lesionNumber(vals.us_lesion_number) || !resolvedScope(vals.us_simple_applicability) ||
     !scopeAssessment(vals).eligible) return;
   const descriptors = { ...stamp.descriptors };
-  if (next === "" || next == null) delete descriptors.us_size;
-  else descriptors.us_size = Number(next);
+  const diameter = positiveNumber(next);
+  if (Number.isFinite(diameter)) descriptors.us_size = diameter;
+  else delete descriptors.us_size;
   return { ...stamp, descriptors };
 }
 
@@ -647,7 +653,7 @@ function simpleMorphologyConflict(vals) {
     (vals.us_color_score && !["1", "lesion_1", "parenchymal_only"].includes(String(vals.us_color_score)));
 }
 
-function positiveNumber(raw) {
+export function positiveNumber(raw) {
   if (typeof raw !== "number" && (typeof raw !== "string" || !/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw.trim()))) return NaN;
   const number = Number(raw);
   return number > 0 && Number.isFinite(number) ? number : NaN;

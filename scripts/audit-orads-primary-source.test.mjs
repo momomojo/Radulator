@@ -1393,6 +1393,49 @@ for (const [earlier, grade, action] of [
     assert.match(separate, /historical.*reconcile/i);
   }
 }
+// An unusable numbered measurement cannot supply a current category. Retain
+// its last established finding and referral when the same lesion is reclassified.
+function reassessAsSolid(state) {
+  return setField(setField(state, "us_finding", "solid"), "us_simple_applicability", "diagnostic_adnexal");
+}
+for (const [first, grade, field, historicalAction] of [
+  [firstWithoutPeritonealFindings, 3, "Lesion referral", /gynecologist evaluation.*historical/i],
+  [firstWithAscites, 5, "Gynecologic oncology care", /oncology referral and protocol imaging.*historical/i],
+]) {
+  category(ORADS.compute(first), grade);
+  assert.match(ORADS.compute(reassessAsSolid(first))[field], historicalAction);
+  // Malformed restored input exercises the same callback as clearing or zero.
+  for (const invalidDiameter of ["", "0", "size unavailable", "0xA"]) {
+    const invalid = setField(first, "us_size", invalidDiameter);
+    pending(ORADS.compute(invalid));
+    const reclassified = reassessAsSolid(invalid);
+    const result = ORADS.compute(reclassified);
+    reassessment(result);
+    assert.equal(result["Assessed lesion number"], "1");
+    assert.match(result["Earlier lesion assessment"], /simple ovarian cyst.*10 cm/i);
+    assert.match(result[field] ?? "", historicalAction);
+    assert.doesNotMatch(result.Management, /gynecologist evaluation|oncology protocol/i);
+
+    if (invalidDiameter === "") {
+      const next = ORADS.compute(assessSecondCyst(reclassified));
+      category(next, 2);
+      assert.equal(next["Assessed lesion number"], "2");
+      assert.match(grade === 3 ? next.Management : next["Conditional cyst plan"], /ultrasound in 12 months/i);
+      assert.doesNotMatch(next.Management, /gynecologist evaluation|oncology protocol/i);
+      assert.match(next["Separate lesion referral"], /lesion #1/i);
+      assert.match(next["Separate lesion referral"], historicalAction);
+    }
+  }
+  const validEight = setField(setField(first, "us_size", ""), "us_size", "8");
+  const validEightReport = ORADS.compute(validEight);
+  category(validEightReport, 2);
+  assert.match(grade === 3 ? validEightReport.Management : validEightReport["Conditional cyst plan"], /ultrasound in 12 months/i);
+  const newHandoff = ORADS.compute(reassessAsSolid(validEight));
+  reassessment(newHandoff);
+  assert.match(newHandoff["Earlier lesion assessment"], /simple ovarian cyst.*8 cm/i);
+  assert.doesNotMatch(newHandoff[field] ?? "", /historical/i);
+}
+
 const earlierSmall = setField(firstWithoutPeritonealFindings, "us_size", "8");
 const earlierExcluded = setField(firstWithoutPeritonealFindings, "us_simple_applicability", "ectopic");
 const ascitesReferral = /unexplained qualifying ascites/i;

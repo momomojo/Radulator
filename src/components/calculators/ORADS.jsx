@@ -26,6 +26,7 @@ import {
   lesionNumber,
   lesionNumberInUse,
   menopauseRule,
+  positiveNumber,
   resolvedScope,
   retainNumberedSizeDecision,
   retainUSExamContext,
@@ -56,14 +57,15 @@ const proposedNumberInUse = vals => lesionNumberInUse(vals, vals.us_first_lesion
 
 // A confirmed nodule association describes one lesion as documented on imaging.
 const descriptorChanged = (vals, id, next) => scopeDescriptorApplies(vals, id) &&
-  !(id === "us_size" && Number(vals[id]) > 0 && Number(vals[id]) === Number(next)) &&
+  !(id === "us_size" && positiveNumber(vals[id]) === positiveNumber(next)) &&
   String(vals[id] ?? "") !== String(next ?? "");
 const newUnnumberedContext = (vals, id, next) => !lesionNumber(vals.us_lesion_number) && vals[id] && descriptorChanged(vals, id, next) && hasScopeToReview(vals);
 const invalidatesSimpleMorphology = (vals, id) => id !== "us_size" || (!lesionNumber(vals.us_lesion_number) && vals.us_size);
 const keepDescriptorHistory = id => (vals, next) => {
   if (!descriptorChanged(vals, id, next)) return;
   const context = newUnnumberedContext(vals, id, next) ? retainUSExamContext(vals, true) : undefined;
-  return invalidatesSimpleMorphology(vals, id) && hasConfirmedSimpleAssessment(vals)
+  const losesDiameter = id === "us_size" && !Number.isFinite(positiveNumber(next));
+  return (invalidatesSimpleMorphology(vals, id) || losesDiameter) && hasConfirmedSimpleAssessment(vals)
     ? retainFindingWithContext(vals, context || {}) : context;
 };
 const clearOnDescriptorChange = id => (vals, next) => {
@@ -95,7 +97,10 @@ function lesionDescription(vals) {
   const description = ORADS.fields.flatMap(field => {
     const value = vals[field.id];
     if (!value || (field.id !== "us_finding" && !cystDescriptors.includes(field.id))) return [];
-    if (field.id === "us_size") return Number(value) > 0 && Number.isFinite(Number(value)) ? [`${value} cm`] : [];
+    if (field.id === "us_size") {
+      const diameter = positiveNumber(value);
+      return Number.isFinite(diameter) ? [`${diameter} cm`] : [];
+    }
     const code = String(value);
     const localizedScore = field.id === "us_color_score" && /^lesion_[1-4]$/.test(code);
     const option = field.opts.find(item => item.value === (localizedScore ? code.slice(-1) : code)) ||
@@ -326,10 +331,9 @@ Key concepts:
       id: "us_size",
       updatesOnChange: (vals, next) => {
         const history = keepDescriptorHistory("us_size")(vals, next);
-        if (history) return history;
-        if (!descriptorChanged(vals, "us_size", next)) return;
+        if (!descriptorChanged(vals, "us_size", next)) return history;
         const stamp = retainNumberedSizeDecision(vals, next);
-        if (stamp) return { us_scope_decision_target: stamp };
+        return stamp ? { ...history, us_scope_decision_target: stamp } : history;
       },
       clearOnChange: clearOnDescriptorChange("us_size"),
       label: "Lesion Size (cm)",

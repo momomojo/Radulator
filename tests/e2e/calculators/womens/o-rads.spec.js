@@ -1353,6 +1353,45 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [/O-RADS US 5 -|current finding of unexplained qualifying ascites support gynecologic oncology referral|referral to gynecologic oncologist\.|within 6 months/i]);
     });
 
+    for (const [ascites, grade, invalidSize] of [["none", 3, ""], ["qualifying_unexplained", 5, "0"]]) {
+      test(`a numbered cyst keeps its earlier US ${grade} referral after an invalid diameter and reclassification`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await simple(page, "premenopausal", "10");
+        await identifyLesion(page, "1");
+        await separateFindings(page, ascites, "none");
+        await calculate(page);
+        await expect(result(page)).toContainText(`O-RADS US ${grade} -`);
+
+        const diameter = page.locator("#us_size");
+        await diameter.clear();
+        await diameter.fill("8");
+        await calculate(page);
+        await expect(result(page)).toContainText(/O-RADS US 2 - Almost Certainly Benign/i);
+        await expect(result(page)).toContainText(/follow-up ultrasound in 12 months/i);
+        await expect(result(page)).not.toContainText(/within 6 months|referral to gynecologic oncologist|historical advice/i);
+
+        await diameter.fill("10");
+        await calculate(page);
+        await expect(result(page)).toContainText(`O-RADS US ${grade} -`);
+        await diameter.fill(invalidSize);
+        await calculate(page);
+        await expect(result(page)).toContainText(/final O-RADS US category pending/i);
+        await expect(result(page)).toContainText(/earlier lesion referral:/i);
+        await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:|within 6 months/i);
+
+        await selectReclassified(page, "solid");
+        await calculate(page);
+        const earlierReferral = grade === 3
+          ? /Lesion referral:\s*Gynecologist evaluation was indicated.{0,140}10 cm\. This is historical advice/i
+          : /Gynecologic oncology care:.{0,190}gynecologic oncology referral and protocol imaging.{0,130}This is historical advice/i;
+        await checkReports(page, context, [
+          reassessment, /assessed lesion number:\s*1/i, /\bLesion:\s*Solid lesion/i,
+          /earlier lesion assessment:.{0,140}confirmed simple ovarian cyst.{0,40}10 cm/i,
+          earlierReferral, /reconcile it with the latest description/i,
+        ], withheld);
+      });
+    }
+
     test("entering an unnumbered cyst diameter preserves nodules already attributed to a numbered lesion", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "10");
