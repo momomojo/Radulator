@@ -1296,6 +1296,40 @@ assert.equal(distinctTechnicalReport["Assessed lesion number"], "2");
 assert.equal(distinctTechnicalReport["Earlier lesion referral"], undefined);
 assert.match(distinctTechnicalReport["Separate lesion referral"], /lesion #1[^.]*oncology referral and protocol imaging/i);
 
+// Starting an unnumbered lesion must not erase a documented source that
+// belongs to the earlier numbered lesion.
+const unnumberedB = setField(setField(setField(setField(confirmed, "us_lesion_number", ""),
+  "us_finding", "simple_ovarian_cyst"), "us_size", "4"), "us_simple_applicability", "applicable");
+const unnumberedBReport = ORADS.compute(unnumberedB);
+assert.equal(unnumberedB.us_nodule_target, "1");
+assert.equal(unnumberedBReport["Assessed lesion number"], undefined);
+assert.match(unnumberedBReport.Lesion, /simple ovarian cyst 4 cm/i);
+assert.match(unnumberedBReport["Peritoneal findings"], /nodules attributed on imaging to lesion #1/i);
+assert.doesNotMatch(unnumberedBReport["Peritoneal findings"], /nodules attributed on imaging to this adnexal lesion/i);
+assert.doesNotMatch(unnumberedBReport["O-RADS Category"] ?? "", /US 5/i);
+assert.match(unnumberedBReport["Separate lesion referral"], /lesion #1.*oncology referral and protocol imaging/i);
+const limitedUnnumberedB = setField(setField(unnumberedB, "study_complete", "us_simple_technical"),
+  "us_simple_applicability", "technical_ovarian");
+const limitedUnnumberedReport = ORADS.compute(limitedUnnumberedB);
+category(limitedUnnumberedReport, 0);
+assert.equal(limitedUnnumberedReport["Assessed lesion number"], undefined);
+assert.match(limitedUnnumberedReport["Separate lesion referral"], /lesion #1.*oncology referral and protocol imaging/i);
+assert.doesNotMatch(limitedUnnumberedReport["Earlier lesion referral"] ?? "", /oncology|protocol/i);
+
+const stagedReturn = setField(unnumberedB, "us_first_lesion_number", "1");
+const returnedFirst = setField(setField(setField(setField(stagedReturn, "us_first_lesion_action", "new_target"),
+  "us_finding", "simple_ovarian_cyst"), "us_size", "10"), "us_simple_applicability", "applicable");
+const returnedFirstReport = ORADS.compute(returnedFirst);
+category(returnedFirstReport, 5);
+assert.equal(returnedFirstReport["Assessed lesion number"], "1");
+requireOncology(returnedFirstReport.Management);
+const limitedReturned = ORADS.compute(setField(setField(returnedFirst, "study_complete", "us_simple_technical"),
+  "us_simple_applicability", "technical_ovarian"));
+category(limitedReturned, 0);
+assert.match(limitedReturned["Earlier lesion assessment"], /simple ovarian cyst.*10 cm/i);
+assert.match(limitedReturned["Earlier lesion referral"], /oncology referral and protocol imaging/i);
+assert.match(limitedReturned.Management, /repeat (?:ultrasound|US) or MRI/i);
+
 const secondWithAscites = assessSecondCyst(firstWithAscites);
 const secondAscitesReport = ORADS.compute(secondWithAscites);
 category(secondAscitesReport, 2);
@@ -1318,6 +1352,23 @@ const firstWithClearPeritoneum = setField(confirmed, "us_peritoneal_nodules", "n
 const firstRestoredPapillae = { ...setField(firstWithClearPeritoneum, "us_finding", "unilocular"),
   us_solid_component: "papillae_4_plus_confirmed" };
 const firstWithPapillae = setField(firstRestoredPapillae, "us_simple_applicability", "diagnostic_adnexal");
+// A redirected simple-cyst assessment can be compatible with a later eligible
+// adnexal assessment. A true exclusion still owns a separate clinical pathway.
+const redirectedToAdnexa = setField(firstWithClearPeritoneum, "us_simple_applicability", "other_adnexal");
+const eligibleAdnexa = setField({ ...setField(redirectedToAdnexa, "us_finding", "unilocular"),
+  us_solid_component: "papillae_4_plus_confirmed" }, "us_simple_applicability", "diagnostic_adnexal");
+requireOncology(referralText(ORADS.compute(eligibleAdnexa)));
+const secondAfterAdnexa = ORADS.compute(assessSecondCyst(eligibleAdnexa, "different_target_applicable"));
+category(secondAfterAdnexa, 2);
+assert.equal(secondAfterAdnexa["Assessed lesion number"], "2");
+assert.match(secondAfterAdnexa.Management, /ultrasound in 12 months/i);
+assert.doesNotMatch(secondAfterAdnexa.Management, /oncology|protocol/i);
+assert.match(secondAfterAdnexa["Separate lesion referral"], /lesion #1.*oncology referral and protocol imaging/i);
+const excludedAdnexa = setField(eligibleAdnexa, "us_simple_applicability", "ectopic");
+const secondAfterTrueExclusion = ORADS.compute(assessSecondCyst(excludedAdnexa, "different_target_applicable"));
+category(secondAfterTrueExclusion, 2);
+assert.match(secondAfterTrueExclusion["Earlier target assessment"], /lesion #1.*ectopic pregnancy/i);
+assert.doesNotMatch(secondAfterTrueExclusion["Separate lesion referral"] ?? "", /oncology|protocol/i);
 const firstPapillaryReport = ORADS.compute(firstWithPapillae);
 reassessment(firstPapillaryReport);
 requireOncology(referralText(firstPapillaryReport));

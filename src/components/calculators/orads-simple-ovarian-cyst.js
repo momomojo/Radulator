@@ -396,18 +396,20 @@ function unresolvedLesionActions(latest, earlier, qualifying, label) {
 
 function separateLesionReferrals(vals) {
   const byTarget = new Map();
-  const exclusions = new Set(previousScopes(vals).filter(row => row.disposition !== "corrected").map(referralTarget));
+  const openScopes = previousScopes(vals).filter(row => row.disposition !== "corrected");
   for (const row of previousLesionFindings(vals)) {
     const target = referralTarget(row);
-    if (!target || sameScopeTarget(row, vals) || exclusions.has(target)) continue;
+    if (!target || sameScopeTarget(row, vals)) continue;
     if (!byTarget.has(target)) byTarget.set(target, []);
     byTarget.get(target).push(row);
   }
   const referrals = [];
-  for (const history of byTarget.values()) {
+  for (const [target, history] of byTarget) {
     const { latest, earlier } = reviewHistory(history);
     const status = recordedAssessmentStatus(latest);
-    if (status === "excluded") continue;
+    const diagnosticTarget = { modality: "us", study_complete: "yes", us_finding: latest.finding, us_exam_context: true };
+    if (status === "excluded" || openScopes.some(row =>
+      referralTarget(row) === target && needsScopeResolution(row, diagnosticTarget))) continue;
     const qualifying = qualifyingPeritonealObservations(vals, lesionNumber(latest.lesion));
     if (status === "unresolved") {
       const label = latest.lesion ? `The latest assessment of lesion #${latest.lesion}` : priorAssessmentLabel(latest);
