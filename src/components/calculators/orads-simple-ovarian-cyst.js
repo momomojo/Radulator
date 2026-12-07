@@ -333,39 +333,98 @@ function priorAssessmentLabel(row) {
     : `The assessment of the earlier unnumbered lesion (${row.description})`;
 }
 
-function reassessPriorLesion(label, qualifying) {
-  return `${label} needs prompt reassessment with the current finding of ${describePeritonealBasis(qualifying, true)}. If reassessment confirms O-RADS US 3–5 morphology, ${conditionalHighRiskCare}.`;
+function recordedAssessmentStatus(row) {
+  return row.assessmentStatus || (row.confirmedMorphology ? "confirmed" : "unresolved");
+}
+
+function reviewHistory(history) {
+  const latest = history.at(-1);
+  let earlier;
+  for (const row of history.slice(0, -1).reverse()) {
+    const status = recordedAssessmentStatus(row);
+    if (status === "excluded") break;
+    if (status === "confirmed") {
+      earlier = row;
+      break;
+    }
+  }
+  return { latest, earlier };
+}
+
+function referralPlan(row, qualifying) {
+  const oncology = oncologyReferral(row, qualifying);
+  if (oncology.basis) return { ...oncology, action: "gynecologic oncology referral and protocol imaging", kind: "oncology" };
+  if (row.consultation) return { basis: row.consultation, action: "gynecologic oncology consultation", kind: "consultation" };
+  if (row.gynecology) return { basis: row.gynecology, action: "gynecologist evaluation", kind: "gynecology" };
+  return {};
+}
+
+function historicalReferral(earlier, qualifying) {
+  if (!earlier) return {};
+  const plan = referralPlan(earlier, []);
+  const previouslyEscalated = earlier.oncologyAtAssessment || (earlier.oncologyPeritoneal && earlier.oncology);
+  if (previouslyEscalated && qualifying.length && plan.kind !== "oncology") return {
+    kind: "oncology", text: `The earlier assessment of this lesion supported gynecologic oncology referral and protocol imaging based on ${previouslyEscalated}. This is historical advice. Reconcile it with the latest description.`,
+  };
+  if (!plan.action) return {};
+  const text = plan.kind === "gynecology"
+    ? `Gynecologist evaluation was indicated for this lesion based on ${plan.basis}.`
+    : `The earlier assessment of this lesion supported ${plan.action} based on ${plan.basis}.`;
+  return { kind: plan.kind, text: `${text} This is historical advice. Reconcile it with the latest description.` };
+}
+
+function unresolvedLesionActions(latest, earlier, qualifying, label) {
+  const observed = { us_finding: latest.finding, ...latest.descriptors };
+  const tissue = retainedCystTissue(observed);
+  const contour = competingSolidContour(observed);
+  const reviewedTissue = !latest.eligible && tissue ? { ...tissue, confirmed: false, confirmedHighRisk: false } : tissue;
+  const morphology = conditionalMorphologyReferrals(observed, reviewedTissue);
+  if (!earlier && !contour && !morphology.length && !qualifying.length && latest.descriptors) return "";
+  const reasons = [`${label} needs prompt reconciliation${!contour && !morphology.length ? ". Reassess the recorded morphology with the interpreting clinician." : "."}`];
+  if (contour) reasons.push(competingContourReview(contour));
+  else if (latest.description) reasons.push(`Latest recorded description: ${latest.description}.`);
+  if (earlier && earlier.finding !== latest.finding) reasons.push(`Compare with the previous documented finding: ${earlier.description}.`);
+  if (!latest.eligible) reasons.push("Confirm eligibility for O-RADS US malignancy risk assessment before applying these recommendations.");
+  reasons.push(...morphology);
+  if (qualifying.length) {
+    reasons.push(`Evaluate the current finding of ${describePeritonealBasis(qualifying, true)} separately. If reassessment confirms O-RADS US 3–5 morphology, ${conditionalHighRiskCare}.`);
+  } else if (!latest.descriptors && latest.finding !== "normal") {
+    reasons.push(`If reassessment confirms high-risk morphology, ${conditionalHighRiskCare}.`);
+  }
+  return reasons.join(" ");
 }
 
 function separateLesionReferrals(vals) {
-  const latestAssessments = new Set();
-  const referrals = [];
+  const byTarget = new Map();
   const exclusions = new Set(previousScopes(vals).filter(row => row.disposition !== "corrected").map(referralTarget));
-  const unresolved = new Map();
-  for (const row of previousLesionFindings(vals).reverse()) {
+  for (const row of previousLesionFindings(vals)) {
     const target = referralTarget(row);
-    if (!target || sameScopeTarget(row, vals) || exclusions.has(target) || latestAssessments.has(target)) continue;
-    const qualifying = qualifyingPeritonealObservations(vals, lesionNumber(row.lesion));
-    const oncology = oncologyReferral(row, qualifying);
-    let referral;
-    if (oncology.basis) referral = "gynecologic oncology referral and protocol imaging";
-    else if (row.consultation) referral = "gynecologic oncology consultation";
-    else if (row.gynecology) referral = "gynecologist evaluation";
-    if (row.confirmedMorphology || referral) {
-      latestAssessments.add(target);
-      unresolved.delete(target);
-    } else if (qualifying.length && row.finding !== "normal" && !unresolved.has(target)) {
-      unresolved.set(target, reassessPriorLesion(priorAssessmentLabel(row), qualifying));
-    }
-    if (referral) {
-      const label = priorAssessmentLabel(row);
-      const basis = oncology.basis || row.consultation || row.gynecology;
-      referrals.push(oncology.currentPeritonealEvidence
-        ? `${label} and the current finding of ${basis} support ${referral}. Review this referral promptly and separately.`
-        : `${label} supported ${referral} based on ${basis}. Review that documented referral separately.`);
-    }
+    if (!target || sameScopeTarget(row, vals) || exclusions.has(target)) continue;
+    if (!byTarget.has(target)) byTarget.set(target, []);
+    byTarget.get(target).push(row);
   }
-  return [...referrals, ...unresolved.values()].join(" ");
+  const referrals = [];
+  for (const history of byTarget.values()) {
+    const { latest, earlier } = reviewHistory(history);
+    const status = recordedAssessmentStatus(latest);
+    if (status === "excluded") continue;
+    const qualifying = qualifyingPeritonealObservations(vals, lesionNumber(latest.lesion));
+    if (status === "unresolved") {
+      const label = latest.lesion ? `The latest assessment of lesion #${latest.lesion}` : priorAssessmentLabel(latest);
+      const actions = unresolvedLesionActions(latest, earlier, qualifying, label);
+      const historical = historicalReferral(earlier, qualifying).text;
+      if (actions) referrals.push(actions);
+      if (historical) referrals.push(historical);
+      continue;
+    }
+    const { action, basis, currentPeritonealEvidence } = referralPlan(latest, qualifying);
+    if (!action) continue;
+    const label = priorAssessmentLabel(latest);
+    referrals.push(currentPeritonealEvidence
+      ? `${label} and the current finding of ${basis} support ${action}. Review this referral promptly and separately.`
+      : `${label} supported ${action} based on ${basis}. Review that documented referral separately.`);
+  }
+  return referrals.join(" ");
 }
 
 function peritonealFindings(vals) {
@@ -484,37 +543,56 @@ function morphologyReferralBasis(vals) {
       : "the confirmed large smooth unilocular cyst without a solid component" } : {};
 }
 
-export function retainUSLesionFinding(vals, description) {
-  const { eligible } = scopeAssessment(vals);
+function lesionAssessment(vals, description, { eligible, outstanding } = scopeAssessment(vals)) {
   const referral = eligible ? morphologyReferralBasis(vals) : {};
   const confirmedMorphology = eligible && (confirmedSimpleMorphology(vals) || Boolean(referral.oncology || referral.consultation || referral.gynecology));
-  const history = previousLesionFindings(vals);
-  const sameFinding = row => row.finding === vals.us_finding && sameScopeTarget(row, vals);
-  if (!scopeDescriptorIds.some(id => vals[id]) && history.some(sameFinding)) return history;
-  const sameObservation = row => sameFinding(row) && row.description === description &&
-    Boolean(row.confirmedMorphology) === confirmedMorphology && ["oncology", "consultation", "gynecology"].every(key => row[key] === referral[key]);
+  const assessmentStatus = outstanding.length ? "excluded" : confirmedMorphology ? "confirmed" : "unresolved";
   const lesion = lesionNumber(vals.us_lesion_number);
-  return [...history.filter(row => !sameObservation(row)), { lesion, ...(!lesion && { context: unnumberedContext(vals) }),
-    finding: vals.us_finding, description, ...(confirmedMorphology && { confirmedMorphology }), ...referral }];
+  const oncology = oncologyReferral(referral, qualifyingPeritonealObservations(vals, lesion));
+  return { lesion, ...(!lesion && { context: unnumberedContext(vals) }), finding: vals.us_finding, description, assessmentStatus,
+    eligible, descriptors: targetIdentity(vals).descriptors,
+    ...(oncology.currentPeritonealEvidence && { oncologyAtAssessment: oncology.basis }), ...referral };
 }
 
-function earlierReferrals(history, qualifying) {
-  const record = [...history].reverse().find(row => row.confirmedMorphology || row.oncology || row.consultation || row.gynecology);
-  if (!record) return qualifying.length && history.some(row => row.finding !== "normal")
-    ? { reassess: reassessPriorLesion("The earlier assessment of this lesion", qualifying) } : {};
-  const oncology = oncologyReferral(record, qualifying);
-  const { consultation, gynecology } = record;
-  if (oncology.basis) return {
-    oncology: oncology.currentPeritonealEvidence
-      ? `The earlier assessment of this lesion and the current finding of ${oncology.basis} support gynecologic oncology referral and protocol imaging. Review this referral promptly with the current findings.`
-      : `The earlier assessment of this lesion supported gynecologic oncology referral and protocol imaging based on ${oncology.basis}. Review the documented referral promptly with the current findings.`,
+export function retainUSLesionFinding(vals, description) {
+  const assessment = lesionAssessment(vals, description);
+  const history = previousLesionFindings(vals);
+  const sameObservation = row => sameScopeTarget(row, vals) && row.finding === assessment.finding &&
+    row.description === description && row.assessmentStatus === assessment.assessmentStatus && row.eligible === assessment.eligible &&
+    JSON.stringify(row.descriptors) === JSON.stringify(assessment.descriptors) &&
+    ["oncology", "oncologyAtAssessment", "consultation", "gynecology"].every(key => row[key] === assessment[key]);
+  return [...history.filter(row => !sameObservation(row)), assessment];
+}
+
+function earlierReferrals(history, qualifying, currentAssessment) {
+  if (!history.length) return {};
+  const { latest, earlier } = reviewHistory(currentAssessment ? [...history, currentAssessment] : history);
+  const status = recordedAssessmentStatus(latest);
+  if (status !== "confirmed") {
+    const historical = historicalReferral(earlier, status === "excluded" ? [] : qualifying);
+    const reassess = !currentAssessment && status === "unresolved"
+      ? unresolvedLesionActions(latest, earlier, qualifying, "The latest earlier assessment of this lesion") : "";
+    return { ...(historical.kind && { [historical.kind]: historical.text }), reassess };
+  }
+  if (currentAssessment) return {};
+  const { kind, basis, action, currentPeritonealEvidence } = referralPlan(latest, qualifying);
+  if (!kind) return {};
+  if (currentPeritonealEvidence) return {
+    oncology: `The earlier assessment of this lesion and the current finding of ${basis} support ${action}. Review this referral promptly with the current findings.`,
   };
-  if (consultation) return { consultation: `The earlier assessment supported gynecologic oncology consultation based on ${consultation}. Review the documented consultation with the current findings.` };
-  if (gynecology) return { gynecology: `Gynecologist evaluation was indicated for this lesion based on ${gynecology}. Review the referral with the reassessed morphology.` };
-  return {};
+  if (kind === "gynecology") return { gynecology: `Gynecologist evaluation was indicated for this lesion based on ${basis}. Review the referral with the reassessed morphology.` };
+  return { [kind]: `The earlier assessment of this lesion supported ${action} based on ${basis}. Review the documented referral with the current findings.` };
 }
 
-function conditionalReferrals(vals, tissue, qualifyingFindings, clearForCurrentLesion) {
+function competingSolidContour(vals) {
+  return ["unilocular", "multilocular"].includes(vals.us_finding) && vals.us_solid_contour;
+}
+
+function competingContourReview(contour) {
+  return `A saved ${contour} solid-lesion outer contour conflicts with the cyst description. Promptly reconcile both observations for this lesion with the interpreting clinician.`;
+}
+
+function conditionalMorphologyReferrals(vals, tissue) {
   const findings = [];
   if (["solid", "unilocular", "multilocular"].includes(vals.us_finding) && vals.us_solid_contour === "irregular") {
     findings.push(`If a primarily solid lesion with an irregular outer contour is confirmed (at least 80% true solid tissue, excluding blood products and dermoid contents), ${conditionalHighRiskCare}.`);
@@ -528,6 +606,11 @@ function conditionalReferrals(vals, tissue, qualifyingFindings, clearForCurrentL
   } else if (tissue && (!tissue.confirmed || vals.us_solid_contour)) {
     findings.push(`If ${tissue.evidence} is confirmed, arrange gynecologic oncology consultation or evaluation by a gynecologic oncologist.`);
   }
+  return findings;
+}
+
+function conditionalReferrals(vals, tissue, qualifyingFindings, clearForCurrentLesion) {
+  const findings = conditionalMorphologyReferrals(vals, tissue);
   if (qualifyingFindings && vals.us_finding !== "normal") {
     findings.push(`If reassessment confirms O-RADS US 3–5 morphology with ${qualifyingFindings}, ${conditionalHighRiskCare}. For US 1 or 2 morphology, investigate other causes.`);
   } else if (!clearForCurrentLesion && tissue?.confirmed && !vals.us_solid_contour && !tissue.confirmedHighRisk) {
@@ -538,9 +621,10 @@ function conditionalReferrals(vals, tissue, qualifyingFindings, clearForCurrentL
 
 export function assessReclassifiedUS(vals, lesion) {
   const { current, qualifying, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare, separateReferral } = peritonealFindings(vals);
-  const { eligible, earlier, outstanding } = scopeAssessment(vals);
+  const scope = scopeAssessment(vals);
+  const { eligible, earlier, outstanding } = scope;
   const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
-  const previous = earlierReferrals(history, outstanding.length ? [] : qualifying);
+  const previous = earlierReferrals(history, qualifying, lesionAssessment(vals, lesion, scope));
   const info = { ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
     ...(history.length && { "Earlier lesion assessment": [...new Set(history.map(row => row.description))].join(". ") }),
     ...(earlier && { "Earlier target assessment": earlier }), "Peritoneal findings": observation,
@@ -567,14 +651,14 @@ export function assessReclassifiedUS(vals, lesion) {
     ...conditionalReferrals(vals, tissue, oncology ? "" : qualifyingFindings, oncology || clearForCurrentLesion),
   ].filter(Boolean).join(" ");
   const referral = gynecology ? `Arrange gynecologist evaluation for ${gynecology}.` : previous.gynecology;
-  const conflictingContour = ["unilocular", "multilocular"].includes(vals.us_finding) && vals.us_solid_contour;
+  const conflictingContour = competingSolidContour(vals);
   const normal = vals.us_finding === "normal";
   const next = normal
     ? ["Confirm whether this is a normal ovary or a physiologic finding with the interpreting clinician. An established normal or physiologic finding requires no lesion-directed management.",
       qualifyingFindings && "If a normal ovary or physiologic finding is confirmed, investigate other causes of the peritoneal findings."].filter(Boolean).join(" ")
     : "Reassess the lesion with the interpreting clinician using the ACR O-RADS US lexicon and assessment table. Determine management from the reassessed morphology and peritoneal findings.";
   return { Assessment: "O-RADS US reassessment required", ...info, Management: next,
-    ...(conflictingContour && { "Competing solid finding": "A saved outer contour conflicts with the current cyst description. Promptly reconcile both observations for this lesion with the interpreting clinician." }),
+    ...(conflictingContour && { "Competing solid finding": competingContourReview(conflictingContour) }),
     ...(referral && !oncology && { "Lesion referral": referral }),
     ...(oncologyCare && { "Gynecologic oncology care": oncologyCare }),
     ...(peritonealCare && { "Separate peritoneal care": peritonealCare }),
@@ -585,12 +669,14 @@ function priorSimpleAssessmentInfo(vals, current) {
   const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
   if (!history.length) return {};
   const info = { "Earlier lesion assessment": [...new Set(history.map(row => row.description))].join(". ") };
-  const previous = earlierReferrals(history, qualifyingPeritonealObservations(vals, current));
+  const currentAssessment = vals.study_complete === "yes" && vals.us_finding ? lesionAssessment(vals, "") : undefined;
+  const previous = earlierReferrals(history, qualifyingPeritonealObservations(vals, current), currentAssessment);
   const referral = previous.oncology || previous.consultation || previous.gynecology;
   if (referral) {
     const context = isTechnicalUS(vals) ? "the current technical limitations" : "the current reassessment";
     info["Earlier lesion referral"] = `${referral} Reconcile the earlier referral with ${context}.`;
-  } else if (previous.reassess) info["Earlier lesion reassessment"] = previous.reassess;
+  }
+  if (previous.reassess) info["Earlier lesion reassessment"] = previous.reassess;
   return info;
 }
 

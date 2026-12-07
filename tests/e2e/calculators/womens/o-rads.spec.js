@@ -823,6 +823,19 @@ test.describe("ACR O-RADS Calculator", () => {
         /competing solid finding:.{0,220}promptly reconcile both observations/i,
         /gynecologic oncology care:\s*if reassessment confirms four or more true papillary projections in a unilocular cyst, promptly refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
       ], [...withheld, /the confirmed finding.{0,220}supports oncology care|referral to gynecologic oncologist\./i]);
+
+      await identifyLesion(page, "2");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("8");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i, /\bLesion:\s*Simple ovarian cyst 8 cm/i,
+        /\bManagement:\s*Follow-up ultrasound in 12 months/i, /no peritoneal fluid seen/i, /no peritoneal nodules seen/i,
+        /separate lesion referral:.{0,130}latest assessment of lesion #1 needs prompt reconciliation/i,
+        /saved smooth solid-lesion outer contour conflicts with the cyst description/i,
+        /if reassessment confirms four or more true papillary projections in a unilocular cyst, promptly refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
+      ], [/O-RADS US 5 -|the confirmed finding.{0,160}supports oncology care|referral to gynecologic oncologist\./i]);
     });
 
     test("same-target reassessment retains gynecology referral for the earlier 10 cm assessment", async ({ page, context, browserName }) => {
@@ -846,7 +859,8 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate(page);
       await expect(result(page)).toContainText(reassessment);
       await expect(result(page)).toContainText(/no peritoneal nodules seen/i);
-      await expect(result(page)).toContainText(/separate lesion referral:.{0,90}earlier assessment of lesion #1 supported gynecologist evaluation/i);
+      await expect(result(page)).toContainText(/separate lesion referral:.{0,130}latest assessment of lesion #1 needs prompt reconciliation/i);
+      await expect(result(page)).toContainText(/gynecologist evaluation was indicated for this lesion.{0,145}this is historical advice/i);
       await expect(result(page)).toContainText(/assessed lesion number:\s*2/i);
       await expect(result(page)).toContainText(/Lesion:\s*Unilocular non-simple cyst/i);
       for (const label of ["Earlier lesion assessment:", "Lesion referral:"]) {
@@ -951,6 +965,37 @@ test.describe("ACR O-RADS Calculator", () => {
         await expect(result(page)).not.toContainText(currentAscitesReferral);
       });
     }
+
+    test("late ascites requires reconciliation before escalating the separate referral for a reclassified lesion", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await identifyLesion(page, "1");
+      await separateFindings(page);
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 3 -/i);
+
+      await selectReclassified(page, "normal");
+      await calculate(page);
+      await expect(result(page)).toContainText(reassessment);
+      await expect(result(page)).toContainText(/lesion referral:.{0,180}gynecologist evaluation/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|within 6 months/i);
+
+      await identifyLesion(page, "2");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("8");
+      await choose(page, "us_ascites-qualifying_unexplained");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i, /\bLesion:\s*Simple ovarian cyst 8 cm/i,
+        /Qualifying ascites with no other identified cause/i, /Conditional cyst plan:.{0,160}follow-up ultrasound in 12 months/i,
+        /\bManagement:\s*Investigate other causes of the unexplained ascites/i,
+        /separate lesion referral:.{0,130}latest assessment of lesion #1 needs prompt reconciliation/i,
+        /latest recorded finding:.{0,100}normal ovary.{0,40}physiologic/i,
+        /gynecologist evaluation was indicated for this lesion.{0,145}10 cm\. This is historical advice/i,
+        /evaluate the current finding of unexplained qualifying ascites separately\. If reassessment confirms O-RADS US 3–5 morphology, refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
+      ], [/O-RADS US 5 -|current finding of unexplained qualifying ascites support gynecologic oncology referral|referral to gynecologic oncologist\.|within 6 months/i]);
+    });
 
     test("confirming the source of unexplained nodules retains that lesion's established oncology care", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
