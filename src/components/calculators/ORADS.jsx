@@ -27,6 +27,7 @@ import {
   resolvedScope,
   retainNumberedSizeDecision,
   retainUSExamContext,
+  retainUSFindingContext,
   retainUSLesionFinding,
   retainUSStudyContext,
   scopeDescriptorApplies,
@@ -103,7 +104,7 @@ function lesionDescription(vals) {
 
 function retainOnPrimaryChange(vals, next) {
   if (vals.us_finding === next || !(isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals))) return;
-  return retainFindingWithContext(vals, retainUSExamContext(vals));
+  return retainFindingWithContext(vals, retainUSFindingContext(vals, next));
 }
 
 function retainOnStudyChange(vals, next) {

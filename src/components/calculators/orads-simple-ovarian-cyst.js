@@ -23,17 +23,21 @@ export function lesionNumber(value) {
 }
 
 const technicalTargets = [
-  { value: "technical_ovarian", label: "Ovarian lesion, confirmed or suspected. Malignancy risk assessment is intended." },
-  { value: "technical_expected_ovary", label: "An ovary expected to be visualized for this examination indication could not be seen. A lesion number is not required." },
-  { value: "technical_tubal", label: "Fallopian-tube lesion, confirmed or suspected. Malignancy risk assessment is intended." },
-  { value: "technical_paraovarian", label: "Paraovarian cyst. Malignancy risk assessment is intended." },
+  { value: "technical_ovarian", anatomy: "ovarian", label: "Ovarian lesion, confirmed or suspected. Malignancy risk assessment is intended." },
+  { value: "technical_expected_ovary", anatomy: "expected_ovary", label: "An ovary expected to be visualized for this examination indication could not be seen. A lesion number is not required." },
+  { value: "technical_tubal", anatomy: "tubal", label: "Fallopian-tube lesion, confirmed or suspected. Malignancy risk assessment is intended." },
+  { value: "technical_paraovarian", anatomy: "paraovarian", label: "Paraovarian cyst. Malignancy risk assessment is intended." },
 ];
 const isTechnicalUS = vals => vals.modality === "us" && vals.study_complete === "us_simple_technical";
 const technicalTarget = vals => isTechnicalUS(vals) && technicalTargets.find(option => option.value === vals.us_simple_applicability);
-const technicalTargetKind = value => value === "technical_expected_ovary" ? "expected_ovary"
-  : technicalTargets.some(option => option.value === value) ? "lesion" : "";
-const isUnnumberedExpectedOvary = vals => isTechnicalUS(vals) && !lesionNumber(vals.us_lesion_number) &&
-  (technicalTargetKind(vals.us_simple_applicability) || vals.us_technical_target_kind) === "expected_ovary";
+const diagnosticAnatomy = finding => finding === "simple_ovarian_cyst" ? "ovarian"
+  : isSimpleFinding(finding) || hasLegacyUSFinding(finding) ? "lesion" : "";
+const storedAnatomy = value => value === "lesion" || technicalTargets.some(option => option.anatomy === value) ? value : "";
+
+// An unspecified lesion can be resolved to a particular lesion type. An
+// expected unseen ovary has no observed lesion to identify in this way.
+const compatibleAnatomy = (previous, current) => !previous || !current || previous === current ||
+  ((previous === "lesion" || current === "lesion") && previous !== "expected_ovary" && current !== "expected_ovary");
 
 export const menopauseRule = "Postmenopause means at least 1 year of amenorrhea. If status is uncertain or the uterus is surgically absent, use the postmenopausal pathway when age is greater than 50 years.";
 const scopeReasons = [
@@ -69,16 +73,33 @@ function previousLesionFindings(vals) {
 }
 const unnumberedContext = vals => lesionNumber(vals.us_unnumbered_context) || 1;
 const matchingUnnumberedContext = (row, vals) => row.lesion === null && row.context === unnumberedContext(vals);
-const hasUnnumberedDiagnosticHistory = vals => previousLesionFindings(vals).some(row => matchingUnnumberedContext(row, vals));
+
+function recordedAnatomy(row) {
+  return storedAnatomy(row.anatomy) || diagnosticAnatomy(row.finding);
+}
+
+function historicalContextAnatomy(vals) {
+  const history = [...previousScopes(vals), ...previousLesionFindings(vals)];
+  const anatomies = history.filter(row => matchingUnnumberedContext(row, vals)).reverse().map(recordedAnatomy).filter(Boolean);
+  return anatomies.find(anatomy => anatomy !== "lesion") || anatomies[0] || "";
+}
+
+function currentTargetAnatomy(vals) {
+  const selected = isTechnicalUS(vals) ? technicalTarget(vals)?.anatomy : diagnosticAnatomy(vals.us_finding);
+  const retained = storedAnatomy(vals.us_technical_target_kind);
+  if (selected && selected !== "lesion") return selected;
+  if (retained && retained !== "lesion") return retained;
+  return historicalContextAnatomy(vals) || selected || retained;
+}
+
 const sameScopeTarget = (row, vals) => {
   const current = lesionNumber(vals.us_lesion_number);
   if (current) return lesionNumber(row.lesion) === current;
-  // Older saved records may share a context even after selecting an unseen ovary.
-  const ambiguousUnseenOvary = isUnnumberedExpectedOvary(vals) &&
-    (vals.us_technical_target_kind === "lesion" || hasUnnumberedDiagnosticHistory(vals));
-  return !ambiguousUnseenOvary && matchingUnnumberedContext(row, vals);
+  if (!matchingUnnumberedContext(row, vals)) return false;
+  // Older saved records may share a context across anatomically distinct targets.
+  const earlier = recordedAnatomy(row) || historicalContextAnatomy(vals);
+  return compatibleAnatomy(earlier, currentTargetAnatomy(vals));
 };
-const sameLesionHistoryTarget = (row, vals) => !isUnnumberedExpectedOvary(vals) && sameScopeTarget(row, vals);
 
 function scopeRecords(vals) {
   const history = previousScopes(vals);
@@ -89,7 +110,8 @@ function scopeRecords(vals) {
       ? { ...row, disposition: "open" } : row);
   }
   const lesion = lesionNumber(vals.us_lesion_number);
-  return [...history, { scope, lesion, ...(!lesion && { context: unnumberedContext(vals) }) }];
+  const anatomy = currentTargetAnatomy(vals);
+  return [...history, { scope, lesion, ...(!lesion && { context: unnumberedContext(vals), ...(anatomy && { anatomy }) }) }];
 }
 
 // An earlier nonovarian adnexal designation redirects the simple-cyst pathway,
@@ -117,12 +139,22 @@ export function retainUSExamContext(vals, changesTarget = false) {
 
 export function retainUSStudyContext(vals, next) {
   const becomingTechnical = vals.study_complete === "yes" && next === "us_simple_technical";
-  const becomingDiagnostic = vals.study_complete === "us_simple_technical" && next === "yes" && !isUnnumberedExpectedOvary(vals);
+  const anatomy = currentTargetAnatomy(vals);
+  const unnumberedUnseenOvary = !lesionNumber(vals.us_lesion_number) && anatomy === "expected_ovary";
+  const becomingDiagnostic = vals.study_complete === "us_simple_technical" && next === "yes" && !unnumberedUnseenOvary;
   const existingDiagnosticTarget = becomingTechnical && !lesionNumber(vals.us_lesion_number) &&
     (vals.us_finding || vals.us_simple_applicability || previousScopes(vals).some(row => matchingUnnumberedContext(row, vals)));
   // Imaging adequacy alone does not select a different lesion.
   return { ...retainUSExamContext(vals, !becomingTechnical && !becomingDiagnostic),
-    us_technical_scope_resolution: "", us_technical_target_kind: existingDiagnosticTarget ? "lesion" : "" };
+    us_technical_scope_resolution: "", us_technical_target_kind: existingDiagnosticTarget ? (anatomy || "lesion") : becomingDiagnostic ? anatomy : "" };
+}
+
+export function retainUSFindingContext(vals, next) {
+  const previous = currentTargetAnatomy(vals);
+  const chosen = diagnosticAnatomy(next);
+  const changesTarget = !lesionNumber(vals.us_lesion_number) && !compatibleAnatomy(previous, chosen);
+  const anatomy = chosen === "lesion" && !changesTarget ? (previous || chosen) : chosen;
+  return { ...retainUSExamContext(vals, changesTarget), us_technical_target_kind: anatomy };
 }
 
 export function lesionNumberInUse(vals, value) {
@@ -141,7 +173,7 @@ export function identifyUSLesion(vals, next, action) {
   if (previous || action === "new_target") return retainUSExamContext(vals, true);
   if (number && action === "assign_current") {
     const history = scopeRecords(vals).map(row => sameScopeTarget(row, vals) ? { ...row, lesion: number } : row);
-    const findings = previousLesionFindings(vals).map(row => sameLesionHistoryTarget(row, vals) ? { ...row, lesion: number } : row);
+    const findings = previousLesionFindings(vals).map(row => sameScopeTarget(row, vals) ? { ...row, lesion: number } : row);
     const stamp = vals.us_scope_decision_target;
     return {
       ...retainUSExamContext(vals),
@@ -230,12 +262,16 @@ function scopeAssessment(vals) {
 }
 
 function scopeUpdates(vals, next) {
-  const kind = isTechnicalUS(vals) ? technicalTargetKind(next) : "";
-  const previousKind = technicalTargetKind(vals.us_simple_applicability) || vals.us_technical_target_kind ||
-    (hasUnnumberedDiagnosticHistory(vals) ? "lesion" : "");
-  const changesTarget = !lesionNumber(vals.us_lesion_number) && kind && previousKind && kind !== previousKind;
+  const technical = isTechnicalUS(vals);
+  const kind = technical ? technicalTargets.find(option => option.value === next)?.anatomy : "";
+  const previous = currentTargetAnatomy(vals);
+  // Detach a restored assessment from an incompatible older context before
+  // recording a new scope answer for its selected technical target.
+  const restoredMismatch = technical && (kind || scopeReason(next)) &&
+    !compatibleAnatomy(historicalContextAnatomy(vals), previous);
+  const changesTarget = !lesionNumber(vals.us_lesion_number) && (!compatibleAnatomy(previous, kind) || restoredMismatch);
   const updates = retainUSExamContext(vals, changesTarget);
-  if (kind) updates.us_technical_target_kind = kind;
+  if (technical) updates.us_technical_target_kind = kind || previous;
   if (scopeReason(next)) {
     // Re-entering a previously corrected diagnosis reopens only that target's record.
     updates.us_scope_history = scopeRecords({ ...vals, ...updates, us_simple_applicability: next });
@@ -439,7 +475,7 @@ function separateLesionReferrals(vals) {
   const openScopes = previousScopes(vals).filter(row => row.disposition !== "corrected");
   for (const row of previousLesionFindings(vals)) {
     const target = referralTarget(row);
-    if (!target || sameLesionHistoryTarget(row, vals)) continue;
+    if (!target || sameScopeTarget(row, vals)) continue;
     if (!byTarget.has(target)) byTarget.set(target, []);
     byTarget.get(target).push(row);
   }
@@ -598,8 +634,9 @@ function lesionAssessment(vals, description, { eligible, outstanding } = scopeAs
   const confirmedMorphology = eligible && (confirmedSimpleMorphology(vals) || Boolean(referral.oncology || referral.consultation || referral.gynecology));
   const assessmentStatus = outstanding.length ? "excluded" : confirmedMorphology ? "confirmed" : "unresolved";
   const lesion = lesionNumber(vals.us_lesion_number);
+  const anatomy = currentTargetAnatomy(vals);
   const oncology = oncologyReferral(referral, qualifyingPeritonealObservations(vals, lesion));
-  return { lesion, ...(!lesion && { context: unnumberedContext(vals) }), finding: vals.us_finding, description, assessmentStatus,
+  return { lesion, ...(!lesion && { context: unnumberedContext(vals), ...(anatomy && { anatomy }) }), finding: vals.us_finding, description, assessmentStatus,
     eligible, descriptors: targetIdentity(vals).descriptors,
     ...(oncology.currentPeritonealEvidence && { oncologyAtAssessment: oncology.basis }), ...referral };
 }
@@ -608,7 +645,7 @@ export function retainUSLesionFinding(vals, description) {
   const assessment = lesionAssessment(vals, description);
   const history = previousLesionFindings(vals);
   const sameObservation = row => sameScopeTarget(row, vals) && row.finding === assessment.finding &&
-    row.description === description && row.assessmentStatus === assessment.assessmentStatus && row.eligible === assessment.eligible &&
+    row.anatomy === assessment.anatomy && row.description === description && row.assessmentStatus === assessment.assessmentStatus && row.eligible === assessment.eligible &&
     JSON.stringify(row.descriptors) === JSON.stringify(assessment.descriptors) &&
     ["oncology", "oncologyAtAssessment", "consultation", "gynecology", "peritonealEscalationEligible"].every(key => row[key] === assessment[key]);
   return [...history.filter(row => !sameObservation(row)), assessment];
@@ -728,7 +765,7 @@ export function assessReclassifiedUS(vals, lesion) {
 }
 
 function priorSimpleAssessmentInfo(vals, current) {
-  const history = previousLesionFindings(vals).filter(row => sameLesionHistoryTarget(row, vals));
+  const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
   if (!history.length) return {};
   const info = { "Earlier lesion assessment": [...new Set(history.map(row => row.description))].join(". ") };
   const currentAssessment = vals.study_complete === "yes" && vals.us_finding ? lesionAssessment(vals, "") : undefined;
@@ -737,6 +774,10 @@ function priorSimpleAssessmentInfo(vals, current) {
   if (referral) {
     const context = isTechnicalUS(vals) ? "the current technical limitations" : "the current reassessment";
     info["Earlier lesion referral"] = `${referral} Reconcile the earlier referral with ${context}.`;
+    const anatomy = currentTargetAnatomy(vals);
+    if (!current && anatomy && anatomy !== "lesion" && recordedAnatomy(history.at(-1)) === "lesion") {
+      info["Earlier lesion referral"] += "Confirm that the earlier unnumbered finding concerns this lesion before carrying forward its referral.";
+    }
   }
   if (previous.reassess) info["Earlier lesion reassessment"] = previous.reassess;
   return info;

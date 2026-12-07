@@ -1359,21 +1359,67 @@ category(unnumberedConflictReport, 2);
 assert.match(unnumberedConflictReport["Separate lesion referral"] ?? "", /earlier unnumbered (?:target|lesion)/i);
 assert.match(unnumberedConflictReport["Separate lesion referral"], conditionalPapillaryReferral);
 
-// Updating technical adequacy does not start a different lesion assessment
-// just because this target has not been numbered.
+// Technical limitations preserve the earlier assessment for the same known
+// anatomy. A different technical anatomy must not inherit that lesion's care.
 const unnumberedTwelve = setField(unnumberedWithAscites, "us_size", "12");
 category(ORADS.compute(unnumberedTwelve), 5);
-const unnumberedTechnical = setField(setField(unnumberedTwelve, "study_complete", "us_simple_technical"),
-  "us_simple_applicability", "technical_ovarian");
-const unnumberedTechnicalReport = ORADS.compute(unnumberedTechnical);
-category(unnumberedTechnicalReport, 0);
-assert.equal(unnumberedTechnicalReport["Assessed lesion number"], undefined);
-assert.equal(unnumberedTechnicalReport["Separate lesion referral"], undefined);
-assert.match(unnumberedTechnicalReport["Earlier lesion assessment"], /simple ovarian cyst.*12 cm/i);
-assert.match(unnumberedTechnicalReport["Earlier lesion referral"], /earlier assessment.*oncology referral and protocol imaging/i);
-assert.match(unnumberedTechnicalReport["Earlier lesion referral"], /reconcile.*technical limitations/i);
-assert.match(unnumberedTechnicalReport.Management, /repeat (?:ultrasound|US) or MRI/i);
-actionFor(unnumberedTechnicalReport.Management, /ascites/i, consider);
+const incompleteUnnumbered = setField(unnumberedTwelve, "study_complete", "us_simple_technical");
+const technicalAnatomies = ["technical_ovarian", "technical_tubal", "technical_paraovarian", "technical_expected_ovary"];
+for (const target of technicalAnatomies) {
+  const report = ORADS.compute(setField(incompleteUnnumbered, "us_simple_applicability", target));
+  category(report, 0);
+  assert.equal(report["Assessed lesion number"], undefined);
+  assert.match(report.Management, /repeat (?:ultrasound|US) or MRI/i);
+  actionFor(report.Management, /ascites/i, consider);
+  if (target === "technical_ovarian") {
+    assert.equal(report["Separate lesion referral"], undefined);
+    assert.match(report["Earlier lesion assessment"], /simple ovarian cyst.*12 cm/i);
+    assert.match(report["Earlier lesion referral"], /earlier assessment.*oncology referral and protocol imaging/i);
+    assert.match(report["Earlier lesion referral"], /reconcile.*technical limitations/i);
+  } else {
+    assert.equal(report["Earlier lesion referral"], undefined);
+    assert.match(report["Separate lesion referral"] ?? "",
+      /earlier unnumbered lesion.*simple ovarian cyst.*12 cm.*oncology referral and protocol imaging/i);
+  }
+}
+
+const uncertainOrigin = setField({ ...previouslyUnilocular, us_exam_context: true }, "us_simple_applicability", "uncertain");
+const limitedUncertainOrigin = setField(uncertainOrigin, "study_complete", "us_simple_technical");
+for (const target of technicalAnatomies) {
+  const report = noTechnicalGrade(setField(limitedUncertainOrigin, "us_simple_applicability", target));
+  assert.match(report["Earlier target assessment"], /origin or applicability is uncertain/i);
+  assert.doesNotMatch(report["Earlier target assessment"], /explicitly corrected/i);
+  assert.equal(report["Earlier lesion referral"], undefined);
+  assert.equal(report["Separate lesion referral"], undefined);
+}
+
+const limitedPriorPid = setField(setField(unnumberedTwelve, "us_simple_applicability", "pid"),
+  "study_complete", "us_simple_technical");
+for (const target of technicalAnatomies) {
+  const technicalTargetWithPriorPid = setField(limitedPriorPid, "us_simple_applicability", target);
+  const report = noTechnicalGrade(technicalTargetWithPriorPid);
+  const canCorrect = technicalReviewField.showIf(technicalTargetWithPriorPid) && technicalCorrection.showIf(technicalTargetWithPriorPid);
+  assert.equal(canCorrect, target === "technical_ovarian", target);
+  assert.match(report["Earlier target assessment"], /pelvic inflammatory disease.*clinical pathway/i);
+  assert.doesNotMatch(report["Earlier target assessment"], /explicitly corrected/i);
+}
+
+// Older records could share a context between a known ovarian lesion and a
+// saved expected unseen ovary. An exclusion entered on the latter must stay
+// separate when diagnostic assessment resumes.
+const savedExpectedOvary = { ...incompleteUnnumbered, us_simple_applicability: "technical_expected_ovary" };
+delete savedExpectedOvary.us_technical_target_kind;
+const savedEarlierOvarianTarget = savedExpectedOvary.us_prior_lesion_findings[0];
+const newPidExclusion = setField(savedExpectedOvary, "us_simple_applicability", "pid");
+const savedPid = newPidExclusion.us_scope_history.find(row => row.scope === "pid");
+assert.notEqual(savedPid.context, savedEarlierOvarianTarget.context);
+const diagnosticAfterPid = ORADS.compute(setField(newPidExclusion, "study_complete", "yes"));
+pending(diagnosticAfterPid);
+assert.match(diagnosticAfterPid["Earlier target assessment"], /pelvic inflammatory disease.*its own clinical pathway/i);
+assert.doesNotMatch(diagnosticAfterPid["Earlier target assessment"], /explicitly corrected/i);
+assert.doesNotMatch(diagnosticAfterPid.Management, /unresolved earlier exclusion for this target.*pelvic inflammatory disease/i);
+assert.match(diagnosticAfterPid["Separate lesion referral"] ?? "",
+  /earlier unnumbered lesion.*simple ovarian cyst.*12 cm.*oncology referral and protocol imaging/i);
 
 const nowTechnicallyLimited = setField(firstWithNodules, "study_complete", "us_simple_technical");
 const unconfirmedTechnicalTarget = ORADS.compute(nowTechnicallyLimited);
