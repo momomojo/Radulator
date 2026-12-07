@@ -574,6 +574,16 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Assessed lesion number", "equals": "2"}, {"key": "Management", "includes": "12 months"}, {"key": "Separate lesion referral", "includes": "oncology referral and protocol imaging"}, {"key": "Separate lesion referral", "includes": "peritoneal nodules attributed on imaging to lesion #1"}]}
     },
     {
+      "id": "restored-earlier-large-cyst-reassessed-with-late-qualifying-ascites",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_simple_applicability": "applicable", "us_size": "8", "us_exam_context": true, "us_finding": "simple_ovarian_cyst", "us_lesion_number": "2", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "none", "us_unnumbered_context": 2, "us_prior_lesion_findings": [{"lesion": 1, "finding": "simple_ovarian_cyst", "description": "Confirmed simple ovarian cyst. 10 cm", "confirmedMorphology": true, "gynecology": "the earlier confirmed simple ovarian cyst measuring at least 10 cm"}]},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Assessed lesion number", "equals": "2"}, {"key": "Conditional cyst plan", "includes": "12 months"}, {"key": "Separate lesion referral", "includes": "lesion #1"}, {"key": "Separate lesion referral", "includes": "unexplained qualifying ascites"}, {"key": "Separate lesion referral", "includes": "gynecologic oncology referral and protocol imaging"}]}
+    },
+    {
+      "id": "restored-earlier-nodule-basis-replaced-by-qualifying-ascites",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_simple_applicability": "applicable", "us_size": "8", "us_exam_context": true, "us_finding": "simple_ovarian_cyst", "us_lesion_number": "2", "us_ascites": "qualifying_unexplained", "us_peritoneal_nodules": "other_cause", "us_unnumbered_context": 2, "us_prior_lesion_findings": [{"lesion": 1, "finding": "simple_ovarian_cyst", "description": "Confirmed simple ovarian cyst. 10 cm", "confirmedMorphology": true, "gynecology": "the earlier confirmed simple ovarian cyst measuring at least 10 cm", "oncology": "unexplained peritoneal nodules", "oncologyPeritoneal": ["nodules"]}]},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Assessed lesion number", "equals": "2"}, {"key": "Conditional cyst plan", "includes": "12 months"}, {"key": "Peritoneal findings", "includes": "nodules with a confirmed separate cause"}, {"key": "Separate lesion referral", "includes": "lesion #1"}, {"key": "Separate lesion referral", "includes": "unexplained qualifying ascites"}, {"key": "Separate lesion referral", "includes": "gynecologic oncology referral and protocol imaging"}]}
+    },
+    {
       "id": "standalone-us-normal-production-parity",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 1 - Normal/Physiologic"}, {"key": "Malignancy Risk", "equals": "0%"}, {"key": "Management", "equals": "No follow-up needed"}, {"key": "_severity", "equals": "success"}]}

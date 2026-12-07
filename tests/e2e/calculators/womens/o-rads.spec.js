@@ -767,7 +767,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate(page);
       await checkReports(page, context, [
         reassessment, /qualifying ascites.{0,90}no other identified cause/i, /nodules attributed on imaging to this adnexal lesion/i,
-        /earlier assessment.{0,90}gynecologic oncology referral and protocol imaging/i,
+        /gynecologic oncology care:.{0,80}earlier assessment.{0,220}gynecologic oncology referral and protocol imaging/i,
       ], withheld);
 
       await choose(page, "us_ascites-none");
@@ -919,6 +919,39 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [/O-RADS US 5 -|gynecologic oncolog|protocol imaging/i]);
     });
 
+    for (const [priorNodules, priorGrade] of [["none", 3], ["unexplained", 5]]) {
+      test(`new qualifying ascites updates lesion #1's earlier US ${priorGrade} referral while assessing lesion #2`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await simple(page, "premenopausal", "10");
+        await identifyLesion(page, "1");
+        await separateFindings(page, "none", priorNodules);
+        await calculate(page);
+        await expect(result(page)).toContainText(`O-RADS US ${priorGrade} -`);
+
+        await identifyLesion(page, "2");
+        await choose(page, "us_finding-simple_ovarian_cyst");
+        await choose(page, "us_simple_applicability-applicable");
+        await page.locator("#us_size").fill("8");
+        await choose(page, "us_ascites-qualifying_unexplained");
+        if (priorNodules === "unexplained") await choose(page, "us_peritoneal_nodules-other_cause");
+        await calculate(page);
+        const currentCyst = [/O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i,
+          /\bLesion:\s*Simple ovarian cyst 8 cm/i, /follow-up ultrasound in 12 months/i];
+        const noduleObservation = priorNodules === "unexplained" ? /peritoneal nodules with a confirmed separate cause/i : /no peritoneal nodules seen/i;
+        const currentAscitesReferral = /separate lesion referral:[^.]{0,150}lesion #1 and the current finding of unexplained qualifying ascites support gynecologic oncology referral and protocol imaging/i;
+        await checkReports(page, context, [
+          ...currentCyst, /Conditional cyst plan:.{0,160}follow-up ultrasound in 12 months/i,
+          /qualifying ascites with no other identified cause/i, noduleObservation, currentAscitesReferral,
+        ], [/O-RADS Category:\s*O-RADS US 5 -|Management:\s*Referral to gynecologic oncologist/i]);
+
+        await choose(page, "us_ascites-qualifying_other_cause");
+        await calculate(page);
+        for (const item of currentCyst) await expect(result(page)).toContainText(item);
+        await expect(result(page)).toContainText(/separate lesion referral:[^.]{0,130}lesion #1[^.]{0,90}gynecologist evaluation/i);
+        await expect(result(page)).not.toContainText(currentAscitesReferral);
+      });
+    }
+
     test("confirming the source of unexplained nodules retains that lesion's established oncology care", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "10");
@@ -937,7 +970,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate(page);
       const currentCyst = [/O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i,
         /simple ovarian cyst 8 cm/i, /follow-up ultrasound in 12 months/i];
-      const separateOncology = /separate lesion referral:.{0,220}lesion #1.{0,180}gynecologic oncology referral and protocol imaging based on peritoneal nodules attributed on imaging to lesion #1/i;
+      const separateOncology = /separate lesion referral:.{0,220}lesion #1 and the current finding of peritoneal nodules attributed on imaging to lesion #1 support gynecologic oncology referral and protocol imaging/i;
       const separateGynecology = /separate lesion referral:.{0,160}earlier assessment of lesion #1 supported gynecologist evaluation/i;
       await checkReports(page, context, [
         ...currentCyst, /nodules attributed on imaging to lesion #1/i, separateOncology,
@@ -972,7 +1005,7 @@ test.describe("ACR O-RADS Calculator", () => {
       const earlierFinding = /earlier (?:diagnostic|lesion) assessment:.{0,150}confirmed simple ovarian cyst.{0,60}10 cm/i;
       await checkReports(page, context, [
         ...technical, earlierFinding, /nodules with no other identified cause/i,
-        /earlier lesion referral:.{0,220}gynecologic oncology referral and protocol imaging based on unexplained peritoneal nodules.{0,200}(?:reconcile|review)/i,
+        /earlier lesion referral:.{0,220}current finding of unexplained peritoneal nodules support gynecologic oncology referral and protocol imaging.{0,200}(?:reconcile|review)/i,
       ], [/O-RADS US 5 -|Malignancy Risk:|within 6 months|12 months/i]);
 
       await choose(page, "us_peritoneal_nodules-other_cause");
@@ -1092,7 +1125,7 @@ test.describe("ACR O-RADS Calculator", () => {
           new RegExp(`O-RADS US ${grade} -.{0,75}lesion #2`, "i"), plan, /Lesion malignancy risk:/i, /nodules attributed on imaging to lesion #1/i,
           /current assessment is for lesion #2/i, /Overall management:.{0,180}highest.{0,40}(?:O-RADS|score|category)/i,
           /Separate peritoneal care:.{0,200}lesion #1/i,
-          ...(grade === 3 ? [/earlier assessment of lesion #1 supported gynecologic oncology referral/i] : []),
+          ...(grade === 3 ? [/earlier assessment of lesion #1 and the current finding of peritoneal nodules attributed on imaging to lesion #1 support gynecologic oncology referral/i] : []),
         ], [/category pending|Conditional cyst plan:|referral to gynecologic oncologist/i]);
 
         await choose(page, "us_ascites-uncertain");

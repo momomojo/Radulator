@@ -710,7 +710,7 @@ requireOncology(conditionalOncology);
 
 const disputedAfterReferral = assessConflictingPapillae(largeSimple);
 reassessment(disputedAfterReferral);
-assert.match(disputedAfterReferral["Gynecologic oncology care"], /earlier assessment[^.!?]*supported[^.!?]*oncology[^.!?]*protocol imaging/i);
+assert.match(disputedAfterReferral["Gynecologic oncology care"], /earlier assessment[^.!?]*support(?:ed)?[^.!?]*oncology[^.!?]*protocol imaging/i);
 assert.match(disputedAfterReferral["Gynecologic oncology care"], conditionalPapillaryReferral);
 
 const distinctLesion = setField(setField(setField(sameLesion, "us_lesion_number", "2"), "us_finding", "solid"),
@@ -1129,10 +1129,10 @@ const firstWithAscites = setField(setField(confirmed, "us_peritoneal_nodules", "
 const firstAscitesReport = ORADS.compute(firstWithAscites);
 category(firstAscitesReport, 5);
 requireOncology(firstAscitesReport.Management);
-function assessSecondCyst(first) {
+function assessSecondCyst(first, applicability = "applicable") {
   const next = setField(first, "us_lesion_number", "2");
   const defined = setField(setField(next, "us_finding", "simple_ovarian_cyst"), "us_size", "8");
-  return setField(defined, "us_simple_applicability", "applicable");
+  return setField(defined, "us_simple_applicability", applicability);
 }
 // Confirming the source of the same nodules refines the finding, while an
 // alternative explanation can remove the basis for peritoneal escalation.
@@ -1168,6 +1168,45 @@ for (const [nodules, source, beforeAscites, afterAscites, reason] of [
     assert.match(referral, /gynecologist evaluation/i);
     assert.doesNotMatch(referral, /oncology|protocol/i);
   }
+}
+
+// The earlier target's size and eligibility are established, but qualifying
+// peritoneal observations can first be documented while another lesion is active.
+const firstWithoutPeritonealFindings = setField(firstWithAscites, "us_ascites", "none");
+category(ORADS.compute(firstWithoutPeritonealFindings), 3);
+const earlierSmall = setField(firstWithoutPeritonealFindings, "us_size", "8");
+const earlierExcluded = setField(firstWithoutPeritonealFindings, "us_simple_applicability", "ectopic");
+const ascitesReferral = /unexplained qualifying ascites/i;
+const noduleReferral = /nodules attributed on imaging to lesion #1/i;
+for (const [earlier, fluid, nodules, source, referral] of [
+  [firstWithoutPeritonealFindings, "qualifying_unexplained", "none", "", ascitesReferral],
+  [firstWithNodules, "qualifying_unexplained", "other_cause", "", ascitesReferral],
+  [firstWithAscites, "qualifying_other_cause", "lesion_attributed", "1", noduleReferral],
+  [firstWithoutPeritonealFindings, "none", "lesion_attributed", "1", noduleReferral],
+  [firstWithoutPeritonealFindings, "none", "lesion_attributed", "3", /gynecologist evaluation/i],
+  [earlierSmall, "qualifying_unexplained", "none", "", null],
+  [earlierExcluded, "qualifying_unexplained", "none", "", null],
+]) {
+  const second = assessSecondCyst(earlier, earlier === earlierExcluded ? "different_target_applicable" : "applicable");
+  let current = setField(setField(second, "us_ascites", fluid), "us_peritoneal_nodules", nodules);
+  if (source) current = setField(current, "us_nodule_target", source);
+  const report = ORADS.compute(current);
+  category(report, 2);
+  assert.equal(report["Assessed lesion number"], "2");
+  assert.doesNotMatch(report.Management, /oncology|protocol/i);
+  assert.match(fluid === "qualifying_unexplained" ? report["Conditional cyst plan"] : report.Management,
+    /ultrasound in 12 months/i);
+  if (source) assert.match(report["Peritoneal findings"], new RegExp("to lesion #" + source, "i"));
+  const separate = report["Separate lesion referral"] ?? "";
+  if (referral) {
+    assert.match(separate, /lesion #1/i);
+    assert.match(separate, referral);
+  } else assert.equal(separate, "");
+  if (referral === ascitesReferral || referral === noduleReferral) {
+    assert.match(separate, /oncology referral and protocol imaging/i);
+    assert.doesNotMatch(separate, referral === ascitesReferral ? /(?:unexplained|attributed).*nodules/i : /unexplained qualifying ascites/i);
+  } else assert.doesNotMatch(separate, /oncology|protocol/i);
+  if (earlier === earlierExcluded) assert.match(report["Earlier target assessment"], /lesion #1.*ectopic pregnancy/i);
 }
 
 const nowTechnicallyLimited = setField(firstWithNodules, "study_complete", "us_simple_technical");
