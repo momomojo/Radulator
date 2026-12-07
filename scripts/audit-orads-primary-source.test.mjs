@@ -1948,7 +1948,8 @@ for (const [shadowing, color, ascites, gynecology, consultation] of [
 // Qualifying fluid adds a reason for escalation without making independent
 // high-risk solid descriptors depend on that fluid remaining unexplained.
 for (const [contour, color, feature] of [["irregular", "lesion_2", /irregular outer contour/i],
-  ["smooth", "lesion_4", /very strong intralesional flow/i]]) {
+  ["smooth", "lesion_4", /very strong intralesional flow/i],
+  ["irregular", "lesion_4", /irregular outer contour or very strong intralesional flow/i]]) {
   const solidTarget = solidReassessment("no", color, contour);
   for (const ascites of ["none", "qualifying_unexplained"]) {
     const report = ORADS.compute(setField(solidTarget, "us_ascites", ascites));
@@ -1956,6 +1957,7 @@ for (const [contour, color, feature] of [["irregular", "lesion_2", /irregular ou
     const care = report["Gynecologic oncology care"];
     actionFor(care, feature, /if reassessment confirms.*promptly refer/i);
     requireOncology(care);
+    assert.equal(care.match(/\brefer to a gynecologic oncologist\b/gi)?.length, 1);
     assert.doesNotMatch(care, oncologyConsultation);
     assert.doesNotMatch(report.Management, /gynecologist evaluation/i);
   }

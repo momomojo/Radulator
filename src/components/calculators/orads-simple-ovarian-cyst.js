@@ -876,8 +876,8 @@ function conditionalSolidCare(vals, qualifyingFindings) {
   const verification = ["Verify that the lesion contains at least 80% true solid tissue (excluding blood products and dermoid contents). Confirm the outer contour.",
     colorVerification, "Assess whether shadowing is broad or diffuse. Exclude refractive artifact."].join(" ");
   const mainlySolid = "a primarily solid lesion";
-  const documentedHighRisk = contour === "irregular" ? "an irregular outer contour"
-    : color === "4" ? "very strong intralesional flow (CS 4)" : "";
+  const documentedHighRisk = [contour === "irregular" && "an irregular outer contour",
+    color === "4" && "very strong intralesional flow (CS 4)"].filter(Boolean).join(" or ");
   const highRiskCare = feature => `If reassessment confirms ${mainlySolid} with ${feature}, promptly ${conditionalHighRiskCare}.`;
   if (documentedHighRisk) return { review: verification,
     oncology: [highRiskCare(documentedHighRisk),
