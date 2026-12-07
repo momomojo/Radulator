@@ -275,12 +275,16 @@ function scopeAssessment(vals) {
   const eligible = technical
     ? Boolean(anatomy) && (!scopeHistory.length || Boolean(corrected || different))
     : vals.study_complete === "yes" && (scopeHistory.length ? Boolean(corrected || different) : Boolean(direct));
+  const unresolvedUnseenOvary = !eligible && anatomy?.anatomy === "expected_ovary" && !same.length && !canConfirmSeparateOvary(vals);
   const earlier = history.map(row => needsScopeResolution(row, vals) || !sameScopeTarget(row, vals)
     ? scopeDisposition(row, sameScopeTarget(row, vals)) : `${scopeRowLabel(row)} This earlier designation is compatible with the current adnexal target.`);
   if (different) earlier.push(target.lesion ? `Eligibility was confirmed separately for lesion #${target.lesion}.` : "Eligibility was confirmed separately for the expected unseen ovary.");
-  else if (scopeHistory.length && !corrected) earlier.push("Confirm eligibility for the currently assessed target. Review any matching earlier entries or establish eligibility for a distinct numbered target.");
+  else if (unresolvedUnseenOvary) earlier.push("The relationship between the earlier finding and the expected unseen ovary remains uncertain.");
+  else if (scopeHistory.length && !corrected) earlier.push(anatomy?.anatomy === "expected_ovary"
+    ? "Use the eligibility question for the expected unseen ovary to resolve its relationship to the earlier assessment."
+    : "Confirm eligibility for the currently assessed target. Review any matching earlier entries or establish eligibility for a distinct numbered target.");
   const outstanding = same.filter(row => row.disposition !== "corrected" && !["uncertain", "other_adnexal"].includes(row.scope));
-  return { eligible, earlier: earlier.join(" "), outstanding };
+  return { eligible, earlier: earlier.join(" "), outstanding, unresolvedUnseenOvary };
 }
 
 function scopeUpdates(vals, next) {
@@ -931,7 +935,7 @@ function priorSimpleAssessmentInfo(vals, current) {
 export function assessSimpleOvarianCyst(vals) {
   const { current, otherLesion, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion,
     observation, peritonealCare, separateReferral } = peritonealFindings(vals);
-  const { earlier, eligible, outstanding } = scopeAssessment(vals);
+  const { earlier, eligible, outstanding, unresolvedUnseenOvary } = scopeAssessment(vals);
   const info = { ...(earlier && { "Earlier target assessment": earlier }), ...(current && { "Assessed lesion number": String(current) }),
     "Peritoneal findings": observation, ...(separateReferral && { "Separate lesion referral": separateReferral }),
     Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
@@ -947,6 +951,7 @@ export function assessSimpleOvarianCyst(vals) {
   if (!excluded && vals.study_complete === "no") return pending("The earlier incomplete response did not establish technical inadequacy. Confirm whether the evaluation is diagnostic or technical limitations prevent characterization, then identify the intended target.");
   if (!excluded && !isTechnicalUS(vals) && !isSimpleFinding(vals.us_finding)) return pending("Confirm examination status and select the primary ultrasound finding before assigning a category.");
   if (!eligible) {
+    if (unresolvedUnseenOvary) return pending("Review the examination record or consult the interpreting clinician to establish which target the earlier finding concerns and its relationship to the expected unseen ovary. Continue care for any unresolved earlier diagnosis under its own clinical pathway. Defer the O-RADS US category while the relationship remains uncertain.");
     if (anatomy) return pending(technicalScopeResolution.showIf(vals)
       ? "Review the earlier findings, then confirm eligibility for this technical target using the separate eligibility question."
       : "Review the earlier clinical findings and establish which target this assessment concerns. For a distinct lesion, enter its lesion number. If the linkage remains uncertain, defer risk assessment.");

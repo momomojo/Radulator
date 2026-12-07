@@ -616,6 +616,12 @@ for (const exam of [unseenAfterPid, replayedPidCorrection]) {
   const report = noTechnicalGrade(exam);
   assert.match(report["Earlier target assessment"], /pelvic inflammatory disease.*address.*its own clinical pathway/i);
   assert.doesNotMatch(report["Earlier target assessment"], /explicitly corrected/i);
+  assert.match(report["Earlier target assessment"], /relationship between the earlier finding and the expected unseen ovary remains uncertain/i);
+  assert.match(report.Management, /review the examination record or consult the interpreting clinician/i);
+  assert.match(report.Management, /defer[^.!?]*category[^.!?]*relationship remains uncertain/i);
+  for (const guidance of [report.Management, report["Earlier target assessment"]]) {
+    assert.doesNotMatch(guidance, /(?:enter|assign|provide)[^.!?]*lesion number|establish eligibility for a distinct numbered target/i);
+  }
   assert.ok(exam.us_scope_history.some(row => row.scope === "pid" && row.disposition !== "corrected"));
 }
 
@@ -644,6 +650,8 @@ for (const exam of [separatelyExpectedOvary, replayedNumberedCorrection,
   { ...replayedNumberedCorrection, us_lesion_number: "1" }]) {
   const report = noTechnicalGrade(exam);
   assert.equal(report["Assessed lesion number"], undefined);
+  assert.match(report["Earlier target assessment"], /eligibility question for the expected unseen ovary/i);
+  assert.doesNotMatch(report["Earlier target assessment"], /establish eligibility for a distinct numbered target/i);
   assert.match(report["Earlier target assessment"], /lesion #1.*pelvic inflammatory disease.*its own clinical pathway/i);
   assert.ok(exam.us_scope_history.some(row => row.scope === "pid" && row.lesion === 1 && row.disposition !== "corrected"));
 }

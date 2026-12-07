@@ -492,9 +492,10 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate(page);
       await checkReports(page, context, [
         /pending/i, /earlier unnumbered target.{0,130}pelvic inflammatory disease/i,
-        /review the earlier clinical findings and establish which target this assessment concerns/i,
-        /distinct lesion.{0,50}enter its lesion number/i,
-      ], [/O-RADS Category:|O-RADS US 0 -|Malignancy Risk:|repeat ultrasound or MRI|explicitly corrected/i]);
+        /review the examination record or consult the interpreting clinician to establish which target the earlier finding concerns and its relationship to the expected unseen ovary/i,
+        /continue care for any unresolved earlier diagnosis under its own clinical pathway/i,
+        /defer the O-RADS US category while the relationship remains uncertain/i,
+      ], [/O-RADS Category:|O-RADS US 0 -|Malignancy Risk:|repeat ultrasound or MRI|explicitly corrected|(?:enter|assign) (?:its|a) lesion number/i]);
     });
 
     test("a saved expected-unseen examination keeps prior ovarian care separate after PID and diagnostic reassessment", async ({ page, context, browserName }) => {
