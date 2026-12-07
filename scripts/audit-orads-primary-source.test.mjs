@@ -1611,8 +1611,9 @@ assert.match(correctedTechnicalPidReport["Earlier lesion referral"], /oncology r
 
 const reopenedAfterCorrection = setField(setField(technicalPidCorrection, "study_complete", "yes"),
   "us_finding", "unilocular");
-const correctedDiagnosticPidReport = ORADS.compute(setField(reopenedAfterCorrection,
-  "us_simple_applicability", "diagnostic_corrected_applicable"));
+const diagnosticPidCorrection = setField(reopenedAfterCorrection,
+  "us_simple_applicability", "diagnostic_corrected_applicable");
+const correctedDiagnosticPidReport = ORADS.compute(diagnosticPidCorrection);
 reassessment(correctedDiagnosticPidReport);
 assert.match(correctedDiagnosticPidReport["Earlier target assessment"], /pelvic inflammatory disease.*explicitly corrected/i);
 const earlierPapillaryCare = [correctedDiagnosticPidReport["Earlier lesion referral"],
@@ -1620,6 +1621,26 @@ const earlierPapillaryCare = [correctedDiagnosticPidReport["Earlier lesion refer
 assert.match(earlierPapillaryCare, /oncology referral and protocol imaging.*assessed count equivocal across four/i);
 assert.match(earlierPapillaryCare, /historical.*reconcile/i);
 assert.doesNotMatch(earlierPapillaryCare, /the confirmed finding/i);
+
+// A corrected PID decision does not establish why an archived assessment
+// was excluded or resolve another documented reason for that assessment.
+const excludedPidSnapshot = diagnosticPidCorrection.us_prior_lesion_findings.find(row => row.assessmentStatus === "excluded");
+assert.deepEqual(excludedPidSnapshot.exclusions, ["pid"]);
+for (const originalReasons of [null, ["ectopic"]]) {
+  const archivedSnapshot = { ...excludedPidSnapshot };
+  if (originalReasons) archivedSnapshot.exclusions = originalReasons;
+  else delete archivedSnapshot.exclusions;
+  const archivedHistory = diagnosticPidCorrection.us_prior_lesion_findings.map(row =>
+    row === excludedPidSnapshot ? archivedSnapshot : row);
+  const archivedReport = ORADS.compute({ ...diagnosticPidCorrection, us_prior_lesion_findings: archivedHistory });
+  reassessment(archivedReport);
+  assert.match(archivedReport["Earlier target assessment"], /pelvic inflammatory disease.*explicitly corrected/i);
+  assert.match(archivedReport["Earlier lesion assessment"], /papillary projections.*remains equivocal/i);
+  assert.doesNotMatch([referralText(archivedReport), archivedReport["Earlier lesion referral"],
+    archivedReport["Separate lesion referral"]].join(" "), /oncology referral and protocol imaging/i);
+  if (!originalReasons) assert.match(archivedReport["Earlier lesion assessment"],
+    /earlier exclusion has no recorded reason.*review the original assessment before carrying forward an earlier referral/i);
+}
 
 // Confirmed tissue keeps its own consultation indication when separate ascites
 // no longer justifies escalation to the oncology protocol.
