@@ -30,8 +30,10 @@ const technicalTargets = [
 ];
 const isTechnicalUS = vals => vals.modality === "us" && vals.study_complete === "us_simple_technical";
 const technicalTarget = vals => isTechnicalUS(vals) && technicalTargets.find(option => option.value === vals.us_simple_applicability);
-export const isUnnumberedExpectedOvary = vals => isTechnicalUS(vals) && vals.us_simple_applicability === "technical_expected_ovary" &&
-  !lesionNumber(vals.us_lesion_number);
+const technicalTargetKind = value => value === "technical_expected_ovary" ? "expected_ovary"
+  : technicalTargets.some(option => option.value === value) ? "lesion" : "";
+const isUnnumberedExpectedOvary = vals => isTechnicalUS(vals) && !lesionNumber(vals.us_lesion_number) &&
+  (technicalTargetKind(vals.us_simple_applicability) || vals.us_technical_target_kind) === "expected_ovary";
 
 export const menopauseRule = "Postmenopause means at least 1 year of amenorrhea. If status is uncertain or the uterus is surgically absent, use the postmenopausal pathway when age is greater than 50 years.";
 const scopeReasons = [
@@ -66,9 +68,15 @@ function previousLesionFindings(vals) {
     ? vals.us_prior_lesion_findings.filter(row => row && typeof row.description === "string") : [];
 }
 const unnumberedContext = vals => lesionNumber(vals.us_unnumbered_context) || 1;
+const matchingUnnumberedContext = (row, vals) => row.lesion === null && row.context === unnumberedContext(vals);
+const hasUnnumberedDiagnosticHistory = vals => previousLesionFindings(vals).some(row => matchingUnnumberedContext(row, vals));
 const sameScopeTarget = (row, vals) => {
   const current = lesionNumber(vals.us_lesion_number);
-  return current ? lesionNumber(row.lesion) === current : row.lesion === null && row.context === unnumberedContext(vals);
+  if (current) return lesionNumber(row.lesion) === current;
+  // Older saved records may share a context even after selecting an unseen ovary.
+  const ambiguousUnseenOvary = isUnnumberedExpectedOvary(vals) &&
+    (vals.us_technical_target_kind === "lesion" || hasUnnumberedDiagnosticHistory(vals));
+  return !ambiguousUnseenOvary && matchingUnnumberedContext(row, vals);
 };
 const sameLesionHistoryTarget = (row, vals) => !isUnnumberedExpectedOvary(vals) && sameScopeTarget(row, vals);
 
@@ -103,8 +111,18 @@ const canConfirmDistinctTarget = vals => hasRelevantScopeHistory(vals) && Boolea
 export function retainUSExamContext(vals, changesTarget = false) {
   const history = scopeRecords(vals);
   return { us_exam_context: true, us_scope_decision_target: "",
-    ...(changesTarget && { us_unnumbered_context: unnumberedContext(vals) + 1, us_technical_scope_resolution: "" }),
+    ...(changesTarget && { us_unnumbered_context: unnumberedContext(vals) + 1, us_technical_scope_resolution: "", us_technical_target_kind: "" }),
     ...(history.length && { us_scope_history: history }) };
+}
+
+export function retainUSStudyContext(vals, next) {
+  const becomingTechnical = vals.study_complete === "yes" && next === "us_simple_technical";
+  const becomingDiagnostic = vals.study_complete === "us_simple_technical" && next === "yes" && !isUnnumberedExpectedOvary(vals);
+  const existingDiagnosticTarget = becomingTechnical && !lesionNumber(vals.us_lesion_number) &&
+    (vals.us_finding || vals.us_simple_applicability || previousScopes(vals).some(row => matchingUnnumberedContext(row, vals)));
+  // Imaging adequacy alone does not select a different lesion.
+  return { ...retainUSExamContext(vals, !becomingTechnical && !becomingDiagnostic),
+    us_technical_scope_resolution: "", us_technical_target_kind: existingDiagnosticTarget ? "lesion" : "" };
 }
 
 export function lesionNumberInUse(vals, value) {
@@ -212,7 +230,12 @@ function scopeAssessment(vals) {
 }
 
 function scopeUpdates(vals, next) {
-  const updates = retainUSExamContext(vals);
+  const kind = isTechnicalUS(vals) ? technicalTargetKind(next) : "";
+  const previousKind = technicalTargetKind(vals.us_simple_applicability) || vals.us_technical_target_kind ||
+    (hasUnnumberedDiagnosticHistory(vals) ? "lesion" : "");
+  const changesTarget = !lesionNumber(vals.us_lesion_number) && kind && previousKind && kind !== previousKind;
+  const updates = retainUSExamContext(vals, changesTarget);
+  if (kind) updates.us_technical_target_kind = kind;
   if (scopeReason(next)) {
     // Re-entering a previously corrected diagnosis reopens only that target's record.
     updates.us_scope_history = scopeRecords({ ...vals, ...updates, us_simple_applicability: next });

@@ -21,7 +21,6 @@ import {
   isReclassifiedUS,
   isSimpleFinding,
   isSimpleUS,
-  isUnnumberedExpectedOvary,
   lesionNumber,
   lesionNumberInUse,
   menopauseRule,
@@ -29,6 +28,7 @@ import {
   retainNumberedSizeDecision,
   retainUSExamContext,
   retainUSLesionFinding,
+  retainUSStudyContext,
   scopeDescriptorApplies,
   scopeDescriptorIds,
   scopeReviewContext,
@@ -110,15 +110,12 @@ function retainOnStudyChange(vals, next) {
   if (vals.modality !== "us" || vals.study_complete === next) return;
   if (vals.study_complete !== "no" && vals.study_complete !== "us_simple_technical" &&
     next !== "us_simple_technical" && !hasUSExamContext(vals) && !isSimpleUS(vals)) return;
-  const becomingTechnical = vals.study_complete === "yes" && next === "us_simple_technical";
-  const becomingDiagnostic = vals.study_complete === "us_simple_technical" && next === "yes" && !isUnnumberedExpectedOvary(vals);
-  // A change in imaging adequacy does not select a different lesion.
-  const context = { ...retainUSExamContext(vals, !becomingTechnical && !becomingDiagnostic), us_technical_scope_resolution: "" };
-  return becomingTechnical ? retainFindingWithContext(vals, context) : context;
+  const context = retainUSStudyContext(vals, next);
+  return vals.study_complete === "yes" && next === "us_simple_technical" ? retainFindingWithContext(vals, context) : context;
 }
 
 function retainFindingWithContext(vals, context) {
-  return vals.us_finding
+  return vals.study_complete === "yes" && vals.us_finding
     ? { ...context, [priorLesionFindings]: retainUSLesionFinding(vals, lesionDescription(vals)) }
     : context;
 }
@@ -178,7 +175,7 @@ Key concepts:
       type: "radio",
       clearOnChange: (vals, next) => {
         if (vals.modality === next) return [];
-        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || hasUSExamContext(vals) || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_exam_context || vals.us_scope_history || vals.us_scope_decision_target || vals.us_unnumbered_context || vals[priorLesionFindings]) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_exam_context", "us_scope_history", "us_scope_decision_target", "us_unnumbered_context", priorLesionFindings, genericUnilocularRow];
+        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || hasUSExamContext(vals) || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_exam_context || vals.us_scope_history || vals.us_scope_decision_target || vals.us_unnumbered_context || vals[priorLesionFindings]) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_exam_context", "us_scope_history", "us_scope_decision_target", "us_unnumbered_context", "us_technical_target_kind", priorLesionFindings, genericUnilocularRow];
         return vals.peritoneal || vals.us_peritoneal ? ["peritoneal", "us_peritoneal"] : [];
       },
       opts: [

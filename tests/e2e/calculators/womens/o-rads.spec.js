@@ -311,8 +311,11 @@ test.describe("ACR O-RADS Calculator", () => {
           pages.push(content.items.map(item => item.str + (item.hasEOL ? "\n" : "")).join(""));
         }
         // Print includes current form choices before the clinical report.
-        // Chromium can wrap a printed compound word immediately after its hyphen.
-        const printText = pages.join("\n").replace(/([a-z]-)\n+(?=[a-z])/gi, "$1").replace(/\s+/g, " ");
+        // Chromium can wrap both a compound word and a numeric range at its dash.
+        const printText = pages.join("\n")
+          .replace(/([a-z]-)\n+(?=[a-z])/gi, "$1")
+          .replace(/(?<=\d)\s*([–-])\s*(?=\d)/g, "$1")
+          .replace(/\s+/g, " ");
         const heading = copy.split("\n").find(line => /^(Assessment|O-RADS Category): /.test(line)).split(": ").slice(1).join(": ");
         const start = printText.indexOf(heading);
         const end = printText.indexOf("References", start);
@@ -380,6 +383,58 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_technical_scope_resolution-corrected_applicable");
       await calculate(page);
       await expect(result(page)).toContainText(/O-RADS US 0 - Incomplete/i);
+    });
+
+    test("an expected unseen ovary cannot correct a prior unnumbered diagnostic exclusion", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "8", "pid");
+      await separateFindings(page);
+      await calculate(page);
+      await expect(result(page)).toContainText(/pelvic inflammatory disease/i);
+
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_expected_ovary");
+      await expect(page.locator('label[for="us_technical_scope_resolution-corrected_applicable"]')).toHaveCount(0);
+      await expect(page.locator('label[for="us_technical_scope_resolution-separate_expected_ovary"]')).toHaveCount(0);
+      await calculate(page);
+      await checkReports(page, context, [
+        /pending/i, /earlier unnumbered target.{0,130}pelvic inflammatory disease/i,
+        /review the earlier clinical findings and establish which target this assessment concerns/i,
+        /distinct lesion.{0,50}enter its lesion number/i,
+      ], [/O-RADS Category:|O-RADS US 0 -|Malignancy Risk:|repeat ultrasound or MRI|explicitly corrected/i]);
+    });
+
+    test("the same unnumbered ovarian lesion can explicitly reconcile its earlier diagnostic exclusion", async ({ page }) => {
+      await simple(page, "premenopausal", "8", "pid");
+      await separateFindings(page);
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_ovarian");
+      await calculate(page);
+      await expect(result(page)).toContainText(/pending/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:/i);
+
+      await choose(page, "us_technical_scope_resolution-corrected_applicable");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 0 - Incomplete/i);
+      await expect(result(page)).toContainText(/pelvic inflammatory disease.{0,130}explicitly corrected/i);
+      await expect(result(page)).toContainText(/repeat ultrasound or MRI/i);
+    });
+
+    test("an independently identified expected unseen ovary keeps a numbered lesion's exclusion open", async ({ page }) => {
+      await simple(page, "premenopausal", "8", "");
+      await identifyLesion(page, "1");
+      await choose(page, "us_simple_applicability-pid");
+      await separateFindings(page);
+      await page.locator("#us_lesion_number").clear();
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_expected_ovary");
+      await expect(page.locator('label[for="us_technical_scope_resolution-corrected_applicable"]')).toHaveCount(0);
+      await choose(page, "us_technical_scope_resolution-separate_expected_ovary");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 0 - Incomplete/i);
+      await expect(result(page)).toContainText(/lesion #1.{0,130}pelvic inflammatory disease.{0,130}clinical pathway/i);
+      await expect(result(page)).toContainText(/repeat ultrasound or MRI/i);
+      await expect(result(page)).not.toContainText(/explicitly corrected/i);
     });
 
     test("an independent tubal technical target preserves an earlier excluded lesion's care", async ({ page, context, browserName }) => {

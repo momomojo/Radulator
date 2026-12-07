@@ -537,6 +537,38 @@ const excludedOvary = setField(setField(technical, "us_simple_applicability", "n
 const separateOption = ORADS.fields.find(field => field.id === "us_technical_scope_resolution").opts.find(option => option.value === "separate_expected_ovary");
 assert.equal(separateOption.showIf(excludedOvary), false);
 pending(ORADS.compute({ ...excludedOvary, us_technical_scope_resolution: "separate_expected_ovary" }));
+// Selecting an expected unseen ovary does not establish that it is the
+// earlier unnumbered PID target that the clinician intends to correct.
+const unnumberedPid = setField(diagnosticCyst, "us_simple_applicability", "pid");
+const pidOnTechnicallyLimitedStudy = setField(unnumberedPid, "study_complete", "us_simple_technical");
+const unseenAfterPid = setField(pidOnTechnicallyLimitedStudy, "us_simple_applicability", "technical_expected_ovary");
+const technicalCorrection = technicalReviewField.opts.find(option => option.value === "corrected_applicable");
+assert.ok(!technicalReviewField.showIf(unseenAfterPid) || !technicalCorrection.showIf(unseenAfterPid));
+assert.equal(separateOption.showIf(unseenAfterPid), false);
+const replayedPidCorrection = { ...unseenAfterPid,
+  ...technicalReviewField.updatesOnChange(unseenAfterPid, "corrected_applicable"),
+  us_technical_scope_resolution: "corrected_applicable" };
+for (const exam of [unseenAfterPid, replayedPidCorrection]) {
+  const report = noTechnicalGrade(exam);
+  assert.match(report["Earlier target assessment"], /pelvic inflammatory disease.*address.*its own clinical pathway/i);
+  assert.doesNotMatch(report["Earlier target assessment"], /explicitly corrected/i);
+  assert.ok(exam.us_scope_history.some(row => row.scope === "pid" && row.disposition !== "corrected"));
+}
+
+const samePidTarget = setField(pidOnTechnicallyLimitedStudy, "us_simple_applicability", "technical_ovarian");
+const correctedPid = ORADS.compute(setField(samePidTarget, "us_technical_scope_resolution", "corrected_applicable"));
+category(correctedPid, 0);
+assert.match(correctedPid["Earlier target assessment"], /pelvic inflammatory disease.*explicitly corrected/i);
+
+const numberedPid = setField(unnumberedPid, "us_lesion_number", "1");
+const technicallyLimitedPid = setField(numberedPid, "study_complete", "us_simple_technical");
+const separatelyExpectedOvary = setField(setField(technicallyLimitedPid, "us_lesion_number", ""),
+  "us_simple_applicability", "technical_expected_ovary");
+const unrelatedPid = ORADS.compute(setField(separatelyExpectedOvary, "us_technical_scope_resolution", "separate_expected_ovary"));
+category(unrelatedPid, 0);
+assert.match(unrelatedPid["Earlier target assessment"], /lesion #1.*pelvic inflammatory disease.*clinical pathway/i);
+assert.doesNotMatch(unrelatedPid["Earlier target assessment"], /explicitly corrected/i);
+
 for (const scope of ["pid", "ectopic", "normal_ovary_torsion", "nonovarian_nontubal", "no_assessable_target", "uncertain"]) {
   const patient = setField(setField(technical, "us_simple_applicability", scope), "us_peritoneal_nodules", "unexplained");
   const ungraded = ORADS.compute(patient);
