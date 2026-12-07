@@ -847,8 +847,11 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(reassessment);
       await expect(result(page)).toContainText(/no peritoneal nodules seen/i);
       await expect(result(page)).toContainText(/separate lesion referral:.{0,90}earlier assessment of lesion #1 supported gynecologist evaluation/i);
-      await expect(result(page)).not.toContainText(/simple ovarian cyst.{0,170}10 cm/i);
-      await expect(result(page).getByText("Lesion referral:", { exact: true })).toHaveCount(0);
+      await expect(result(page)).toContainText(/assessed lesion number:\s*2/i);
+      await expect(result(page)).toContainText(/Lesion:\s*Unilocular non-simple cyst/i);
+      for (const label of ["Earlier lesion assessment:", "Lesion referral:"]) {
+        await expect(result(page).getByText(label, { exact: true })).toHaveCount(0);
+      }
 
       await identifyLesion(page, "1");
       await selectReclassified(page, "solid");
@@ -1029,12 +1032,12 @@ test.describe("ACR O-RADS Calculator", () => {
           await expect(page.locator("#us_simple_applicability-applicable")).not.toBeChecked();
           await page.locator("#us_size").fill("8");
           await calculate(page);
-          await expect(result(page)).not.toContainText(/O-RADS Category:|Simple ovarian cyst 10 cm/i);
+          await expect(result(page)).not.toContainText(/O-RADS Category:|\bLesion:\s*Simple ovarian cyst 10 cm/i);
           await choose(page, "us_simple_applicability-applicable");
           await calculate(page);
           await checkReports(page, context, [
             /O-RADS US 2 -/, /Assessed lesion number:\s*2/i, /Simple ovarian cyst 8 cm/i, /follow-up ultrasound in 12 months/i,
-          ], [/Simple ovarian cyst 10 cm/i]);
+          ], [/\bLesion:\s*Simple ovarian cyst 10 cm/i]);
         }
       });
     }
