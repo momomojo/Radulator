@@ -482,7 +482,8 @@ function unresolvedLesionActions(latest, earlier, qualifying, label) {
   const tissue = retainedCystTissue(observed);
   const contour = competingSolidContour(observed);
   const reviewedTissue = !latest.eligible && tissue ? { ...tissue, confirmed: false, confirmedHighRisk: false } : tissue;
-  const morphology = conditionalMorphologyReferrals(observed, reviewedTissue);
+  const qualifyingFindings = describePeritonealBasis(qualifying, true);
+  const morphology = conditionalMorphologyReferrals(observed, reviewedTissue, qualifyingFindings);
   if (!earlier && !contour && !morphology.length && !qualifying.length && latest.descriptors) return "";
   const reasons = [`${label} needs prompt reconciliation${!contour && !morphology.length ? ". Reassess the recorded morphology with the interpreting clinician." : "."}`];
   if (contour) reasons.push(competingContourReview(contour));
@@ -490,8 +491,8 @@ function unresolvedLesionActions(latest, earlier, qualifying, label) {
   if (earlier && earlier.finding !== latest.finding) reasons.push(`Compare with the previous documented finding: ${earlier.description}.`);
   if (!latest.eligible) reasons.push("Confirm eligibility for O-RADS US malignancy risk assessment before applying these recommendations.");
   reasons.push(...morphology);
-  if (qualifying.length) {
-    reasons.push(`Evaluate the current finding of ${describePeritonealBasis(qualifying, true)} separately. If reassessment confirms O-RADS US 3–5 morphology, ${conditionalHighRiskCare}.`);
+  if (qualifying.length && !reviewedTissue?.historical) {
+    reasons.push(`Evaluate the current finding of ${qualifyingFindings} separately. If reassessment confirms O-RADS US 3–5 morphology, ${conditionalHighRiskCare}.`);
   } else if (!latest.descriptors && latest.finding !== "normal") {
     reasons.push(`If reassessment confirms high-risk morphology, ${conditionalHighRiskCare}.`);
   }
@@ -713,7 +714,28 @@ function competingContourReview(contour) {
   return `A saved ${contour} solid-lesion outer contour conflicts with the cyst description. Promptly reconcile both observations for this lesion with the interpreting clinician.`;
 }
 
-function conditionalMorphologyReferrals(vals, tissue) {
+function conditionalHistoricalTissueCare(tissue, qualifyingFindings) {
+  const confirmTissue = "Confirm that the recorded component is true solid tissue measuring at least 3 mm into the cyst lumen, excluding clot and typical dermoid contents.";
+  const discriminator = tissue.unilocular ? "papillary count" : "intralesional color score";
+  const confirmation = tissue.unilocular ? "Promptly verify whether the projections are surrounded by fluid on three sides and count the true papillary projections."
+    : tissue.localizedColor ? "Verify the recorded intralesional color score and exclude flow in adjacent ovarian tissue."
+    : "Promptly confirm the intralesional color score and exclude flow in adjacent ovarian tissue.";
+  if (qualifyingFindings) {
+    const precedence = `The current finding of ${qualifyingFindings} takes precedence if reassessment confirms O-RADS US 3–5 morphology, including a cyst with a true solid component. In that case, promptly ${conditionalHighRiskCare} without waiting for the ${discriminator}. For US 1 or 2 morphology, investigate other causes.`;
+    return [confirmTissue, precedence, confirmation].join(" ");
+  }
+  const lower = tissue.unilocular ? "fewer than four true papillary projections (or with nonpapillary solid tissue)" : "intralesional CS 1–2";
+  const higher = tissue.unilocular ? "four or more true papillary projections in a unilocular cyst"
+    : "true solid tissue in a bi- or multilocular cyst with intralesional CS 3–4";
+  return [
+    confirmTissue,
+    confirmation,
+    `If true solid tissue is confirmed with ${lower} and no independent high-risk finding is present, ${conditionalIntermediateRiskCare}`,
+    `If reassessment confirms ${higher}, promptly ${conditionalHighRiskCare}.`,
+  ].join(" ");
+}
+
+function conditionalMorphologyReferrals(vals, tissue, qualifyingFindings) {
   const findings = [];
   if (["solid", "unilocular", "multilocular"].includes(vals.us_finding) && vals.us_solid_contour === "irregular") {
     findings.push(`If a primarily solid lesion with an irregular outer contour is confirmed (at least 80% true solid tissue, excluding blood products and dermoid contents), ${conditionalHighRiskCare}.`);
@@ -721,7 +743,9 @@ function conditionalMorphologyReferrals(vals, tissue) {
   if (vals.us_finding === "solid" && ["4", "lesion_4"].includes(String(vals.us_color_score))) {
     findings.push(`If a primarily solid lesion is confirmed with very strong intralesional flow (CS 4), ${conditionalHighRiskCare}.`);
   }
-  if (tissue?.missingDiscriminator === "papillary_count") {
+  if (tissue?.historical) {
+    findings.push(conditionalHistoricalTissueCare(tissue, qualifyingFindings));
+  } else if (tissue?.missingDiscriminator === "papillary_count") {
     findings.push("Promptly confirm the number of true papillary projections. " +
       `If there are fewer than four or the solid tissue is nonpapillary, and no independent high-risk finding is present, ${conditionalIntermediateRiskCare} If four or more true papillary projections are confirmed, promptly ${conditionalHighRiskCare}.`);
   } else if (tissue?.missingDiscriminator === "intralesional_color") {
@@ -737,8 +761,8 @@ function conditionalMorphologyReferrals(vals, tissue) {
 }
 
 function conditionalReferrals(vals, tissue, qualifyingFindings, clearForCurrentLesion) {
-  const findings = conditionalMorphologyReferrals(vals, tissue);
-  if (qualifyingFindings && vals.us_finding !== "normal") {
+  const findings = conditionalMorphologyReferrals(vals, tissue, qualifyingFindings);
+  if (qualifyingFindings && vals.us_finding !== "normal" && !tissue?.historical) {
     findings.push(`If reassessment confirms O-RADS US 3–5 morphology with ${qualifyingFindings}, ${conditionalHighRiskCare}. For US 1 or 2 morphology, investigate other causes.`);
   } else if (!clearForCurrentLesion && tissue?.confirmed && !vals.us_solid_contour && !tissue.confirmedHighRisk) {
     findings.push(`Clarify the qualifying peritoneal findings. If unexplained qualifying ascites or peritoneal nodules are confirmed for this lesion, ${conditionalHighRiskCare}.`);

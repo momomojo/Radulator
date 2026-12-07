@@ -1017,6 +1017,63 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
+    for (const [colorName, savedColor] of [["blank Doppler", ""], ["unlocalized CS 2", "2"]]) {
+      for (const [fluidName, ascites] of [["clear peritoneum", "none"], ["qualifying ascites", "qualifying_unexplained"]]) {
+        test(`legacy solid tissue with ${colorName} and ${fluidName} keeps conditional action bound to its lesion`, async ({ page, context, browserName }) => {
+          test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+          await simple(page, "premenopausal", "8");
+          await identifyLesion(page, "1");
+          await separateFindings(page, ascites, "none");
+          await selectReclassified(page, "multilocular");
+          await restoreAssessment(page, {
+            us_solid_component: "solid",
+            ...(savedColor && { us_color_score: savedColor }),
+          }, true);
+          await calculate(page);
+          const conditionalCare = [
+            /confirm that the recorded component is true solid tissue/i,
+            /promptly confirm the intralesional color score and exclude flow in adjacent ovarian tissue/i,
+          ];
+          const scoreBranches = [
+            /if true solid tissue is confirmed with intralesional CS 1[–-]2 and no independent high-risk finding is present, arrange evaluation.{0,90}gynecologic oncology consultation/i,
+            /if reassessment confirms true solid tissue in a bi- or multilocular cyst with intralesional CS 3[–-]4, promptly refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
+          ];
+          const overlappingCare = [
+            /if true solid tissue in a bi- or multilocular cyst is confirmed, arrange gynecologic oncology consultation/i,
+            /if reassessment confirms O-RADS US 3[–-]5 morphology with unexplained qualifying ascites|referral to gynecologic oncologist\.|O-RADS US [45] -/i,
+          ];
+          if (ascites === "qualifying_unexplained") {
+            conditionalCare.push(
+              /the current finding of unexplained qualifying ascites takes precedence if reassessment confirms O-RADS US 3[–-]5 morphology, including (?:true cystic solid tissue|a cyst with a true solid component)/i,
+              /in that case, promptly refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol without waiting for the intralesional color score/i,
+            );
+            overlappingCare.push(/gynecologic oncology consultation|if reassessment confirms[^.]{0,150}intralesional CS 3[–-]4/i);
+          } else {
+            conditionalCare.push(...scoreBranches);
+            overlappingCare.push(/takes precedence|without waiting for the intralesional color score/i);
+          }
+          await checkReports(page, context, [
+            reassessment, /assessed lesion number:\s*1/i,
+            /Earlier solid component.{0,40}solid component present/i, /Gynecologic oncology care:/i, ...conditionalCare,
+          ], [...withheld, ...overlappingCare]);
+
+          await identifyLesion(page, "2");
+          await choose(page, "us_finding-simple_ovarian_cyst");
+          await choose(page, "us_simple_applicability-applicable");
+          await page.locator("#us_size").fill("8");
+          await calculate(page);
+          const cystPlan = ascites === "qualifying_unexplained"
+            ? /Conditional cyst plan:.{0,170}follow-up ultrasound in 12 months/i
+            : /\bManagement:\s*Follow-up ultrasound in 12 months/i;
+          await checkReports(page, context, [
+            /O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i, /\bLesion:\s*Simple ovarian cyst 8 cm/i, cystPlan,
+            /Separate lesion referral:.{0,90}latest assessment of lesion #1 needs prompt reconciliation/i,
+            ...conditionalCare,
+          ], [/\bGynecologic oncology care:/i, ...overlappingCare]);
+        });
+      }
+    }
+
     test("a compatible earlier adnexal designation leaves the first lesion's confirmed referral actionable", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "8", "");

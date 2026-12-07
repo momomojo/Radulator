@@ -1583,6 +1583,62 @@ for (const [finding, tissue, color, level] of [
   }
 }
 
+// A legacy solid answer is evidence to verify. Treat neither historic color
+// nor tissue as confirmed, and require the discriminator for lower-intensity care.
+function checkLegacySeptatedCare(care, peritonealReason) {
+  assert.match(care, /confirm[^.!?]*true solid tissue/i);
+  assert.match(care, /confirm[^.!?]*intralesional color score/i);
+  assert.match(care, /adjacent ovarian tissue|surrounding ovarian parenchyma/i);
+  const actions = care.split(/[.!?]+/u).map(sentence => sentence.trim());
+  const consultation = actions.filter(sentence => /oncology consultation/i.test(sentence));
+  const escalation = actions.filter(sentence => /refer to a gynecologic oncologist.*oncology protocol/i.test(sentence));
+  assert.equal(escalation.length, 1, care);
+  if (peritonealReason) {
+    assert.equal(consultation.length, 0, care);
+    const priority = actions.findIndex(sentence => peritonealReason.test(sentence) && /takes precedence/i.test(sentence));
+    assert.notEqual(priority, -1);
+    assert.match(actions[priority], /if reassessment confirms.*a cyst with a true solid component/i);
+    assert.equal(actions[priority + 1], escalation[0]);
+    assert.match(escalation[0], /in that case.*oncology protocol.*without waiting for the intralesional color score/i);
+    return;
+  }
+  assert.equal(consultation.length, 1, care);
+  assert.match(consultation[0], /^if.*true solid tissue.*CS 1–2/i);
+  assert.match(consultation[0], /no (?:qualifying|independent|other high-risk)/i);
+  assert.match(escalation[0], /^if.*true solid tissue.*CS 3–4/i);
+}
+for (const color of ["", "2"]) {
+  for (const [fluid, nodules, reason] of [
+    ["none", "none", null],
+    ["qualifying_other_cause", "other_cause", null],
+    ["qualifying_unexplained", "none", /unexplained qualifying ascites/i],
+    ["none", "unexplained", /unexplained peritoneal nodules/i],
+  ]) {
+    const saved = { ...setField(earlierSmall, "us_finding", "multilocular"),
+      us_solid_component: "solid", ...(color && { us_color_score: color }) };
+    const eligible = setField(saved, "us_simple_applicability", "diagnostic_adnexal");
+    const withFindings = setField(setField(eligible, "us_ascites", fluid), "us_peritoneal_nodules", nodules);
+    const currentReport = ORADS.compute(withFindings);
+    reassessment(currentReport);
+    checkLegacySeptatedCare(currentReport["Gynecologic oncology care"] ?? "", reason);
+    const second = ORADS.compute(assessSecondCyst(withFindings));
+    assert.equal(second["Assessed lesion number"], "2");
+    if (nodules === "unexplained") pending(second);
+    else category(second, 2);
+    assert.doesNotMatch(second.Management, /oncology|protocol/i);
+    assert.match(second["Separate lesion referral"], /lesion #1/i);
+    checkLegacySeptatedCare(second["Separate lesion referral"], reason);
+  }
+}
+
+const localizedLegacyTissue = setField({ ...setField(earlierSmall, "us_finding", "multilocular"),
+  us_solid_component: "solid", us_color_score: "lesion_2" }, "us_simple_applicability", "diagnostic_adnexal");
+const localizedLegacyReport = ORADS.compute(localizedLegacyTissue);
+reassessment(localizedLegacyReport);
+const localizedLegacyCare = localizedLegacyReport["Gynecologic oncology care"] ?? "";
+assert.match(localizedLegacyCare, /if.*true solid tissue.*CS 1–2[^.!?]*oncology consultation/i);
+assert.doesNotMatch(localizedLegacyCare, /^evaluation by a gynecologist|the confirmed finding/i);
+
 // Correcting an intervening exclusion does not erase the earlier documented
 // recommendation. A new eligible description still needs its own morphology.
 const equivocalBeforePid = setField({

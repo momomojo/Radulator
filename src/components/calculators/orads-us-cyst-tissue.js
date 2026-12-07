@@ -17,12 +17,14 @@ export function retainedCystTissue(values) {
   const { us_finding: finding, us_solid_component: component, us_color_score: color } = values;
   if (!["unilocular", "multilocular"].includes(finding)) return;
   const confirmed = hasConfirmedTissue(values);
-  if (!confirmed && !historicalTissue.has(component)) return;
+  const historical = historicalTissue.has(component);
+  if (!confirmed && !historical) return;
   const unilocular = finding === "unilocular";
+  const localizedColor = !unilocular && hasIntralesionalColor(values);
   const evidence = unilocular
     ? "true solid tissue in a unilocular cyst"
     : "true solid tissue in a bi- or multilocular cyst";
-  const missingDiscriminator = confirmed && (unilocular ? component === "tissue_confirmed" : !hasIntralesionalColor(values))
+  const missingDiscriminator = (unilocular ? ["tissue_confirmed", "solid"].includes(component) : !localizedColor)
     ? (unilocular ? "papillary_count" : "intralesional_color") : null;
   let highRiskFinding;
   if (unilocular) {
@@ -31,6 +33,6 @@ export function retainedCystTissue(values) {
   } else if (["lesion_3", "lesion_4", "3", "4"].includes(String(color))) {
     highRiskFinding = "true solid tissue in a bi- or multilocular cyst with intralesional CS 3–4";
   }
-  return { evidence, confirmed, missingDiscriminator, highRiskFinding,
+  return { evidence, confirmed, historical, unilocular, localizedColor, missingDiscriminator, highRiskFinding,
     confirmedHighRisk: confirmed && !values.us_solid_contour && !missingDiscriminator && highRiskFinding };
 }
