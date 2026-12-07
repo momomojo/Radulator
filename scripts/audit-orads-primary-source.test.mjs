@@ -1134,6 +1134,67 @@ function assessSecondCyst(first) {
   const defined = setField(setField(next, "us_finding", "simple_ovarian_cyst"), "us_size", "8");
   return setField(defined, "us_simple_applicability", "applicable");
 }
+// Confirming the source of the same nodules refines the finding, while an
+// alternative explanation can remove the basis for peritoneal escalation.
+const firstWithNodules = setField(setField(firstWithAscites, "us_ascites", "none"),
+  "us_peritoneal_nodules", "unexplained");
+const firstNoduleReport = ORADS.compute(firstWithNodules);
+category(firstNoduleReport, 5);
+requireOncology(firstNoduleReport.Management);
+for (const [nodules, source, beforeAscites, afterAscites, reason] of [
+  ["lesion_attributed", "1", "none", "none", /nodules attributed on imaging to lesion #1/i],
+  ["lesion_attributed", "3", "none", "none", null],
+  ["other_cause", "", "none", "none", null],
+  ["other_cause", "", "qualifying_unexplained", "qualifying_unexplained", /unexplained qualifying ascites/i],
+  ["lesion_attributed", "1", "qualifying_unexplained", "qualifying_other_cause", /nodules attributed on imaging to lesion #1/i],
+]) {
+  const first = setField(firstWithNodules, "us_ascites", beforeAscites);
+  let second = setField(setField(assessSecondCyst(first), "us_peritoneal_nodules", nodules), "us_ascites", afterAscites);
+  if (source) second = setField(second, "us_nodule_target", source);
+  const report = ORADS.compute(second);
+  category(report, 2);
+  assert.equal(report["Assessed lesion number"], "2");
+  assert.doesNotMatch(report.Management, /oncology|protocol/i);
+  assert.match(afterAscites === "qualifying_unexplained" ? report["Conditional cyst plan"] : report.Management,
+    /ultrasound in 12 months/i);
+  if (source) assert.match(report["Peritoneal findings"], new RegExp("to lesion #" + source, "i"));
+  else actionFor([report.Management, report["Separate peritoneal care"]].join(" "), /nodules/i, independent);
+  const referral = report["Separate lesion referral"];
+  assert.match(referral, /lesion #1/i);
+  if (reason) {
+    assert.match(referral, /oncology referral and protocol imaging/i);
+    assert.match(referral, reason);
+  } else {
+    assert.match(referral, /gynecologist evaluation/i);
+    assert.doesNotMatch(referral, /oncology|protocol/i);
+  }
+}
+
+const nowTechnicallyLimited = setField(firstWithNodules, "study_complete", "us_simple_technical");
+const unconfirmedTechnicalTarget = ORADS.compute(nowTechnicallyLimited);
+pending(unconfirmedTechnicalTarget);
+assert.doesNotMatch(unconfirmedTechnicalTarget.Management, /repeat (?:ultrasound|US) or MRI/i);
+const qualifiedTechnicalTarget = setField(nowTechnicallyLimited, "us_simple_applicability", "technical_ovarian");
+const sameTargetTechnicalReport = ORADS.compute(qualifiedTechnicalTarget);
+category(sameTargetTechnicalReport, 0);
+assert.equal(sameTargetTechnicalReport["Assessed lesion number"], "1");
+assert.equal(sameTargetTechnicalReport["Malignancy Risk"], undefined);
+assert.match(sameTargetTechnicalReport.Management, /repeat (?:ultrasound|US) or MRI/i);
+assert.match(sameTargetTechnicalReport["Peritoneal findings"], /nodules with no other identified cause/i);
+assert.match(sameTargetTechnicalReport["Earlier lesion assessment"] ?? "", /simple ovarian cyst.*10 cm/i);
+assert.match(sameTargetTechnicalReport["Earlier lesion referral"] ?? "", /oncology referral and protocol imaging/i);
+assert.match(sameTargetTechnicalReport["Earlier lesion referral"], /review|reconcile/i);
+const correctedTechnicalReport = ORADS.compute(setField(qualifiedTechnicalTarget, "us_peritoneal_nodules", "other_cause"));
+category(correctedTechnicalReport, 0);
+assert.doesNotMatch(correctedTechnicalReport["Earlier lesion referral"] ?? "", /oncology|protocol/i);
+const anotherTechnicalTarget = setField(setField(setField(firstWithNodules, "us_lesion_number", "2"),
+  "study_complete", "us_simple_technical"), "us_simple_applicability", "technical_ovarian");
+const distinctTechnicalReport = ORADS.compute(anotherTechnicalTarget);
+category(distinctTechnicalReport, 0);
+assert.equal(distinctTechnicalReport["Assessed lesion number"], "2");
+assert.equal(distinctTechnicalReport["Earlier lesion referral"], undefined);
+assert.match(distinctTechnicalReport["Separate lesion referral"], /lesion #1[^.]*oncology referral and protocol imaging/i);
+
 const secondWithAscites = assessSecondCyst(firstWithAscites);
 const secondAscitesReport = ORADS.compute(secondWithAscites);
 category(secondAscitesReport, 2);

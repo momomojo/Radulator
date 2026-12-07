@@ -569,6 +569,11 @@
       "expect": {"noError": true, "fields": [{"key": "Assessment", "equals": "O-RADS US reassessment required"}, {"key": "Peritoneal findings", "includes": "to lesion #2"}, {"key": "Assessed lesion number", "equals": 1}]}
     },
     {
+      "id": "restored-earlier-nodule-referral-retained-when-source-confirmed",
+      "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_size": "8", "us_simple_applicability": "applicable", "us_lesion_number": "2", "us_ascites": "none", "us_peritoneal_nodules": "lesion_attributed", "us_nodule_target": "1", "us_prior_lesion_findings": [{"lesion": 1, "finding": "simple_ovarian_cyst", "description": "Confirmed simple ovarian cyst. 10 cm", "confirmedMorphology": true, "gynecology": "the earlier confirmed simple ovarian cyst measuring at least 10 cm", "oncology": "unexplained peritoneal nodules", "oncologyPeritoneal": ["unexplained peritoneal nodules"]}]},
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Assessed lesion number", "equals": "2"}, {"key": "Management", "includes": "12 months"}, {"key": "Separate lesion referral", "includes": "oncology referral and protocol imaging"}, {"key": "Separate lesion referral", "includes": "peritoneal nodules attributed on imaging to lesion #1"}]}
+    },
+    {
       "id": "standalone-us-normal-production-parity",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "normal"},
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 1 - Normal/Physiologic"}, {"key": "Malignancy Risk", "equals": "0%"}, {"key": "Management", "equals": "No follow-up needed"}, {"key": "_severity", "equals": "success"}]}

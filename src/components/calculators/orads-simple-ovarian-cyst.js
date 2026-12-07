@@ -291,16 +291,37 @@ export const simplePeritonealFields = [
   },
 ];
 
-function qualifyingPeritonealObservations(vals, linked) {
-  return [
-    vals.us_ascites === "qualifying_unexplained" && "unexplained qualifying ascites",
-    vals.us_peritoneal_nodules === "unexplained" && "unexplained peritoneal nodules",
-    linked && "peritoneal nodules attributed to this lesion",
-  ].filter(Boolean);
+function qualifyingPeritonealObservations(vals, lesion) {
+  const observations = [];
+  if (vals.us_ascites === "qualifying_unexplained") observations.push({ id: "ascites", cause: "unexplained" });
+  if (vals.us_peritoneal_nodules === "unexplained") observations.push({ id: "nodules", cause: "unexplained" });
+  const source = lesionNumber(vals.us_nodule_target);
+  if (vals.us_peritoneal_nodules === "lesion_attributed" && source && source === lesion) {
+    observations.push({ id: "nodules", cause: "attributed", source });
+  }
+  return observations;
 }
 
+function describePeritonealBasis(observations, includeSource = false) {
+  return observations.map(({ id, cause, source }) => {
+    if (id === "ascites") return "unexplained qualifying ascites";
+    if (cause === "unexplained") return "unexplained peritoneal nodules";
+    return includeSource ? `peritoneal nodules attributed on imaging to lesion #${source}` : "peritoneal nodules attributed to this lesion";
+  }).join(" and ");
+}
+
+// Earlier snapshots used display phrases as evidence identifiers.
+const legacyPeritonealIds = new Map([
+  ["unexplained qualifying ascites", "ascites"],
+  ["unexplained peritoneal nodules", "nodules"],
+  ["peritoneal nodules attributed to this lesion", "nodules"],
+]);
+
 function supportedOncologyBasis(record, qualifying, linked) {
-  if (record.oncologyPeritoneal) return record.oncologyPeritoneal.filter(finding => qualifying.includes(finding)).join(" and ");
+  if (Array.isArray(record.oncologyPeritoneal)) {
+    const ids = record.oncologyPeritoneal.map(id => legacyPeritonealIds.get(id) || id);
+    return describePeritonealBasis(qualifying.filter(observation => ids.includes(observation.id)), true);
+  }
   return (record.oncologyMorphology || linked) && record.oncology;
 }
 
@@ -319,17 +340,20 @@ function separateLesionReferrals(vals, source) {
   for (const row of previousLesionFindings(vals).reverse()) {
     const target = referralTarget(row);
     if (!target || sameScopeTarget(row, vals) || exclusions.has(target) || latestAssessments.has(target)) continue;
-    const linked = Boolean(linkedSource && linkedSource === lesionNumber(row.lesion));
-    const qualifying = qualifyingPeritonealObservations(vals, linked);
+    const lesion = lesionNumber(row.lesion);
+    const linked = Boolean(linkedSource && linkedSource === lesion);
+    const qualifying = qualifyingPeritonealObservations(vals, lesion);
+    const oncology = supportedOncologyBasis(row, qualifying, linked);
     let referral;
-    if (supportedOncologyBasis(row, qualifying, linked)) referral = "gynecologic oncology referral and protocol imaging";
+    if (oncology) referral = "gynecologic oncology referral and protocol imaging";
     else if (row.consultation) referral = "gynecologic oncology consultation";
     else if (row.gynecology) referral = "gynecologist evaluation";
     if (row.confirmedMorphology || referral) latestAssessments.add(target);
     if (referral) {
       const label = row.lesion ? `The earlier assessment of lesion #${row.lesion}`
         : `The assessment of the earlier unnumbered lesion (${row.description})`;
-      referrals.push(`${label} supported ${referral}. Review that documented referral separately.`);
+      const basis = oncology || row.consultation || row.gynecology;
+      referrals.push(`${label} supported ${referral} based on ${basis}. Review that documented referral separately.`);
     }
   }
   return referrals.join(" ");
@@ -362,8 +386,8 @@ function peritonealFindings(vals) {
       notes.push("Reconfirm ascites and peritoneal nodules separately");
     }
   }
-  const qualifying = qualifyingPeritonealObservations(vals, linked);
-  const qualifyingFindings = qualifying.join(" and ");
+  const qualifying = qualifyingPeritonealObservations(vals, linked ? current : null);
+  const qualifyingFindings = describePeritonealBasis(qualifying);
   const clearFluid = ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(fluid);
   const nodulesClearForCurrentLesion = ["none", "other_cause"].includes(nodules) || otherLesion;
   const fluidActions = {
@@ -450,7 +474,7 @@ function referralBasis(vals, qualifying) {
     : (simple || largeUnilocular) ? { gynecology: simple ? "the earlier confirmed simple ovarian cyst measuring at least 10 cm"
       : "the confirmed large smooth unilocular cyst without a solid component" } : {};
   return qualifying.length && (baseline.consultation || baseline.gynecology)
-    ? { ...baseline, oncology: qualifying.join(" and "), oncologyPeritoneal: qualifying } : baseline;
+    ? { ...baseline, oncology: describePeritonealBasis(qualifying, true), oncologyPeritoneal: qualifying.map(observation => observation.id) } : baseline;
 }
 
 export function retainUSLesionFinding(vals, description) {
@@ -555,6 +579,14 @@ export function assessSimpleOvarianCyst(vals) {
     Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
   const anatomy = technicalTarget(vals);
   if (anatomy) info["Technical target"] = anatomy.label;
+  if (isTechnicalUS(vals)) {
+    const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
+    if (history.length) info["Earlier lesion assessment"] = [...new Set(history.map(row => row.description))].join(". ");
+    const qualifying = qualifyingPeritonealObservations(vals, current);
+    const previous = earlierReferrals(history, qualifying, qualifying.some(finding => finding.cause === "attributed"));
+    const referral = previous.oncology || previous.consultation || previous.gynecology;
+    if (referral) info["Earlier lesion referral"] = `${referral} Reconcile the earlier referral with the current technical limitations.`;
+  }
   const pending = reason => ({ Assessment: "Final O-RADS US category pending", ...info,
     Management: [reason, peritonealCare].filter(Boolean).join(" "), _severity: "warning" });
 

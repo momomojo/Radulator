@@ -916,6 +916,70 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [/O-RADS US 5 -|gynecologic oncolog|protocol imaging/i]);
     });
 
+    test("confirming the source of unexplained nodules retains that lesion's established oncology care", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await identifyLesion(page, "1");
+      await separateFindings(page, "none", "unexplained");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
+      await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
+
+      await identifyLesion(page, "2");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("8");
+      await choose(page, "us_peritoneal_nodules-lesion_attributed");
+      await page.locator("#us_nodule_target").fill("1");
+      await calculate(page);
+      const currentCyst = [/O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i,
+        /simple ovarian cyst 8 cm/i, /follow-up ultrasound in 12 months/i];
+      const separateOncology = /separate lesion referral:.{0,220}lesion #1.{0,180}gynecologic oncology referral and protocol imaging based on peritoneal nodules attributed on imaging to lesion #1/i;
+      const separateGynecology = /separate lesion referral:.{0,160}earlier assessment of lesion #1 supported gynecologist evaluation/i;
+      await checkReports(page, context, [
+        ...currentCyst, /nodules attributed on imaging to lesion #1/i, separateOncology,
+      ], [/O-RADS US 5 -|referral to gynecologic oncologist\./i]);
+
+      await page.locator("#us_nodule_target").fill("3");
+      await calculate(page);
+      await checkReports(page, context, [
+        ...currentCyst, /nodules attributed on imaging to lesion #3/i, separateGynecology,
+      ], [/O-RADS US 5 -|gynecologic oncology referral|protocol imaging/i]);
+
+      await choose(page, "us_peritoneal_nodules-other_cause");
+      await calculate(page);
+      await checkReports(page, context, [
+        ...currentCyst, /peritoneal nodules with a confirmed separate cause/i, separateGynecology,
+      ], [/O-RADS US 5 -|gynecologic oncology referral|protocol imaging/i]);
+    });
+
+    test("a technically limited study preserves the same lesion's earlier diagnostic referral for reconciliation", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await identifyLesion(page, "1");
+      await separateFindings(page, "none", "unexplained");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
+      await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
+
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_ovarian");
+      await calculate(page);
+      const technical = [/O-RADS US 0 - Incomplete/i, /assessed lesion number:\s*1/i, /repeat ultrasound or MRI/i];
+      const earlierFinding = /earlier (?:diagnostic|lesion) assessment:.{0,150}confirmed simple ovarian cyst.{0,60}10 cm/i;
+      await checkReports(page, context, [
+        ...technical, earlierFinding, /nodules with no other identified cause/i,
+        /earlier lesion referral:.{0,220}gynecologic oncology referral and protocol imaging based on unexplained peritoneal nodules.{0,200}(?:reconcile|review)/i,
+      ], [/O-RADS US 5 -|Malignancy Risk:|within 6 months|12 months/i]);
+
+      await choose(page, "us_peritoneal_nodules-other_cause");
+      await calculate(page);
+      await checkReports(page, context, [
+        ...technical, earlierFinding, /nodules with a confirmed separate cause/i,
+        /earlier lesion referral:.{0,160}gynecologist evaluation/i,
+      ], [/O-RADS US 5 -|gynecologic oncology referral|protocol imaging|within 6 months|12 months/i]);
+    });
+
     test("an unnumbered cyst's established oncology referral survives starting a distinct numbered lesion", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "10");

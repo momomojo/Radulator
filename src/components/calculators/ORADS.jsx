@@ -101,15 +101,27 @@ function lesionDescription(vals) {
 
 function retainOnPrimaryChange(vals, next) {
   if (vals.us_finding === next || !(isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals))) return;
-  const context = retainUSExamContext(vals);
-  if (!vals.us_finding) return context;
-  return { ...context, [priorLesionFindings]: retainUSLesionFinding(vals, lesionDescription(vals)) };
+  return retainFindingWithContext(vals, retainUSExamContext(vals));
+}
+
+function retainOnStudyChange(vals, next) {
+  if (vals.modality !== "us" || vals.study_complete === next) return;
+  if (vals.study_complete !== "no" && vals.study_complete !== "us_simple_technical" &&
+    next !== "us_simple_technical" && !hasUSExamContext(vals) && !isSimpleUS(vals)) return;
+  const context = retainUSExamContext(vals, true);
+  return vals.study_complete === "yes" && next === "us_simple_technical" ? retainFindingWithContext(vals, context) : context;
+}
+
+function retainFindingWithContext(vals, context) {
+  return vals.us_finding
+    ? { ...context, [priorLesionFindings]: retainUSLesionFinding(vals, lesionDescription(vals)) }
+    : context;
 }
 
 function changeUSLesionNumber(vals, next, action) {
   const updates = identifyUSLesion(vals, next, action);
-  if (!updates || !vals.us_finding || action === "assign_current") return updates;
-  return { ...updates, [priorLesionFindings]: retainUSLesionFinding(vals, lesionDescription(vals)) };
+  if (!updates || action === "assign_current") return updates;
+  return retainFindingWithContext(vals, updates);
 }
 
 export const ORADS = {
@@ -173,9 +185,7 @@ Key concepts:
     // STUDY COMPLETE
     {
       id: "study_complete",
-      updatesOnChange: (vals, next) => vals.modality === "us" && vals.study_complete !== next &&
-        (vals.study_complete === "no" || vals.study_complete === "us_simple_technical" || next === "us_simple_technical" || hasUSExamContext(vals) || isSimpleUS(vals))
-        ? retainUSExamContext(vals, true) : undefined,
+      updatesOnChange: retainOnStudyChange,
       label: "Study Complete/Diagnostic",
       type: "radio",
       clearOnChange: (vals, next) => {
