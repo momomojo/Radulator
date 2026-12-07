@@ -15,6 +15,7 @@ import {
   assessReclassifiedUS,
   assessSimpleOvarianCyst,
   confirmedSimpleMorphologyCode,
+  hasConfirmedSimpleAssessment,
   hasLegacyUSFinding,
   hasScopeToReview,
   hasUSExamContext,
@@ -58,13 +59,19 @@ const descriptorChanged = (vals, id, next) => scopeDescriptorApplies(vals, id) &
   !(id === "us_size" && Number(vals[id]) > 0 && Number(vals[id]) === Number(next)) &&
   String(vals[id] ?? "") !== String(next ?? "");
 const newUnnumberedContext = (vals, id, next) => !lesionNumber(vals.us_lesion_number) && vals[id] && descriptorChanged(vals, id, next) && hasScopeToReview(vals);
-const keepDescriptorHistory = id => (vals, next) => newUnnumberedContext(vals, id, next) ? retainUSExamContext(vals, true) : undefined;
+const invalidatesSimpleMorphology = (vals, id) => id !== "us_size" || (!lesionNumber(vals.us_lesion_number) && vals.us_size);
+const keepDescriptorHistory = id => (vals, next) => {
+  if (!descriptorChanged(vals, id, next)) return;
+  const context = newUnnumberedContext(vals, id, next) ? retainUSExamContext(vals, true) : undefined;
+  return invalidatesSimpleMorphology(vals, id) && hasConfirmedSimpleAssessment(vals)
+    ? retainFindingWithContext(vals, context || {}) : context;
+};
 const clearOnDescriptorChange = id => (vals, next) => {
   if (!descriptorChanged(vals, id, next)) return [];
   const number = lesionNumber(vals.us_lesion_number);
   const source = lesionNumber(vals.us_nodule_target);
   const clear = [genericUnilocularRow];
-  if (id !== "us_size" || (!number && vals.us_size)) clear.push(simpleMorphology.id);
+  if (invalidatesSimpleMorphology(vals, id)) clear.push(simpleMorphology.id);
   if (source && number === source && id !== "us_size") clear.push("us_nodule_target");
   const keepsScope = id === "us_size" && retainNumberedSizeDecision(vals, next);
   if (newUnnumberedContext(vals, id, next) || (vals[id] && resolvedScope(vals.us_simple_applicability) && !keepsScope)) {
@@ -310,8 +317,8 @@ Key concepts:
     technicalScopeResolution,
     {
       ...simpleMorphology,
-      updatesOnChange: (vals, next) => simpleMorphology.showIf(vals) && vals.us_simple_morphology === confirmedSimpleMorphologyCode &&
-        next !== confirmedSimpleMorphologyCode ? retainFindingWithContext(vals, {}) : undefined,
+      updatesOnChange: (vals, next) => next !== confirmedSimpleMorphologyCode && hasConfirmedSimpleAssessment(vals)
+        ? retainFindingWithContext(vals, {}) : undefined,
     },
 
     // US CYST SIZE

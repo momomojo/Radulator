@@ -1321,6 +1321,40 @@ for (const [nodules, source, beforeAscites, afterAscites, reason] of [
 
 // The earlier target's size and eligibility are established, but qualifying
 // peritoneal observations can first be documented while another lesion is active.
+// Clearing an unnumbered diameter invalidates the current attestation, but
+// does not erase a referral already issued for that assessment.
+const attestedTenUnnumbered = [
+  ["modality", "us"], ["study_complete", "yes"], ["us_finding", "simple_ovarian_cyst"], ["us_size", "10"],
+  ["us_simple_morphology", "confirmed_v2022_no_septa"], ["us_simple_applicability", "applicable"],
+  ["us_menopausal", "premenopausal"], ["us_ascites", "none"], ["us_peritoneal_nodules", "none"],
+].reduce((state, [field, value]) => setField(state, field, value), {});
+const attestedTenReport = ORADS.compute(attestedTenUnnumbered);
+category(attestedTenReport, 3);
+assert.match(attestedTenReport.Management, /gynecologist evaluation/i);
+const blankUnnumberedDiameter = setField(attestedTenUnnumbered, "us_size", "");
+pending(ORADS.compute(blankUnnumberedDiameter));
+const retypedUnnumberedDiameter = setField(blankUnnumberedDiameter, "us_size", "10");
+pending(ORADS.compute(retypedUnnumberedDiameter));
+const septaAfterRetyping = ORADS.compute(setField(retypedUnnumberedDiameter, "us_simple_morphology", "septations_present"));
+pending(septaAfterRetyping);
+assert.match(septaAfterRetyping.Management, /complete or incomplete septation/i);
+assert.doesNotMatch(septaAfterRetyping.Management, /gynecologist evaluation|(?:6|12) months|no routine imaging/i);
+assert.equal(septaAfterRetyping["Conditional cyst plan"], undefined);
+assert.equal(septaAfterRetyping["Separate lesion referral"], undefined);
+assert.match(septaAfterRetyping["Earlier lesion assessment"], /simple ovarian cyst.*10 cm/i);
+assert.match(septaAfterRetyping["Earlier lesion referral"], /gynecologist evaluation.*historical/i);
+
+const confirmedSmaller = setField(setField(blankUnnumberedDiameter, "us_size", "4"),
+  "us_simple_morphology", "confirmed_v2022_no_septa");
+const confirmedSmallerReport = ORADS.compute(confirmedSmaller);
+category(confirmedSmallerReport, 2);
+assert.match(confirmedSmallerReport.Lesion, /simple ovarian cyst 4 cm/i);
+assert.match(confirmedSmallerReport.Management, /no routine imaging follow-up/i);
+assert.equal(confirmedSmallerReport["Earlier lesion referral"], undefined);
+const revisedSmallerReport = ORADS.compute(setField(confirmedSmaller, "us_simple_morphology", "septations_present"));
+pending(revisedSmallerReport);
+assert.doesNotMatch(revisedSmallerReport["Earlier lesion referral"] ?? "", /gynecologist evaluation/i);
+
 const firstWithoutPeritonealFindings = setField(firstWithAscites, "us_ascites", "none");
 category(ORADS.compute(firstWithoutPeritonealFindings), 3);
 // Revising the morphology suspends the old simple plan, but the documented
@@ -1572,6 +1606,11 @@ assert.match(unnumberedBReport["Peritoneal findings"], /nodules attributed on im
 assert.doesNotMatch(unnumberedBReport["Peritoneal findings"], /nodules attributed on imaging to this adnexal lesion/i);
 assert.doesNotMatch(unnumberedBReport["O-RADS Category"] ?? "", /US 5/i);
 assert.match(unnumberedBReport["Separate lesion referral"], /lesion #1.*oncology referral and protocol imaging/i);
+const retypedB = setField(setField(unnumberedB, "us_size", ""), "us_size", "4");
+const revisedBReport = ORADS.compute(setField(retypedB, "us_simple_morphology", "septations_present"));
+pending(revisedBReport);
+assert.equal(revisedBReport["Earlier lesion referral"], undefined);
+assert.equal(revisedBReport["Separate lesion referral"], unnumberedBReport["Separate lesion referral"]);
 const limitedUnnumberedB = setField(setField(unnumberedB, "study_complete", "us_simple_technical"),
   "us_simple_applicability", "technical_ovarian");
 const limitedUnnumberedReport = ORADS.compute(limitedUnnumberedB);

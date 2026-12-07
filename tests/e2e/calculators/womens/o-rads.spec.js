@@ -221,35 +221,48 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
-    test("recording a septation keeps the earlier 10 cm gynecology referral as separate history", async ({ page, context, browserName }) => {
-      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
-      await simple(page, "premenopausal", "10");
-      await identifyLesion(page, "1");
-      await separateFindings(page);
-      await calculate(page);
-      await expect(result(page)).toContainText(/O-RADS US 3 -/i);
-      await expect(result(page)).toContainText(/gynecologist evaluation/i);
+    for (const [numbered, earlierTarget] of [[true, /lesion #1/i], [false, /earlier unnumbered lesion/i]]) {
+      test(`recording a septation ${numbered ? "on a numbered cyst" : "after editing an unnumbered cyst"} keeps earlier 10 cm gynecology history`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await simple(page, "premenopausal", "10");
+        if (numbered) await identifyLesion(page, "1");
+        await separateFindings(page);
+        await calculate(page);
+        await expect(result(page)).toContainText(/O-RADS US 3 -/i);
+        await expect(result(page)).toContainText(/gynecologist evaluation/i);
 
-      await choose(page, "us_simple_morphology-septations_present");
-      await calculate(page);
-      const historicalReferral = /gynecologist evaluation.{0,150}10 cm.{0,75}historical advice/i;
-      await checkReports(page, context, [
-        /final O-RADS US category pending/i, /complete or incomplete septation is recorded/i,
-        /earlier lesion referral:.{0,45}gynecologist evaluation/i, historicalReferral,
-      ], [/O-RADS Category:|O-RADS US 3 -|Malignancy Risk:|Conditional cyst plan:|within 6 months|12 months/i]);
+        const historicalReferral = /gynecologist evaluation.{0,150}10 cm.{0,75}historical advice/i;
+        const pendingHistory = [/final O-RADS US category pending/i, /earlier lesion referral:.{0,45}gynecologist evaluation/i, historicalReferral];
+        const noRevivedPlan = [/O-RADS Category:|O-RADS US 3 -|Malignancy Risk:|Conditional cyst plan:|within 6 months|12 months/i];
+        if (!numbered) {
+          await page.locator("#us_size").clear();
+          await page.locator("#us_size").fill("10");
+          await calculate(page);
+          await checkReports(page, context, pendingHistory, noRevivedPlan);
+        }
 
-      await identifyLesion(page, "2");
-      await chooseSimpleCyst(page);
-      await choose(page, "us_simple_applicability-applicable");
-      await page.locator("#us_size").fill("8");
-      await calculate(page);
-      await checkReports(page, context, [
-        /O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i,
-        /\bLesion:\s*Simple ovarian cyst 8 cm/i, /\bManagement:\s*Follow-up ultrasound in 12 months/i,
-        /separate lesion referral:.{0,120}lesion #1.{0,75}prompt reconciliation/i,
-        /complete or incomplete septation.{0,95}recorded/i, historicalReferral,
-      ], [/O-RADS US 3 -|within 6 months|\bManagement:\s*Gynecologist evaluation/i]);
-    });
+        await choose(page, "us_simple_morphology-septations_present");
+        await calculate(page);
+        await checkReports(page, context, [...pendingHistory, /complete or incomplete septation is recorded/i], noRevivedPlan);
+
+        if (numbered) {
+          await identifyLesion(page, "2");
+        } else {
+          await page.locator("#us_first_lesion_number").fill("2");
+          await choose(page, "us_first_lesion_action-new_target");
+        }
+        await chooseSimpleCyst(page);
+        await choose(page, "us_simple_applicability-applicable");
+        await page.locator("#us_size").fill("8");
+        await calculate(page);
+        await checkReports(page, context, [
+          /O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i,
+          /\bLesion:\s*Simple ovarian cyst 8 cm/i, /\bManagement:\s*Follow-up ultrasound in 12 months/i,
+          new RegExp(`separate lesion referral:.{0,120}${earlierTarget.source}.{0,170}prompt reconciliation`, "i"),
+          /complete or incomplete septation.{0,95}recorded/i, historicalReferral,
+        ], [/O-RADS US 3 -|within 6 months|\bManagement:\s*Gynecologist evaluation/i]);
+      });
+    }
 
     test("diagnostic eligibility confirms the current cyst and intended malignancy risk assessment", async ({ page }) => {
       await simple(page, "premenopausal", "8", "");

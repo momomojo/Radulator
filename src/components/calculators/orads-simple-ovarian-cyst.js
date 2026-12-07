@@ -679,6 +679,11 @@ function confirmedSimpleMorphology(vals) {
     Number.isFinite(positiveNumber(vals.us_size)) && !simpleMorphologyConflict(vals);
 }
 
+export function hasConfirmedSimpleAssessment(vals) {
+  return vals.modality === "us" && vals.study_complete === "yes" &&
+    confirmedSimpleMorphology(vals) && scopeAssessment(vals).eligible;
+}
+
 function morphologyReferralBasis(vals) {
   const tissue = retainedCystTissue(vals);
   const simple = confirmedSimpleMorphology(vals) && positiveNumber(vals.us_size) >= 10;
