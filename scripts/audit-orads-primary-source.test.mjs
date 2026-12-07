@@ -1583,6 +1583,44 @@ for (const [finding, tissue, color, level] of [
   }
 }
 
+// Correcting an intervening exclusion does not erase the earlier documented
+// recommendation. A new eligible description still needs its own morphology.
+const equivocalBeforePid = setField({
+  modality: "us", study_complete: "yes", us_finding: "unilocular", us_exam_context: true,
+  us_solid_component: "papillae_threshold_equivocal", ...clear,
+}, "us_simple_applicability", "diagnostic_adnexal");
+assert.equal(equivocalBeforePid.us_technical_target_kind, undefined);
+requireOncology(ORADS.compute(equivocalBeforePid)["Gynecologic oncology care"]);
+const limitedBeforePid = setField(setField(equivocalBeforePid, "study_complete", "us_simple_technical"),
+  "us_simple_applicability", "technical_ovarian");
+const reopenedBeforePid = setField(setField(limitedBeforePid, "study_complete", "yes"), "us_finding", "unilocular");
+const pidAfterReopening = setField(reopenedBeforePid, "us_simple_applicability", "pid");
+const excludedByPid = ORADS.compute(pidAfterReopening);
+pending(excludedByPid);
+assert.match(excludedByPid.Assessment, /not applicable/i);
+assert.equal(excludedByPid["Gynecologic oncology care"], undefined);
+assert.match(excludedByPid["Earlier lesion referral"], /oncology referral and protocol imaging.*historical/i);
+
+const limitedAfterPid = setField(setField(pidAfterReopening, "study_complete", "us_simple_technical"),
+  "us_simple_applicability", "technical_ovarian");
+const technicalPidCorrection = setField(limitedAfterPid, "us_technical_scope_resolution", "corrected_applicable");
+const correctedTechnicalPidReport = ORADS.compute(technicalPidCorrection);
+category(correctedTechnicalPidReport, 0);
+assert.match(correctedTechnicalPidReport["Earlier target assessment"], /pelvic inflammatory disease.*explicitly corrected/i);
+assert.match(correctedTechnicalPidReport["Earlier lesion referral"], /oncology referral and protocol imaging.*historical/i);
+
+const reopenedAfterCorrection = setField(setField(technicalPidCorrection, "study_complete", "yes"),
+  "us_finding", "unilocular");
+const correctedDiagnosticPidReport = ORADS.compute(setField(reopenedAfterCorrection,
+  "us_simple_applicability", "diagnostic_corrected_applicable"));
+reassessment(correctedDiagnosticPidReport);
+assert.match(correctedDiagnosticPidReport["Earlier target assessment"], /pelvic inflammatory disease.*explicitly corrected/i);
+const earlierPapillaryCare = [correctedDiagnosticPidReport["Earlier lesion referral"],
+  correctedDiagnosticPidReport["Gynecologic oncology care"]].filter(Boolean).join(" ");
+assert.match(earlierPapillaryCare, /oncology referral and protocol imaging.*assessed count equivocal across four/i);
+assert.match(earlierPapillaryCare, /historical.*reconcile/i);
+assert.doesNotMatch(earlierPapillaryCare, /the confirmed finding/i);
+
 // Confirmed tissue keeps its own consultation indication when separate ascites
 // no longer justifies escalation to the oncology protocol.
 const firstWithTissue = setField({ ...firstRestoredPapillae, us_solid_component: "papillae_1_3_confirmed" },

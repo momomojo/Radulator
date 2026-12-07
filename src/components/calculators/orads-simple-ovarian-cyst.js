@@ -408,18 +408,36 @@ function recordedAssessmentStatus(row) {
   return row.assessmentStatus || (row.confirmedMorphology ? "confirmed" : "unresolved");
 }
 
-function reviewHistory(history) {
+function historicalAssessmentStatus(record, scopes) {
+  const status = recordedAssessmentStatus(record);
+  if (status !== "excluded") return status;
+  const target = referralTarget(record);
+  if (!target) return status;
+  const matching = scopes.filter(row => referralTarget(row) === target &&
+    (record.lesion || compatibleAnatomy(recordedAnatomy(record), recordedAnatomy(row))) &&
+    !["uncertain", "other_adnexal"].includes(row.scope));
+  const originalExclusions = Array.isArray(record.exclusions) && record.exclusions.length
+    ? record.exclusions : matching.map(row => row.scope);
+  const allCorrected = originalExclusions.length && originalExclusions.every(scope => {
+    const entries = matching.filter(row => row.scope === scope);
+    return entries.length && entries.every(row => row.disposition === "corrected");
+  });
+  // Correcting an exclusion can reopen the assessment, but cannot verify its morphology.
+  return allCorrected ? "unresolved" : status;
+}
+
+function reviewHistory(history, scopes) {
   const latest = history.at(-1);
   let earlier;
   for (const row of history.slice(0, -1).reverse()) {
-    const status = recordedAssessmentStatus(row);
+    const status = historicalAssessmentStatus(row, scopes);
     if (status === "excluded") break;
     if (status === "confirmed" || (row.peritonealEscalationEligible && row.oncologyAtAssessment)) {
       earlier = row;
       break;
     }
   }
-  return { latest, earlier };
+  return { latest, earlier, status: historicalAssessmentStatus(latest, scopes) };
 }
 
 function referralPlan(row, qualifying) {
@@ -472,7 +490,8 @@ function unresolvedLesionActions(latest, earlier, qualifying, label) {
 
 function separateLesionReferrals(vals) {
   const byTarget = new Map();
-  const openScopes = previousScopes(vals).filter(row => row.disposition !== "corrected");
+  const scopes = previousScopes(vals);
+  const openScopes = scopes.filter(row => row.disposition !== "corrected");
   for (const row of previousLesionFindings(vals)) {
     const target = referralTarget(row);
     if (!target || sameScopeTarget(row, vals)) continue;
@@ -481,8 +500,7 @@ function separateLesionReferrals(vals) {
   }
   const referrals = [];
   for (const [target, history] of byTarget) {
-    const { latest, earlier } = reviewHistory(history);
-    const status = recordedAssessmentStatus(latest);
+    const { latest, earlier, status } = reviewHistory(history, scopes);
     const diagnosticTarget = { modality: "us", study_complete: "yes", us_finding: latest.finding, us_exam_context: true };
     if (status === "excluded" || openScopes.some(row =>
       referralTarget(row) === target && needsScopeResolution(row, diagnosticTarget))) continue;
@@ -638,6 +656,7 @@ function lesionAssessment(vals, description, { eligible, outstanding } = scopeAs
   const oncology = oncologyReferral(referral, qualifyingPeritonealObservations(vals, lesion));
   return { lesion, ...(!lesion && { context: unnumberedContext(vals), ...(anatomy && { anatomy }) }), finding: vals.us_finding, description, assessmentStatus,
     eligible, descriptors: targetIdentity(vals).descriptors,
+    ...(outstanding.length && { exclusions: outstanding.map(row => row.scope) }),
     ...(oncology.currentPeritonealEvidence && { oncologyAtAssessment: oncology.basis }), ...referral };
 }
 
@@ -646,15 +665,14 @@ export function retainUSLesionFinding(vals, description) {
   const history = previousLesionFindings(vals);
   const sameObservation = row => sameScopeTarget(row, vals) && row.finding === assessment.finding &&
     row.anatomy === assessment.anatomy && row.description === description && row.assessmentStatus === assessment.assessmentStatus && row.eligible === assessment.eligible &&
-    JSON.stringify(row.descriptors) === JSON.stringify(assessment.descriptors) &&
+    JSON.stringify(row.descriptors) === JSON.stringify(assessment.descriptors) && JSON.stringify(row.exclusions) === JSON.stringify(assessment.exclusions) &&
     ["oncology", "oncologyAtAssessment", "consultation", "gynecology", "peritonealEscalationEligible"].every(key => row[key] === assessment[key]);
   return [...history.filter(row => !sameObservation(row)), assessment];
 }
 
-function earlierReferrals(history, qualifying, currentAssessment) {
+function earlierReferrals(vals, history, qualifying, currentAssessment) {
   if (!history.length) return {};
-  const { latest, earlier } = reviewHistory(currentAssessment ? [...history, currentAssessment] : history);
-  const status = recordedAssessmentStatus(latest);
+  const { latest, earlier, status } = reviewHistory(currentAssessment ? [...history, currentAssessment] : history, scopeRecords(vals));
   if (status !== "confirmed") {
     const historical = historicalReferral(earlier, status === "excluded" ? [] : qualifying);
     const independent = !currentAssessment && latest.eligible && latest.peritonealEscalationEligible && qualifying.length
@@ -723,7 +741,7 @@ export function assessReclassifiedUS(vals, lesion) {
   const scope = scopeAssessment(vals);
   const { eligible, earlier, outstanding } = scope;
   const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
-  const previous = earlierReferrals(history, qualifying, lesionAssessment(vals, lesion, scope));
+  const previous = earlierReferrals(vals, history, qualifying, lesionAssessment(vals, lesion, scope));
   const info = { ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
     ...(history.length && { "Earlier lesion assessment": [...new Set(history.map(row => row.description))].join(". ") }),
     ...(earlier && { "Earlier target assessment": earlier }), "Peritoneal findings": observation,
@@ -769,14 +787,14 @@ function priorSimpleAssessmentInfo(vals, current) {
   if (!history.length) return {};
   const info = { "Earlier lesion assessment": [...new Set(history.map(row => row.description))].join(". ") };
   const currentAssessment = vals.study_complete === "yes" && vals.us_finding ? lesionAssessment(vals, "") : undefined;
-  const previous = earlierReferrals(history, qualifyingPeritonealObservations(vals, current), currentAssessment);
+  const previous = earlierReferrals(vals, history, qualifyingPeritonealObservations(vals, current), currentAssessment);
   const referral = previous.oncology || previous.consultation || previous.gynecology || previous.reconciliation;
   if (referral) {
     const context = isTechnicalUS(vals) ? "the current technical limitations" : "the current reassessment";
     info["Earlier lesion referral"] = `${referral} Reconcile the earlier referral with ${context}.`;
     const anatomy = currentTargetAnatomy(vals);
     if (!current && anatomy && anatomy !== "lesion" && recordedAnatomy(history.at(-1)) === "lesion") {
-      info["Earlier lesion referral"] += "Confirm that the earlier unnumbered finding concerns this lesion before carrying forward its referral.";
+      info["Earlier lesion referral"] += " Confirm that the earlier unnumbered finding concerns this lesion before carrying forward its referral.";
     }
   }
   if (previous.reassess) info["Earlier lesion reassessment"] = previous.reassess;

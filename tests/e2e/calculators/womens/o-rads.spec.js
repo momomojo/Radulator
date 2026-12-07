@@ -884,6 +884,56 @@ test.describe("ACR O-RADS Calculator", () => {
       }, { values, bindDescriptors });
     }
 
+    test("correcting an active PID exclusion retains earlier equivocal papillary oncology advice as history", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await choose(page, "modality-us");
+      await restoreAssessment(page, {
+        modality: "us",
+        study_complete: "yes",
+        us_finding: "unilocular",
+        us_exam_context: true,
+        us_solid_component: "papillae_threshold_equivocal",
+        us_ascites: "none",
+        us_peritoneal_nodules: "none",
+        us_technical_scope_resolution: "",
+        us_scope_decision_target: {
+          lesion: null, finding: "unilocular", study: "yes", descriptors: { us_solid_component: "papillae_threshold_equivocal" },
+          context: 1, diagnosticEligibility: true,
+        },
+        us_simple_applicability: "diagnostic_adnexal",
+      });
+      await calculate(page);
+      await expect(result(page)).toContainText(/equivocal.{0,75}four/i);
+      await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
+
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_ovarian");
+      await choose(page, "study_complete-yes");
+      await choose(page, "us_finding-unilocular");
+      await choose(page, "us_simple_applicability-pid");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US not applicable/i);
+      await expect(result(page)).toContainText(/recorded exclusion:.{0,120}pelvic inflammatory disease.{0,120}clinical pathway/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|explicitly corrected/i);
+
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_ovarian");
+      await choose(page, "us_technical_scope_resolution-corrected_applicable");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 0 - Incomplete/i);
+      await expect(result(page)).toContainText(/Earlier lesion referral:.{0,180}gynecologic oncology referral and protocol imaging/i);
+
+      await choose(page, "study_complete-yes");
+      await choose(page, "us_finding-unilocular");
+      await choose(page, "us_simple_applicability-diagnostic_corrected_applicable");
+      await calculate(page);
+      await checkReports(page, context, [
+        reassessment, /pelvic inflammatory disease.{0,140}explicitly corrected/i,
+        /Gynecologic oncology care:.{0,180}gynecologic oncology referral and protocol imaging.{0,180}equivocal.{0,60}four/i,
+        /This is historical advice\. Reconcile it with the latest description/i,
+      ], [...withheld, /O-RADS US not applicable|Recorded exclusion:/i]);
+    });
+
     test("a restored high-risk observation remains actionable without a new score", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "8");
