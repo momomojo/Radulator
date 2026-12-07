@@ -1032,15 +1032,31 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator("#us_lesion_number").clear();
       await choose(page, "us_finding-simple_ovarian_cyst");
       await choose(page, "us_simple_applicability-applicable");
-      await expect(page.locator("#us_nodule_target")).toHaveValue("1");
+      await expect(page.locator("#us_nodule_target")).toHaveCount(0);
+      await calculate(page);
+      await expect(result(page)).toContainText(/nodules attributed on imaging to lesion #1/i);
       await page.locator("#us_size").fill("8");
-      await expect(page.locator("#us_nodule_target")).toHaveValue("1");
       await calculate(page);
       await checkReports(page, context, [
         /final O-RADS US category pending/i, /\bLesion:\s*Simple ovarian cyst 8 cm/i,
         /nodules attributed on imaging to lesion #1\. Reconfirm the currently assessed lesion and its relationship to the nodules/i,
         /separate lesion referral:[^.]{0,150}lesion #1[^.]{0,220}peritoneal nodules attributed on imaging to lesion #1 support gynecologic oncology referral and protocol imaging/i,
       ], [/O-RADS Category:|O-RADS US 5 -|Malignancy Risk:|assessed lesion number:|Management:\s*Referral to gynecologic oncologist/i]);
+
+      await identifyLesion(page, "2");
+      await expect(page.locator("#us_nodule_target")).toHaveValue("1");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 2 -.{0,70}lesion #2/i);
+      await expect(result(page)).toContainText(/nodules attributed on imaging to lesion #1/i);
+
+      await identifyLesion(page, "1");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await page.locator("#us_size").fill("10");
+      await choose(page, "us_simple_applicability-applicable");
+      await expect(page.locator("#us_nodule_target")).toHaveValue("1");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 5 -/i);
+      await expect(result(page)).toContainText(/nodules attributed on imaging to this adnexal lesion \(lesion #1\)/i);
     });
 
     test("confirming the source of unexplained nodules retains that lesion's established oncology care", async ({ page, context, browserName }) => {
