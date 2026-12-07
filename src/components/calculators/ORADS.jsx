@@ -14,6 +14,7 @@ import { confirmedCystTissue } from "./orads-us-cyst-tissue.js";
 import {
   assessReclassifiedUS,
   assessSimpleOvarianCyst,
+  confirmedSimpleMorphologyCode,
   hasLegacyUSFinding,
   hasScopeToReview,
   hasUSExamContext,
@@ -34,6 +35,7 @@ import {
   scopeDescriptorIds,
   scopeReviewContext,
   simpleApplicability,
+  simpleMorphology,
   simplePeritonealFields,
   technicalScopeResolution,
   usesScopedUSExam,
@@ -42,7 +44,7 @@ import {
 const cystDescriptors = scopeDescriptorIds;
 const priorLesionFindings = "us_prior_lesion_findings";
 const genericUnilocularRow = "us_unilocular_management_row";
-const newLesionFields = ["us_finding", "us_simple_applicability", genericUnilocularRow, ...cystDescriptors];
+const newLesionFields = ["us_finding", "us_simple_applicability", simpleMorphology.id, genericUnilocularRow, ...cystDescriptors];
 const legacyUSDescriptors = vals => vals.modality === "us" && !isSimpleUS(vals) && !hasUSExamContext(vals);
 const canNumberUSLesion = vals => vals.modality === "us" &&
   (usesScopedUSExam(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number));
@@ -62,6 +64,7 @@ const clearOnDescriptorChange = id => (vals, next) => {
   const number = lesionNumber(vals.us_lesion_number);
   const source = lesionNumber(vals.us_nodule_target);
   const clear = [genericUnilocularRow];
+  if (id !== "us_size" || (!number && vals.us_size)) clear.push(simpleMorphology.id);
   if (source && number === source && id !== "us_size") clear.push("us_nodule_target");
   const keepsScope = id === "us_size" && retainNumberedSizeDecision(vals, next);
   if (newUnnumberedContext(vals, id, next) || (vals[id] && resolvedScope(vals.us_simple_applicability) && !keepsScope)) {
@@ -75,7 +78,7 @@ function clearOnPrimaryChange(vals, next) {
   if (vals.us_finding === next || (!wasScoped && !isSimpleFinding(next))) return [];
   // The scoped observations belong to the same US exam and survive a change of lesion description.
   // Earlier combined answers remain available as history in the scoped assessment.
-  const scoped = ["us_simple_applicability", genericUnilocularRow];
+  const scoped = ["us_simple_applicability", simpleMorphology.id, genericUnilocularRow];
   if (!isSimpleFinding(next)) return [...scoped, ...cystDescriptors];
   const descriptors = vals.us_finding === "simple_cyst" ? cystDescriptors.filter(id => id !== "us_size") : cystDescriptors;
   return [...scoped, ...descriptors];
@@ -91,12 +94,20 @@ function lesionDescription(vals) {
     const option = field.opts.find(item => item.value === (localizedScore ? code.slice(-1) : code)) ||
       (field.id === "us_solid_component" && confirmedCystTissue.find(item => item.value === code));
     if (!option) return [];
-    if (field.id === "us_finding") return [value === "simple_ovarian_cyst" ? "Confirmed simple ovarian cyst" : option.label];
+    if (field.id === "us_finding") {
+      return [value === "simple_ovarian_cyst" && vals.us_simple_morphology === confirmedSimpleMorphologyCode
+        ? "Confirmed simple ovarian cyst" : option.label];
+    }
     const earlier = (field.id === "us_solid_component" && ["papillary_1_3", "papillary_4_plus", "solid"].includes(value)) ||
       (field.id === "us_color_score" && /^[1-4]$/.test(value));
     return [`${earlier ? "Earlier " : ""}${field.label}: ${option.label}${localizedScore ? " within the lesion" : ""}`];
   });
   if (vals.us_finding === "simple_cyst") description.unshift("Earlier simple cyst description (ovarian origin and simple features unconfirmed)");
+  if (vals.us_finding === "simple_ovarian_cyst") {
+    if (vals.us_simple_morphology === confirmedSimpleMorphologyCode) description.push("No complete or incomplete septations");
+    if (vals.us_simple_morphology === "septations_present") description.push("Complete or incomplete septations recorded");
+    if (vals.us_simple_morphology === "septations_uncertain") description.push("Septations could not be reliably assessed");
+  }
   if (vals.us_unilocular_management_row === "generic_confirmed") description.push("Generic unilocular cyst row was confirmed");
   if (vals.us_unilocular_management_row === "classic_possible") description.push("Typical benign diagnosis was possible or the applicable row was uncertain");
   return description.join(". ");
@@ -281,7 +292,7 @@ Key concepts:
         },
         {
           value: "simple_ovarian_cyst",
-          label: "Confirmed simple ovarian cyst (ovarian origin, anechoic unilocular contents, smooth thin wall, no solid tissue or internal Doppler flow). Enter the largest diameter in cm.",
+          label: "Check for a simple ovarian cyst",
         },
         {
           value: "classic_benign",
@@ -297,6 +308,7 @@ Key concepts:
     scopeReviewContext,
     simpleApplicability,
     technicalScopeResolution,
+    simpleMorphology,
 
     // US CYST SIZE
     {

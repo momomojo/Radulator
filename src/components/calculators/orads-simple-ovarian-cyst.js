@@ -11,7 +11,7 @@ export const usesScopedUSExam = vals => isSimpleUS(vals) || (vals.modality === "
 
 export const hasUSPeritonealFindings = vals => vals.modality === "us" && Boolean(vals.us_ascites || vals.us_peritoneal_nodules);
 export const hasUSExamContext = vals => vals.modality === "us" && Boolean(hasUSPeritonealFindings(vals) ||
-  vals.us_exam_context === true || vals.us_prior_lesion_findings?.length || vals.us_scope_history?.length || vals.us_simple_applicability || vals.us_peritoneal || vals.us_lesion_number ||
+  vals.us_exam_context === true || vals.us_prior_lesion_findings?.length || vals.us_scope_history?.length || vals.us_simple_applicability || vals.us_simple_morphology || vals.us_peritoneal || vals.us_lesion_number ||
   vals.us_scope_decision_target || vals.us_unilocular_management_row || hasConfirmedTissue(vals) || hasIntralesionalColor(vals));
 export const isReclassifiedUS = vals => vals.study_complete === "yes" && hasLegacyUSFinding(vals.us_finding) && hasUSExamContext(vals);
 const showSeparateFindings = vals => usesScopedUSExam(vals) || hasUSExamContext(vals);
@@ -314,7 +314,7 @@ export const simpleApplicability = {
     return scopeUpdates(vals, next);
   },
   opts: [
-    { value: "applicable", label: "I confirm this is the current diagnostic simple ovarian cyst and that the examination is intended to assess this cyst’s malignancy risk.", showIf: vals => vals.study_complete === "yes" && isSimpleUS(vals) && !hasScopeToReview(vals) },
+    { value: "applicable", label: "I confirm that the current target is an ovarian cyst and that this diagnostic examination is intended to assess its malignancy risk.", showIf: vals => vals.study_complete === "yes" && isSimpleUS(vals) && !hasScopeToReview(vals) },
     { value: "diagnostic_adnexal", label: "I confirm that the current diagnostic assessment concerns the ovary, a lesion involving or suspected to involve the ovary or fallopian tube, or a paraovarian cyst, and that malignancy risk assessment is intended.", showIf: vals => isReclassifiedUS(vals) && !hasRelevantScopeHistory(vals) },
     ...technicalTargets.map(option => ({ ...option, showIf: isTechnicalUS })),
     ...scopeResolutionOptions.map(option => ({ ...option,
@@ -325,6 +325,24 @@ export const simpleApplicability = {
     ...scopeReasons,
   ],
 };
+
+export const confirmedSimpleMorphologyCode = "confirmed_v2022_no_septa";
+export const simpleMorphology = {
+  id: "us_simple_morphology", label: "Simple ovarian cyst morphology", type: "radio",
+  showIf: vals => vals.modality === "us" && vals.study_complete === "yes" && vals.us_finding === "simple_ovarian_cyst",
+  subLabel: "A cyst can have one locule and still contain an incomplete septation. Assess for both complete and incomplete septations. Use the largest diameter in cm.",
+  opts: [
+    { value: confirmedSimpleMorphologyCode, label: "I confirm ovarian origin, a single anechoic locule, a smooth thin inner wall, no complete or incomplete septations, no solid tissue, and no internal Doppler flow." },
+    { value: "septations_present", label: "A complete or incomplete septation is present." },
+    { value: "septations_uncertain", label: "Septations cannot be reliably assessed." },
+  ],
+};
+
+function simpleMorphologyReview(value) {
+  if (value === "septations_present") return "A complete or incomplete septation is recorded. Characterize the cyst beyond the simple ovarian cyst pathway with the interpreting clinician.";
+  if (value === "septations_uncertain") return "Septations cannot be reliably assessed. Reassess the cyst with the interpreting clinician before assigning a category.";
+  return "Explicitly confirm the simple ovarian cyst morphology, including the absence of complete and incomplete septations, before assigning a category.";
+}
 
 const fluidOptions = [
   { value: "none", label: "No peritoneal fluid seen" },
@@ -404,8 +422,21 @@ function priorAssessmentLabel(row) {
     : `The assessment of the earlier unnumbered lesion (${row.description})`;
 }
 
-function recordedAssessmentStatus(row) {
+function storedAssessmentStatus(row) {
   return row.assessmentStatus || (row.confirmedMorphology ? "confirmed" : "unresolved");
+}
+
+function hasExplicitSimpleMorphology(row) {
+  return row.finding === "simple_ovarian_cyst" && row.simpleMorphology === confirmedSimpleMorphologyCode;
+}
+
+function recordedAssessmentStatus(row) {
+  const status = storedAssessmentStatus(row);
+  return status === "confirmed" && isSimpleFinding(row.finding) && !hasExplicitSimpleMorphology(row) ? "unresolved" : status;
+}
+
+function legacySimpleAssessment(row) {
+  return isSimpleFinding(row.finding) && storedAssessmentStatus(row) === "confirmed" && !row.simpleMorphology;
 }
 
 function hasRecordedExclusions(record) {
@@ -442,12 +473,12 @@ function reviewHistory(history, scopes) {
   for (const row of history.slice(0, -1).reverse()) {
     const status = historicalAssessmentStatus(row, scopes);
     if (status === "excluded") break;
-    if (status === "confirmed" || (row.peritonealEscalationEligible && row.oncologyAtAssessment)) {
+    if (status === "confirmed" || legacySimpleAssessment(row) || (row.peritonealEscalationEligible && row.oncologyAtAssessment)) {
       earlier = row;
       break;
     }
   }
-  return { latest, earlier, status: historicalAssessmentStatus(latest, scopes) };
+  return { latest, earlier: legacySimpleAssessment(latest) ? latest : earlier, status: historicalAssessmentStatus(latest, scopes) };
 }
 
 function referralPlan(row, qualifying) {
@@ -484,6 +515,9 @@ function unresolvedLesionActions(latest, earlier, qualifying, label) {
   const reviewedTissue = !latest.eligible && tissue ? { ...tissue, confirmed: false, confirmedHighRisk: false } : tissue;
   const qualifyingFindings = describePeritonealBasis(qualifying, true);
   const morphology = conditionalMorphologyReferrals(observed, reviewedTissue, qualifyingFindings);
+  if (isSimpleFinding(latest.finding) && !hasExplicitSimpleMorphology(latest)) {
+    morphology.push(simpleMorphologyReview(latest.simpleMorphology));
+  }
   if (!earlier && !contour && !morphology.length && !qualifying.length && latest.descriptors) return "";
   const reasons = [`${label} needs prompt reconciliation${!contour && !morphology.length ? ". Reassess the recorded morphology with the interpreting clinician." : "."}`];
   if (contour) reasons.push(competingContourReview(contour));
@@ -641,7 +675,8 @@ const hasConfirmedLargeUnilocular = vals => vals.us_finding === "unilocular" &&
   vals.us_solid_component === "none" && positiveNumber(vals.us_size) >= 10 && !vals.us_solid_contour;
 
 function confirmedSimpleMorphology(vals) {
-  return vals.us_finding === "simple_ovarian_cyst" && Number.isFinite(positiveNumber(vals.us_size)) && !simpleMorphologyConflict(vals);
+  return vals.us_finding === "simple_ovarian_cyst" && vals.us_simple_morphology === confirmedSimpleMorphologyCode &&
+    Number.isFinite(positiveNumber(vals.us_size)) && !simpleMorphologyConflict(vals);
 }
 
 function morphologyReferralBasis(vals) {
@@ -667,6 +702,7 @@ function lesionAssessment(vals, description, { eligible, outstanding } = scopeAs
   const oncology = oncologyReferral(referral, qualifyingPeritonealObservations(vals, lesion));
   return { lesion, ...(!lesion && { context: unnumberedContext(vals), ...(anatomy && { anatomy }) }), finding: vals.us_finding, description, assessmentStatus,
     eligible, descriptors: targetIdentity(vals).descriptors,
+    ...(isSimpleUS(vals) && vals.us_simple_morphology && { simpleMorphology: vals.us_simple_morphology }),
     ...(outstanding.length && { exclusions: outstanding.map(row => row.scope) }),
     ...(oncology.currentPeritonealEvidence && { oncologyAtAssessment: oncology.basis }), ...referral };
 }
@@ -677,7 +713,7 @@ export function retainUSLesionFinding(vals, description) {
   const sameObservation = row => sameScopeTarget(row, vals) && row.finding === assessment.finding &&
     row.anatomy === assessment.anatomy && row.description === description && row.assessmentStatus === assessment.assessmentStatus && row.eligible === assessment.eligible &&
     JSON.stringify(row.descriptors) === JSON.stringify(assessment.descriptors) && JSON.stringify(row.exclusions) === JSON.stringify(assessment.exclusions) &&
-    ["oncology", "oncologyAtAssessment", "consultation", "gynecology", "peritonealEscalationEligible"].every(key => row[key] === assessment[key]);
+    ["simpleMorphology", "oncology", "oncologyAtAssessment", "consultation", "gynecology", "peritonealEscalationEligible"].every(key => row[key] === assessment[key]);
   return [...history.filter(row => !sameObservation(row)), assessment];
 }
 
@@ -870,8 +906,12 @@ export function assessSimpleOvarianCyst(vals) {
   }
   if (vals.study_complete !== "yes") return pending("Confirm whether the evaluation is diagnostic or whether technical limitations prevent characterization.");
   info["Overall management"] = multipleLesionPlan;
-  if (vals.us_finding === "simple_cyst") return pending("The earlier simple cyst entry did not establish ovarian origin or all simple features. Select the confirmed simple ovarian cyst or the applicable primary finding.");
+  if (vals.us_finding === "simple_cyst") return pending("The earlier simple cyst entry did not establish ovarian origin or all simple features. Select the simple ovarian cyst assessment and confirm its morphology, or choose the applicable primary finding.");
   if (simpleMorphologyConflict(vals)) return pending("Recharacterize the lesion. Reconcile the recorded wall, tissue, Doppler or shadowing findings with a simple ovarian cyst before assigning a category.");
+  if (vals.us_simple_morphology !== confirmedSimpleMorphologyCode) {
+    const size = positiveNumber(vals.us_size);
+    return { ...pending(simpleMorphologyReview(vals.us_simple_morphology)), ...(Number.isFinite(size) && { Lesion: `Ovarian cyst ${size} cm` }) };
+  }
   const size = positiveNumber(vals.us_size);
   if (!Number.isFinite(size)) return pending("Enter a positive largest lesion diameter in cm.");
   const pre = vals.us_menopausal === "premenopausal";
