@@ -23,6 +23,7 @@ import {
   isReclassifiedUS,
   isSimpleFinding,
   isSimpleUS,
+  keepsUnnumberedSizeTarget,
   lesionNumber,
   lesionNumberInUse,
   menopauseRule,
@@ -59,7 +60,8 @@ const proposedNumberInUse = vals => lesionNumberInUse(vals, vals.us_first_lesion
 const descriptorChanged = (vals, id, next) => scopeDescriptorApplies(vals, id) &&
   !(id === "us_size" && positiveNumber(vals[id]) === positiveNumber(next)) &&
   String(vals[id] ?? "") !== String(next ?? "");
-const newUnnumberedContext = (vals, id, next) => !lesionNumber(vals.us_lesion_number) && vals[id] && descriptorChanged(vals, id, next) && hasScopeToReview(vals);
+const newUnnumberedContext = (vals, id, next) => !lesionNumber(vals.us_lesion_number) && vals[id] && descriptorChanged(vals, id, next) &&
+  hasScopeToReview(vals) && !(id === "us_size" && keepsUnnumberedSizeTarget(vals));
 const invalidatesSimpleMorphology = (vals, id) => id !== "us_size" || (!lesionNumber(vals.us_lesion_number) && vals.us_size);
 const keepDescriptorHistory = id => (vals, next) => {
   if (!descriptorChanged(vals, id, next)) return;

@@ -829,6 +829,35 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [/ectopic pregnancy.{0,160}explicitly corrected/i]);
     });
 
+    test("an unnumbered diameter correction keeps eligibility review on the same cyst", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10", "uncertain");
+      await separateFindings(page);
+      const correction = "#us_simple_applicability-diagnostic_corrected_applicable";
+      await choose(page, correction.slice(1));
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 3 -");
+
+      const diameter = page.locator("#us_size");
+      await diameter.clear();
+      await diameter.fill("8");
+      await expect(page.locator(correction)).toBeVisible();
+      await expect(page.locator("#us_simple_applicability-different_target_applicable")).toHaveCount(0);
+      await expect(page.locator("#us_simple_morphology-confirmed_v2022_no_septa")).not.toBeChecked();
+      await calculate(page);
+      await checkReports(page, context, [
+        /pending/i, /Earlier lesion assessment:.{0,130}confirmed simple ovarian cyst.{0,40}10 cm/i,
+        /Earlier lesion referral:.{0,170}gynecologist evaluation.{0,130}historical advice/i,
+      ], [/O-RADS Category:|Malignancy Risk:|Separate lesion referral:|Conditional cyst plan:|within 6 months/i]);
+
+      await choose(page, correction.slice(1));
+      await confirmSimpleMorphology(page);
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 2 - Almost Certainly Benign/i);
+      await expect(result(page)).toContainText(/follow-up ultrasound in 12 months/i);
+      await expect(result(page)).not.toContainText(/historical advice|within 6 months/i);
+    });
+
     for (const action of ["assign_current", "new_target"]) {
       test(`numbering an unnumbered excluded target after reclassification with ${action}`, async ({ page }) => {
         await simple(page, "premenopausal", "10", "ectopic");
@@ -1258,6 +1287,34 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:|O-RADS US 5 -/i);
     });
 
+    test("an incomplete size edit on lesion one preserves its latest nodule reconciliation for lesion two", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await separateFindings(page, "none", "lesion_attributed");
+      await matchNodulesToTarget(page);
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
+
+      const diameter = page.locator("#us_size");
+      await diameter.fill("8");
+      await calculate(page);
+      await expect(result(page)).toContainText(/category pending/i);
+      await expect(result(page)).toContainText(/specialist clinical and imaging review/i);
+
+      await diameter.clear();
+      await identifyLesion(page, "2");
+      await chooseSimpleCyst(page);
+      await choose(page, "us_simple_applicability-applicable");
+      await diameter.fill("8");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i,
+        /peritoneal nodules attributed on imaging to lesion #1/i,
+        /Separate lesion referral:(?:(?!Guideline:).){0,500}earlier recorded finding was confirmed simple ovarian cyst.{0,40}8 cm.{0,100}arrange specialist clinical and imaging review for lesion #1 to reconcile its benign-appearing simple ovarian cyst morphology with the peritoneal nodules attributed to it on imaging/i,
+        /follow-up ultrasound in 12 months/i,
+      ], [/O-RADS US 5 -|gynecologic oncology referral|within 6 months/i]);
+    });
+
     test("assessment of a second cyst retains the first lesion's oncology care established by ascites", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "10");
@@ -1391,6 +1448,26 @@ test.describe("ACR O-RADS Calculator", () => {
         ], withheld);
       });
     }
+
+    test("withdrawing ascites keeps prior gynecology separate from conditional care for new nodules", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await identifyLesion(page, "1");
+      await separateFindings(page, "qualifying_unexplained", "none");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
+
+      await page.locator("#us_size").clear();
+      await separateFindings(page, "none", "unexplained");
+      await selectReclassified(page, "solid");
+      await calculate(page);
+      await checkReports(page, context, [
+        reassessment, /assessed lesion number:\s*1/i, /No peritoneal fluid seen/i,
+        /Earlier lesion assessment:.{0,130}confirmed simple ovarian cyst.{0,40}10 cm/i,
+        /Lesion referral:\s*Gynecologist evaluation was indicated.{0,150}historical advice/i,
+        /Gynecologic oncology care:\s*If reassessment confirms O-RADS US 3[–-]5 morphology with unexplained peritoneal nodules, refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
+      ], [...withheld, /unexplained qualifying ascites|supported gynecologic oncology referral|Referral to gynecologic oncologist\./i]);
+    });
 
     test("entering an unnumbered cyst diameter preserves nodules already attributed to a numbered lesion", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");

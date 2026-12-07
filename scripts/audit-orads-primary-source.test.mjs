@@ -1355,6 +1355,30 @@ const revisedSmallerReport = ORADS.compute(setField(confirmedSmaller, "us_simple
 pending(revisedSmallerReport);
 assert.doesNotMatch(revisedSmallerReport["Earlier lesion referral"] ?? "", /gynecologist evaluation/i);
 
+// Editing only the diameter of an explicitly corrected unnumbered target
+// requires renewed confirmation without reassigning the target or its history.
+const correctedUnnumbered = setField(setField(attestedTenUnnumbered, "us_simple_applicability", "uncertain"),
+  "us_simple_applicability", "diagnostic_corrected_applicable");
+category(ORADS.compute(correctedUnnumbered), 3);
+for (const diameter of ["", "0", "8"]) {
+  const edited = setField(correctedUnnumbered, "us_size", diameter);
+  const report = ORADS.compute(edited);
+  pending(report);
+  assert.ok(canSelectScope(edited, "diagnostic_corrected_applicable"));
+  assert.equal(report["Separate lesion referral"], undefined);
+  assert.match(report["Earlier lesion assessment"], /simple ovarian cyst.*10 cm/i);
+  assert.match(report["Earlier lesion referral"], /gynecologist evaluation.*historical/i);
+  assert.doesNotMatch(report.Management, /gynecologist evaluation|(?:6|12) months/i);
+  if (diameter === "8") {
+    const reconfirmed = setField(setField(edited, "us_simple_morphology", "confirmed_v2022_no_septa"),
+      "us_simple_applicability", "diagnostic_corrected_applicable");
+    const currentReport = ORADS.compute(reconfirmed);
+    category(currentReport, 2);
+    assert.match(currentReport.Management, /ultrasound in 12 months/i);
+    assert.equal(currentReport["Earlier lesion referral"], undefined);
+  }
+}
+
 const firstWithoutPeritonealFindings = setField(firstWithAscites, "us_ascites", "none");
 category(ORADS.compute(firstWithoutPeritonealFindings), 3);
 // Revising the morphology suspends the old simple plan, but the documented
@@ -1434,6 +1458,44 @@ for (const [first, grade, field, historicalAction] of [
   reassessment(newHandoff);
   assert.match(newHandoff["Earlier lesion assessment"], /simple ovarian cyst.*8 cm/i);
   assert.doesNotMatch(newHandoff[field] ?? "", /historical/i);
+}
+
+// A different qualifying finding does not retroactively sustain a referral
+// based on the now absent ascites.
+const replacedAscites = setField(setField(setField(firstWithAscites, "us_size", ""),
+  "us_ascites", "none"), "us_peritoneal_nodules", "unexplained");
+const afterChangingQualifyingFinding = ORADS.compute(reassessAsSolid(replacedAscites));
+reassessment(afterChangingQualifyingFinding);
+assert.equal(afterChangingQualifyingFinding["Assessed lesion number"], "1");
+assert.match(afterChangingQualifyingFinding["Peritoneal findings"], /no peritoneal fluid.*nodules.*no other identified cause/i);
+assert.match(afterChangingQualifyingFinding["Lesion referral"], /gynecologist evaluation.*historical/i);
+assert.match(afterChangingQualifyingFinding["Gynecologic oncology care"],
+  /if reassessment confirms[^.!?]*unexplained peritoneal nodules[^.!?]*oncology protocol/i);
+assert.doesNotMatch(afterChangingQualifyingFinding["Gynecologic oncology care"], /unexplained qualifying ascites|historical advice/i);
+
+// A missing measurement requires reassessment. It does not erase the
+// established need to reconcile nodules attributed to the prior low-risk cyst.
+const lowerRiskLinked = setField(confirmed, "us_size", "8");
+const linkedDiscordance = ORADS.compute(lowerRiskLinked);
+pending(linkedDiscordance);
+assert.match(linkedDiscordance.Management, /specialist clinical and imaging review/i);
+const anotherAfterBlank = assessSecondCyst(setField(lowerRiskLinked, "us_size", ""));
+const earlierNoduleDiscordance = ORADS.compute(anotherAfterBlank);
+category(earlierNoduleDiscordance, 2);
+assert.equal(earlierNoduleDiscordance["Assessed lesion number"], "2");
+assert.match(earlierNoduleDiscordance.Management, /ultrasound in 12 months/i);
+assert.doesNotMatch(earlierNoduleDiscordance.Management, /specialist|oncology protocol/i);
+assert.match(earlierNoduleDiscordance["Separate lesion referral"],
+  /specialist clinical and imaging review for lesion #1[^.!?]*reconcil[^.!?]*nodules/i);
+assert.match(earlierNoduleDiscordance["Separate lesion referral"], /earlier recorded finding[^.!?]*simple ovarian cyst.*8 cm/i);
+assert.match(earlierNoduleDiscordance["Separate lesion referral"], /confirm its current largest diameter/i);
+assert.doesNotMatch(earlierNoduleDiscordance["Separate lesion referral"], /supported[^.!?]*oncology referral/i);
+for (const [nodules, source] of [["other_cause"], ["lesion_attributed", "3"]]) {
+  let alternative = setField(anotherAfterBlank, "us_peritoneal_nodules", nodules);
+  if (source) alternative = setField(alternative, "us_nodule_target", source);
+  const report = ORADS.compute(alternative);
+  category(report, 2);
+  assert.doesNotMatch(report["Separate lesion referral"] ?? "", /specialist clinical and imaging review for lesion #1/i);
 }
 
 const earlierSmall = setField(firstWithoutPeritonealFindings, "us_size", "8");

@@ -237,6 +237,16 @@ export function retainNumberedSizeDecision(vals, next) {
   return { ...stamp, descriptors };
 }
 
+// A size edit on a confirmed and explicitly corrected unnumbered cyst still
+// needs reconfirmation, but it does not identify a different lesion.
+export function keepsUnnumberedSizeTarget(vals) {
+  if (vals.study_complete !== "yes" || vals.us_finding !== "simple_ovarian_cyst") return false;
+  const scopes = reviewableScopes(vals);
+  if (!scopes.length || scopes.some(row => row.disposition !== "corrected")) return false;
+  const previous = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals)).at(-1);
+  return hasConfirmedSimpleAssessment(vals) || Boolean(previous && recordedAssessmentStatus(previous) === "confirmed" && hasExplicitSimpleMorphology(previous));
+}
+
 function scopeAssessment(vals) {
   const history = scopeRecords(vals);
   const anatomy = technicalTarget(vals);
@@ -500,11 +510,31 @@ function referralPlan(row, qualifying) {
   return {};
 }
 
+function preservedOncologyBasis(earlier, qualifying) {
+  if (!qualifying.length) return "";
+  const source = lesionNumber(earlier.lesion);
+  const remainsQualifying = observation => qualifying.some(current => observation?.id === current.id &&
+    (observation.cause !== "attributed" || (source && lesionNumber(observation.source) === source)));
+  if (Array.isArray(earlier.oncologyObservations)) {
+    return describePeritonealBasis(earlier.oncologyObservations.filter(remainsQualifying), true);
+  }
+  // Older snapshots stored either these fixed labels or the observation IDs.
+  const known = [{ id: "ascites", cause: "unexplained" }, { id: "nodules", cause: "unexplained" },
+    ...(source ? [{ id: "nodules", cause: "attributed", source }] : [])];
+  const saved = earlier.oncologyAtAssessment || earlier.oncology;
+  const former = [...new Set([
+    ...(typeof saved === "string" ? saved.split(" and ") : []),
+    ...(Array.isArray(earlier.oncologyPeritoneal) ? earlier.oncologyPeritoneal : []),
+  ])].flatMap(label => known.find(observation => label === observation.id ||
+    label === describePeritonealBasis([observation], true)) || []);
+  return describePeritonealBasis(former.filter(remainsQualifying), true);
+}
+
 function historicalReferral(earlier, qualifying) {
   if (!earlier) return {};
   const plan = referralPlan(earlier, []);
-  const previouslyEscalated = earlier.oncologyAtAssessment || (earlier.oncologyPeritoneal && earlier.oncology);
-  if (previouslyEscalated && qualifying.length && plan.kind !== "oncology") return {
+  const previouslyEscalated = preservedOncologyBasis(earlier, qualifying);
+  if (previouslyEscalated && plan.kind !== "oncology") return {
     kind: "oncology", text: `The earlier assessment of this lesion supported gynecologic oncology referral and protocol imaging based on ${previouslyEscalated}. This is historical advice. Reconcile it with the latest description.`,
   };
   if (!plan.action) return {};
@@ -531,6 +561,10 @@ function unresolvedLesionActions(latest, earlier, qualifying, label) {
   if (earlier && earlier.finding !== latest.finding) reasons.push(`Compare with the previous documented finding: ${earlier.description}.`);
   if (!latest.eligible) reasons.push("Confirm eligibility for O-RADS US malignancy risk assessment before applying these recommendations.");
   reasons.push(...morphology);
+  if (earlier && latest.eligible && hasExplicitSimpleMorphology(latest) && !Number.isFinite(positiveNumber(latest.descriptors?.us_size))) {
+    const { action, kind } = referralPlan(earlier, qualifying);
+    if (kind === "reconciliation") reasons.push(`The earlier recorded finding was ${earlier.description}. ${action} Confirm its current largest diameter as part of that review.`);
+  }
   if (qualifying.length && !reviewedTissue?.historical) {
     reasons.push(`Evaluate the current finding of ${qualifyingFindings} separately. If reassessment confirms O-RADS US 3–5 morphology, ${conditionalHighRiskCare}.`);
   } else if (!latest.descriptors && latest.finding !== "normal") {
@@ -710,12 +744,13 @@ function lesionAssessment(vals, description, { eligible, outstanding } = scopeAs
   const assessmentStatus = outstanding.length ? "excluded" : confirmedMorphology ? "confirmed" : "unresolved";
   const lesion = lesionNumber(vals.us_lesion_number);
   const anatomy = currentTargetAnatomy(vals);
-  const oncology = oncologyReferral(referral, qualifyingPeritonealObservations(vals, lesion));
+  const qualifying = qualifyingPeritonealObservations(vals, lesion);
+  const oncology = oncologyReferral(referral, qualifying);
   return { lesion, ...(!lesion && { context: unnumberedContext(vals), ...(anatomy && { anatomy }) }), finding: vals.us_finding, description, assessmentStatus,
     eligible, descriptors: targetIdentity(vals).descriptors,
     ...(isSimpleUS(vals) && vals.us_simple_morphology && { simpleMorphology: vals.us_simple_morphology }),
     ...(outstanding.length && { exclusions: outstanding.map(row => row.scope) }),
-    ...(oncology.currentPeritonealEvidence && { oncologyAtAssessment: oncology.basis }), ...referral };
+    ...(oncology.currentPeritonealEvidence && { oncologyAtAssessment: oncology.basis, oncologyObservations: qualifying }), ...referral };
 }
 
 export function retainUSLesionFinding(vals, description) {
@@ -724,6 +759,7 @@ export function retainUSLesionFinding(vals, description) {
   const sameObservation = row => sameScopeTarget(row, vals) && row.finding === assessment.finding &&
     row.anatomy === assessment.anatomy && row.description === description && row.assessmentStatus === assessment.assessmentStatus && row.eligible === assessment.eligible &&
     JSON.stringify(row.descriptors) === JSON.stringify(assessment.descriptors) && JSON.stringify(row.exclusions) === JSON.stringify(assessment.exclusions) &&
+    JSON.stringify(row.oncologyObservations) === JSON.stringify(assessment.oncologyObservations) &&
     ["simpleMorphology", "oncology", "oncologyAtAssessment", "consultation", "gynecology", "peritonealEscalationEligible"].every(key => row[key] === assessment[key]);
   return [...history.filter(row => !sameObservation(row)), assessment];
 }
