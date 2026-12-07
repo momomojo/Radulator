@@ -827,7 +827,9 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate(page);
       await expect(result(page)).toContainText(reassessment);
       await expect(result(page)).toContainText(/no peritoneal nodules seen/i);
-      await expect(result(page)).not.toContainText(/simple ovarian cyst.{0,170}10 cm|lesion referral:/i);
+      await expect(result(page)).toContainText(/separate lesion referral:.{0,90}earlier assessment of lesion #1 supported gynecologist evaluation/i);
+      await expect(result(page)).not.toContainText(/simple ovarian cyst.{0,170}10 cm/i);
+      await expect(result(page).getByText("Lesion referral:", { exact: true })).toHaveCount(0);
 
       await identifyLesion(page, "1");
       await selectReclassified(page, "solid");
