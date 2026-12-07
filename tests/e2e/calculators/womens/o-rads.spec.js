@@ -887,6 +887,14 @@ test.describe("ACR O-RADS Calculator", () => {
         /qualifying ascites.{0,90}no other identified cause/i, /no peritoneal nodules seen/i,
         /separate lesion referral:.{0,120}earlier assessment of lesion #1.{0,120}gynecologic oncology referral and protocol imaging/i,
       ], [/O-RADS US 5 -|Referral to gynecologic oncologist\./i]);
+
+      await choose(page, "us_ascites-qualifying_other_cause");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i, /simple ovarian cyst 8 cm/i,
+        /qualifying ascites with a confirmed separate cause/i, /follow-up ultrasound in 12 months/i,
+        /separate lesion referral:.{0,120}earlier assessment of lesion #1 supported gynecologist evaluation/i,
+      ], [/O-RADS US 5 -|gynecologic oncolog|protocol imaging/i]);
     });
 
     for (const action of ["assign_current", "new_target"]) {

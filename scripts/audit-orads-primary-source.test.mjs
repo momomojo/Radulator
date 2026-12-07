@@ -1095,7 +1095,8 @@ assert.match(secondAscitesReport["Separate lesion referral"], /lesion #1[^.]*onc
 assert.match(secondAscitesReport["Separate lesion referral"], /review|arrange|refer/i);
 const separateAscitesReport = ORADS.compute(setField(secondWithAscites, "us_ascites", "qualifying_other_cause"));
 category(separateAscitesReport, 2);
-assert.equal(separateAscitesReport["Separate lesion referral"], undefined);
+assert.match(separateAscitesReport["Separate lesion referral"], /lesion #1[^.]*gynecologist evaluation/i);
+assert.doesNotMatch(separateAscitesReport["Separate lesion referral"], /oncology|protocol/i);
 actionFor(separateAscitesReport["Separate peritoneal care"], /ascites/i, independent);
 
 // Referrals based on lesion #1 morphology also remain separate from the
@@ -1120,6 +1121,19 @@ for (const [first, referral] of [
   assert.match(report["Separate lesion referral"], referral);
   assert.match(report["Separate lesion referral"], /review|arrange|refer/i);
 }
+
+// Confirmed tissue keeps its own consultation indication when separate ascites
+// no longer justifies escalation to the oncology protocol.
+const firstWithTissue = setField({ ...firstRestoredPapillae, us_solid_component: "papillae_1_3_confirmed" },
+  "us_simple_applicability", "diagnostic_adnexal");
+const escalatedTissue = setField(firstWithTissue, "us_ascites", "qualifying_unexplained");
+requireOncology(referralText(ORADS.compute(escalatedTissue)));
+const secondAfterTissue = assessSecondCyst(escalatedTissue);
+assert.match(ORADS.compute(secondAfterTissue)["Separate lesion referral"], /lesion #1[^.]*oncology[^.]*protocol imaging/i);
+const tissueWithSeparateCause = ORADS.compute(setField(secondAfterTissue, "us_ascites", "qualifying_other_cause"));
+category(tissueWithSeparateCause, 2);
+assert.match(tissueWithSeparateCause["Separate lesion referral"], /lesion #1[^.]*gynecologic oncology consultation/i);
+assert.doesNotMatch(tissueWithSeparateCause["Separate lesion referral"], /protocol imaging/i);
 
 // GC3 assigns the score and surveillance to the assessed lesion. Nodules
 // attributed to another numbered lesion still require separate assessment.
