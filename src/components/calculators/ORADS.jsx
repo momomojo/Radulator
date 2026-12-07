@@ -22,6 +22,7 @@ import {
   isSimpleFinding,
   isSimpleUS,
   lesionNumber,
+  lesionNumberInUse,
   menopauseRule,
   resolvedScope,
   retainNumberedSizeDecision,
@@ -46,6 +47,7 @@ const canNumberUSLesion = vals => vals.modality === "us" &&
 const needsFirstLesionAction = vals => canNumberUSLesion(vals) && !lesionNumber(vals.us_lesion_number) &&
   Boolean(vals.us_finding || vals.us_simple_applicability ||
     cystDescriptors.some(id => vals[id] !== undefined && vals[id] !== null && vals[id] !== ""));
+const proposedNumberInUse = vals => lesionNumberInUse(vals, vals.us_first_lesion_number);
 
 // A confirmed nodule association describes one lesion as documented on imaging.
 const descriptorChanged = (vals, id, next) => scopeDescriptorApplies(vals, id) &&
@@ -203,34 +205,42 @@ Key concepts:
 
     // ========== ULTRASOUND FIELDS ==========
     {
-      updatesOnChange: changeUSLesionNumber,
+      updatesOnChange: (vals, next) => changeUSLesionNumber(vals, next, needsFirstLesionAction(vals) ? "new_target" : undefined),
       id: "us_lesion_number", label: "Lesion number on this ultrasound examination", type: "number", min: 1, step: 1,
       subLabel: "Use a different positive whole number for each lesion. Changing a lesion’s number starts a separate assessment and clears its details. The exam’s ascites and nodules are retained.",
       showIf: vals => canNumberUSLesion(vals) && !needsFirstLesionAction(vals),
       clearOnChange: (vals, next) => {
         const previous = lesionNumber(vals.us_lesion_number);
         if (previous === lesionNumber(next)) return [];
-        return [...(previous ? newLesionFields : []), "us_first_lesion_number", "us_first_lesion_action"];
+        return [...(previous || needsFirstLesionAction(vals) ? newLesionFields : []), "us_first_lesion_number", "us_first_lesion_action"];
       },
     },
     {
       id: "us_first_lesion_number", label: "Lesion number on this ultrasound examination", type: "number", min: 1, step: 1,
-      subLabel: "Enter a positive whole number, then choose which lesion it identifies.",
+      subLabel: "Use an unused positive whole number to keep this lesion’s details. Reopen an earlier number to start its assessment again.",
       showIf: needsFirstLesionAction,
       clearOnChange: ["us_first_lesion_action"],
+    },
+    {
+      id: "us_lesion_number_in_use", label: "Lesion number already in use", type: "derived",
+      showIf: vals => needsFirstLesionAction(vals) && proposedNumberInUse(vals),
+      derive: vals => `Lesion #${lesionNumber(vals.us_first_lesion_number)} is already in use. Enter an unused number to keep the current lesion’s details, or return to the earlier target and reassess it.`,
     },
     {
       id: "us_first_lesion_action", label: "Which lesion does this number identify?", type: "radio",
       showIf: vals => needsFirstLesionAction(vals) && Boolean(lesionNumber(vals.us_first_lesion_number)),
       opts: [
-        { value: "assign_current", label: "Number the current lesion and keep its entered details" },
-        { value: "new_target", label: "Start a different lesion and clear the current lesion’s details" },
+        { value: "assign_current", label: "Number the current lesion and keep its entered details", showIf: vals => !proposedNumberInUse(vals) },
+        { value: "new_target", label: "Start a different lesion and clear the current lesion’s details", showIf: vals => !proposedNumberInUse(vals) },
+        { value: "new_target", label: "Return to the earlier lesion and clear the current lesion’s details", showIf: proposedNumberInUse },
       ],
-      clearOnChange: (vals, action) => action === "new_target" && lesionNumber(vals.us_first_lesion_number) ? newLesionFields : [],
+      clearOnChange: (vals, action) => action === "new_target" && needsFirstLesionAction(vals) &&
+        lesionNumber(vals.us_first_lesion_number) ? newLesionFields : [],
       updatesOnChange: (vals, action) => {
         const number = lesionNumber(vals.us_first_lesion_number);
         if (!number || !needsFirstLesionAction(vals) || !["assign_current", "new_target"].includes(action)) return;
-        return { ...changeUSLesionNumber(vals, number, action), us_lesion_number: String(number), us_first_lesion_number: "" };
+        const updates = changeUSLesionNumber(vals, number, action);
+        if (updates) return { ...updates, us_lesion_number: String(number), us_first_lesion_number: "" };
       },
     },
 

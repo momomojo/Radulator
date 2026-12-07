@@ -1103,6 +1103,44 @@ assert.match(smallerReport["Morphology assessment"], /US 2\b/);
 assert.match(smallerReport["Peritoneal findings"], /nodules.*this adnexal lesion.*lesion #1/i);
 assert.match(smallerReport.Management, /specialist/i);
 assert.doesNotMatch(smallerReport.Management, /oncology protocol/i);
+// The proposed number identifies a separate cyst. A current-lesion assignment
+// cannot take the earlier lesion's imaging attribution along with its number.
+const firstEleven = setField(confirmed, "us_size", "11");
+const separateTen = setField(setField(setField(setField(firstEleven, "us_lesion_number", ""),
+  "us_finding", "simple_ovarian_cyst"), "us_size", "10"), "us_simple_applicability", "applicable");
+const stagedOccupied = setField(separateTen, "us_first_lesion_number", "1");
+const lesionNumberAction = ORADS.fields.find(field => field.id === "us_first_lesion_action");
+const assignCurrent = lesionNumberAction.opts.find(option => option.value === "assign_current");
+const returnToEarlier = lesionNumberAction.opts.find(option => option.value === "new_target" && /return/i.test(option.label));
+assert.equal(assignCurrent.showIf(stagedOccupied), false);
+assert.ok(returnToEarlier.showIf(stagedOccupied));
+const numberConflict = ORADS.fields.find(field => field.id === "us_lesion_number_in_use");
+assert.ok(numberConflict.showIf(stagedOccupied));
+assert.match(numberConflict.derive(stagedOccupied), /lesion #1.*already in use/i);
+const assignmentReplay = { ...stagedOccupied, ...lesionNumberAction.updatesOnChange(stagedOccupied, "assign_current"),
+  us_first_lesion_action: "assign_current" };
+assert.deepEqual(lesionNumberAction.clearOnChange(stagedOccupied, "assign_current"), []);
+const occupiedReport = ORADS.compute(assignmentReplay);
+assert.equal(occupiedReport["Assessed lesion number"], undefined);
+assert.match(occupiedReport.Lesion, /simple ovarian cyst 10 cm/i);
+assert.doesNotMatch(occupiedReport["O-RADS Category"] ?? "", /US 5/i);
+assert.match(occupiedReport["Separate lesion referral"], /lesion #1.*oncology referral and protocol imaging/i);
+
+const unusedNumber = setField(stagedOccupied, "us_first_lesion_number", "2");
+const newlyAssigned = ORADS.compute(setField(unusedNumber, "us_first_lesion_action", "assign_current"));
+category(newlyAssigned, 3);
+assert.equal(newlyAssigned["Assessed lesion number"], "2");
+assert.match(newlyAssigned.Lesion, /10 cm/i);
+assert.match(newlyAssigned["Separate lesion referral"], /lesion #1.*oncology referral and protocol imaging/i);
+const deliberatelyReturned = setField(stagedOccupied, "us_first_lesion_action", "new_target");
+assert.equal(deliberatelyReturned.us_lesion_number, "1");
+assert.equal(deliberatelyReturned.us_nodule_target, "1");
+assert.ok(!deliberatelyReturned.us_finding && !deliberatelyReturned.us_size);
+pending(ORADS.compute(deliberatelyReturned));
+const restoredEleven = setField(setField(setField(deliberatelyReturned, "us_finding", "simple_ovarian_cyst"),
+  "us_size", "11"), "us_simple_applicability", "applicable");
+category(ORADS.compute(restoredEleven), 5);
+
 const unidentifiedSource = setField(setField(confirmed, "us_nodule_target", ""), "us_size", "10.1");
 checkUnlinked(unidentifiedSource);
 assert.match(ORADS.compute(unidentifiedSource)["Morphology assessment"], /US 3\b/);
@@ -1134,7 +1172,25 @@ function assessSecondCyst(first, applicability = "applicable") {
   const defined = setField(setField(next, "us_finding", "simple_ovarian_cyst"), "us_size", "8");
   return setField(defined, "us_simple_applicability", applicability);
 }
-// Confirming the source of the same nodules refines the finding, while an
+// A persistently linked nodule discordance still warrants specialist review
+// on the original low-risk lesion while the separate cyst is assessed.
+const secondAfterDiscordance = assessSecondCyst(linkedCyst);
+const discordanceReport = ORADS.compute(secondAfterDiscordance);
+category(discordanceReport, 2);
+assert.equal(discordanceReport["Assessed lesion number"], "2");
+assert.match(discordanceReport.Management, /ultrasound in 12 months/i);
+assert.doesNotMatch(discordanceReport.Management, /specialist|oncology/i);
+assert.match(discordanceReport["Separate lesion referral"] ?? "", /specialist clinical and imaging review for lesion #1.*reconcil/i);
+assert.doesNotMatch(discordanceReport["Separate lesion referral"], /US 5|oncology|protocol/i);
+for (const [nodules, source] of [["other_cause"], ["lesion_attributed", "3"]]) {
+  let separated = setField(secondAfterDiscordance, "us_peritoneal_nodules", nodules);
+  if (source) separated = setField(separated, "us_nodule_target", source);
+  const report = ORADS.compute(separated);
+  category(report, 2);
+  assert.doesNotMatch(report["Separate lesion referral"] ?? "", /specialist clinical and imaging review for lesion #1/i);
+}
+
+// Confirming the source of the same nodules refines the finding, while an// Confirming the source of the same nodules refines the finding, while an
 // alternative explanation can remove the basis for peritoneal escalation.
 const firstWithNodules = setField(setField(firstWithAscites, "us_ascites", "none"),
   "us_peritoneal_nodules", "unexplained");
@@ -1384,6 +1440,53 @@ for (const [first, referral] of [
   assert.doesNotMatch(report.Management, /oncology|gynecologist|protocol/i);
   assert.match(report["Separate lesion referral"], referral);
   assert.match(report["Separate lesion referral"], /review|arrange|refer/i);
+}
+
+// Confirmed tissue alone does not resolve the ACR table discriminator. A
+// localized score or assessed count can justify care that a missing answer cannot.
+const unassessedCare = {
+  multilocular: [/confirm the intralesional color score/i,
+    /if intralesional CS 1–2 is confirmed[^.!?]*oncology consultation/i,
+    /if intralesional CS 3–4 is confirmed[^.!?]*oncology protocol/i],
+  unilocular: [/confirm the number of true papillary projections/i,
+    /if there are fewer than four[^.!?]*oncology consultation/i,
+    /if four or more true papillary projections are confirmed[^.!?]*oncology protocol/i],
+};
+for (const [finding, tissue, color, level] of [
+  ["multilocular", "tissue_confirmed", "", "unassessed"],
+  ["multilocular", "tissue_confirmed", "2", "unassessed"],
+  ["multilocular", "tissue_confirmed", "3", "unassessed"],
+  ["multilocular", "tissue_confirmed", "lesion_2", "consultation"],
+  ["multilocular", "tissue_confirmed", "lesion_3", "oncology"],
+  ["unilocular", "tissue_confirmed", "", "unassessed"],
+  ["unilocular", "papillae_1_3_confirmed", "", "consultation"],
+  ["unilocular", "papillae_4_plus_confirmed", "", "oncology"],
+  ["unilocular", "papillae_threshold_equivocal", "", "oncology"],
+]) {
+  const saved = { ...setField(earlierSmall, "us_finding", finding),
+    us_solid_component: tissue, ...(color && { us_color_score: color }) };
+  const eligible = setField(saved, "us_simple_applicability", "diagnostic_adnexal");
+  const report = ORADS.compute(eligible);
+  reassessment(report);
+  const care = report["Gynecologic oncology care"];
+  if (level === "unassessed") {
+    for (const requirement of unassessedCare[finding]) assert.match(care, requirement);
+    assert.doesNotMatch(care, /^Evaluation by a gynecologist|the confirmed finding supports oncology/i);
+    if (!color) {
+      const qualified = ORADS.compute(setField(eligible, "us_ascites", "qualifying_unexplained"));
+      reassessment(qualified);
+      assert.match(qualified["Gynecologic oncology care"], /^the confirmed finding of unexplained qualifying ascites/i);
+      requireOncology(qualified["Gynecologic oncology care"]);
+    }
+  } else if (level === "consultation") {
+    assert.match(care, /^Evaluation by a gynecologist with gynecologic oncology consultation/i);
+    assert.doesNotMatch(care, /promptly confirm|the confirmed finding.*supports oncology/i);
+  } else {
+    assert.match(care, /^the confirmed finding.*supports oncology care/i);
+    requireOncology(care);
+    assert.doesNotMatch(care, /promptly confirm /i);
+    if (tissue === "papillae_threshold_equivocal") assert.match(care, /assessed count equivocal/i);
+  }
 }
 
 // Confirmed tissue keeps its own consultation indication when separate ascites

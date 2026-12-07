@@ -18,16 +18,19 @@ export function retainedCystTissue(values) {
   if (!["unilocular", "multilocular"].includes(finding)) return;
   const confirmed = hasConfirmedTissue(values);
   if (!confirmed && !historicalTissue.has(component)) return;
-  const evidence = finding === "unilocular"
+  const unilocular = finding === "unilocular";
+  const evidence = unilocular
     ? "true solid tissue in a unilocular cyst"
     : "true solid tissue in a bi- or multilocular cyst";
+  const missingDiscriminator = confirmed && (unilocular ? component === "tissue_confirmed" : !hasIntralesionalColor(values))
+    ? (unilocular ? "papillary_count" : "intralesional_color") : null;
   let highRiskFinding;
-  if (finding === "unilocular") {
+  if (unilocular) {
     if (component === "papillae_threshold_equivocal") highRiskFinding = "true papillary projections in a unilocular cyst with an assessed count equivocal across four (ACR Governing Concept 8)";
     if (["papillae_4_plus_confirmed", "papillary_4_plus"].includes(component)) highRiskFinding = "four or more true papillary projections in a unilocular cyst";
   } else if (["lesion_3", "lesion_4", "3", "4"].includes(String(color))) {
     highRiskFinding = "true solid tissue in a bi- or multilocular cyst with intralesional CS 3–4";
   }
-  return { evidence, confirmed, highRiskFinding,
-    confirmedHighRisk: confirmed && !values.us_solid_contour && highRiskFinding && (finding === "unilocular" || hasIntralesionalColor(values)) };
+  return { evidence, confirmed, missingDiscriminator, highRiskFinding,
+    confirmedHighRisk: confirmed && !values.us_solid_contour && !missingDiscriminator && highRiskFinding };
 }
