@@ -589,425 +589,119 @@ const newAssessment = ORADS.compute(setField(enteredNewTarget, "us_simple_applic
 category(newAssessment, 2);
 assert.equal(newAssessment["Assessed lesion number"], "2");
 assert.match(newAssessment.Lesion, /8 cm/i);
-// A new numbered target with definitive papillary morphology has its own care.
-// Neither lesion diameter, Doppler color score nor a separate abnormality is a
-// prerequisite for the unilocular >=4 row.
-const priorLesion = setField(setField(setField(initialCyst, "us_lesion_number", "1"), "us_size", "8"), "us_ascites", "none");
-const nextLesion = setField(setField(setField(priorLesion, "us_peritoneal_nodules", "none"), "us_lesion_number", "2"), "us_finding", "unilocular");
-const solidField = ORADS.fields.find(field => field.id === "us_solid_component" && field.showIf(nextLesion));
-const tissueGuide = ORADS.fields.find(field => field.id === "us_cyst_tissue_definition");
-assert.ok(tissueGuide.showIf(nextLesion));
-assert.ok(!tissueGuide.showIf(initialCyst));
-const measurementText = tissueGuide.derive(nextLesion);
-for (const criterion of [
-  /height from the base into the cyst/i,
-  /flat calcification can have a smooth margin/i,
-  /under 3 mm is wall or septal irregularity/i,
-  /focal thickening or protrusion of at least 3 mm counts as a solid component/i,
-  /including a calcific protrusion when typical dermoid features are absent/i,
-  /fluid surrounds the projection on three sides/i,
-]) assert.match(measurementText, criterion);
+// Reclassifying the same lesion keeps each observation actionable without
+// reusing its simple-cyst category or surveillance interval.
+function reassessment(report) {
+  pending(report);
+  assert.match(report.Assessment, /^O-RADS US reassessment required$/i);
+  assert.match(report.Management, /reassess|confirm/i);
+  assert.match(report["Management context"], managementContext);
+  for (const key of ["Lesion malignancy risk", "Morphology malignancy risk", "Morphology assessment",
+    "ACR criteria met", "Conditional cyst plan"])
+    assert.equal(report[key], undefined, JSON.stringify(report));
+  assert.doesNotMatch(Object.values(report).join(" "), /(?:6|12) months|no routine imaging follow.up/i);
+}
 function requireOncology(plan) {
-  assert.match(plan, /(?:refer|management by|managed by|clinical.{0,8})[^.]{0,70}(?:gynecologic|gyn)[ -]?oncolog/i);
+  assert.match(plan, /(?:refer|management by|managed by|clinical.{0,8})[^.]{0,70}(?:gynecologic|gyn)[ -]?oncolog|(?:gynecologic|gyn)[ -]?oncolog[^.]{0,45}referr?al/i);
   assert.match(plan, /imaging[^.]{0,65}protocol|protocol[^.]{0,50}imaging/i);
 }
-function requireUS4Care(plan) {
-  assert.match(plan, /gynecolog[^.]{0,85}(?:consult|oncol)/i);
-  assert.match(plan, /specialist.{0,25}(?:ultrasound|US)|(?:ultrasound|US).{0,15}specialist/i);
-  assert.match(plan, /MRI.{0,35}O-RADS MRI/i);
-  assert.match(plan, /protocol/i);
+function referralText(report) {
+  return [report.Management, report["Gynecologic oncology care"], report["Lesion referral"]].filter(Boolean).join(" ");
 }
-for (const [component, baseline] of [["papillae_1_3_confirmed", 4], ["papillae_4_plus_confirmed", 5], ["nonpapillary_confirmed", 4]]) {
-  const option = solidField.opts.find(choice => choice.value === component);
-  assert.ok(option, component);
-  const words = [solidField.label, solidField.subLabel, solidField.helpText, option.label].join(" ");
-  for (const criterion of [/(?:≥|at least)\s*3\s*mm/i, /wall|sept/i, /lumen|cavit/i, /blood|clot/i, /dermoid/i])
-    assert.match(words, criterion);
-  if (component !== "nonpapillary_confirmed") assert.match(words, /fluid.{0,30}(?:3|three) sides|(?:3|three) sides.{0,20}fluid/i);
-  const entered = setField(nextLesion, "us_solid_component", component);
-  noLesionDirectedAdvice(ORADS.compute(entered));
-  const eligible = setField(entered, "us_simple_applicability", "diagnostic_adnexal");
-  assert.ok(!eligible.us_size && !eligible.us_color_score);
-  for (const us_shadowing of ["no", "yes", "edge_only"]) {
-    const restored = ORADS.compute({ ...eligible, us_shadowing });
-    category(restored, baseline);
-    assert.match(restored["Management context"], /average.risk.*without acute symptoms/i);
-    if (baseline === 5) requireOncology(restored.Management);
-    else requireUS4Care(restored.Management);
-  }
-  for (const [fluid, nodules, source, score] of [
-    ["none", "none", "", baseline], ["qualifying_other_cause", "other_cause", "", baseline],
-    ["none", "lesion_attributed", "1", baseline], ["none", "lesion_attributed", "2", 5],
-    ["qualifying_unexplained", "none", "", 5], ["none", "unexplained", "", 5],
-    ["qualifying_cause_uncertain", "none", "", baseline === 5 ? 5 : null],
-    ["none", "lesion_attributed", "", baseline === 5 ? 5 : null],
-  ]) {
-    let state = setField(setField(eligible, "us_ascites", fluid), "us_peritoneal_nodules", nodules);
-    if (source) state = setField(state, "us_nodule_target", source);
-    const result = ORADS.compute(state);
-    assert.equal(result["Assessed lesion number"], "2");
-    if (score === null) {
-      pending(result);
-      assert.equal(result["Lesion malignancy risk"], undefined);
-      assert.match(result["Morphology assessment"], /US 4\b/i);
-    } else {
-      category(result, score);
-      assert.equal(result["Lesion malignancy risk"], score === 5 ? "≥50%" : "10% to <50%");
-    }
-    if (score === 5) requireOncology(result.Management);
-    else requireUS4Care([result.Management, result["Lesion management"]].join(" "));
-    assert.doesNotMatch(result.Management, /6 months|12 months|no routine follow-up/i);
-    if (source === "1") assert.match(result["Peritoneal findings"], /lesion #1.*current.*lesion #2/i);
-  }
-  const excluded = ORADS.compute(setField(eligible, "us_simple_applicability", "ectopic"));
+const initialLimited = setField(technical, "us_simple_applicability", "technical_ovarian");
+const legacyCombined = ORADS.fields.find(field => field.id === "peritoneal");
+const priorSimple = setField(setField({ ...initialCyst, ...clear,
+  us_menopausal: "premenopausal", us_size: "8" }, "us_lesion_number", "1"),
+  "us_peritoneal_nodules", "unexplained");
+for (const [finding, morphology] of [["normal", /normal|physiologic/i], ["classic_benign", /classic|benign/i],
+  ["unilocular", /unilocular/i], ["multilocular", /multilocular/i], ["solid", /solid/i]]) {
+  const changed = setField(setField(priorSimple, "us_ascites", "qualifying_other_cause"), "us_finding", finding);
+  assert.ok(fluidField.showIf(changed) && noduleField.showIf(changed));
+  assert.ok(!legacyCombined.showIf(changed));
+  const unchecked = ORADS.compute(changed);
+  noLesionDirectedAdvice(unchecked);
+  assert.match(unchecked["Peritoneal findings"], /ascites.*confirmed separate cause.*nodules.*no other identified cause/i);
+
+  const reviewed = setField(changed, "us_simple_applicability", "diagnostic_adnexal");
+  const report = ORADS.compute(reviewed);
+  reassessment(report);
+  assert.equal(report["Assessed lesion number"], "1");
+  assert.match(report.Lesion, morphology);
+  assert.match(report["Peritoneal findings"], /ascites.*confirmed separate cause.*nodules.*no other identified cause/i);
+  const care = [report.Management, report["Separate peritoneal care"]].join(" ");
+  actionFor(care, /ascites/i, independent);
+  actionFor(care, /nodules/i, consider);
+}
+
+const largeSimple = setField(priorSimple, "us_size", "10");
+category(ORADS.compute(largeSimple), 5);
+const reviewedSolid = setField(setField(largeSimple, "us_finding", "solid"),
+  "us_simple_applicability", "diagnostic_adnexal");
+const earlierOncology = ORADS.compute(reviewedSolid);
+reassessment(earlierOncology);
+requireOncology(referralText(earlierOncology));
+
+const lowRiskLarge = setField(largeSimple, "us_peritoneal_nodules", "none");
+category(ORADS.compute(lowRiskLarge), 3);
+const sameLesion = setField(setField(lowRiskLarge, "us_finding", "solid"),
+  "us_simple_applicability", "diagnostic_adnexal");
+const retainedReferral = ORADS.compute(sameLesion);
+reassessment(retainedReferral);
+assert.match(retainedReferral["Lesion referral"], /gynecolog/i);
+assert.match(retainedReferral["Lesion referral"], /earlier|previous|prior/i);
+// Correcting a diameter does not discard eligibility or an independent referral
+// for the same numbered lesion, including a saved non-simple description.
+const restoredPapillae = setField({ ...setField(lowRiskLarge, "us_finding", "unilocular"),
+  us_size: "8", us_solid_component: "papillae_4_plus_confirmed" }, "us_simple_applicability", "diagnostic_adnexal");
+const diameterField = ORADS.fields.find(field => field.id === "us_size");
+assert.equal(diameterField.showIf(restoredPapillae), false);
+const clearedOnRemeasurement = diameterField.clearOnChange(restoredPapillae, "8.2");
+const remeasuredPapillae = { ...restoredPapillae, ...Object.fromEntries(clearedOnRemeasurement.map(id => [id, ""])),
+  ...diameterField.updatesOnChange(restoredPapillae, "8.2"), us_size: "8.2" };
+const remeasuredReport = ORADS.compute(remeasuredPapillae);
+reassessment(remeasuredReport);
+assert.match(remeasuredReport.Lesion, /8\.2 cm/i);
+requireOncology(referralText(remeasuredReport));
+const distinctLesion = setField(setField(setField(sameLesion, "us_lesion_number", "2"), "us_finding", "solid"),
+  "us_simple_applicability", "diagnostic_adnexal");
+const distinctReport = ORADS.compute(distinctLesion);
+assert.equal(distinctReport["Assessed lesion number"], "2");
+assert.equal(distinctReport["Lesion referral"], undefined);
+assert.equal(distinctReport["Earlier lesion assessment"], undefined);
+const staleDecision = ORADS.compute({ ...distinctLesion,
+  us_scope_decision_target: sameLesion.us_scope_decision_target });
+noLesionDirectedAdvice(staleDecision);
+assert.match(staleDecision.Assessment, /eligibility pending/i);
+assert.equal(staleDecision["Gynecologic oncology care"], undefined);
+
+// Restored non-simple descriptors can justify a handoff even though this
+// release does not calculate the new lesion's category.
+for (const [finding, descriptors, morphology] of [
+  ["unilocular", { us_solid_component: "papillae_4_plus_confirmed" }, /4 or more true papillary/i],
+  ["multilocular", { us_solid_component: "nonpapillary_confirmed", us_color_score: "lesion_3" }, /solid component.*(?:color|flow|vascular)/i],
+  ["unilocular", { us_size: "11", us_inner_wall: "smooth", us_solid_component: "none",
+    us_unilocular_management_row: "generic_confirmed", us_ascites: "qualifying_unexplained" }, /11 cm.*smooth/i],
+]) {
+  const state = setField(setField(priorSimple, "us_finding", finding), "us_peritoneal_nodules", "none");
+  const restored = { ...state, ...descriptors };
+  const report = ORADS.compute(setField(restored, "us_simple_applicability", "diagnostic_adnexal"));
+  reassessment(report);
+  assert.match(report.Lesion, morphology);
+  requireOncology(referralText(report));
+
+  const excluded = ORADS.compute(setField(restored, "us_simple_applicability", "ectopic"));
   noLesionDirectedAdvice(excluded);
   assert.match(excluded.Management, /ectopic pregnancy/i);
+  assert.doesNotMatch(referralText(excluded), /oncology protocol/i);
 }
-// Correcting the size of the same numbered lesion retains its diagnostic scope.
-// The peritoneal link and a different lesion still require independent confirmation.
-const papillaryTarget = setField(setField(priorLesion, "us_peritoneal_nodules", "none"), "us_finding", "unilocular");
-const fourPapillaeAt = (state, diameter) => setField(setField(setField(state, "us_size", diameter),
-  "us_inner_wall", "smooth"), "us_solid_component", "papillae_4_plus_confirmed");
-const initialPapillarySize = setField(fourPapillaeAt(papillaryTarget, "8"), "us_simple_applicability", "diagnostic_adnexal");
-const correctedPapillarySize = setField(initialPapillarySize, "us_size", "8.2");
-assert.equal(correctedPapillarySize.us_size, "8.2");
-for (const state of [initialPapillarySize, correctedPapillarySize]) {
-  const assessment = ORADS.compute(state);
-  category(assessment, 5);
-  assert.equal(assessment["Assessed lesion number"], "1");
-  assert.match(assessment.Lesion, /papillary projections/i);
-  requireOncology(assessment.Management);
-}
-assert.match(ORADS.compute(correctedPapillarySize).Lesion, /8\.2 cm/i);
-const papillaryNodules = setField(setField(initialPapillarySize, "us_peritoneal_nodules", "lesion_attributed"), "us_nodule_target", "1");
-assert.match(ORADS.compute(papillaryNodules)["Peritoneal findings"], /nodules attributed on imaging to this adnexal lesion/i);
-const papillaryUnlinked = setField(papillaryNodules, "us_size", "8.2");
-assert.ok(!papillaryUnlinked.us_nodule_target);
-const papillaryUnlinkedReport = ORADS.compute(papillaryUnlinked);
-category(papillaryUnlinkedReport, 5);
-requireOncology(papillaryUnlinkedReport.Management);
-assert.match(papillaryUnlinkedReport["Peritoneal findings"], /reconfirm whether that attribution applies/i);
-const differentPapillaryTarget = setField(papillaryNodules, "us_lesion_number", "2");
-assert.ok(!differentPapillaryTarget.us_size && !differentPapillaryTarget.us_solid_component &&
-  !differentPapillaryTarget.us_simple_applicability && !differentPapillaryTarget.us_scope_decision_target &&
-  !differentPapillaryTarget.us_nodule_target);
-const secondPapillaryTarget = fourPapillaeAt(setField(differentPapillaryTarget, "us_finding", "unilocular"), "8.2");
-noLesionDirectedAdvice(ORADS.compute(secondPapillaryTarget));
-const secondPapillaryReport = ORADS.compute(setField(secondPapillaryTarget, "us_simple_applicability", "diagnostic_adnexal"));
-category(secondPapillaryReport, 5);
-assert.equal(secondPapillaryReport["Assessed lesion number"], "2");
-requireOncology(secondPapillaryReport.Management);
 
-// A competing primarily solid contour still needs reconciliation. The two
-// independent triggers must both stay in the conditional management sentence.
-const confirmedPapillae = setField(setField(nextLesion, "us_solid_component", "papillae_4_plus_confirmed"), "us_simple_applicability", "diagnostic_adnexal");
-const conflictingMorphology = ORADS.compute({
-  ...setField(confirmedPapillae, "us_ascites", "qualifying_unexplained"),
-  us_solid_contour: "smooth",
-});
-pending(conflictingMorphology);
-assert.match(conflictingMorphology["Morphology assessment"], /reconcile.*primarily solid/i);
-assert.match(conflictingMorphology.Management, /if either a unilocular cyst with four or more true papillary projections or cystic solid tissue with unexplained qualifying ascites is confirmed.*assign US 5/i);
-requireOncology(conflictingMorphology.Management);
-const confirmedOneToThree = setField(setField(nextLesion, "us_solid_component", "papillae_1_3_confirmed"), "us_simple_applicability", "diagnostic_adnexal");
-const conflictingIrregular = ORADS.compute({ ...confirmedOneToThree, us_solid_contour: "irregular" });
-pending(conflictingIrregular);
-assert.match(conflictingIrregular["Morphology assessment"], /reconcile.*primarily solid/i);
-assert.match(conflictingIrregular.Management, /if.{0,120}(?:at least|≥)\s*80%.*solid tissue.*exclud.*blood.*dermoid.*irregular outer contour.*assign US 5/i);
-requireOncology(conflictingIrregular.Management);
-for (const cysticTissue of ["none", undefined]) {
-  let interpretedCyst = setField(setField(nextLesion, "us_size", "11"), "us_inner_wall", "smooth");
-  if (cysticTissue) interpretedCyst = setField(interpretedCyst, "us_solid_component", cysticTissue);
-  interpretedCyst = setField(interpretedCyst, "us_simple_applicability", "diagnostic_adnexal");
-  const retainedIrregularContour = ORADS.compute({ ...interpretedCyst, us_solid_contour: "irregular",
-    us_unilocular_management_row: "generic_confirmed" });
-  pending(retainedIrregularContour);
-  assert.match(retainedIrregularContour["Competing solid finding"], /saved irregular outer contour.*conflicts.*cyst description.*reconcile/i);
-  assert.match(retainedIrregularContour.Management, /if.{0,120}(?:at least|≥)\s*80%.*solid tissue.*exclud.*blood.*dermoid.*irregular outer contour.*assign US 5/i);
-  requireOncology(retainedIrregularContour.Management);
-  assert.doesNotMatch(retainedIrregularContour["Lesion management"], /US 3 by .*morphology|within 6 months/i);
-}
-// In a septated cyst with confirmed tissue, lesion vascularity determines the
-// morphology category, even when four or more papillae are present.
-const septatedTarget = setField(nextLesion, "us_finding", "multilocular");
-for (const tissue of ["tissue_confirmed", "papillae_4_plus_confirmed"]) {
-  const observed = setField(septatedTarget, "us_solid_component", tissue);
-  const colors = ORADS.fields.find(field => field.id === "us_color_score" && field.showIf(observed));
-  for (const [index, grade] of [[1, 4], [2, 4], [3, 5], [4, 5]]) {
-    const color = "lesion_" + index;
-    const option = colors.opts.find(choice => choice.value === color && (!choice.showIf || choice.showIf(observed)));
-    assert.match(option?.label ?? "", /lesion/i);
-    assert.match(option.label, /exclud.*(?:adjacent|surrounding).*ovar/i);
-    if (color === "lesion_3") {
-      assert.match(option.label, /choose CS 3 if the assessed score is equivocal between CS 2 and CS 3/i);
-      assert.match(option.label, /leave the score blank if flow was not assessed/i);
-    }
-    const measured = setField(setField(observed, "us_color_score", color), "us_simple_applicability", "diagnostic_adnexal");
-    const clearReport = ORADS.compute(measured);
-    category(clearReport, grade);
-    if (grade === 5) requireOncology(clearReport.Management);
-    else requireUS4Care(clearReport.Management);
-    if (grade === 5) {
-      const conflictingShape = ORADS.compute({ ...measured, us_solid_contour: "smooth" });
-      pending(conflictingShape);
-      assert.match(conflictingShape.Management, /(?:lesion(?:al)?|intralesional).{0,18}(?:color score|CS).{0,8}3.{0,5}4/i);
-      assert.doesNotMatch(conflictingShape.Management, /(?:four or more|≥4) (?:true )?papill/i);
-      requireOncology(conflictingShape.Management);
-    }
-    const upgraded = ORADS.compute(setField(measured, "us_ascites", "qualifying_unexplained"));
-    category(upgraded, 5);
-    requireOncology(upgraded.Management);
-  }
-  const approved = setField(observed, "us_simple_applicability", "diagnostic_adnexal");
-  for (const color of ["", "3"]) {
-    const unresolved = ORADS.compute({ ...approved, us_color_score: color });
-    pending(unresolved);
-    assert.equal(unresolved["Lesion malignancy risk"], undefined);
-    requireUS4Care(unresolved.Management);
-  }
-}
-const eligibleUnknown = setField(nextLesion, "us_simple_applicability", "diagnostic_adnexal");
-for (const [finding, tissue, color] of [["unilocular", "papillae_4_plus_confirmed", ""],
-  ["multilocular", "nonpapillary_confirmed", "lesion_3"]]) {
-  const raw = ORADS.compute({ modality: "us", study_complete: "yes", us_finding: finding,
-    us_solid_component: tissue, us_color_score: color });
-  assert.equal(raw["O-RADS Category"], undefined);
-  assert.equal(raw["Lesion malignancy risk"], undefined);
-  assert.equal(raw["Malignancy Risk"], undefined);
-}
-const unknownCount = setField(setField(nextLesion, "us_solid_component", "tissue_confirmed"), "us_simple_applicability", "diagnostic_adnexal");
-const unresolvedCount = ORADS.compute(unknownCount);
-pending(unresolvedCount);
-assert.equal(unresolvedCount["Lesion malignancy risk"], undefined);
-requireUS4Care(unresolvedCount.Management);
-assert.match(unresolvedCount["Management context"], managementContext);
-category(ORADS.compute(setField(unknownCount, "us_peritoneal_nodules", "unexplained")), 5);
+const historicalPapillae = { ...setField(priorSimple, "us_finding", "unilocular"), ...clear,
+  us_solid_component: "papillary_4_plus" };
+const uncertainTissue = ORADS.compute(setField(historicalPapillae, "us_simple_applicability", "diagnostic_adnexal"));
+reassessment(uncertainTissue);
+assert.match(referralText(uncertainTissue), /if .*four or more .*confirmed for this lesion/i);
+requireOncology(referralText(uncertainTissue));
 
-// Governing Concept 8 applies when the operator assessed the count and the fourth
-// projection is equivocal. A count that has never been assessed is covered above.
-const equivocal = setField(nextLesion, "us_solid_component", "papillae_threshold_equivocal");
-const optionLabel = solidField.opts.find(option => option.value === equivocal.us_solid_component).label;
-assert.match(optionLabel, /(?:uncertain|equivocal|possible|indeterminate|cannot distinguish)/i);
-assert.match(optionLabel, /fourth|four|4/i);
-const threshold = setField(equivocal, "us_simple_applicability", "diagnostic_adnexal");
-const thresholdReport = ORADS.compute(threshold);
-category(thresholdReport, 5);
-requireOncology(thresholdReport.Management);
-assert.match(thresholdReport["Morphology assessment"], /(?:uncertain|equivocal|possible fourth|threshold)/i);
-
-// The unilocular rows apply at any color score. A saved color measurement, unlike
-// a changed target, cannot invalidate the eligible lesion or its verified nodule link.
-const doppler = ORADS.fields.find(field => field.id === "us_color_score");
-for (const component of ["papillae_1_3_confirmed", "papillae_threshold_equivocal"]) {
-  const findings = setField(nextLesion, "us_solid_component", component);
-  const reviewed = setField(findings, "us_simple_applicability", "diagnostic_adnexal");
-  assert.ok(!doppler.showIf(reviewed));
-  const linked = setField(setField(reviewed, "us_peritoneal_nodules", "lesion_attributed"), "us_nodule_target", "2");
-  for (const record of [reviewed, linked]) {
-    const stamp = record.us_scope_decision_target;
-    const previous = { ...stamp, descriptors: { ...stamp.descriptors, us_color_score: "1" } };
-    const restored = { ...record, us_scope_decision_target: previous, us_color_score: "3" };
-    assert.ok(!doppler.showIf(restored));
-    const result = ORADS.compute(restored);
-    const expected = record === linked || component === "papillae_threshold_equivocal" ? 5 : 4;
-    category(result, expected);
-    if (expected === 5) requireOncology(result.Management);
-    else requireUS4Care(result.Management);
-    if (record === linked) assert.match(result["Peritoneal findings"], /attributed.*this.*lesion #2/i);
-  }
-}
-for (const saved of ["papillary_1_3", "papillary_4_plus", "solid", ""]) {
-  const result = ORADS.compute({ ...eligibleUnknown, us_solid_component: saved });
-  pending(result);
-  if (saved === "papillary_4_plus") {
-    const plan = [result.Management, result["Lesion management"]].join(" ");
-    assert.match(plan, /(?:if|when).{0,130}(?:confirm|papill)/i);
-    requireOncology(plan);
-  }
-}
-// Source row: a smooth uni-/bilocular cyst >=10 cm is US 3 by morphology.
-// A limited reclassification can report the consequence of confirming this row
-// without assigning an unverified score. Each current sign has its own cause.
-let largeCyst = setField(setField(initialCyst, "us_lesion_number", "1"), "us_finding", "unilocular");
-largeCyst = setField(setField(setField(largeCyst, "us_size", "11"), "us_inner_wall", "smooth"), "us_solid_component", "none");
-largeCyst = setField(largeCyst, "us_simple_applicability", "diagnostic_adnexal");
-const largeRow = ORADS.fields.find(field => field.id === "us_unilocular_management_row");
-assert.ok(largeRow.showIf(largeCyst));
-const genericRow = largeRow.opts.find(option => option.value === "generic_confirmed");
-assert.match(genericRow.label, /generic unilocular cyst row applies/i);
-assert.match(genericRow.label, /typical benign ovarian or extraovarian diagnosis does not explain this lesion/i);
-const classicRow = largeRow.opts.find(option => option.value === "classic_possible");
-assert.match(classicRow.label, /classic|typical|paraovarian/i);
-const unconfirmedLarge = ORADS.compute(setField(setField(largeCyst, "us_ascites", "none"), "us_peritoneal_nodules", "none"));
-pending(unconfirmedLarge);
-assert.doesNotMatch(unconfirmedLarge["Lesion management"], /US 3 by .*morphology|gynecologist evaluation|within 6 months/i);
-assert.match(unconfirmedLarge["Lesion management"], /classic|typical|paraovarian/i);
-largeCyst = setField(largeCyst, "us_unilocular_management_row", "generic_confirmed");
-const restoredLargeCyst = ORADS.compute({ ...largeCyst, us_color_score: "2", us_shadowing: "no" });
-assert.match(restoredLargeCyst["Lesion management"], /at least 10 cm[^.]+meets US 3 morphology criteria/i);
-function manualScore(report, established) {
-  pending(report);
-  assert.match(report.Assessment, /manual O-RADS US scoring required/i);
-  assert.match(report.Scoring, /does not assign an automated grade.*use the ACR report to record the score/i);
-  assert.match(report["ACR criteria met"], new RegExp("meet the ACR O-RADS US " + established + " criteria", "i"));
-}
-const highCare = /(?:gynecologic|gyn)[ -]?oncolog/i;
-for (const [fluid, nodules, source, qualifies] of [
-  ["qualifying_unexplained", "none", "", true], ["none", "unexplained", "", true],
-  ["qualifying_unexplained", "unexplained", "", true],
-  ["qualifying_other_cause", "unexplained", "", true], ["qualifying_unexplained", "other_cause", "", true],
-  ["none", "lesion_attributed", "1", true], ["qualifying_unexplained", "lesion_attributed", "2", true],
-  ["none", "none", "", false], ["nonqualifying", "none", "", false],
-  ["qualifying_other_cause", "other_cause", "", false], ["qualifying_cause_uncertain", "none", "", false],
-  ["none", "present_cause_uncertain", "", false], ["none", "lesion_attributed", "2", false],
-  ["none", "lesion_attributed", "", false],
-]) {
-  let assessment = setField(setField(largeCyst, "us_ascites", fluid), "us_peritoneal_nodules", nodules);
-  if (source) assessment = setField(assessment, "us_nodule_target", source);
-  const report = ORADS.compute(assessment);
-  pending(report);
-  assert.match(report.Lesion, /11 cm/i);
-  assert.match(report["Management context"], managementContext);
-  assert.equal(report["Conditional cyst plan"], undefined);
-  const doesNotApply = ["none", "nonqualifying", "qualifying_other_cause"].includes(fluid) &&
-    (["none", "other_cause"].includes(nodules) || (nodules === "lesion_attributed" && source === "2"));
-  if (qualifies || doesNotApply) {
-    manualScore(report, qualifies ? 5 : 3);
-    assert.doesNotMatch(report.Management, /if .{0,45}morphology|if .{0,55}findings? (?:is|are) confirmed/i);
-    if (qualifies) {
-      assert.equal(/ascites/i.test(report["ACR criteria met"]), fluid === "qualifying_unexplained");
-      assert.equal(/nodules/i.test(report["ACR criteria met"]), nodules === "unexplained" || source === "1");
-      requireOncology(report.Management);
-      assert.doesNotMatch(report.Management, /within 6 months/i);
-    } else {
-      assert.match(report.Management, /gynecologist evaluation/i);
-      assert.match(report.Management, /if not surgically excised.*within 6 months/i);
-      assert.doesNotMatch(report.Management, highCare);
-    }
-  } else {
-    assert.match(report.Assessment, /category pending/i);
-    assert.equal(report["ACR criteria met"], undefined);
-    assert.doesNotMatch(report.Management, highCare);
-    const plan = report["Lesion management"];
-    assert.match(plan, /at least 10 cm.*meets US 3 morphology criteria/i);
-    assert.match(plan, /if no peritoneal finding qualifies for escalation, follow the US 3 plan/i);
-    assert.match(plan, /gynecologist evaluation/i);
-    assert.match(plan, /if not surgically excised.*consider.*ultrasound within 6 months/i);
-    assert.match(plan, /if a peritoneal finding is confirmed to qualify, assign US 5/i);
-    requireOncology(plan);
-  }
-  const workup = [report.Management, report["Separate peritoneal care"]].filter(Boolean).join(" ");
-  if (fluid === "qualifying_other_cause") actionFor(workup, /ascites/i, independent);
-  if (nodules === "other_cause") actionFor(workup, /nodules/i, independent);
-  if (fluid === "qualifying_cause_uncertain") actionFor(workup, /ascites/i, consider);
-  if (nodules === "present_cause_uncertain") actionFor(workup, /nodules/i, consider);
-  if (source === "2") assert.match(report["Peritoneal findings"], /lesion #2.*lesion #1/i);
-}
-for (const [diameter, meetsSize] of [["9.99", false], ["10", true]]) {
-  let revised = setField(largeCyst, "us_size", diameter);
-  assert.equal(revised.us_simple_applicability, "diagnostic_adnexal");
-  assert.ok(!revised.us_unilocular_management_row);
-  assert.doesNotMatch(ORADS.compute(revised)["Lesion management"], /US 3 by .*morphology|within 6 months/i);
-  if (meetsSize) revised = setField(revised, "us_unilocular_management_row", "generic_confirmed");
-  else assert.ok(!largeRow.showIf(revised));
-  const report = ORADS.compute(setField(revised, "us_ascites", "qualifying_unexplained"));
-  pending(report);
-  if (meetsSize) manualScore(report, 5);
-  else assert.equal(report["ACR criteria met"], undefined);
-}
-const excludedLarge = setField(setField(largeCyst, "us_ascites", "qualifying_unexplained"), "us_simple_applicability", "ectopic");
-const notEligible = ORADS.compute(excludedLarge);
-noLesionDirectedAdvice(notEligible);
-assert.doesNotMatch(notEligible.Management, highCare);
-actionFor(notEligible.Management, /ascites/i, consider);
-const initialLimited = setField(technical, "us_simple_applicability", "technical_ovarian");
-const numberedFirst = setField(setField(initialCyst, "us_lesion_number", "1"), "us_finding", "solid");
-const eligibleFirst = setField(numberedFirst, "us_simple_applicability", "diagnostic_adnexal");
-const otherSolid = setField(setField(eligibleFirst, "us_lesion_number", "2"), "us_finding", "solid");
-const wrongTarget = ORADS.compute({ ...otherSolid, us_simple_applicability: "diagnostic_adnexal",
-  us_scope_decision_target: eligibleFirst.us_scope_decision_target });
-noLesionDirectedAdvice(wrongTarget);
-const unnumberedSolid = setField(initialCyst, "us_finding", "solid");
-const assessedSolid = setField(unnumberedSolid, "us_simple_applicability", "diagnostic_adnexal");
-const otherUnnumbered = setField(setField(assessedSolid, "us_finding", "unilocular"), "us_finding", "solid");
-assert.notEqual(otherUnnumbered.us_unnumbered_context, assessedSolid.us_unnumbered_context);
-const staleScope = ORADS.compute({ ...otherUnnumbered, us_simple_applicability: "diagnostic_adnexal",
-  us_scope_decision_target: assessedSolid.us_scope_decision_target });
-noLesionDirectedAdvice(staleScope);
-const legacyCombined = ORADS.fields.find(field => field.id === "peritoneal");
-for (const origin of [initialLimited, { ...initialCyst, us_size: 8 }]) {
-  for (const [finding, size, component] of [["normal"], ["unilocular", 11, "none"], ["unilocular", 8]]) {
-    for (const [fluid, nodules, observed] of [
-      ["none", "unexplained", /nodules.*no other identified cause/i],
-      ["qualifying_unexplained", "none", /ascites.*no other identified cause/i],
-      ["none", "other_cause", /nodules.*confirmed separate cause/i],
-      ["qualifying_other_cause", "none", /ascites.*confirmed separate cause/i],
-      ["none", "present_cause_uncertain", /nodules.*present.*cause.*uncertain/i],
-      ["none", "none", /no peritoneal nodules/i],
-    ]) {
-      let state = setField(setField(origin, "us_ascites", fluid), "us_peritoneal_nodules", nodules);
-      if (state.study_complete === "us_simple_technical") state = setField(state, "study_complete", "yes");
-      state = setField({ ...state, peritoneal: "present" }, "us_finding", finding);
-
-      if (size) {
-        assert.ok(ORADS.fields.find(field => field.id === "us_size").showIf(state));
-        state = setField({ ...state, us_size: size }, "us_inner_wall", "smooth");
-        if (component) state = setField(state, "us_solid_component", component);
-      }
-      assert.ok(fluidField.showIf(state) && noduleField.showIf(state), "same-exam peritoneal assessments remain editable after reclassification");
-      assert.ok(!legacyCombined.showIf(state), "a combined answer cannot replace the two current observations");
-      const untreated = ORADS.compute(state);
-      noLesionDirectedAdvice(untreated);
-      assert.match(untreated["Peritoneal findings"], observed);
-      for (const scope of ["applicable", "diagnostic_adnexal", "technical_ovarian"])
-        noLesionDirectedAdvice(ORADS.compute({ ...state, us_simple_applicability: scope }));
-      state = setField(state, "us_simple_applicability", "diagnostic_adnexal");
-      if (size === 11 && component === "none") state = setField(state, "us_unilocular_management_row", "generic_confirmed");
-      const report = ORADS.compute(state);
-      pending(report);
-      const generic = size === 11 && component === "none";
-      const qualifies = fluid === "qualifying_unexplained" || nodules === "unexplained";
-      const clearNow = ["none", "qualifying_other_cause"].includes(fluid) && ["none", "other_cause"].includes(nodules);
-      const usesManualScore = generic && (qualifies || clearNow);
-      if (usesManualScore) manualScore(report, qualifies ? 5 : 3);
-      else assert.match(report.Assessment, /pending|reconcil|confirm/i);
-      const plan = report["Lesion management"];
-      if (finding === "normal") {
-        assert.match(plan, /confirm|clarify/i);
-        assert.doesNotMatch(plan, /refer.{0,40}oncol/i);
-        assert.doesNotMatch(report.Management, /assign.{0,35}US 5|per.{0,8}(?:gynecologic|gyn)[ -]?oncolog.{0,30}protocol/i);
-      } else if (!usesManualScore) {
-        assert.match(plan, /wall|projections|unilocular/i);
-        if (clearNow) assert.match(plan, /ACR|table/i);
-        if (generic) {
-          assert.match(plan, /within 6 months/i);
-          requireOncology(plan);
-        } else assert.doesNotMatch(plan, /intermediate.risk|high.risk|oncolog|within 6 months/i);
-      }
-      const details = report["Peritoneal findings"] ?? "";
-      assert.match(details, observed);
-      assert.match(details, fluid === "none" ? /no peritoneal fluid/i : /qualifying ascites/i);
-      assert.match(report.Lesion, finding === "normal" ? /normal|physiologic/i : /unilocular/i);
-      const actualWorkup = /evaluat|investigat|reconcil|clarif|confirm|referr?al/i;
-      if (qualifies || nodules === "present_cause_uncertain") {
-        assert.match(report.Management, actualWorkup);
-        assert.doesNotMatch(report.Management, /^no follow.up|^6.month follow.up/i);
-      }
-      if (nodules === "other_cause" || fluid === "qualifying_other_cause")
-        assert.match([report.Management, report["Separate peritoneal care"]].filter(Boolean).join(" "), /(?:manag|evaluat|continue).{0,90}separate cause/i);
-      const corrected = ORADS.compute(setField(setField(state, "us_ascites", "none"), "us_peritoneal_nodules", "none"));
-      assert.match(corrected["Peritoneal findings"], /no peritoneal fluid.*no peritoneal nodules/i);
-      assert.doesNotMatch(corrected["Peritoneal findings"], /no other identified cause|confirmed separate cause|cause is uncertain/i);
-      pending(corrected);
-      if (generic) manualScore(corrected, 3);
-      else assert.ok(corrected["Lesion management"]);
-      if (finding === "normal") {
-        assert.match(corrected["Lesion management"], /clarify|confirm/i);
-        assert.doesNotMatch([corrected.Management, corrected["Lesion management"]].join(" "), /specialist|referral|oncolog/i);
-      }
-    }
-  }
-}
 // Governing Concepts 1–3 define scope and separate lesion assessment. A change of
 // description alone cannot correct an earlier exclusion, nor assign an old positive
 // shared by US/MRI to this target. Check the visible report at each transition.
@@ -1148,7 +842,7 @@ for (const [scope, reason] of scopeReasons) {
     const correctedOther = ORADS.compute(setField(noneSeen, "us_simple_applicability", "diagnostic_corrected_applicable"));
     pending(correctedOther);
     assert.match(correctedOther["Earlier target assessment"], reason);
-    assert.match(correctedOther["Lesion management"], /confirm|clarify/i);
+    reassessment(correctedOther);
 
     const nextNumber = setField(noneSeen, "us_lesion_number", "2");
     const nextSimple = setField(setField(nextNumber, "us_finding", "simple_ovarian_cyst"), "us_size", "10");
@@ -1198,18 +892,6 @@ assert.doesNotMatch(activeEctopic.Management, /(?:assess|use|refer).{0,70}O-RADS
 actionFor(activeEctopic.Management, /nodules/i, consider);
 const redirected = setField(setField(initialCyst, "us_lesion_number", "1"), "us_simple_applicability", "other_adnexal");
 const tubalCyst = setField(setField(redirected, "us_finding", "unilocular"), "us_peritoneal_nodules", "unexplained");
-let potentialParaovarianCyst = setField(setField(setField(tubalCyst, "us_size", "11"),
-  "us_inner_wall", "smooth"), "us_solid_component", "none");
-potentialParaovarianCyst = setField(setField(potentialParaovarianCyst, "us_ascites", "none"), "us_peritoneal_nodules", "none");
-potentialParaovarianCyst = setField(potentialParaovarianCyst, "us_simple_applicability", "diagnostic_adnexal");
-const paraovarianHandoff = ORADS.compute(setField(potentialParaovarianCyst, "us_unilocular_management_row", "classic_possible"));
-pending(paraovarianHandoff);
-assert.match(paraovarianHandoff["Earlier target assessment"], /paraovarian|tubal/i);
-assert.match(paraovarianHandoff["Lesion management"], /classic|typical|paraovarian/i);
-assert.doesNotMatch(paraovarianHandoff["Lesion management"], /US 3 by .*morphology|gynecologist evaluation|within 6 months/i);
-const nonClassicHandoff = ORADS.compute(setField(potentialParaovarianCyst, "us_unilocular_management_row", "generic_confirmed"));
-manualScore(nonClassicHandoff, 3);
-assert.match(nonClassicHandoff.Management, /gynecologist evaluation.*within 6 months/i);
 for (const state of [tubalCyst, { ...tubalCyst, us_simple_applicability: "other_adnexal" }]) {
   const report = ORADS.compute(state);
   noLesionDirectedAdvice(report);
@@ -1219,7 +901,8 @@ for (const state of [tubalCyst, { ...tubalCyst, us_simple_applicability: "other_
 }
 const applicableAdnexal = ORADS.compute(setField(tubalCyst, "us_simple_applicability", "diagnostic_adnexal"));
 pending(applicableAdnexal);
-assert.match(applicableAdnexal["Lesion management"], /unilocular|cyst wall/i);
+reassessment(applicableAdnexal);
+assert.match(applicableAdnexal.Lesion, /unilocular/i);
 assert.match(applicableAdnexal["Earlier target assessment"], /tubal|paraovarian/i);
 assert.doesNotMatch(applicableAdnexal["Earlier target assessment"], /explicitly corrected/i);
 const actualEctopic = setField(tubalCyst, "us_simple_applicability", "ectopic");
@@ -1237,10 +920,10 @@ for (const primary of ["unilocular", "solid"]) {
   noLesionDirectedAdvice(ORADS.compute(separatelyIdentified));
   const eligible = ORADS.compute(setField(separatelyIdentified, "us_simple_applicability", "different_target_applicable"));
   pending(eligible);
-  assert.match(eligible["Lesion management"], /ACR|table/i);
+  reassessment(eligible);
   assert.match(eligible["Earlier target assessment"], /ectopic pregnancy.*clinical pathway/i);
   assert.match(eligible["Peritoneal findings"], /nodules.*no other identified cause/i);
-  actionFor(eligible.Management, /nodules/i, consider);
+  actionFor([eligible.Management, eligible["Separate peritoneal care"]].join(" "), /nodules/i, consider);
 }
 const secondNumbered = setField(setField(firstNumbered, "us_lesion_number", "2"), "us_finding", "simple_ovarian_cyst");
 const secondExcluded = setField(secondNumbered, "us_simple_applicability", "pid");
@@ -1333,51 +1016,6 @@ checkScopeContext(setField(firstMeasurement, "us_size", "10"), /ectopic pregnanc
 const measuredCorrection = setField(setField(excludedCyst, "us_size", "8"), "us_simple_applicability", "diagnostic_corrected_applicable");
 category(ORADS.compute({ ...measuredCorrection, us_size: "8.0" }), 2);
 checkScopeContext({ ...measuredCorrection, us_size: "10" }, /ectopic pregnancy/i, false);
-const priorWall = setField(setField(excludedCyst, "us_finding", "unilocular"), "us_inner_wall", "smooth");
-checkScopeContext(replayHiddenScope(priorWall, "diagnostic_corrected_applicable"), /ectopic pregnancy/i, false);
-const currentExclusion = setField(priorWall, "us_simple_applicability", "ectopic");
-const reviewedWall = setField(currentExclusion, "us_simple_applicability", "diagnostic_corrected_applicable");
-assert.match(ORADS.compute(reviewedWall)["Earlier target assessment"], /explicitly corrected/i);
-assert.match(ORADS.compute(reviewedWall)["Lesion management"], /wall|projections|unilocular/i);
-const changedWall = setField(reviewedWall, "us_inner_wall", "irregular");
-const wallReport = checkScopeContext(changedWall, /ectopic pregnancy/i, false);
-assert.match(wallReport["Earlier target assessment"] + " " + wallReport.Management, /review|confirm|establish eligibility/i);
-
-// On the ACR table, smooth solid CS 2/3 is US 3 with broad/diffuse
-// shadowing and US 4 without it. The old generic solid/yes labels do not
-// establish the required tissue and shadowing definitions for a final grade.
-for (const score of ["2", "3"]) {
-  for (const shadow of ["yes", "no"]) {
-    let solid = setField(setField(setField(initialCyst, "us_ascites", "none"), "us_peritoneal_nodules", "none"),
-      "us_finding", "solid");
-    solid = setField(setField(setField(solid, "us_solid_contour", "smooth"),
-      "us_color_score", score), "us_shadowing", shadow);
-    noLesionDirectedAdvice(ORADS.compute(solid));
-    const eligibleSolid = setField(solid, "us_simple_applicability", "diagnostic_adnexal");
-    const report = ORADS.compute(eligibleSolid);
-    pending(report);
-    const plan = report["Lesion management"];
-    assert.match(plan, /broad|diffuse/i);
-    assert.match(plan, /ACR|table/i);
-    assert.doesNotMatch(plan, /intermediate.risk|high.risk|oncolog|specialist ultrasound.*MRI|within 6 months/i);
-  }
-}
-
-for (const [contour, color] of [["irregular", "1"], ["smooth", "4"]]) {
-  let target = setField(nextLesion, "us_finding", "solid");
-  target = setField(setField(target, "us_solid_contour", contour), "us_color_score", color);
-  noLesionDirectedAdvice(ORADS.compute(target));
-  const eligible = setField(target, "us_simple_applicability", "diagnostic_adnexal");
-  const result = ORADS.compute(eligible);
-  pending(result);
-  const plan = [result.Management, result["Lesion management"]].join(" ");
-  assert.match(plan, /(?:≥|at least)\s*80\s*%/i);
-  assert.match(plan, /(?:if|when)\b/i);
-  assert.match(plan, /US 5\b/i);
-  requireOncology(plan);
-  noLesionDirectedAdvice(ORADS.compute(setField(eligible, "us_simple_applicability", "ectopic")));
-}
-
 // Governing Concept 3 requires separate characterization of each lesion on the exam.
 const numbered = setField({ ...initialCyst, us_size: "8" }, "us_lesion_number", "1");
 const linkedStart = setField(setField(numbered, "us_ascites", "none"), "us_peritoneal_nodules", "lesion_attributed");
@@ -1404,13 +1042,17 @@ category(ORADS.compute(setField(revised, "us_ascites", "qualifying_unexplained")
 // The next lesion may share all descriptors and the same diameter. Its numerical
 // reference comes from the examination, independent of the former lesion's appearance.
 const second = setField(confirmed, "us_lesion_number", "2");
-checkUnlinked(second);
-assert.ok(!second.us_finding && !second.us_size && !second.us_nodule_target);
+pending(ORADS.compute(second));
+assert.ok(!second.us_finding && !second.us_size);
+assert.equal(second.us_nodule_target, "1");
 const secondSimple = setField(setField(setField(second, "us_finding", "simple_ovarian_cyst"),
   "us_simple_applicability", "applicable"), "us_size", "10");
-checkUnlinked(secondSimple);
-const otherTarget = setField(secondSimple, "us_nodule_target", "1");
-category(ORADS.compute(otherTarget), 3);
+const separateNodules = ORADS.compute(secondSimple);
+category(separateNodules, 3);
+assert.equal(separateNodules["Assessed lesion number"], "2");
+assert.match(separateNodules["Peritoneal findings"], /attributed on imaging to lesion #1.*current assessment is for lesion #2/i);
+assert.match([separateNodules.Management, separateNodules["Separate peritoneal care"]].join(" "),
+  /assess lesion #1.*nodules separately from lesion #2/i);
 // GC3 assigns the score and surveillance to the assessed lesion. Nodules
 // attributed to another numbered lesion still require separate assessment.
 for (const [size, grade] of [["8", 2], ["10", 3]]) {
@@ -1478,16 +1120,14 @@ for (const unusable of [{ us_nodule_target: "confirmed_current" }, { us_nodule_t
 }
 
 const reclassified = setField(linkedCyst, "us_finding", "unilocular");
-checkUnlinked(reclassified);
-const described = setField(setField(setField(reclassified, "us_size", "8"),
-  "us_inner_wall", "smooth"), "us_solid_component", "none");
-const linkedAgain = setField(described, "us_nodule_target", "1");
-for (const [id, change] of [["us_inner_wall", "irregular"], ["us_solid_component", "papillae_1_3_confirmed"]]) {
-  const edited = setField(linkedAgain, id, change);
-  assert.ok(!edited.us_nodule_target, "revised " + id + " requires fresh attribution");
-  checkUnlinked(edited);
-}
-const returned = setField(setField(setField(linkedAgain, "us_finding", "simple_ovarian_cyst"),
+const unconfirmedReclassification = ORADS.compute(reclassified);
+noLesionDirectedAdvice(unconfirmedReclassification);
+assert.match(unconfirmedReclassification.Assessment, /eligibility pending/i);
+const reassessLinked = ORADS.compute(setField(reclassified, "us_simple_applicability", "diagnostic_adnexal"));
+reassessment(reassessLinked);
+assert.match(reassessLinked["Peritoneal findings"], /nodules.*this adnexal lesion.*lesion #1/i);
+actionFor(reassessLinked["Separate peritoneal care"], /nodules/i, /specialist/i);
+const returned = setField(setField(setField(reclassified, "us_finding", "simple_ovarian_cyst"),
   "us_simple_applicability", "applicable"), "us_size", "10");
 checkUnlinked(returned);
 category(ORADS.compute(setField(returned, "us_nodule_target", "1")), 5);

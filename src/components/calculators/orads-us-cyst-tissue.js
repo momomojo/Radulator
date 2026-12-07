@@ -2,40 +2,32 @@
 const tissueDefinition = "a mural or septal finding measuring ≥3 mm in height into the cyst lumen, including focal thickening or a calcific protrusion, excluding clot and typical dermoid contents";
 
 export const confirmedCystTissue = [
-  { value: "papillae_1_3_confirmed", unilocularGrade: 4, label: `1–3 true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
-  { value: "papillae_4_plus_confirmed", unilocularGrade: 5, label: `4 or more true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
-  { value: "papillae_threshold_equivocal", unilocularGrade: 5, label: `True papillary projections are present. After assessing the count, fewer than 4 versus 4 or more remains equivocal (e.g., 3 definite and a possible fourth). A true papilla is ${tissueDefinition}, surrounded by fluid on three sides.` },
-  { value: "nonpapillary_confirmed", unilocularGrade: 4, label: `No papillary projections, but a solid component is present (${tissueDefinition})` },
-  { value: "tissue_confirmed", unilocularGrade: null, label: `A solid component is present and papillary count was not assessed (${tissueDefinition})` },
+  { value: "papillae_1_3_confirmed", label: `1–3 true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
+  { value: "papillae_4_plus_confirmed", label: `4 or more true papillary projections (${tissueDefinition}, surrounded by fluid on three sides)` },
+  { value: "papillae_threshold_equivocal", label: `True papillary projections are present. After assessing the count, fewer than 4 versus 4 or more remains equivocal (e.g., 3 definite and a possible fourth). A true papilla is ${tissueDefinition}, surrounded by fluid on three sides.` },
+  { value: "nonpapillary_confirmed", label: `No papillary projections, but a solid component is present (${tissueDefinition})` },
+  { value: "tissue_confirmed", label: `A solid component is present and papillary count was not assessed (${tissueDefinition})` },
 ];
 
-const currentTissue = new Map(confirmedCystTissue.map(option => [option.value, option]));
-// Saved options used a less specific tissue definition. Their count informs conditional care.
-const historicalUnilocularGrades = new Map([["papillary_1_3", 4], ["papillary_4_plus", 5], ["solid", null]]);
-const septatedGradesByColor = new Map([["lesion_1", 4], ["lesion_2", 4], ["lesion_3", 5], ["lesion_4", 5]]);
+const historicalTissue = new Set(["papillary_1_3", "papillary_4_plus", "solid"]);
+export const hasConfirmedTissue = values => confirmedCystTissue.some(option => option.value === values.us_solid_component);
+export const hasIntralesionalColor = values => /^lesion_[1-4]$/.test(values.us_color_score);
 
-export const hasConfirmedTissue = values => currentTissue.has(values.us_solid_component);
-export const hasIntralesionalColor = values => septatedGradesByColor.has(values.us_color_score);
-
-export function cystTissueRisk(values, peritoneum) {
-  const unilocular = values.us_finding === "unilocular";
-  if (!unilocular && values.us_finding !== "multilocular") return null;
-
-  const component = values.us_solid_component;
-  const current = currentTissue.get(component);
-  if (!current && !historicalUnilocularGrades.has(component)) return null;
-
-  const papillaryGrade = current ? current.unilocularGrade : historicalUnilocularGrades.get(component);
-  const morphology = unilocular ? papillaryGrade : septatedGradesByColor.get(values.us_color_score) ?? null;
-  // A saved outer contour describes a primarily solid lesion. Cyst wall calcifications can shadow.
-  const competingSolid = Boolean(values.us_solid_contour);
-  const established = Boolean(current) && !competingSolid;
-
-  let grade = null;
-  if (established) {
-    if (morphology === 5 || peritoneum.qualifyingFindings) grade = 5;
-    else if (peritoneum.clearForCurrentLesion) grade = morphology;
+export function retainedCystTissue(values) {
+  const { us_finding: finding, us_solid_component: component, us_color_score: color } = values;
+  if (!["unilocular", "multilocular"].includes(finding)) return;
+  const confirmed = hasConfirmedTissue(values);
+  if (!confirmed && !historicalTissue.has(component)) return;
+  const evidence = finding === "unilocular"
+    ? "true solid tissue in a unilocular cyst"
+    : "true solid tissue in a bi- or multilocular cyst";
+  let highRiskFinding;
+  if (finding === "unilocular") {
+    if (component === "papillae_threshold_equivocal") highRiskFinding = "true papillary projections in a unilocular cyst with an assessed count equivocal across four (ACR Governing Concept 8)";
+    if (["papillae_4_plus_confirmed", "papillary_4_plus"].includes(component)) highRiskFinding = "four or more true papillary projections in a unilocular cyst";
+  } else if (["lesion_3", "lesion_4", "3", "4"].includes(String(color))) {
+    highRiskFinding = "true solid tissue in a bi- or multilocular cyst with intralesional CS 3–4";
   }
-  const equivocalCount = unilocular && component === "papillae_threshold_equivocal";
-  return { unilocular, morphology, equivocalCount, competingSolid, established, grade };
+  return { evidence, confirmed, highRiskFinding,
+    confirmedHighRisk: confirmed && highRiskFinding && (finding === "unilocular" || hasIntralesionalColor(values)) };
 }

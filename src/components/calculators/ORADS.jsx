@@ -26,20 +26,21 @@ import {
   resolvedScope,
   retainNumberedSizeDecision,
   retainUSExamContext,
+  retainUSLesionFinding,
   scopeDescriptorApplies,
   scopeDescriptorIds,
   scopeReviewContext,
   simpleApplicability,
   simplePeritonealFields,
   technicalScopeResolution,
-  unilocularManagementRow,
-  usesLesionColorScore,
   usesScopedUSExam,
 } from "./orads-simple-ovarian-cyst.js";
 
 const cystDescriptors = scopeDescriptorIds;
-const lesionFindingFields = ["us_finding", "us_simple_applicability", unilocularManagementRow.id, ...cystDescriptors];
-const newLesionFields = ["us_nodule_target", ...lesionFindingFields];
+const priorLesionFindings = "us_prior_lesion_findings";
+const genericUnilocularRow = "us_unilocular_management_row";
+const newLesionFields = ["us_finding", "us_simple_applicability", genericUnilocularRow, ...cystDescriptors];
+const legacyUSDescriptors = vals => vals.modality === "us" && !isSimpleUS(vals) && !hasUSExamContext(vals);
 const canNumberUSLesion = vals => vals.modality === "us" &&
   (usesScopedUSExam(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number));
 const needsFirstLesionAction = vals => canNumberUSLesion(vals) && !lesionNumber(vals.us_lesion_number) &&
@@ -54,11 +55,15 @@ const newUnnumberedContext = (vals, id, next) => !lesionNumber(vals.us_lesion_nu
 const keepDescriptorHistory = id => (vals, next) => newUnnumberedContext(vals, id, next) ? retainUSExamContext(vals, true) : undefined;
 const clearOnDescriptorChange = id => (vals, next) => {
   if (!descriptorChanged(vals, id, next)) return [];
-  if (newUnnumberedContext(vals, id, next)) return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target", unilocularManagementRow.id];
-  if (vals[id] && resolvedScope(vals.us_simple_applicability) && !(id === "us_size" && retainNumberedSizeDecision(vals, next))) {
-    return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target", unilocularManagementRow.id];
+  const number = lesionNumber(vals.us_lesion_number);
+  const source = lesionNumber(vals.us_nodule_target);
+  const clear = [genericUnilocularRow];
+  if (source && (!number || number === source)) clear.push("us_nodule_target");
+  const keepsScope = id === "us_size" && retainNumberedSizeDecision(vals, next);
+  if (newUnnumberedContext(vals, id, next) || (vals[id] && resolvedScope(vals.us_simple_applicability) && !keepsScope)) {
+    clear.push("us_simple_applicability", "us_scope_decision_target");
   }
-  return ["us_nodule_target", unilocularManagementRow.id].filter(key => vals[key]);
+  return clear.filter(key => vals[key]);
 };
 
 function clearOnPrimaryChange(vals, next) {
@@ -66,11 +71,44 @@ function clearOnPrimaryChange(vals, next) {
   if (vals.us_finding === next || (!wasScoped && !isSimpleFinding(next))) return [];
   // The scoped observations belong to the same US exam and survive a change of lesion description.
   // Earlier combined answers remain available as history in the scoped assessment.
-  const scoped = ["us_simple_applicability", "us_simple_age", "us_nodule_target", unilocularManagementRow.id];
-  if (vals.us_menopausal === "uncertain_or_uterus_absent") scoped.push("us_menopausal");
+  const scoped = ["us_simple_applicability", genericUnilocularRow];
   if (!isSimpleFinding(next)) return [...scoped, ...cystDescriptors];
   const descriptors = vals.us_finding === "simple_cyst" ? cystDescriptors.filter(id => id !== "us_size") : cystDescriptors;
   return [...scoped, ...descriptors];
+}
+
+function lesionDescription(vals) {
+  const description = ORADS.fields.flatMap(field => {
+    const value = vals[field.id];
+    if (!value || (field.id !== "us_finding" && !cystDescriptors.includes(field.id))) return [];
+    if (field.id === "us_size") return Number(value) > 0 && Number.isFinite(Number(value)) ? [`${value} cm`] : [];
+    const code = String(value);
+    const localizedScore = field.id === "us_color_score" && /^lesion_[1-4]$/.test(code);
+    const option = field.opts.find(item => item.value === (localizedScore ? code.slice(-1) : code)) ||
+      (field.id === "us_solid_component" && confirmedCystTissue.find(item => item.value === code));
+    if (!option) return [];
+    if (field.id === "us_finding") return [value === "simple_ovarian_cyst" ? "Confirmed simple ovarian cyst" : option.label];
+    const earlier = (field.id === "us_solid_component" && ["papillary_1_3", "papillary_4_plus", "solid"].includes(value)) ||
+      (field.id === "us_color_score" && /^[1-4]$/.test(value));
+    return [`${earlier ? "Earlier " : ""}${field.label}: ${option.label}${localizedScore ? " within the lesion" : ""}`];
+  });
+  if (vals.us_finding === "simple_cyst") description.unshift("Earlier simple cyst description (ovarian origin and simple features unconfirmed)");
+  if (vals.us_unilocular_management_row === "generic_confirmed") description.push("Generic unilocular cyst row was confirmed");
+  if (vals.us_unilocular_management_row === "classic_possible") description.push("Typical benign diagnosis was possible or the applicable row was uncertain");
+  return description.join(". ");
+}
+
+function retainOnPrimaryChange(vals, next) {
+  if (vals.us_finding === next || !(isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals))) return;
+  const context = retainUSExamContext(vals);
+  if (!vals.us_finding) return context;
+  return { ...context, [priorLesionFindings]: retainUSLesionFinding(vals, lesionDescription(vals)) };
+}
+
+function changeUSLesionNumber(vals, next, action) {
+  const updates = identifyUSLesion(vals, next, action);
+  if (!updates || !vals.us_finding || action === "assign_current") return updates;
+  return { ...updates, [priorLesionFindings]: retainUSLesionFinding(vals, lesionDescription(vals)) };
 }
 
 export const ORADS = {
@@ -122,7 +160,7 @@ Key concepts:
       type: "radio",
       clearOnChange: (vals, next) => {
         if (vals.modality === next) return [];
-        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || hasUSExamContext(vals) || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_exam_context || vals.us_scope_history || vals.us_scope_decision_target || vals.us_unnumbered_context) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_exam_context", "us_scope_history", "us_scope_decision_target", "us_unnumbered_context"];
+        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || hasUSExamContext(vals) || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_exam_context || vals.us_scope_history || vals.us_scope_decision_target || vals.us_unnumbered_context || vals[priorLesionFindings]) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_exam_context", "us_scope_history", "us_scope_decision_target", "us_unnumbered_context", priorLesionFindings, genericUnilocularRow];
         return vals.peritoneal || vals.us_peritoneal ? ["peritoneal", "us_peritoneal"] : [];
       },
       opts: [
@@ -142,9 +180,8 @@ Key concepts:
       clearOnChange: (vals, next) => {
         if (vals.modality !== "us" || vals.study_complete === next) return [];
         if (["no", "us_simple_technical"].includes(vals.study_complete) && next === "yes") return newLesionFields;
-        const clear = next === "us_simple_technical" ? [...lesionFindingFields] : [];
+        const clear = next === "us_simple_technical" ? [...newLesionFields] : [];
         if (resolvedScope(vals.us_simple_applicability) || (!lesionNumber(vals.us_lesion_number) && hasScopeToReview(vals))) clear.push("us_simple_applicability");
-        if (vals.us_nodule_target) clear.push("us_nodule_target");
         return clear;
       },
       opts: [
@@ -156,14 +193,14 @@ Key concepts:
 
     // ========== ULTRASOUND FIELDS ==========
     {
-      updatesOnChange: identifyUSLesion,
+      updatesOnChange: changeUSLesionNumber,
       id: "us_lesion_number", label: "Lesion number on this ultrasound examination", type: "number", min: 1, step: 1,
       subLabel: "Use a different positive whole number for each lesion. Changing a lesion’s number starts a separate assessment and clears its details. The exam’s ascites and nodules are retained.",
       showIf: vals => canNumberUSLesion(vals) && !needsFirstLesionAction(vals),
       clearOnChange: (vals, next) => {
         const previous = lesionNumber(vals.us_lesion_number);
         if (previous === lesionNumber(next)) return [];
-        return [...(previous ? newLesionFields : ["us_nodule_target"]), "us_first_lesion_number", "us_first_lesion_action"];
+        return [...(previous ? newLesionFields : []), "us_first_lesion_number", "us_first_lesion_action"];
       },
     },
     {
@@ -179,11 +216,11 @@ Key concepts:
         { value: "assign_current", label: "Number the current lesion and keep its entered details" },
         { value: "new_target", label: "Start a different lesion and clear the current lesion’s details" },
       ],
-      clearOnChange: (vals, action) => action === "new_target" && lesionNumber(vals.us_first_lesion_number) ? newLesionFields : ["us_nodule_target"],
+      clearOnChange: (vals, action) => action === "new_target" && lesionNumber(vals.us_first_lesion_number) ? newLesionFields : [],
       updatesOnChange: (vals, action) => {
         const number = lesionNumber(vals.us_first_lesion_number);
         if (!number || !needsFirstLesionAction(vals) || !["assign_current", "new_target"].includes(action)) return;
-        return { ...identifyUSLesion(vals, number, action), us_lesion_number: String(number), us_first_lesion_number: "" };
+        return { ...changeUSLesionNumber(vals, number, action), us_lesion_number: String(number), us_first_lesion_number: "" };
       },
     },
 
@@ -193,7 +230,7 @@ Key concepts:
       label: "Menopausal Status",
       type: "radio",
       clearOnChange: (vals, next) => isSimpleUS(vals) && vals.us_menopausal !== next ? ["us_simple_age"] : [],
-      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
+      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes" && !isReclassifiedUS(vals),
       opts: [
         { value: "premenopausal", label: "Premenopausal" },
         { value: "postmenopausal", label: "Postmenopausal" },
@@ -213,8 +250,7 @@ Key concepts:
       label: "Primary US Finding",
       type: "radio",
       clearOnChange: clearOnPrimaryChange,
-      updatesOnChange: (vals, next) => vals.us_finding !== next && (isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals))
-        ? retainUSExamContext(vals, true) : undefined,
+      updatesOnChange: retainOnPrimaryChange,
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes",
       opts: [
         {
@@ -254,9 +290,8 @@ Key concepts:
       label: "Lesion Size (cm)",
       type: "number",
       showIf: (vals) =>
-        vals.modality === "us" &&
-        vals.us_finding &&
-        vals.us_finding !== "normal" && (!isSimpleUS(vals) || vals.study_complete === "yes"),
+        (isSimpleUS(vals) && vals.study_complete === "yes") ||
+        (legacyUSDescriptors(vals) && vals.us_finding && vals.us_finding !== "normal"),
     },
 
     // US INNER WALL (for cystic lesions)
@@ -267,46 +302,27 @@ Key concepts:
       label: "Inner Wall/Septation Morphology",
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" &&
-        (vals.us_finding === "unilocular" ||
-          vals.us_finding === "multilocular"),
+        legacyUSDescriptors(vals) && ["unilocular", "multilocular"].includes(vals.us_finding),
       opts: [
         { value: "smooth", label: "Smooth" },
         { value: "irregular", label: "Irregular" },
       ],
     },
 
-    {
-      id: "us_cyst_tissue_definition",
-      label: "How to measure a cyst wall or septal finding",
-      type: "derived",
-      showIf: vals => isReclassifiedUS(vals) && ["unilocular", "multilocular"].includes(vals.us_finding),
-      derive: () => "Measure height from the base into the cyst. Flat calcification can have a smooth margin. A protrusion under 3 mm is wall or septal irregularity. A focal thickening or protrusion of at least 3 mm counts as a solid component, including a calcific protrusion when typical dermoid features are absent. Count papillary projections only when fluid surrounds the projection on three sides.",
-    },
-
     // US SOLID COMPONENT
     {
       id: "us_solid_component",
       updatesOnChange: keepDescriptorHistory("us_solid_component"),
-      clearOnChange: (vals, next) => {
-        const clear = clearOnDescriptorChange("us_solid_component")(vals, next);
-        return isReclassifiedUS(vals) && vals.us_solid_component !== next && vals.us_color_score
-          ? [...clear, "us_color_score"] : clear;
-      },
+      clearOnChange: clearOnDescriptorChange("us_solid_component"),
       label: "Solid Component (≥3mm)",
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" &&
-        (vals.us_finding === "unilocular" ||
-          vals.us_finding === "multilocular"),
+        legacyUSDescriptors(vals) && ["unilocular", "multilocular"].includes(vals.us_finding),
       opts: [
         { value: "none", label: "None" },
-        ...[
-          { value: "papillary_1_3", label: "Papillary projections (1-3)" },
-          { value: "papillary_4_plus", label: "Papillary projections (≥4)" },
-          { value: "solid", label: "Solid component present" },
-        ].map(option => ({ ...option, showIf: vals => !isReclassifiedUS(vals) })),
-        ...confirmedCystTissue.map(({ value, label }) => ({ value, label, showIf: isReclassifiedUS })),
+        { value: "papillary_1_3", label: "Papillary projections (1-3)" },
+        { value: "papillary_4_plus", label: "Papillary projections (≥4)" },
+        { value: "solid", label: "Solid component present" },
       ],
     },
 
@@ -317,7 +333,7 @@ Key concepts:
       clearOnChange: clearOnDescriptorChange("us_solid_contour"),
       label: "Solid Lesion Outer Contour",
       type: "radio",
-      showIf: (vals) => vals.modality === "us" && vals.us_finding === "solid",
+      showIf: (vals) => legacyUSDescriptors(vals) && vals.us_finding === "solid",
       opts: [
         { value: "smooth", label: "Smooth" },
         { value: "irregular", label: "Irregular" },
@@ -332,14 +348,12 @@ Key concepts:
       label: "Color Score (Doppler Vascularity)",
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" && !isSimpleUS(vals) && scopeDescriptorApplies(vals, "us_color_score") &&
+        legacyUSDescriptors(vals) &&
         (vals.us_finding === "multilocular" ||
           vals.us_finding === "solid" ||
           (vals.us_solid_component && vals.us_solid_component !== "none")),
-      opts: ["No", "Minimal", "Moderate", "Very strong"].flatMap((flow, i) => [
-        { value: String(i + 1), label: `CS ${i + 1} - ${flow} flow`, showIf: vals => !usesLesionColorScore(vals) },
-        { value: `lesion_${i + 1}`, label: `CS ${i + 1} - ${flow} flow within the lesion (exclude adjacent ovarian flow)${i === 2 ? ". Choose CS 3 if the assessed score is equivocal between CS 2 and CS 3. Leave the score blank if flow was not assessed." : ""}`, showIf: usesLesionColorScore },
-      ]),
+      opts: ["No", "Minimal", "Moderate", "Very strong"].map((flow, i) =>
+        ({ value: String(i + 1), label: `CS ${i + 1} - ${flow} flow` })),
     },
 
     // US ACOUSTIC SHADOWING (for solid)
@@ -350,7 +364,7 @@ Key concepts:
       label: "Acoustic Shadowing",
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "us" &&
+        legacyUSDescriptors(vals) &&
         vals.us_finding === "solid" &&
         vals.us_solid_contour === "smooth",
       opts: [
@@ -452,7 +466,6 @@ Key concepts:
       ],
     },
 
-    unilocularManagementRow,
     ...simplePeritonealFields,
 
     // ========== COMMON FIELD ==========
@@ -487,19 +500,7 @@ Key concepts:
     const retainedUS = hasUSExamContext(vals) || peritoneal === "present" || peritoneal === "yes";
     if (usesScopedUSExam(vals) || (modality === "us" && !hasLegacyUSFinding(vals.us_finding) && retainedUS)) return assessSimpleOvarianCyst(vals);
 
-    if (hasUSExamContext(vals)) {
-      const descriptors = ORADS.fields.filter(field =>
-        (field.id === "us_finding" || cystDescriptors.includes(field.id)) && vals[field.id] && field.showIf(vals));
-      const lesion = descriptors.flatMap(field => {
-        if (field.id === "us_size") return Number(vals.us_size) > 0 && Number.isFinite(Number(vals.us_size)) ? [`${vals.us_size} cm`] : [];
-        const option = field.opts.find(item => item.value === String(vals[field.id]));
-        if (!option) return [];
-        if (field.id === "us_finding") return [option.label];
-        const earlier = option.showIf && !option.showIf(vals);
-        return [`${earlier ? "Earlier " : ""}${field.label}: ${option.label}`];
-      }).join(". ");
-      return assessReclassifiedUS(vals, lesion);
-    }
+    if (hasUSExamContext(vals)) return assessReclassifiedUS(vals, lesionDescription(vals));
 
     // Category 0: Incomplete
     if (study_complete === "no") {
