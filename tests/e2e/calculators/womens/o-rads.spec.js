@@ -837,22 +837,54 @@ test.describe("ACR O-RADS Calculator", () => {
       for (const pattern of withheld) await expect(result(page)).not.toContainText(pattern);
     });
 
-    test("editing the linked simple cyst size requires confirmation of the nodule attribution", async ({ page, context, browserName }) => {
+    test("a diameter-only correction preserves attributed nodules and oncology care for the same numbered cyst", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
-      await simple(page, "premenopausal", "8");
+      await simple(page, "premenopausal", "10");
       await separateFindings(page, "none", "lesion_attributed");
-      await matchNodulesToTarget(page);
-      await calculate(page);
-      await expect(result(page)).toContainText(/category pending/i);
-      await page.locator("#us_size").fill("10");
-      await expect(page.locator("#us_peritoneal_nodules-lesion_attributed")).toBeChecked();
-      await expect(page.locator("#us_nodule_target")).toHaveValue("");
-      await calculate(page);
-      await checkReports(page, context, [/category pending/i, /nodules/i, /US 3 by cyst morphology/i, /within 6 months/i], [/O-RADS Category:|referral to gynecologic oncologist/i]);
-      await matchNodulesToTarget(page);
+      await matchNodulesToTarget(page, "1");
       await calculate(page);
       await expect(result(page)).toContainText("O-RADS US 5 -");
-      await expect(result(page)).toContainText(/gynecologic oncologist.*imaging per gynecologic oncology protocol/i);
+
+      await page.locator("#us_size").fill("10.1");
+      await expect(page.locator("#us_lesion_number")).toHaveValue("1");
+      await expect(page.locator("#us_nodule_target")).toHaveValue("1");
+      await expect(page.locator("#us_simple_applicability-applicable")).toBeChecked();
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 5 -/i, /assessed lesion number:\s*1/i, /simple ovarian cyst 10\.1 cm/i,
+        /nodules attributed on imaging to this adnexal lesion/i, /gynecologic oncologist/i, /imaging per gynecologic oncology protocol/i,
+      ], [/category pending|Conditional cyst plan:|12 months|within 6 months/i]);
+
+      await page.locator("#us_size").fill("8");
+      await expect(page.locator("#us_nodule_target")).toHaveValue("1");
+      await calculate(page);
+      await expect(result(page)).toContainText(/category pending/i);
+      await expect(result(page)).toContainText(/nodules attributed on imaging to this adnexal lesion/i);
+      await expect(result(page)).toContainText(/specialist.*review/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:|O-RADS US 5 -/i);
+    });
+
+    test("assessment of a second cyst retains the first lesion's oncology care established by ascites", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await identifyLesion(page, "1");
+      await separateFindings(page, "qualifying_unexplained", "none");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
+      await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
+
+      await identifyLesion(page, "2");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("8");
+      await expect(page.locator("#us_ascites-qualifying_unexplained")).toBeChecked();
+      await expect(page.locator("#us_peritoneal_nodules-none")).toBeChecked();
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i, /simple ovarian cyst 8 cm/i,
+        /qualifying ascites.{0,90}no other identified cause/i, /no peritoneal nodules seen/i,
+        /separate lesion referral:.{0,120}earlier assessment of lesion #1.{0,120}gynecologic oncology referral and protocol imaging/i,
+      ], [/O-RADS US 5 -|Referral to gynecologic oncologist\./i]);
     });
 
     for (const action of ["assign_current", "new_target"]) {

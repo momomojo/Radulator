@@ -1031,13 +1031,31 @@ function checkUnlinked(state) {
   assert.match(report["Peritoneal findings"], /nodules/i);
   assert.match(Object.values(report).join(" "), /(?:reconfirm|reassess|confirm|unresolved|determine).{0,100}(?:lesion|target|attribution|relationship)/i);
 }
-const revised = setField(linkedCyst, "us_size", "10");
-checkUnlinked(revised);
-assert.match(ORADS.compute(revised)["Morphology assessment"], /US 3\b/);
-const confirmed = setField(revised, "us_nodule_target", "1");
+const confirmed = setField(setField(linkedCyst, "us_size", "10"), "us_nodule_target", "1");
 category(ORADS.compute(confirmed), 5);
-category(ORADS.compute(setField(confirmed, "us_size", "10")), 5);
-category(ORADS.compute(setField(revised, "us_ascites", "qualifying_unexplained")), 5);
+const correctedDiameter = setField(confirmed, "us_size", "10.1");
+const correctedReport = ORADS.compute(correctedDiameter);
+category(correctedReport, 5);
+assert.equal(correctedReport["Assessed lesion number"], "1");
+assert.match(correctedReport.Lesion, /10\.1 cm/i);
+assert.match(correctedReport["Peritoneal findings"], /nodules.*this adnexal lesion.*lesion #1/i);
+requireOncology(correctedReport.Management);
+const emptiedDiameter = setField(correctedDiameter, "us_size", "");
+pending(ORADS.compute(emptiedDiameter));
+const retypedReport = ORADS.compute(setField(emptiedDiameter, "us_size", "10.1"));
+category(retypedReport, 5);
+assert.match(retypedReport["Peritoneal findings"], /nodules.*this adnexal lesion.*lesion #1/i);
+requireOncology(retypedReport.Management);
+const smallerReport = ORADS.compute(setField(correctedDiameter, "us_size", "8"));
+pending(smallerReport);
+assert.match(smallerReport["Morphology assessment"], /US 2\b/);
+assert.match(smallerReport["Peritoneal findings"], /nodules.*this adnexal lesion.*lesion #1/i);
+assert.match(smallerReport.Management, /specialist/i);
+assert.doesNotMatch(smallerReport.Management, /oncology protocol/i);
+const unidentifiedSource = setField(setField(confirmed, "us_nodule_target", ""), "us_size", "10.1");
+checkUnlinked(unidentifiedSource);
+assert.match(ORADS.compute(unidentifiedSource)["Morphology assessment"], /US 3\b/);
+category(ORADS.compute(setField(unidentifiedSource, "us_ascites", "qualifying_unexplained")), 5);
 
 // The next lesion may share all descriptors and the same diameter. Its numerical
 // reference comes from the examination, independent of the former lesion's appearance.
@@ -1053,6 +1071,56 @@ assert.equal(separateNodules["Assessed lesion number"], "2");
 assert.match(separateNodules["Peritoneal findings"], /attributed on imaging to lesion #1.*current assessment is for lesion #2/i);
 assert.match([separateNodules.Management, separateNodules["Separate peritoneal care"]].join(" "),
   /assess lesion #1.*nodules separately from lesion #2/i);
+// Unexplained ascites establishes its own qualifying basis for referral on the
+// first lesion, even when no nodules are seen. The next lesion has its own plan.
+const firstWithAscites = setField(setField(confirmed, "us_peritoneal_nodules", "none"),
+  "us_ascites", "qualifying_unexplained");
+const firstAscitesReport = ORADS.compute(firstWithAscites);
+category(firstAscitesReport, 5);
+requireOncology(firstAscitesReport.Management);
+function assessSecondCyst(first) {
+  const next = setField(first, "us_lesion_number", "2");
+  const defined = setField(setField(next, "us_finding", "simple_ovarian_cyst"), "us_size", "8");
+  return setField(defined, "us_simple_applicability", "applicable");
+}
+const secondWithAscites = assessSecondCyst(firstWithAscites);
+const secondAscitesReport = ORADS.compute(secondWithAscites);
+category(secondAscitesReport, 2);
+assert.equal(secondAscitesReport["Assessed lesion number"], "2");
+assert.match(secondAscitesReport["Peritoneal findings"], /qualifying ascites.*no other identified cause.*no peritoneal nodules/i);
+actionFor(secondAscitesReport.Management, /ascites/i, consider);
+assert.match(secondAscitesReport["Conditional cyst plan"], /US 2.*12 months/i);
+assert.doesNotMatch(secondAscitesReport.Management, /oncology protocol/i);
+assert.match(secondAscitesReport["Separate lesion referral"], /lesion #1[^.]*oncology[^.]*protocol imaging/i);
+assert.match(secondAscitesReport["Separate lesion referral"], /review|arrange|refer/i);
+const separateAscitesReport = ORADS.compute(setField(secondWithAscites, "us_ascites", "qualifying_other_cause"));
+category(separateAscitesReport, 2);
+assert.equal(separateAscitesReport["Separate lesion referral"], undefined);
+actionFor(separateAscitesReport["Separate peritoneal care"], /ascites/i, independent);
+
+// Referrals based on lesion #1 morphology also remain separate from the
+// independently established surveillance plan for #2.
+const firstWithClearPeritoneum = setField(confirmed, "us_peritoneal_nodules", "none");
+const firstRestoredPapillae = { ...setField(firstWithClearPeritoneum, "us_finding", "unilocular"),
+  us_solid_component: "papillae_4_plus_confirmed" };
+const firstWithPapillae = setField(firstRestoredPapillae, "us_simple_applicability", "diagnostic_adnexal");
+const firstPapillaryReport = ORADS.compute(firstWithPapillae);
+reassessment(firstPapillaryReport);
+requireOncology(referralText(firstPapillaryReport));
+category(ORADS.compute(firstWithClearPeritoneum), 3);
+for (const [first, referral] of [
+  [firstWithPapillae, /lesion #1[^.]*oncology[^.]*protocol imaging/i],
+  [firstWithClearPeritoneum, /lesion #1[^.]*gynecologist evaluation/i],
+]) {
+  const report = ORADS.compute(assessSecondCyst(first));
+  category(report, 2);
+  assert.equal(report["Assessed lesion number"], "2");
+  assert.match(report.Management, /ultrasound in 12 months/i);
+  assert.doesNotMatch(report.Management, /oncology|gynecologist|protocol/i);
+  assert.match(report["Separate lesion referral"], referral);
+  assert.match(report["Separate lesion referral"], /review|arrange|refer/i);
+}
+
 // GC3 assigns the score and surveillance to the assessed lesion. Nodules
 // attributed to another numbered lesion still require separate assessment.
 for (const [size, grade] of [["8", 2], ["10", 3]]) {
@@ -1127,10 +1195,15 @@ const reassessLinked = ORADS.compute(setField(reclassified, "us_simple_applicabi
 reassessment(reassessLinked);
 assert.match(reassessLinked["Peritoneal findings"], /nodules.*this adnexal lesion.*lesion #1/i);
 actionFor(reassessLinked["Separate peritoneal care"], /nodules/i, /specialist/i);
-const returned = setField(setField(setField(reclassified, "us_finding", "simple_ovarian_cyst"),
-  "us_simple_applicability", "applicable"), "us_size", "10");
-checkUnlinked(returned);
-category(ORADS.compute(setField(returned, "us_nodule_target", "1")), 5);
+const returned = setField(setField(reclassified, "us_finding", "simple_ovarian_cyst"), "us_size", "8");
+const unconfirmedReturn = ORADS.compute(returned);
+pending(unconfirmedReturn);
+assert.match(unconfirmedReturn.Management, /eligib|applicab|appropriate/i);
+const confirmedReturn = ORADS.compute(setField(returned, "us_simple_applicability", "applicable"));
+pending(confirmedReturn);
+assert.match(confirmedReturn["Morphology assessment"], /US 2\b/);
+assert.match(confirmedReturn["Peritoneal findings"], /nodules.*this adnexal lesion.*lesion #1/i);
+assert.match(confirmedReturn.Management, /specialist/i);
 
 for (const scope of ["pid", "no_assessable_target", "uncertain", undefined]) {
   const report = ORADS.compute(scope ? setField(seenNodules, "us_simple_applicability", scope) : seenNodules);

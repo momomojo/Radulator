@@ -58,7 +58,8 @@ const clearOnDescriptorChange = id => (vals, next) => {
   const number = lesionNumber(vals.us_lesion_number);
   const source = lesionNumber(vals.us_nodule_target);
   const clear = [genericUnilocularRow];
-  if (source && (!number || number === source)) clear.push("us_nodule_target");
+  const numberedDiameterCorrection = id === "us_size" && number;
+  if (source && (!number || number === source) && !numberedDiameterCorrection) clear.push("us_nodule_target");
   const keepsScope = id === "us_size" && retainNumberedSizeDecision(vals, next);
   if (newUnnumberedContext(vals, id, next) || (vals[id] && resolvedScope(vals.us_simple_applicability) && !keepsScope)) {
     clear.push("us_simple_applicability", "us_scope_decision_target");

@@ -291,6 +291,39 @@ export const simplePeritonealFields = [
   },
 ];
 
+function qualifyingPeritonealObservations(vals, linked) {
+  return [
+    vals.us_ascites === "qualifying_unexplained" && "unexplained qualifying ascites",
+    vals.us_peritoneal_nodules === "unexplained" && "unexplained peritoneal nodules",
+    linked && "peritoneal nodules attributed to this lesion",
+  ].filter(Boolean);
+}
+
+function separateLesionReferrals(vals, current, source) {
+  const latestAssessments = new Set();
+  const referrals = new Map();
+  const exclusions = previousScopes(vals).filter(row => row.disposition !== "corrected");
+  const linkedSource = vals.us_peritoneal_nodules === "lesion_attributed" && source;
+  for (const row of previousLesionFindings(vals).reverse()) {
+    const { lesion } = row;
+    if (!lesion || lesion === current || exclusions.some(exclusion => lesionNumber(exclusion.lesion) === lesion)) continue;
+    if (latestAssessments.has(lesion)) continue;
+    if (row.confirmedMorphology) latestAssessments.add(lesion);
+    const linked = linkedSource === lesion;
+    const qualifying = qualifyingPeritonealObservations(vals, linked);
+    const supportedOncology = row.oncology && (row.oncologyMorphology ||
+      (row.oncologyPeritoneal ? row.oncologyPeritoneal.some(finding => qualifying.includes(finding)) : linked));
+    if (supportedOncology) referrals.set(lesion, "gynecologic oncology referral and protocol imaging");
+    else if (row.consultation) referrals.set(lesion, "gynecologic oncology consultation");
+    else if (row.gynecology) referrals.set(lesion, "gynecologist evaluation");
+    if (referrals.has(lesion)) {
+      latestAssessments.add(lesion);
+    }
+  }
+  return [...referrals].map(([lesion, referral]) =>
+    `The earlier assessment of lesion #${lesion} supported ${referral}. Review that documented referral separately.`).join(" ");
+}
+
 function peritonealFindings(vals) {
   const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
   const fluidLabel = fluid === "cul_de_sac_only" ? "Fluid confined to the cul-de-sac (below the O-RADS ascites threshold)"
@@ -318,11 +351,8 @@ function peritonealFindings(vals) {
       notes.push("Reconfirm ascites and peritoneal nodules separately");
     }
   }
-  const qualifyingFindings = [
-    fluid === "qualifying_unexplained" && "unexplained qualifying ascites",
-    nodules === "unexplained" && "unexplained peritoneal nodules",
-    linked && "peritoneal nodules attributed to this lesion",
-  ].filter(Boolean).join(" and ");
+  const qualifying = qualifyingPeritonealObservations(vals, linked);
+  const qualifyingFindings = qualifying.join(" and ");
   const clearFluid = ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(fluid);
   const nodulesClearForCurrentLesion = ["none", "other_cause"].includes(nodules) || otherLesion;
   const fluidActions = {
@@ -342,12 +372,10 @@ function peritonealFindings(vals) {
       : "Reconcile the peritoneal nodules with the interpreting clinician and confirm which lesion they are attributed to.",
   };
   const noduleCare = Object.hasOwn(noduleActions, nodules) ? noduleActions[nodules] : "Clarify whether peritoneal nodules are present and evaluate their cause if confirmed.";
-  const earlierSourceReferral = nodules === "lesion_attributed" && source && source !== current &&
-    previousLesionFindings(vals).some(row => row.lesion === source && row.oncology)
-    ? `The earlier assessment of lesion #${source} supported gynecologic oncology referral and protocol imaging. Review that documented referral separately.` : "";
-  const peritonealCare = [fluidCare, noduleCare, earlierSourceReferral].filter(Boolean).join(" ");
-  return { current, otherLesion, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion: clearFluid && nodulesClearForCurrentLesion,
-    observation: notes.join(". ") + ".", peritonealCare };
+  const peritonealCare = [fluidCare, noduleCare].filter(Boolean).join(" ");
+  const separateReferral = separateLesionReferrals(vals, current, source);
+  return { current, otherLesion, qualifying, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion: clearFluid && nodulesClearForCurrentLesion,
+    observation: notes.join(". ") + ".", peritonealCare, ...(separateReferral && { separateReferral }) };
 }
 
 function excludedReport(vals, outstanding, info, peritonealCare) {
@@ -395,15 +423,19 @@ const hasConfirmedLargeUnilocular = vals => vals.us_finding === "unilocular" &&
   vals.us_unilocular_management_row === "generic_confirmed" && vals.us_inner_wall === "smooth" &&
   vals.us_solid_component === "none" && positiveNumber(vals.us_size) >= 10 && !vals.us_solid_contour;
 
-function referralBasis(vals, qualifyingFindings) {
+function confirmedSimpleMorphology(vals) {
+  return vals.us_finding === "simple_ovarian_cyst" && Number.isFinite(positiveNumber(vals.us_size)) && !simpleMorphologyConflict(vals);
+}
+
+function referralBasis(vals, qualifying) {
   const tissue = retainedCystTissue(vals);
-  const simple = vals.us_finding === "simple_ovarian_cyst" && positiveNumber(vals.us_size) >= 10 && !simpleMorphologyConflict(vals);
+  const simple = confirmedSimpleMorphology(vals) && positiveNumber(vals.us_size) >= 10;
   const largeUnilocular = hasConfirmedLargeUnilocular(vals);
   const competingContour = tissue && vals.us_solid_contour;
   const confirmedTissue = tissue?.confirmed && !competingContour;
 
-  if (tissue?.confirmedHighRisk) return { oncology: tissue.highRiskFinding };
-  if (qualifyingFindings && (simple || largeUnilocular || confirmedTissue)) return { oncology: qualifyingFindings };
+  if (tissue?.confirmedHighRisk) return { oncology: tissue.highRiskFinding, oncologyMorphology: true };
+  if (qualifying.length && (simple || largeUnilocular || confirmedTissue)) return { oncology: qualifying.join(" and "), oncologyPeritoneal: qualifying };
   if (confirmedTissue) return { consultation: tissue.evidence };
   if (simple || largeUnilocular) return { gynecology: simple ? "the earlier confirmed simple ovarian cyst measuring at least 10 cm"
     : "the confirmed large smooth unilocular cyst without a solid component" };
@@ -412,16 +444,17 @@ function referralBasis(vals, qualifyingFindings) {
 
 export function retainUSLesionFinding(vals, description) {
   const { eligible } = scopeAssessment(vals);
-  const referral = eligible ? referralBasis(vals, peritonealFindings(vals).qualifyingFindings) : {};
+  const qualifying = eligible ? peritonealFindings(vals).qualifying : [];
+  const referral = eligible ? referralBasis(vals, qualifying) : {};
+  const confirmedMorphology = eligible && (confirmedSimpleMorphology(vals) || Boolean(referral.oncology || referral.consultation || referral.gynecology));
   const history = previousLesionFindings(vals);
   const sameFinding = row => row.finding === vals.us_finding && sameScopeTarget(row, vals);
   if (!scopeDescriptorIds.some(id => vals[id]) && history.some(sameFinding)) return history;
   const sameObservation = row => sameFinding(row) && row.description === description &&
-    ["oncology", "consultation", "gynecology"].every(key => row[key] === referral[key]);
-  if (history.some(sameObservation)) return history;
+    Boolean(row.confirmedMorphology) === confirmedMorphology && ["oncology", "consultation", "gynecology"].every(key => row[key] === referral[key]);
   const lesion = lesionNumber(vals.us_lesion_number);
-  return [...history, { lesion, ...(!lesion && { context: unnumberedContext(vals) }),
-    finding: vals.us_finding, description, ...referral }];
+  return [...history.filter(row => !sameObservation(row)), { lesion, ...(!lesion && { context: unnumberedContext(vals) }),
+    finding: vals.us_finding, description, ...(confirmedMorphology && { confirmedMorphology }), ...referral }];
 }
 
 function earlierReferrals(history) {
@@ -459,13 +492,15 @@ function conditionalReferrals(vals, tissue, qualifyingFindings, clearForCurrentL
 }
 
 export function assessReclassifiedUS(vals, lesion) {
-  const { current, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare } = peritonealFindings(vals);
+  const { current, qualifying, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare, separateReferral } = peritonealFindings(vals);
   const { eligible, earlier, outstanding } = scopeAssessment(vals);
   const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
   const previous = earlierReferrals(history);
   const info = { ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
     ...(history.length && { "Earlier lesion assessment": [...new Set(history.map(row => row.description))].join(". ") }),
-    ...(earlier && { "Earlier target assessment": earlier }), "Peritoneal findings": observation, Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
+    ...(earlier && { "Earlier target assessment": earlier }), "Peritoneal findings": observation,
+    ...(separateReferral && { "Separate lesion referral": separateReferral }),
+    Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
   const earlierCare = [previous.oncology, previous.consultation].filter(Boolean).join(" ");
   if (!eligible) {
     const excluded = excludedReport(vals, outstanding, info, peritonealCare);
@@ -477,7 +512,7 @@ export function assessReclassifiedUS(vals, lesion) {
       ...(previous.gynecology && { "Lesion referral": previous.gynecology }), ...(earlierCare && { "Gynecologic oncology care": earlierCare }),
       _severity: "warning" };
   }
-  const { oncology, consultation, gynecology } = referralBasis(vals, qualifyingFindings);
+  const { oncology, consultation, gynecology } = referralBasis(vals, qualifying);
   const tissue = retainedCystTissue(vals);
   const oncologyCare = [
     oncology ? `The confirmed finding of ${oncology} supports oncology care. ${highRiskPlan}` : earlierCare,
@@ -501,10 +536,11 @@ export function assessReclassifiedUS(vals, lesion) {
 
 export function assessSimpleOvarianCyst(vals) {
   const { current, otherLesion, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion,
-    observation, peritonealCare } = peritonealFindings(vals);
+    observation, peritonealCare, separateReferral } = peritonealFindings(vals);
   const { earlier, eligible, outstanding } = scopeAssessment(vals);
   const info = { ...(earlier && { "Earlier target assessment": earlier }), ...(current && { "Assessed lesion number": String(current) }),
-    "Peritoneal findings": observation, Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
+    "Peritoneal findings": observation, ...(separateReferral && { "Separate lesion referral": separateReferral }),
+    Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
   const anatomy = technicalTarget(vals);
   if (anatomy) info["Technical target"] = anatomy.label;
   const pending = reason => ({ Assessment: "Final O-RADS US category pending", ...info,
