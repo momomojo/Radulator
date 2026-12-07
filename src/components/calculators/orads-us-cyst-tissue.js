@@ -29,5 +29,5 @@ export function retainedCystTissue(values) {
     highRiskFinding = "true solid tissue in a bi- or multilocular cyst with intralesional CS 3–4";
   }
   return { evidence, confirmed, highRiskFinding,
-    confirmedHighRisk: confirmed && highRiskFinding && (finding === "unilocular" || hasIntralesionalColor(values)) };
+    confirmedHighRisk: confirmed && !values.us_solid_contour && highRiskFinding && (finding === "unilocular" || hasIntralesionalColor(values)) };
 }

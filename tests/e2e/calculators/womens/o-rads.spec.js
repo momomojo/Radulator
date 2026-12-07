@@ -777,33 +777,52 @@ test.describe("ACR O-RADS Calculator", () => {
       for (const pattern of withheld) await expect(result(page)).not.toContainText(pattern);
     });
 
+    async function restorePapillaryObservation(page, contour) {
+      // Earlier scoped assessments can contain descriptors that this handoff form no longer collects.
+      await page.locator("#modality-us").evaluate((node, contour) => {
+        const key = Object.keys(node).find(name => name.startsWith("__reactFiber$"));
+        for (let fiber = node[key]; fiber; fiber = fiber.return) {
+          const app = fiber.memoizedProps?.value;
+          const stamp = app?.vals?.us_scope_decision_target;
+          if (app?.active === "orads" && stamp?.diagnosticEligibility && typeof app.batchUpdateFields === "function") {
+            const descriptors = { us_solid_component: "papillae_4_plus_confirmed", ...(contour && { us_solid_contour: contour }) };
+            app.batchUpdateFields({
+              ...descriptors,
+              us_scope_decision_target: { ...stamp, descriptors: { ...stamp.descriptors, ...descriptors } },
+            });
+            return;
+          }
+        }
+        throw new Error("Could not restore the former papillary observation");
+      }, contour);
+    }
+
     test("a restored high-risk observation remains actionable without a new score", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "8");
       await identifyLesion(page, "1");
       await separateFindings(page);
       await selectReclassified(page, "unilocular");
-      // This descriptor is present in older scoped assessments. The handoff form does not collect it.
-      await page.locator("#modality-us").evaluate(node => {
-        const key = Object.keys(node).find(name => name.startsWith("__reactFiber$"));
-        for (let fiber = node[key]; fiber; fiber = fiber.return) {
-          const app = fiber.memoizedProps?.value;
-          const stamp = app?.vals?.us_scope_decision_target;
-          if (app?.active === "orads" && stamp?.diagnosticEligibility && typeof app.batchUpdateFields === "function") {
-            const tissue = "papillae_4_plus_confirmed";
-            app.batchUpdateFields({
-              us_solid_component: tissue,
-              us_scope_decision_target: { ...stamp, descriptors: { ...stamp.descriptors, us_solid_component: tissue } },
-            });
-            return;
-          }
-        }
-        throw new Error("Could not restore the former papillary observation");
-      });
+      await restorePapillaryObservation(page, "");
       await calculate(page);
       await checkReports(page, context, [
         reassessment, /papillary projections/i, /gynecologic oncolog/i, /imaging.{0,90}protocol/i,
       ], withheld);
+    });
+
+    test("a restored papillary finding with a competing solid contour requires prompt reconciliation", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "8");
+      await identifyLesion(page, "1");
+      await separateFindings(page);
+      await selectReclassified(page, "unilocular");
+      await restorePapillaryObservation(page, "smooth");
+      await calculate(page);
+      await checkReports(page, context, [
+        reassessment, /no peritoneal fluid seen/i, /no peritoneal nodules seen/i,
+        /competing solid finding:.{0,220}promptly reconcile both observations/i,
+        /gynecologic oncology care:\s*if reassessment confirms four or more true papillary projections in a unilocular cyst, promptly refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
+      ], [...withheld, /the confirmed finding.{0,220}supports oncology care|referral to gynecologic oncologist\./i]);
     });
 
     test("same-target reassessment retains gynecology referral for the earlier 10 cm assessment", async ({ page, context, browserName }) => {
@@ -895,6 +914,29 @@ test.describe("ACR O-RADS Calculator", () => {
         /qualifying ascites with a confirmed separate cause/i, /follow-up ultrasound in 12 months/i,
         /separate lesion referral:.{0,120}earlier assessment of lesion #1 supported gynecologist evaluation/i,
       ], [/O-RADS US 5 -|gynecologic oncolog|protocol imaging/i]);
+    });
+
+    test("an unnumbered cyst's established oncology referral survives starting a distinct numbered lesion", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await separateFindings(page, "qualifying_unexplained", "none");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 5 -/i);
+      await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
+      await expect(result(page)).not.toContainText(/assessed lesion number:/i);
+
+      await page.locator("#us_first_lesion_number").fill("2");
+      await choose(page, "us_first_lesion_action-new_target");
+      await expect(page.locator("#us_finding-simple_ovarian_cyst")).not.toBeChecked();
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("8");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i, /simple ovarian cyst 8 cm/i,
+        /qualifying ascites.{0,90}no other identified cause/i, /no peritoneal nodules seen/i,
+        /separate lesion referral:.{0,120}earlier unnumbered (?:lesion|target).{0,140}10 cm.{0,90}gynecologic oncology referral and protocol imaging/i,
+      ], [/O-RADS US 5 -|referral to gynecologic oncologist\./i]);
     });
 
     for (const action of ["assign_current", "new_target"]) {

@@ -304,27 +304,35 @@ function supportedOncologyBasis(record, qualifying, linked) {
   return (record.oncologyMorphology || linked) && record.oncology;
 }
 
-function separateLesionReferrals(vals, current, source) {
+function referralTarget(row) {
+  const lesion = lesionNumber(row.lesion);
+  if (lesion) return `lesion-${lesion}`;
+  const context = row.lesion === null && lesionNumber(row.context);
+  return context ? `unnumbered-${context}` : "";
+}
+
+function separateLesionReferrals(vals, source) {
   const latestAssessments = new Set();
-  const referrals = new Map();
-  const exclusions = previousScopes(vals).filter(row => row.disposition !== "corrected");
+  const referrals = [];
+  const exclusions = new Set(previousScopes(vals).filter(row => row.disposition !== "corrected").map(referralTarget));
   const linkedSource = vals.us_peritoneal_nodules === "lesion_attributed" && source;
   for (const row of previousLesionFindings(vals).reverse()) {
-    const { lesion } = row;
-    if (!lesion || lesion === current || exclusions.some(exclusion => lesionNumber(exclusion.lesion) === lesion)) continue;
-    if (latestAssessments.has(lesion)) continue;
-    if (row.confirmedMorphology) latestAssessments.add(lesion);
-    const linked = linkedSource === lesion;
+    const target = referralTarget(row);
+    if (!target || sameScopeTarget(row, vals) || exclusions.has(target) || latestAssessments.has(target)) continue;
+    const linked = Boolean(linkedSource && linkedSource === lesionNumber(row.lesion));
     const qualifying = qualifyingPeritonealObservations(vals, linked);
-    if (supportedOncologyBasis(row, qualifying, linked)) referrals.set(lesion, "gynecologic oncology referral and protocol imaging");
-    else if (row.consultation) referrals.set(lesion, "gynecologic oncology consultation");
-    else if (row.gynecology) referrals.set(lesion, "gynecologist evaluation");
-    if (referrals.has(lesion)) {
-      latestAssessments.add(lesion);
+    let referral;
+    if (supportedOncologyBasis(row, qualifying, linked)) referral = "gynecologic oncology referral and protocol imaging";
+    else if (row.consultation) referral = "gynecologic oncology consultation";
+    else if (row.gynecology) referral = "gynecologist evaluation";
+    if (row.confirmedMorphology || referral) latestAssessments.add(target);
+    if (referral) {
+      const label = row.lesion ? `The earlier assessment of lesion #${row.lesion}`
+        : `The assessment of the earlier unnumbered lesion (${row.description})`;
+      referrals.push(`${label} supported ${referral}. Review that documented referral separately.`);
     }
   }
-  return [...referrals].map(([lesion, referral]) =>
-    `The earlier assessment of lesion #${lesion} supported ${referral}. Review that documented referral separately.`).join(" ");
+  return referrals.join(" ");
 }
 
 function peritonealFindings(vals) {
@@ -376,7 +384,7 @@ function peritonealFindings(vals) {
   };
   const noduleCare = Object.hasOwn(noduleActions, nodules) ? noduleActions[nodules] : "Clarify whether peritoneal nodules are present and evaluate their cause if confirmed.";
   const peritonealCare = [fluidCare, noduleCare].filter(Boolean).join(" ");
-  const separateReferral = separateLesionReferrals(vals, current, source);
+  const separateReferral = separateLesionReferrals(vals, source);
   return { current, linked, otherLesion, qualifying, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion: clearFluid && nodulesClearForCurrentLesion,
     observation: notes.join(". ") + ".", peritonealCare, ...(separateReferral && { separateReferral }) };
 }
@@ -482,14 +490,14 @@ function conditionalReferrals(vals, tissue, qualifyingFindings, clearForCurrentL
     findings.push(`If a primarily solid lesion is confirmed with very strong intralesional flow (CS 4), ${conditionalHighRiskCare}.`);
   }
   if (tissue?.highRiskFinding && !tissue.confirmedHighRisk) {
-    findings.push(`If ${tissue.highRiskFinding} is confirmed for this lesion, ${conditionalHighRiskCare}.`);
-  }
-  if (tissue && (!tissue.confirmed || vals.us_solid_contour) && !tissue.confirmedHighRisk) {
+    const timing = vals.us_solid_contour ? "promptly " : "";
+    findings.push(`If reassessment confirms ${tissue.highRiskFinding}, ${timing}${conditionalHighRiskCare}.`);
+  } else if (tissue && (!tissue.confirmed || vals.us_solid_contour)) {
     findings.push(`If ${tissue.evidence} is confirmed, arrange gynecologic oncology consultation or evaluation by a gynecologic oncologist.`);
   }
   if (qualifyingFindings && vals.us_finding !== "normal") {
     findings.push(`If reassessment confirms O-RADS US 3–5 morphology with ${qualifyingFindings}, ${conditionalHighRiskCare}. For US 1 or 2 morphology, investigate other causes.`);
-  } else if (!clearForCurrentLesion && tissue?.confirmed && !tissue.confirmedHighRisk) {
+  } else if (!clearForCurrentLesion && tissue?.confirmed && !vals.us_solid_contour && !tissue.confirmedHighRisk) {
     findings.push(`Clarify the qualifying peritoneal findings. If unexplained qualifying ascites or peritoneal nodules are confirmed for this lesion, ${conditionalHighRiskCare}.`);
   }
   return findings;
@@ -531,7 +539,7 @@ export function assessReclassifiedUS(vals, lesion) {
       qualifyingFindings && "If a normal ovary or physiologic finding is confirmed, investigate other causes of the peritoneal findings."].filter(Boolean).join(" ")
     : "Reassess the lesion with the interpreting clinician using the ACR O-RADS US lexicon and assessment table. Determine management from the reassessed morphology and peritoneal findings.";
   return { Assessment: "O-RADS US reassessment required", ...info, Management: next,
-    ...(conflictingContour && { "Competing solid finding": "A saved outer contour conflicts with the current cyst description. Reconcile both observations for this lesion." }),
+    ...(conflictingContour && { "Competing solid finding": "A saved outer contour conflicts with the current cyst description. Promptly reconcile both observations for this lesion with the interpreting clinician." }),
     ...(referral && !oncology && { "Lesion referral": referral }),
     ...(oncologyCare && { "Gynecologic oncology care": oncologyCare }),
     ...(peritonealCare && { "Separate peritoneal care": peritonealCare }),

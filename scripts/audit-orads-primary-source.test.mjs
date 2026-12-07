@@ -589,6 +589,31 @@ const newAssessment = ORADS.compute(setField(enteredNewTarget, "us_simple_applic
 category(newAssessment, 2);
 assert.equal(newAssessment["Assessed lesion number"], "2");
 assert.match(newAssessment.Lesion, /8 cm/i);
+
+// Explicitly starting a different lesion must preserve actionable care for an
+// earlier assessment even when the clinician did not number that target.
+const unnumberedWithAscites = setField(setField(setField(initialCyst, "us_size", "10"),
+  "us_ascites", "qualifying_unexplained"), "us_peritoneal_nodules", "none");
+const unnumberedAscitesReport = ORADS.compute(unnumberedWithAscites);
+category(unnumberedAscitesReport, 5);
+assert.equal(unnumberedAscitesReport["Assessed lesion number"], undefined);
+requireOncology(unnumberedAscitesReport.Management);
+const nextNumber = setField(unnumberedWithAscites, "us_first_lesion_number", "2");
+const newLesionAfterAscites = setField(nextNumber, "us_first_lesion_action", "new_target");
+const separateEight = setField(setField(setField(newLesionAfterAscites, "us_finding", "simple_ovarian_cyst"),
+  "us_size", "8"), "us_simple_applicability", "applicable");
+const separateEightReport = ORADS.compute(separateEight);
+category(separateEightReport, 2);
+assert.equal(separateEightReport["Assessed lesion number"], "2");
+assert.match(separateEightReport["Conditional cyst plan"], /US 2.*12 months/i);
+actionFor(separateEightReport.Management, /ascites/i, consider);
+assert.doesNotMatch(separateEightReport.Management, /oncology|protocol/i);
+assert.match(separateEightReport["Separate lesion referral"] ?? "",
+  /earlier unnumbered (?:target|lesion).*10 cm.*oncology.*protocol imaging/i);
+assert.match(separateEightReport["Separate lesion referral"], /review|arrange/i);
+assert.match(newAssessment["Separate lesion referral"], /earlier unnumbered (?:target|lesion).*gynecologist evaluation/i);
+assert.doesNotMatch(newAssessment["Separate lesion referral"], /oncology|protocol/i);
+
 // Reclassifying the same lesion keeps each observation actionable without
 // reusing its simple-cyst category or surveillance interval.
 function reassessment(report) {
@@ -662,6 +687,32 @@ const remeasuredReport = ORADS.compute(remeasuredPapillae);
 reassessment(remeasuredReport);
 assert.match(remeasuredReport.Lesion, /8\.2 cm/i);
 requireOncology(referralText(remeasuredReport));
+assert.match(remeasuredReport["Gynecologic oncology care"], /^the confirmed finding.*papillary/i);
+
+// Confirming diagnostic eligibility does not reconcile competing tissue
+// descriptions. Keep the possible escalation actionable and conditional.
+function assessConflictingPapillae(previous) {
+  const unilocular = setField(previous, "us_finding", "unilocular");
+  return ORADS.compute(setField({ ...unilocular, us_solid_component: "papillae_4_plus_confirmed",
+    us_solid_contour: "smooth" }, "us_simple_applicability", "diagnostic_adnexal"));
+}
+const disputedMorphology = assessConflictingPapillae(lowRiskLarge);
+reassessment(disputedMorphology);
+assert.match(disputedMorphology.Lesion, /4 or more true papillary/i);
+assert.match(disputedMorphology["Competing solid finding"], /contour.*conflicts/i);
+assert.match(disputedMorphology["Competing solid finding"], /promptly reconcile/i);
+const conditionalPapillaryReferral = /\bif (?=[^.!?]*four or more)(?=[^.!?]*confirm)[^.!?]*refer/i;
+const conditionalOncology = disputedMorphology["Gynecologic oncology care"];
+assert.match(conditionalOncology ?? "", conditionalPapillaryReferral);
+assert.match(conditionalOncology, /promptly refer/i);
+assert.doesNotMatch(conditionalOncology, /the confirmed finding|[.!?]\s*(?:refer|arrange)/i);
+requireOncology(conditionalOncology);
+
+const disputedAfterReferral = assessConflictingPapillae(largeSimple);
+reassessment(disputedAfterReferral);
+assert.match(disputedAfterReferral["Gynecologic oncology care"], /earlier assessment[^.!?]*supported[^.!?]*oncology[^.!?]*protocol imaging/i);
+assert.match(disputedAfterReferral["Gynecologic oncology care"], conditionalPapillaryReferral);
+
 const distinctLesion = setField(setField(setField(sameLesion, "us_lesion_number", "2"), "us_finding", "solid"),
   "us_simple_applicability", "diagnostic_adnexal");
 const distinctReport = ORADS.compute(distinctLesion);
@@ -699,7 +750,7 @@ const historicalPapillae = { ...setField(priorSimple, "us_finding", "unilocular"
   us_solid_component: "papillary_4_plus" };
 const uncertainTissue = ORADS.compute(setField(historicalPapillae, "us_simple_applicability", "diagnostic_adnexal"));
 reassessment(uncertainTissue);
-assert.match(referralText(uncertainTissue), /if .*four or more .*confirmed for this lesion/i);
+assert.match(referralText(uncertainTissue), conditionalPapillaryReferral);
 requireOncology(referralText(uncertainTissue));
 
 // Governing Concepts 1–3 define scope and separate lesion assessment. A change of
