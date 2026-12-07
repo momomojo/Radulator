@@ -832,6 +832,45 @@ test.describe("ACR O-RADS Calculator", () => {
       await checkReports(page, context, [/O-RADS US 4 -/, /gynecologic oncolog/i, /(?:ultrasound|US) specialist|specialist ultrasound/i, /O-RADS MRI score/i]);
     });
 
+    test("a diameter-only correction retains US 5 for the same numbered papillary lesion", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      const enterPapillaryMorphology = async diameter => {
+        await choose(page, "us_finding-unilocular");
+        await page.locator("#us_size").fill(diameter);
+        await choose(page, "us_inner_wall-smooth");
+        await choose(page, "us_solid_component-papillae_4_plus_confirmed");
+      };
+      await simple(page, "premenopausal", "8");
+      await separateFindings(page);
+      await identifyLesion(page, "1");
+      await enterPapillaryMorphology("8");
+      await choose(page, "us_simple_applicability-diagnostic_adnexal");
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
+
+      await choose(page, "us_peritoneal_nodules-lesion_attributed");
+      await matchNodulesToTarget(page);
+      await calculate(page);
+      const linked = /nodules attributed on imaging to this adnexal lesion/i;
+      await expect(result(page)).toContainText(linked);
+      await page.locator("#us_size").fill("8.2");
+      await expect(page.locator("#us_lesion_number")).toHaveValue("1");
+      await expect(page.locator("#us_nodule_target")).toHaveValue("");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 5 -/, /Assessed lesion number:\s*1\b/i, /8\.2 cm/i, /papillary projections/i,
+        /gynecologic oncologist/i, /imaging per gynecologic oncology protocol/i,
+        /reconfirm whether that attribution applies/i, managementContext,
+      ], [linked, /category pending|within 6 months|12 months/i]);
+
+      await identifyLesion(page, "2");
+      await enterPapillaryMorphology("8.2");
+      await expect(page.locator("#us_simple_applicability-diagnostic_adnexal")).not.toBeChecked();
+      await calculate(page);
+      await expect(result(page)).toContainText(/Assessed lesion number:\s*2/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:|gynecologic oncologist/i);
+    });
+
     async function restoreSolidContour(page, contour) {
       // The current cyst form hides this historical descriptor.
       await page.locator("#modality-us").evaluate((node, value) => {

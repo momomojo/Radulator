@@ -663,6 +663,41 @@ for (const [component, baseline] of [["papillae_1_3_confirmed", 4], ["papillae_4
   noLesionDirectedAdvice(excluded);
   assert.match(excluded.Management, /ectopic pregnancy/i);
 }
+// Correcting the size of the same numbered lesion retains its diagnostic scope.
+// The peritoneal link and a different lesion still require independent confirmation.
+const papillaryTarget = setField(setField(priorLesion, "us_peritoneal_nodules", "none"), "us_finding", "unilocular");
+const fourPapillaeAt = (state, diameter) => setField(setField(setField(state, "us_size", diameter),
+  "us_inner_wall", "smooth"), "us_solid_component", "papillae_4_plus_confirmed");
+const initialPapillarySize = setField(fourPapillaeAt(papillaryTarget, "8"), "us_simple_applicability", "diagnostic_adnexal");
+const correctedPapillarySize = setField(initialPapillarySize, "us_size", "8.2");
+assert.equal(correctedPapillarySize.us_size, "8.2");
+for (const state of [initialPapillarySize, correctedPapillarySize]) {
+  const assessment = ORADS.compute(state);
+  category(assessment, 5);
+  assert.equal(assessment["Assessed lesion number"], "1");
+  assert.match(assessment.Lesion, /papillary projections/i);
+  requireOncology(assessment.Management);
+}
+assert.match(ORADS.compute(correctedPapillarySize).Lesion, /8\.2 cm/i);
+const papillaryNodules = setField(setField(initialPapillarySize, "us_peritoneal_nodules", "lesion_attributed"), "us_nodule_target", "1");
+assert.match(ORADS.compute(papillaryNodules)["Peritoneal findings"], /nodules attributed on imaging to this adnexal lesion/i);
+const papillaryUnlinked = setField(papillaryNodules, "us_size", "8.2");
+assert.ok(!papillaryUnlinked.us_nodule_target);
+const papillaryUnlinkedReport = ORADS.compute(papillaryUnlinked);
+category(papillaryUnlinkedReport, 5);
+requireOncology(papillaryUnlinkedReport.Management);
+assert.match(papillaryUnlinkedReport["Peritoneal findings"], /reconfirm whether that attribution applies/i);
+const differentPapillaryTarget = setField(papillaryNodules, "us_lesion_number", "2");
+assert.ok(!differentPapillaryTarget.us_size && !differentPapillaryTarget.us_solid_component &&
+  !differentPapillaryTarget.us_simple_applicability && !differentPapillaryTarget.us_scope_decision_target &&
+  !differentPapillaryTarget.us_nodule_target);
+const secondPapillaryTarget = fourPapillaeAt(setField(differentPapillaryTarget, "us_finding", "unilocular"), "8.2");
+noLesionDirectedAdvice(ORADS.compute(secondPapillaryTarget));
+const secondPapillaryReport = ORADS.compute(setField(secondPapillaryTarget, "us_simple_applicability", "diagnostic_adnexal"));
+category(secondPapillaryReport, 5);
+assert.equal(secondPapillaryReport["Assessed lesion number"], "2");
+requireOncology(secondPapillaryReport.Management);
+
 // A competing primarily solid contour still needs reconciliation. The two
 // independent triggers must both stay in the conditional management sentence.
 const confirmedPapillae = setField(setField(nextLesion, "us_solid_component", "papillae_4_plus_confirmed"), "us_simple_applicability", "diagnostic_adnexal");
@@ -869,7 +904,8 @@ for (const [fluid, nodules, source, qualifies] of [
   if (source === "2") assert.match(report["Peritoneal findings"], /lesion #2.*lesion #1/i);
 }
 for (const [diameter, meetsSize] of [["9.99", false], ["10", true]]) {
-  let revised = setField(setField(largeCyst, "us_size", diameter), "us_simple_applicability", "diagnostic_adnexal");
+  let revised = setField(largeCyst, "us_size", diameter);
+  assert.equal(revised.us_simple_applicability, "diagnostic_adnexal");
   assert.ok(!revised.us_unilocular_management_row);
   assert.doesNotMatch(ORADS.compute(revised)["Lesion management"], /US 3 by .*morphology|within 6 months/i);
   if (meetsSize) revised = setField(revised, "us_unilocular_management_row", "generic_confirmed");

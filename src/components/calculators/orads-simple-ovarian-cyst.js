@@ -152,6 +152,18 @@ function matchesScopeTarget(vals, target, stamp) {
     Object.entries(stamp.descriptors || {}).every(([id, value]) => !scopeDescriptorApplies(vals, id) || target.descriptors[id] === value);
 }
 
+// A diameter correction does not change a numbered diagnostic target.
+export function retainNumberedSizeDecision(vals, next) {
+  const stamp = vals.us_scope_decision_target;
+  if (vals.modality !== "us" || vals.study_complete !== "yes" || !stamp ||
+    !lesionNumber(vals.us_lesion_number) || !resolvedScope(vals.us_simple_applicability) ||
+    !scopeAssessment(vals).eligible) return;
+  const descriptors = { ...stamp.descriptors };
+  if (next === "" || next == null) delete descriptors.us_size;
+  else descriptors.us_size = Number(next);
+  return { ...stamp, descriptors };
+}
+
 function scopeAssessment(vals) {
   const history = scopeRecords(vals);
   const anatomy = technicalTarget(vals);

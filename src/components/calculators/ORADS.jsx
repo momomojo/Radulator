@@ -24,6 +24,7 @@ import {
   lesionNumber,
   menopauseRule,
   resolvedScope,
+  retainNumberedSizeDecision,
   retainUSExamContext,
   scopeDescriptorApplies,
   scopeDescriptorIds,
@@ -54,7 +55,9 @@ const keepDescriptorHistory = id => (vals, next) => newUnnumberedContext(vals, i
 const clearOnDescriptorChange = id => (vals, next) => {
   if (!descriptorChanged(vals, id, next)) return [];
   if (newUnnumberedContext(vals, id, next)) return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target", unilocularManagementRow.id];
-  if (vals[id] && resolvedScope(vals.us_simple_applicability)) return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target", unilocularManagementRow.id];
+  if (vals[id] && resolvedScope(vals.us_simple_applicability) && !(id === "us_size" && retainNumberedSizeDecision(vals, next))) {
+    return ["us_nodule_target", "us_simple_applicability", "us_scope_decision_target", unilocularManagementRow.id];
+  }
   return ["us_nodule_target", unilocularManagementRow.id].filter(key => vals[key]);
 };
 
@@ -240,7 +243,13 @@ Key concepts:
     // US CYST SIZE
     {
       id: "us_size",
-      updatesOnChange: keepDescriptorHistory("us_size"),
+      updatesOnChange: (vals, next) => {
+        const history = keepDescriptorHistory("us_size")(vals, next);
+        if (history) return history;
+        if (!descriptorChanged(vals, "us_size", next)) return;
+        const stamp = retainNumberedSizeDecision(vals, next);
+        if (stamp) return { us_scope_decision_target: stamp };
+      },
       clearOnChange: clearOnDescriptorChange("us_size"),
       label: "Lesion Size (cm)",
       type: "number",
