@@ -1323,6 +1323,42 @@ for (const [nodules, source, beforeAscites, afterAscites, reason] of [
 // peritoneal observations can first be documented while another lesion is active.
 const firstWithoutPeritonealFindings = setField(firstWithAscites, "us_ascites", "none");
 category(ORADS.compute(firstWithoutPeritonealFindings), 3);
+// Revising the morphology suspends the old simple plan, but the documented
+// referral belongs to the earlier assessment of the same numbered lesion.
+for (const [earlier, grade, action] of [
+  [firstWithoutPeritonealFindings, 3, /gynecologist evaluation/i],
+  [firstWithAscites, 5, /gynecologic oncology referral and protocol imaging/i],
+]) {
+  const established = ORADS.compute(earlier);
+  category(established, grade);
+  assert.match(established.Management, grade === 3 ? action : /referral.*oncolog.*protocol/i);
+  for (const [morphology, observation] of [
+    ["septations_present", /complete or incomplete septation/i],
+    ["septations_uncertain", /septations cannot be reliably assessed/i],
+  ]) {
+    const revised = setField(earlier, "us_simple_morphology", morphology);
+    const report = ORADS.compute(revised);
+    pending(report);
+    assert.equal(report["Assessed lesion number"], "1");
+    assert.equal(report["Conditional cyst plan"], undefined);
+    assert.match(report.Management, observation);
+    assert.doesNotMatch(report.Management, /(?:in|within) (?:6|12) months|no routine imaging|oncology protocol/i);
+    const earlierCare = report["Earlier lesion referral"] ?? "";
+    assert.match(earlierCare, action);
+    assert.match(earlierCare, /historical.*reconcile/i);
+
+    const next = ORADS.compute(assessSecondCyst(revised));
+    category(next, 2);
+    assert.equal(next["Assessed lesion number"], "2");
+    assert.doesNotMatch(next.Management, /gynecologist evaluation|oncology protocol/i);
+    assert.match(grade === 3 ? next.Management : next["Conditional cyst plan"], /ultrasound in 12 months/i);
+    const separate = next["Separate lesion referral"] ?? "";
+    assert.match(separate, /lesion #1/i);
+    assert.match(separate, observation);
+    assert.match(separate, action);
+    assert.match(separate, /historical.*reconcile/i);
+  }
+}
 const earlierSmall = setField(firstWithoutPeritonealFindings, "us_size", "8");
 const earlierExcluded = setField(firstWithoutPeritonealFindings, "us_simple_applicability", "ectopic");
 const ascitesReferral = /unexplained qualifying ascites/i;

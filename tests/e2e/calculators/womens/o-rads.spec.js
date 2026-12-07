@@ -126,10 +126,17 @@ test.describe("ACR O-RADS Calculator", () => {
     const managementContext = /Management context:\s*Initial management guidance is for average-risk patients without acute symptoms/i;
     const calculate = page => page.getByRole("button", { name: "Calculate", exact: true }).click();
 
-    async function simple(page, menopause, size, applicability = "applicable") {
+    const confirmSimpleMorphology = page => choose(page, "us_simple_morphology-confirmed_v2022_no_septa");
+
+    async function chooseSimpleCyst(page, morphology = "confirmed_v2022_no_septa") {
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      if (morphology) await choose(page, "us_simple_morphology-" + morphology);
+    }
+
+    async function simple(page, menopause, size, applicability = "applicable", morphology) {
       await choose(page, "modality-us");
       await choose(page, "study_complete-yes");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page, morphology);
       if (menopause) await choose(page, `us_menopausal-${menopause}`);
       if (applicability) await choose(page, "us_simple_applicability-" + applicability);
       await page.locator("#us_size").fill(size);
@@ -177,11 +184,78 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
+    for (const [size, uncomplicatedPlan] of [
+      ["4", /no routine imaging follow-up/i],
+      ["8", /follow-up ultrasound in 12 months/i],
+    ]) {
+      test(`a ${size} cm cyst needs explicit confirmation of no complete or incomplete septations`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await simple(page, "premenopausal", size, "applicable", "");
+        await separateFindings(page);
+        const confirmation = page.locator('label[for="us_simple_morphology-confirmed_v2022_no_septa"]');
+        const present = page.locator('label[for="us_simple_morphology-septations_present"]');
+        await expect(confirmation).toContainText(/no (?:complete or incomplete|incomplete or complete) septa/i);
+        await expect(present).toContainText(/complete.{0,45}incomplete|incomplete.{0,45}complete/i);
+
+        await calculate(page);
+        const noSimplePlan = [/O-RADS Category:|Malignancy Risk:|Conditional cyst plan:|12 months|within 6 months|no routine imaging follow-up/i];
+        const pending = /final O-RADS US category pending/i;
+        await checkReports(page, context, [pending, /confirm.{0,120}(?:septa|simple morphology)/i], noSimplePlan);
+
+        await confirmation.click();
+        await calculate(page);
+        await checkReports(page, context, [/O-RADS US 2 - Almost Certainly Benign/i, uncomplicatedPlan]);
+
+        await choose(page, "us_peritoneal_nodules-unexplained");
+        for (const morphology of ["septations_present", "septations_uncertain"]) {
+          await choose(page, "us_simple_morphology-" + morphology);
+          await calculate(page);
+          const nextAction = morphology === "septations_present"
+            ? /complete or incomplete septation is recorded.{0,120}characterize the cyst beyond the simple ovarian cyst pathway/i
+            : /septations cannot be reliably assessed.{0,110}reassess the cyst/i;
+          await checkReports(page, context, [
+            pending, nextAction, /nodules with no other identified cause/i,
+            /(?:evaluate|investigate|clarify|review).{0,100}(?:peritoneal )?nodules/i,
+          ], noSimplePlan);
+        }
+      });
+    }
+
+    test("recording a septation keeps the earlier 10 cm gynecology referral as separate history", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await identifyLesion(page, "1");
+      await separateFindings(page);
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 3 -/i);
+      await expect(result(page)).toContainText(/gynecologist evaluation/i);
+
+      await choose(page, "us_simple_morphology-septations_present");
+      await calculate(page);
+      const historicalReferral = /gynecologist evaluation.{0,150}10 cm.{0,75}historical advice/i;
+      await checkReports(page, context, [
+        /final O-RADS US category pending/i, /complete or incomplete septation is recorded/i,
+        /earlier lesion referral:.{0,45}gynecologist evaluation/i, historicalReferral,
+      ], [/O-RADS Category:|O-RADS US 3 -|Malignancy Risk:|Conditional cyst plan:|within 6 months|12 months/i]);
+
+      await identifyLesion(page, "2");
+      await chooseSimpleCyst(page);
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("8");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i,
+        /\bLesion:\s*Simple ovarian cyst 8 cm/i, /\bManagement:\s*Follow-up ultrasound in 12 months/i,
+        /separate lesion referral:.{0,120}lesion #1.{0,75}prompt reconciliation/i,
+        /complete or incomplete septation.{0,95}recorded/i, historicalReferral,
+      ], [/O-RADS US 3 -|within 6 months|\bManagement:\s*Gynecologist evaluation/i]);
+    });
+
     test("diagnostic eligibility confirms the current cyst and intended malignancy risk assessment", async ({ page }) => {
       await simple(page, "premenopausal", "8", "");
       await separateFindings(page);
       const diagnosticScope = page.locator('label[for="us_simple_applicability-applicable"]');
-      await expect(diagnosticScope).toContainText(/confirm.*current diagnostic simple ovarian cyst.*intended to assess this cyst.s malignancy risk/i);
+      await expect(diagnosticScope).toContainText(/confirm.*current target is an ovarian cyst.*diagnostic examination is intended to assess its malignancy risk/i);
       await expect(diagnosticScope).not.toContainText(/expected|unseen|not visualized/i);
       await expect(page.locator('label[for="us_simple_applicability-technical_expected_ovary"]')).toHaveCount(0);
       await calculate(page);
@@ -213,6 +287,7 @@ test.describe("ACR O-RADS Calculator", () => {
         }
       }
       await page.locator("#us_size").fill("3");
+      await confirmSimpleMorphology(page);
       await calculate(page);
       await expect(result(page)).toContainText("O-RADS US 2 -");
       await page.locator("#us_simple_age").fill("50");
@@ -230,10 +305,12 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate(page);
       await expect(result(page)).not.toContainText("O-RADS Category:");
       await page.locator("#us_size").fill("3");
+      await confirmSimpleMorphology(page);
       await calculate(page);
       await expect(result(page)).toContainText(/menopaus/i);
       await expect(result(page)).not.toContainText("O-RADS Category:");
       await page.locator("#us_size").fill("4");
+      await confirmSimpleMorphology(page);
       await calculate(page);
       await expect(result(page)).toContainText("O-RADS US 2 -");
       await expect(result(page)).toContainText(/menopaus/i);
@@ -257,7 +334,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "study_complete-yes");
       await choose(page, "us_finding-unilocular");
       await choose(page, "peritoneal-none");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-applicable");
       await page.locator("#us_size").fill("10");
       await expect(page.locator("#peritoneal-none")).toHaveCount(0);
@@ -358,7 +435,7 @@ test.describe("ACR O-RADS Calculator", () => {
 
         await choose(page, "study_complete-yes");
         await expect(page.locator(`#us_simple_applicability-${target}`)).toHaveCount(0);
-        await choose(page, "us_finding-simple_ovarian_cyst");
+        await chooseSimpleCyst(page);
         await page.locator("#us_size").fill("10");
         await calculate(page);
         await expect(result(page)).not.toContainText(/O-RADS Category:|Malignancy Risk:/i);
@@ -424,7 +501,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.locator("#us_simple_applicability-technical_expected_ovary")).toBeChecked();
       await choose(page, "us_simple_applicability-pid");
       await choose(page, "study_complete-yes");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_menopausal-premenopausal");
       await page.locator("#us_size").fill("8");
       await expect(page.locator('label[for="us_simple_applicability-diagnostic_corrected_applicable"]')).toHaveCount(0);
@@ -433,7 +510,9 @@ test.describe("ACR O-RADS Calculator", () => {
         /final O-RADS US category pending/i,
         /earlier target assessment:.{0,160}earlier unnumbered target:.{0,100}pelvic inflammatory disease.{0,100}clinical pathway/i,
         /separate lesion referral:.{0,110}earlier unnumbered lesion.{0,110}confirmed simple ovarian cyst.{0,40}12 cm/i,
-        /current finding of unexplained qualifying ascites support gynecologic oncology referral and protocol imaging/i,
+        /confirm the simple ovarian cyst morphology, including the absence of complete and incomplete septations/i,
+        /if reassessment confirms O-RADS US 3[–-]5 morphology, refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i,
+        /earlier assessment.{0,180}gynecologic oncology referral and protocol imaging.{0,100}this is historical advice/i,
       ], [/O-RADS Category:|O-RADS US not applicable|Malignancy Risk:|explicitly corrected/i]);
     });
 
@@ -575,7 +654,7 @@ test.describe("ACR O-RADS Calculator", () => {
           await choose(page, "us_finding-unilocular");
           await choose(page, "peritoneal-present");
         }
-        if (start === "simple") await choose(page, "us_finding-simple_ovarian_cyst");
+        if (start === "simple") await chooseSimpleCyst(page);
         await choose(page, "us_simple_applicability-" + exclusion);
         if (start === "technical") await choose(page, "study_complete-yes");
         await choose(page, "us_finding-" + next);
@@ -626,7 +705,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await expect(result(page)).toContainText(/ectopic pregnancy/i);
         await expect(result(page)).not.toContainText("O-RADS Category:");
         if (resolution === "different_target_applicable") await identifyLesion(page, "2");
-        await choose(page, "us_finding-simple_ovarian_cyst");
+        await chooseSimpleCyst(page);
         await page.locator("#us_size").fill("10");
         await separateFindings(page);
         await calculate(page);
@@ -684,10 +763,10 @@ test.describe("ACR O-RADS Calculator", () => {
       await identifyLesion(page, "1");
       await choose(page, "us_simple_applicability-ectopic");
       await identifyLesion(page, "2");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-pid");
       await identifyLesion(page, "1");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await page.locator("#us_size").fill("10");
       await separateFindings(page);
       await expect(page.locator("#us_simple_applicability-diagnostic_corrected_applicable")).toBeVisible();
@@ -712,7 +791,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText("O-RADS US 3 -");
 
       await identify("2");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await page.locator("#us_size").fill("10");
       await expect(page.locator("#us_simple_applicability-diagnostic_corrected_applicable")).toHaveCount(0);
       await choose(page, "us_simple_applicability-different_target_applicable");
@@ -723,12 +802,12 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [/address this earlier finding under its own clinical pathway/i]);
 
       await identify("1");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-ectopic");
       await calculate(page);
       await checkReports(page, context, [/not applicable/i, /ectopic pregnancy/i, /clinical pathway/i], [/O-RADS Category:/i]);
       await identify("2");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await page.locator("#us_size").fill("10");
       await choose(page, "us_simple_applicability-different_target_applicable");
       await calculate(page);
@@ -743,7 +822,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await choose(page, "us_finding-normal");
         await page.locator("#us_first_lesion_number").fill("1");
         await choose(page, "us_first_lesion_action-" + action);
-        await choose(page, "us_finding-simple_ovarian_cyst");
+        await chooseSimpleCyst(page);
         await page.locator("#us_size").fill("10");
         await separateFindings(page);
 
@@ -866,7 +945,11 @@ test.describe("ACR O-RADS Calculator", () => {
     });
 
     async function restoreAssessment(page, values, bindDescriptors = false) {
-      if (bindDescriptors) await expect(page.locator("#us_simple_applicability-diagnostic_adnexal")).toBeChecked();
+      if (bindDescriptors) {
+        await expect(page.locator("#us_simple_applicability-diagnostic_adnexal")).toBeChecked();
+        await calculate(page);
+        await expect(result(page)).toContainText(/O-RADS US reassessment required/i);
+      }
       // Previous scoped assessments can contain values the current form does not collect.
       await page.locator("#modality-us").evaluate((node, { values, bindDescriptors }) => {
         const key = Object.keys(node).find(name => name.startsWith("__reactFiber$"));
@@ -962,7 +1045,7 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [...withheld, /the confirmed finding.{0,220}supports oncology care|referral to gynecologic oncologist\./i]);
 
       await identifyLesion(page, "2");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-applicable");
       await page.locator("#us_size").fill("8");
       await calculate(page);
@@ -1058,7 +1141,7 @@ test.describe("ACR O-RADS Calculator", () => {
           ], [...withheld, ...overlappingCare]);
 
           await identifyLesion(page, "2");
-          await choose(page, "us_finding-simple_ovarian_cyst");
+          await chooseSimpleCyst(page);
           await choose(page, "us_simple_applicability-applicable");
           await page.locator("#us_size").fill("8");
           await calculate(page);
@@ -1087,7 +1170,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/gynecologic oncologist/i);
 
       await identifyLesion(page, "2");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await page.locator("#us_size").fill("8");
       await choose(page, "us_simple_applicability-different_target_applicable");
       await calculate(page);
@@ -1172,7 +1255,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
 
       await identifyLesion(page, "2");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-applicable");
       await page.locator("#us_size").fill("8");
       await expect(page.locator("#us_ascites-qualifying_unexplained")).toBeChecked();
@@ -1203,7 +1286,7 @@ test.describe("ACR O-RADS Calculator", () => {
         await expect(result(page)).toContainText(`O-RADS US ${priorGrade} -`);
 
         await identifyLesion(page, "2");
-        await choose(page, "us_finding-simple_ovarian_cyst");
+        await chooseSimpleCyst(page);
         await choose(page, "us_simple_applicability-applicable");
         await page.locator("#us_size").fill("8");
         await choose(page, "us_ascites-qualifying_unexplained");
@@ -1241,7 +1324,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).not.toContainText(/O-RADS Category:|within 6 months/i);
 
       await identifyLesion(page, "2");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-applicable");
       await page.locator("#us_size").fill("8");
       await choose(page, "us_ascites-qualifying_unexplained");
@@ -1266,7 +1349,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/O-RADS US 5 -/i);
 
       await page.locator("#us_lesion_number").clear();
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-applicable");
       await expect(page.locator("#us_nodule_target")).toHaveCount(0);
       await calculate(page);
@@ -1286,7 +1369,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/nodules attributed on imaging to lesion #1/i);
 
       await identifyLesion(page, "1");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await page.locator("#us_size").fill("10");
       await choose(page, "us_simple_applicability-applicable");
       await expect(page.locator("#us_nodule_target")).toHaveValue("1");
@@ -1304,7 +1387,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/O-RADS US 5 -/i);
 
       await page.locator("#us_lesion_number").clear();
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-applicable");
       await page.locator("#us_size").fill("10");
       await page.locator("#us_first_lesion_number").fill("1");
@@ -1321,7 +1404,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await returnToFirst.click();
       await expect(page.locator("#us_lesion_number")).toHaveValue("1");
       await expect(page.locator("#us_finding-simple_ovarian_cyst")).not.toBeChecked();
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await expect(page.locator("#us_size")).toHaveValue("");
       await expect(page.locator("#us_nodule_target")).toHaveValue("1");
       await page.locator("#us_size").fill("11");
@@ -1341,7 +1424,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/referral to gynecologic oncologist/i);
 
       await identifyLesion(page, "2");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-applicable");
       await page.locator("#us_size").fill("8");
       await choose(page, "us_peritoneal_nodules-lesion_attributed");
@@ -1438,14 +1521,14 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.locator("#us_first_lesion_number").fill("2");
       await choose(page, "us_first_lesion_action-new_target");
       await expect(page.locator("#us_finding-simple_ovarian_cyst")).not.toBeChecked();
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-applicable");
       await page.locator("#us_size").fill("8");
       await calculate(page);
       await checkReports(page, context, [
         /O-RADS US 2 - Almost Certainly Benign/i, /assessed lesion number:\s*2/i, /simple ovarian cyst 8 cm/i,
         /qualifying ascites.{0,90}no other identified cause/i, /no peritoneal nodules seen/i,
-        /separate lesion referral:.{0,120}earlier unnumbered (?:lesion|target).{0,140}10 cm.{0,90}gynecologic oncology referral and protocol imaging/i,
+        /separate lesion referral:.{0,120}earlier unnumbered (?:lesion|target).{0,140}10 cm.{0,160}gynecologic oncology referral and protocol imaging/i,
       ], [/O-RADS US 5 -|referral to gynecologic oncologist\./i]);
     });
 
@@ -1470,7 +1553,7 @@ test.describe("ACR O-RADS Calculator", () => {
           await expect(page.locator("#us_finding-simple_ovarian_cyst")).not.toBeChecked();
           await expect(page.locator("#us_ascites-none")).toBeChecked();
           await expect(page.locator("#us_peritoneal_nodules-none")).toBeChecked();
-          await choose(page, "us_finding-simple_ovarian_cyst");
+          await chooseSimpleCyst(page);
           await expect(page.locator("#us_size")).toHaveValue("");
           await expect(page.locator("#us_simple_applicability-applicable")).not.toBeChecked();
           await page.locator("#us_size").fill("8");
@@ -1495,7 +1578,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/gynecologist evaluation.{0,100}within 6 months/i);
 
       await identifyLesion(page, "2");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-applicable");
       await page.locator("#us_size").fill("8");
       await expect(page.locator("#us_ascites-none")).toBeChecked();
@@ -1525,7 +1608,7 @@ test.describe("ACR O-RADS Calculator", () => {
 
         await identifyLesion(page, "2");
         await expect(page.locator("#us_finding-simple_ovarian_cyst")).not.toBeChecked();
-        await choose(page, "us_finding-simple_ovarian_cyst");
+        await chooseSimpleCyst(page);
         await choose(page, "us_simple_applicability-applicable");
         await page.locator("#us_size").fill(size);
         await expect(page.locator("#us_peritoneal_nodules-lesion_attributed")).toBeChecked();
@@ -1590,7 +1673,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).not.toContainText(/Peritoneal findings:|qualifying ascites|nodules with no other identified cause/i);
       await choose(page, "modality-us");
       await choose(page, "study_complete-yes");
-      await choose(page, "us_finding-simple_ovarian_cyst");
+      await chooseSimpleCyst(page);
       await expect(page.locator("#us_ascites-qualifying_unexplained")).not.toBeChecked();
       await expect(page.locator("#us_peritoneal_nodules-unexplained")).not.toBeChecked();
     });

@@ -308,7 +308,11 @@ Key concepts:
     scopeReviewContext,
     simpleApplicability,
     technicalScopeResolution,
-    simpleMorphology,
+    {
+      ...simpleMorphology,
+      updatesOnChange: (vals, next) => simpleMorphology.showIf(vals) && vals.us_simple_morphology === confirmedSimpleMorphologyCode &&
+        next !== confirmedSimpleMorphologyCode ? retainFindingWithContext(vals, {}) : undefined,
+    },
 
     // US CYST SIZE
     {
