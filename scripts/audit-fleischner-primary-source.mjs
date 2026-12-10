@@ -2791,3 +2791,5 @@ if (isMain) {
     );
   }
 }
+
+export { validateManifest, validateCalculatorSource };
