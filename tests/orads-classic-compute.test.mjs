@@ -271,12 +271,16 @@ function legacyPeritonealAlert(report) {
 }
 
 test("a combined positive answer stays provisional when the classic US finding changes on the same exam", () => {
-  const observed = select(classic, "peritoneal", "present");
+  const dermoid = { ...classic, ...pre, us_classic_subtype: "dermoid", us_classic_confidence: "typical", us_size: "8" };
+  const observed = select(dermoid, "peritoneal", "present");
   legacyPeritonealAlert(ORADS.compute(observed));
 
   for (const finding of ["normal", "unilocular", "multilocular", "solid"]) {
     const revised = select(observed, "us_finding", finding);
-    legacyPeritonealAlert(ORADS.compute(revised));
+    const report = ORADS.compute(revised);
+    assert.equal(revised.us_size, "");
+    assert.doesNotMatch(report.Lesion ?? "", /8 cm/);
+    legacyPeritonealAlert(report);
     legacyPeritonealAlert(ORADS.compute(select(revised, "us_finding", "classic_benign")));
   }
 });

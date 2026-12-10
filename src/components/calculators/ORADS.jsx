@@ -131,7 +131,7 @@ function clearOnPrimaryChange(vals, next) {
   const wasScoped = isSimpleFinding(vals.us_finding) || hasUSExamContext(vals);
   if (vals.us_finding === next) return [];
   if (!wasScoped && !isSimpleFinding(next)) {
-    return vals.us_finding === "classic_benign" || next === "classic_benign" ? [...classicFieldIds] : [];
+    return vals.us_finding === "classic_benign" || next === "classic_benign" ? [...classicFieldIds, ...cystDescriptors] : [];
   }
   // The scoped observations belong to the same US exam and survive a change of lesion description.
   // Earlier combined answers remain available as history in the scoped assessment.

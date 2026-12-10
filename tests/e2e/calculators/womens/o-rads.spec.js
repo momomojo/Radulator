@@ -229,6 +229,9 @@ test.describe("ACR O-RADS Calculator", () => {
     });
 
     test("a prior combined peritoneal alert remains attributable and can be clarified after changing the finding", async ({ page, context }) => {
+      await choose(page, "us_classic_subtype-dermoid");
+      await choose(page, "us_classic_confidence-typical");
+      await page.locator("#us_size").fill("8");
       await choose(page, "peritoneal-present");
       await choose(page, "us_finding-normal");
 
@@ -237,7 +240,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(guidance).toContainText(/nodul/i);
       await calculate(page);
       await checkReports(page, context, [/gynecologic oncolog/i], [
-        /O-RADS Category:\s*O-RADS US 5|Malignancy Risk:\s*≥50%/i,
+        /O-RADS Category:\s*O-RADS US 5|Malignancy Risk:\s*≥50%/i, /Normal ovary[^:]*8 cm/i,
       ]);
 
       await choose(page, "us_ascites-none");
