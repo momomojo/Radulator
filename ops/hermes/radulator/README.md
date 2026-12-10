@@ -40,6 +40,28 @@ To canary the two-judge path without changing clinical behavior, use an operatio
 - Judge collectors and posters prefer `GH_TOKEN`/`GITHUB_TOKEN` when supplied and otherwise read the authenticated `gh` token without printing it. Verify `gh auth status` in the noninteractive Mac mini account before activation.
 - The repository's protected checks, clinical gate, automatic merger, deployment smoke, and rollback workflows must already be active. An enforced repository ruleset for both `develop` and `main` must require `Radulator Clinical Release Authorization` from the GitHub Actions App with `strict_required_status_checks_policy: true`; the controller also verifies the paired fingerprint-bearing exact-head check through GitHub's metadata-readable APIs before every merge.
 
+## Install the optional research skill
+
+From the desired repository revision on the mini, install this on-demand skill into the Radulator profile independently of the release-control installer. It uses the clinician's OpenEvidence workflow and can verify primary sources directly. See the [research handoff](skills/openevidence-research/SKILL.md) for the account workflow, access boundaries, and decision record.
+
+```bash
+(
+  set -eu
+  source_file=ops/hermes/radulator/skills/openevidence-research/SKILL.md
+  target="$HOME/.hermes/profiles/radulator/skills/research/openevidence-research"
+  install -d -m 700 "$target"
+  staged=$(mktemp "$target/.install.XXXXXX")
+  trap 'rm -f "$staged"' EXIT
+  install -m 600 "$source_file" "$staged"
+  cmp "$source_file" "$staged"
+  mv -f "$staged" "$target/SKILL.md"
+  cmp "$source_file" "$target/SKILL.md"
+  hermes -p radulator skills list --enabled-only | grep -F openevidence-research
+)
+```
+
+In a Radulator chat, invoke `/openevidence-research` with the calculator task or PR and the clinical decision to investigate.
+
 ## Install and verify
 
 On the Mac mini, inspect the proposed files/jobs without writing:

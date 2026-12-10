@@ -1,0 +1,40 @@
+---
+name: openevidence-research
+description: Research a new or disputed Radulator clinical decision before coding. Reuse an existing evidence record, verify primary sources, and turn the decision into calculator and report cases.
+---
+
+# OpenEvidence research for Radulator
+
+Use this skill when a calculator's population, threshold, exception, interpretation, or management could change. Start with the existing task and the canonical calculator verification record. Reuse a decision when the clinical meaning and supporting source version still match. An implementation change can require new code review and tests even when the research remains current.
+
+## Choose the research route
+
+Use the clinician's existing OpenEvidence account for new consultations. Choose the route that fits the task and record which actually ran.
+
+- **Clinician account in Chrome.** Prepare the complete patient-free prompt first. Use the owner's selected, signed-in Chrome session at https://www.openevidence.com/. Reuse the identified thread for a follow-up or start a new conversation for a different question. Keep the Clinical Decision Support setting as found unless the owner specifies otherwise. Hand sign-in and any verification challenge to the account holder on that device. If the mini lacks that session, give the same brief to the owner in their existing desktop session; credentials and browser state stay on the original device. The clinician can review the answer and return public primary-source references. Hermes independently verifies those sources and writes its own synthesis. A queued consultation awaiting the clinician can run primary-source work in parallel.
+- **Existing consultation.** Work from permitted, owner-supplied notes and original publication references. Preserve the exchange reference where permitted. A reference to a private conversation is provenance and does not establish its contents. Identify which material you could inspect.
+- **Primary sources directly.** Retrieve the issuing society's current guideline, corrections and original studies. Use this route when OpenEvidence is unavailable. A resolved clinical question can proceed with verified primary evidence.
+- **Automation boundary.** OpenEvidence's [Acceptable Use Policy, section 12](https://www.openevidence.foundation/policies/acceptable-use) requires prior OpenEvidence authorization for automated extraction, including by AI assistants. This skill has no unattended connector. Automatic collection of answers, clipboard exports or references from the service requires that authorization even inside a signed-in browser. An approved route, if supplied later, must identify its interface, identity, limits and permitted retention. A webhook worker can put the brief on the existing task for the account holder or authorized worker.
+
+## Ask once and verify the answer
+
+On the Mac mini, load `chrome-profile-lane-navigation` before account-sensitive work. Use Computer Use in the owner's regular Chrome window and confirm the visible owner profile. If that lane is unavailable, hand the brief to the owner's existing desktop session. Hermes prepares the question and suggested tier and can fill the visible form at the clinician's request. The clinician submits or explicitly directs a single assisted submission, reads the answer, and supplies permitted public source locators. For an ambiguous submission, ask the clinician to check the thread before any retry. Keep dependent follow-ups in the same conversation and resume primary verification on the original task.
+
+1. Group the clinical question, population, jurisdiction, guideline version, applicable exclusions and missing inputs into one neutral brief. Use synthetic examples. Ask for the exact section, table, figure or correction, circumstances that would change the answer, and uncertainty. If the authorized interface offers the choice, use Osler for lookup, Sackett for application, and Snow for material conflicts.
+2. Before a new submission, check the task for an existing exchange, pending attempt, or verified decision. Record the assigned researcher and submission state there. If transport fails after sending, inspect the existing attempt before retrying. If its outcome cannot be determined, leave it pending and continue primary-source work. Honor rate limits and Retry-After. On expired access, stop submissions and record the access problem. Use one focused follow-up in the same exchange when checking the originals leaves a decision-changing question; avoid repeating the initial query.
+3. Read the original sources and compare the claimed rule against the correct population, definition, row, units, boundary inequalities, footnotes and corrections. For study estimates, check the actual comparator, denominator, endpoint, follow-up and uncertainty. Record conflicts between text and tables explicitly. Separate what a source states from Radulator's chosen way to handle missing information. Competitor calculators can reveal discrepancies to investigate.
+4. Turn verified findings into expected behavior through the normal entry path. Include an ordinary case, a boundary or counterexample, and a transition or missing-input case where applicable. For multi-lesion exams, identify the lesion and finding each statement applies to. Carry the same clinical meaning into the screen, copied text and printed report. A genuinely unresolved question stays conditional or outside the supported scope. Keep research, advisory feedback and release signatures separate.
+
+## Reusable decision record
+
+Keep one record per clinical decision with its existing calculator task. Link it from the canonical calculator verification record via the normal reviewed change. Store only material permitted for that destination. For a public PR, use public citations and independently written findings.
+
+| Field | What the next worker needs |
+| --- | --- |
+| Identity and scope | Calculator ID, task reference, decision question, population, source version and research date |
+| Provenance | Route actually used, permitted exchange or attempt reference when available, material inspected, status of any interrupted consultation |
+| Source-to-rule table | For each claim: primary URL or DOI, page/table/row, confirmed clinical rule, exceptions, and any implementation inference |
+| Outcome cases | Inputs or prior state → expected calculation, clinician choices or reassessment, and report behavior |
+| Disposition | Verified, conditional or unresolved for each decision; name missing evidence and what change would invalidate reuse |
+
+Give the implementation worker and independent reviewers the evidence locators and cases. Preserve the existing exact-commit CI and signing process. Measure elapsed time to a verified decision, duplicate consultations, corrected unsupported claims, and later clinical rework against the same task. Separate attributable usage from account-wide usage.
