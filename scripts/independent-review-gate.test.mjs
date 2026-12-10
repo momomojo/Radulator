@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 
 import * as independentGate from "./independent-review-gate.mjs";
+import { resolveSignalPull } from "./independent-review-gate-pr-signal.mjs";
 
 import {
   ATTESTATION_MARKER,
@@ -39,6 +40,58 @@ const CI_APP_ID = 15368;
 const CHECK_SUITE_ID = 700;
 const E2E_WORKFLOW_NAME = "E2E Tests";
 const REPOSITORY = "momomojo/Radulator";
+
+// Real workflow-run associations can be empty even on a merged, same-repository PR.
+{
+  const repo = { id: 100, full_name: REPOSITORY };
+  const fork = { id: 101, owner: { login: "contributor" } };
+  const path = ".github/workflows/pr-lifecycle-signal.yml";
+  const pull = { number: 347, state: "closed", base: { ref: "develop", repo }, head: { ref: "fix/orads", repo: fork, sha: HEAD } };
+  const run = {
+    id: 700, event: "pull_request", status: "completed", path, repository: repo,
+    workflow_id: 42, head_repository: fork, head_branch: pull.head.ref, head_sha: HEAD, pull_requests: [pull],
+    display_title: "Release PR #999", conclusion: "failure", // Neither is a source of authority.
+  };
+  const workflow = { id: 42, path, state: "active" };
+  function resolve({ changeRun = {}, changeWorkflow = {}, pulls, timeline } = {}) {
+    return resolveSignalPull({
+      repository: REPOSITORY, repositoryId: repo.id, runId: run.id,
+      async get(route) {
+        if (route === `/repos/${REPOSITORY}/actions/runs/700`) return { ...run, ...changeRun };
+        assert.equal(route, `/repos/${REPOSITORY}/actions/workflows/pr-lifecycle-signal.yml`);
+        return { ...workflow, ...changeWorkflow };
+      },
+      async list(route) {
+        if (timeline && route === `/repos/${REPOSITORY}/issues/347/timeline`) return timeline;
+        assert.equal(route, `/repos/${REPOSITORY}/pulls?state=all&head=contributor%3Afix%2Forads`);
+        assert.ok(pulls, "unexpected fallback when GitHub identified the PR");
+        return pulls;
+      },
+    });
+  }
+  assert.equal(await resolve(), 347);
+  assert.equal(await resolve({ changeRun: { head_sha: BASE } }), 347, "a delayed signal targets the associated PR; the gate rereads its current head");
+  const noLink = { pull_requests: [] };
+  const wrongFork = { ...pull, head: { ...pull.head, repo: { id: 102 } } };
+  const wrongRef = { ...pull, head: { ...pull.head, ref: "other" } };
+  const stale = { ...pull, head: { ...pull.head, sha: BASE } };
+  assert.equal(await resolve({ changeRun: noLink, pulls: [wrongFork, wrongRef, stale, pull] }), 347);
+  const outside = { ...pull, base: { ref: "scratch", repo } };
+  assert.equal(await resolve({ changeRun: { pull_requests: [outside] }, timeline: [{ event: "base_ref_changed" }] }), 347);
+  assert.equal(await resolve({ changeRun: { pull_requests: [outside] }, timeline: [] }), 0);
+  for (const changeRun of [
+    { id: 701 }, { repository: { ...repo, id: 101 } }, { repository: { ...repo, full_name: "other/repo" } },
+    { path: ".github/workflows/impersonation.yml" }, { workflow_id: 41 }, { status: "queued" }, { event: "push" },
+    { pull_requests: [{}] }, { pull_requests: [pull, pull] }, { pull_requests: null },
+    { pull_requests: [{ ...pull, base: { ...pull.base, repo: { id: 101 } } }] },
+    { ...noLink, head_repository: null }, { ...noLink, head_sha: "invalid" }, { ...noLink, head_branch: null },
+  ]) await assert.rejects(resolve({ changeRun }), /workflow|association|one PR|exact source head/);
+  for (const changeWorkflow of [{ id: 17 }, { state: "disabled_manually" }, { path: "other.yml" }]) {
+    await assert.rejects(resolve({ changeWorkflow }), /workflow/);
+  }
+  await assert.rejects(resolve({ changeRun: noLink, pulls: [stale, wrongRef, wrongFork] }), /one PR/);
+  await assert.rejects(resolve({ changeRun: noLink, pulls: [pull, { ...pull, number: 348 }] }), /one PR/);
+}
 
 assert.deepEqual(
   relevantLabelsDigest(["ready-for-gate", "release-remediation", "unrelated"]).labels,
