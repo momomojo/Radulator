@@ -262,3 +262,116 @@ test("stale saved confirmation plans are ignored outside their applicable rows",
     assert.deepEqual(ORADS.compute(state), ORADS.compute(clean));
   }
 });
+
+function legacyPeritonealAlert(report) {
+  pending(report);
+  assert.match(report["Legacy high-risk alert"] ?? "", /O-RADS US 5 - High Risk/);
+  assert.match(report["Critical Finding"] ?? "", /confirm.*(?:ascites|finding).*attribution/i);
+  assert.match(report.Management, /oncolog/i);
+}
+
+test("a combined positive answer stays provisional when the classic US finding changes on the same exam", () => {
+  const observed = select(classic, "peritoneal", "present");
+  legacyPeritonealAlert(ORADS.compute(observed));
+
+  for (const finding of ["normal", "unilocular", "multilocular", "solid"]) {
+    const revised = select(observed, "us_finding", finding);
+    legacyPeritonealAlert(ORADS.compute(revised));
+    legacyPeritonealAlert(ORADS.compute(select(revised, "us_finding", "classic_benign")));
+  }
+});
+
+test("a fresh legacy US exam keeps its existing risk behavior until the classic pathway is used", () => {
+  const fresh = select({ ...classic, us_finding: "unilocular" }, "peritoneal", "present");
+  const legacy = ORADS.compute(fresh);
+  category(legacy, 5);
+  assert.match(legacy["Malignancy Risk"], /≥50%/);
+  assert.equal(legacy["Legacy high-risk alert"], undefined);
+
+  const enteredClassic = select(fresh, "us_finding", "classic_benign");
+  legacyPeritonealAlert(ORADS.compute(enteredClassic));
+  const returned = select(enteredClassic, "us_finding", "unilocular");
+  legacyPeritonealAlert(ORADS.compute(returned));
+
+  const partlyReviewed = select(returned, "us_ascites", "none");
+  legacyPeritonealAlert(ORADS.compute(partlyReviewed));
+
+  const reviewed = select(partlyReviewed, "us_peritoneal_nodules", "none");
+  const corrected = ORADS.compute(reviewed);
+  assert.equal(corrected["Legacy high-risk alert"], undefined);
+  assert.doesNotMatch(corrected["O-RADS Category"] ?? "", /US 5/);
+  assert.doesNotMatch(corrected.Management, /referral to gynecologic oncologist/i);
+});
+
+test("separate reassessment distinguishes an unresolved combined answer from established separate causes", () => {
+  const observed = select(classic, "peritoneal", "present");
+  const revised = select(observed, "us_finding", "normal");
+  const otherFluidCause = select(revised, "us_ascites", "qualifying_other_cause");
+  const nodulesUncertain = select(otherFluidCause, "us_peritoneal_nodules", "uncertain");
+  legacyPeritonealAlert(ORADS.compute(nodulesUncertain));
+
+  const separateCauses = select(otherFluidCause, "us_peritoneal_nodules", "other_cause");
+  const report = ORADS.compute(separateCauses);
+  assert.equal(report["Legacy high-risk alert"], undefined);
+  assert.doesNotMatch(report["O-RADS Category"] ?? "", /US 5/);
+  assert.match(report["Peritoneal findings"] ?? "", /ascites.*separate cause.*nodules.*separate cause/i);
+});
+
+test("classic history on a simple cyst requires the usual separate peritoneal assessment", () => {
+  const observed = select(classic, "peritoneal", "present");
+  const simple = select(observed, "us_finding", "simple_ovarian_cyst");
+  const confirmed = select(select(select(simple, "us_simple_applicability", "applicable"),
+    "us_simple_morphology", "confirmed_v2022_no_septa"), "us_size", "8");
+  const incomplete = ORADS.compute(confirmed);
+  pending(incomplete);
+
+  const premenopausal = select(confirmed, "us_menopausal", "premenopausal");
+  const resolved = select(select(premenopausal, "us_ascites", "none"), "us_peritoneal_nodules", "none");
+  const report = ORADS.compute(resolved);
+  category(report, 2);
+  assert.match(report.Management, /ultrasound.*12 months/i);
+  assert.equal(report["Legacy high-risk alert"], undefined);
+
+  const large = select(resolved, "us_size", "10");
+  const confirmedLarge = select(select(large, "us_simple_applicability", "applicable"),
+    "us_simple_morphology", "confirmed_v2022_no_septa");
+  category(ORADS.compute(confirmedLarge), 3);
+  const qualifyingAscites = ORADS.compute(select(confirmedLarge, "us_ascites", "qualifying_unexplained"));
+  category(qualifyingAscites, 5);
+  assert.match(qualifyingAscites.Management, /oncolog/i);
+});
+
+test("technical reassessment retains the same examination's unresolved peritoneal observation", () => {
+  const observed = select(classic, "peritoneal", "present");
+  const limited = select(observed, "study_complete", "us_simple_technical");
+  const reopened = select(limited, "study_complete", "yes");
+  for (const state of [limited, reopened, select(reopened, "us_finding", "normal")]) {
+    legacyPeritonealAlert(ORADS.compute(state));
+  }
+
+  const technicalOvary = select(limited, "us_simple_applicability", "technical_ovarian");
+  const incomplete = ORADS.compute(technicalOvary);
+  category(incomplete, 0);
+  assert.match(incomplete["Legacy high-risk alert"], /O-RADS US 5 - High Risk/);
+  assert.match(incomplete.Management, /oncolog/i);
+});
+
+test("a modality change starts without the previous US exam alert and new MRI findings retain legacy scoring", () => {
+  const observed = select(classic, "peritoneal", "present");
+  const revised = select(observed, "us_finding", "normal");
+  const switched = select(revised, "modality", "mri");
+  const assess = select(select(switched, "study_complete", "yes"), "mri_finding", "solid_enhancing");
+
+  assert.ok(!assess.peritoneal);
+  const mri = ORADS.compute(select(assess, "peritoneal", "present"));
+  assert.deepEqual(mri, ORADS.compute({
+    modality: "mri", study_complete: "yes", mri_finding: "solid_enhancing", peritoneal: "present",
+  }));
+  assert.match(mri["O-RADS Category"], /O-RADS MRI 5/);
+  assert.equal(mri["Legacy high-risk alert"], undefined);
+
+  const freshUs = select(select(assess, "modality", "us"), "us_finding", "unilocular");
+  const newPositive = ORADS.compute(select(freshUs, "peritoneal", "present"));
+  category(newPositive, 5);
+  assert.equal(newPositive["Legacy high-risk alert"], undefined);
+});

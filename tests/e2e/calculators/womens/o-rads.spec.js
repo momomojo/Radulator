@@ -228,6 +228,35 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.locator("#us_classic_next_step")).not.toContainText(/within 3 months/i);
     });
 
+    test("a prior combined peritoneal alert remains attributable and can be clarified after changing the finding", async ({ page, context }) => {
+      await choose(page, "peritoneal-present");
+      await choose(page, "us_finding-normal");
+
+      const guidance = page.locator("#us_classic_peritoneal_review");
+      await expect(guidance).toContainText(/ascites/i);
+      await expect(guidance).toContainText(/nodul/i);
+      await calculate(page);
+      await checkReports(page, context, [/gynecologic oncolog/i], [
+        /O-RADS Category:\s*O-RADS US 5|Malignancy Risk:\s*≥50%/i,
+      ]);
+
+      await choose(page, "us_ascites-none");
+      await calculate(page);
+      await expect(result(page)).toContainText(/nodul/i);
+      await expect(result(page)).not.toContainText(/O-RADS Category:\s*O-RADS US 5/i);
+      await choose(page, "us_peritoneal_nodules-none");
+      await expect(guidance).toContainText(/replac|correct|supersed|clarif/i);
+      await calculate(page);
+      await expect(result(page)).not.toContainText(/O-RADS Category:\s*O-RADS US 5|Malignancy Risk:\s*≥50%/i);
+
+      await choose(page, "modality-mri");
+      await choose(page, "study_complete-yes");
+      await choose(page, "mri_finding-normal");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS MRI 1/i);
+      await expect(result(page)).not.toContainText(/legacy high-risk alert|gynecologic oncolog/i);
+    });
+
     test("distinguishes an unanswered field from uncertain and atypical morphology at the decision step", async ({ page, context }) => {
       await choose(page, "us_classic_subtype-dermoid");
       await calculate(page);

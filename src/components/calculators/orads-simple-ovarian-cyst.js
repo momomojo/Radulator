@@ -9,6 +9,7 @@ export const hasLegacyUSFinding = finding => otherUSFindings.includes(finding);
 export const usesScopedUSExam = vals => isSimpleUS(vals) || (vals.modality === "us" &&
   (vals.study_complete === "us_simple_technical" || vals.study_complete === "no"));
 
+export const classicCombinedPeritoneal = "classic_combined_present";
 export const hasUSPeritonealFindings = vals => vals.modality === "us" && Boolean(vals.us_ascites || vals.us_peritoneal_nodules);
 export const hasUSExamContext = vals => vals.modality === "us" && Boolean(hasUSPeritonealFindings(vals) ||
   vals.us_exam_context === true || vals.us_prior_lesion_findings?.length || vals.us_scope_history?.length || vals.us_simple_applicability || vals.us_simple_morphology || vals.us_peritoneal || vals.us_lesion_number ||
@@ -680,7 +681,7 @@ function peritonealFindings(vals) {
   if (earlier.length) {
     if (fluidLabel && noduleLabel) notes.push("The current separate assessments supersede the earlier combined entry");
     else {
-      if (earlier.includes("present") || earlier.includes("yes") || earlier.includes("us_unexplained_ascites_or_nodules")) notes.push("An earlier combined answer recorded ascites or nodules");
+      if (earlier.includes("present") || earlier.includes("yes") || earlier.includes("us_unexplained_ascites_or_nodules") || earlier.includes(classicCombinedPeritoneal)) notes.push("An earlier combined answer recorded ascites or nodules");
       if (earlier.includes("other_cause")) notes.push("An earlier answer recorded a separate cause without identifying which finding it explained");
       if (earlier.includes("none")) notes.push("An earlier combined negative is historical and is not linked to this ultrasound examination");
       notes.push("Reconfirm ascites and peritoneal nodules separately");

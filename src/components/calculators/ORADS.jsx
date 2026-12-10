@@ -25,6 +25,7 @@ import { confirmedCystTissue } from "./orads-us-cyst-tissue.js";
 import {
   assessReclassifiedUS,
   assessSimpleOvarianCyst,
+  classicCombinedPeritoneal,
   confirmedSimpleMorphologyCode,
   currentUSLesionNumber,
   hasConfirmedSimpleAssessment,
@@ -70,6 +71,26 @@ const classicPeritonealAlert = {
   "Critical Finding": "The legacy combined answer records ascites, peritoneal nodularity, or both. Confirm whether each finding meets ACR criteria, evaluate other causes, and establish attribution before assigning an O-RADS category to this lesion.",
   Management: "Referral to gynecologic oncologist",
 };
+const rawClassicPeritoneal = vals => isClassicUS(vals) && ["present", "yes"].includes(vals.peritoneal);
+const hasClassicPeritonealHistory = vals => vals.modality === "us" && vals.us_peritoneal === classicCombinedPeritoneal;
+const classicPeritonealCorrected = vals => ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(vals.us_ascites) &&
+  ["none", "other_cause"].includes(vals.us_peritoneal_nodules);
+const classicPeritonealCorrection = "The earlier combined entry was corrected after separate review. No unexplained qualifying finding from that entry remains.";
+const transferClassicPeritoneal = vals => rawClassicPeritoneal(vals) && !hasUSExamContext(vals)
+  ? { peritoneal: "", us_peritoneal: classicCombinedPeritoneal } : undefined;
+
+function keepClassicPeritonealReview(vals, report) {
+  if (!hasClassicPeritonealHistory(vals)) return report;
+  if (classicPeritonealCorrected(vals)) return { ...report, "Earlier combined finding review": classicPeritonealCorrection };
+  return {
+    ...report,
+    "Legacy high-risk alert": classicPeritonealAlert["Legacy high-risk alert"],
+    "Critical Finding": classicPeritonealAlert["Critical Finding"],
+    Management: [report.Management, "Retain the earlier referral to a gynecologic oncologist while the combined finding is clarified. Verify the source before attributing this referral to the currently selected lesion."].filter(Boolean).join(" "),
+    _severity: "danger",
+  };
+}
+
 const menopauseApplies = vals => isSimpleUS(vals) || isClassicUS(vals);
 const canNumberUSLesion = vals => vals.modality === "us" &&
   (usesScopedUSExam(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number));
@@ -161,15 +182,18 @@ function lesionDescription(vals) {
 }
 
 function retainOnPrimaryChange(vals, next) {
-  if (vals.us_finding === next || !(isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals))) return;
-  return retainFindingWithContext(vals, retainUSFindingContext(vals, next));
+  if (vals.us_finding === next) return;
+  const transferred = transferClassicPeritoneal(vals);
+  if (!(isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals))) return transferred;
+  return { ...retainFindingWithContext(vals, retainUSFindingContext(vals, next)), ...transferred };
 }
 
 function retainOnStudyChange(vals, next) {
   if (vals.modality !== "us" || vals.study_complete === next) return;
+  const transferred = transferClassicPeritoneal(vals);
   if (vals.study_complete !== "no" && vals.study_complete !== "us_simple_technical" &&
-    next !== "us_simple_technical" && !hasUSExamContext(vals) && !isSimpleUS(vals)) return;
-  const context = retainUSStudyContext(vals, next);
+    next !== "us_simple_technical" && !hasUSExamContext(vals) && !isSimpleUS(vals)) return transferred;
+  const context = { ...retainUSStudyContext(vals, next), ...transferred };
   return vals.study_complete === "yes" && next === "us_simple_technical" ? retainFindingWithContext(vals, context) : context;
 }
 
@@ -591,6 +615,14 @@ Key concepts:
       ],
     },
 
+    {
+      id: "us_classic_peritoneal_review",
+      label: "Review the earlier combined ascites or nodules entry",
+      type: "derived",
+      showIf: hasClassicPeritonealHistory,
+      derive: vals => classicPeritonealCorrected(vals) ? classicPeritonealCorrection
+        : `${classicPeritonealAlert["Critical Finding"]} ${classicPeritonealAlert.Management}. Record the fluid and nodule findings separately below to correct or clarify the earlier entry.`,
+    },
     ...simplePeritonealFields,
 
     // ========== COMMON FIELD ==========
@@ -620,8 +652,8 @@ Key concepts:
       label: "Management based on the entries so far",
       type: "derived",
       showIf: vals => isClassicUS(vals) && vals.study_complete === "yes" && !hasUSExamContext(vals) &&
-        Boolean(vals.us_classic_subtype || vals.peritoneal === "present"),
-      derive: vals => vals.peritoneal === "present"
+        Boolean(vals.us_classic_subtype || rawClassicPeritoneal(vals)),
+      derive: vals => rawClassicPeritoneal(vals)
         ? `${classicPeritonealAlert["Critical Finding"]} ${classicPeritonealAlert.Management}.`
         : assessClassicBenignUS(vals).Management,
     },
@@ -635,9 +667,13 @@ Key concepts:
     }
 
     const retainedUS = hasUSExamContext(vals) || peritoneal === "present" || peritoneal === "yes";
-    if (usesScopedUSExam(vals) || (modality === "us" && !hasLegacyUSFinding(vals.us_finding) && retainedUS)) return assessSimpleOvarianCyst(vals);
+    if (usesScopedUSExam(vals) || (modality === "us" && !hasLegacyUSFinding(vals.us_finding) && retainedUS)) {
+      return keepClassicPeritonealReview(vals, assessSimpleOvarianCyst(vals));
+    }
 
-    if (hasUSExamContext(vals)) return assessReclassifiedUS(vals, lesionDescription(vals));
+    if (hasUSExamContext(vals)) return keepClassicPeritonealReview(vals, assessReclassifiedUS(vals, lesionDescription(vals)));
+
+    if (rawClassicPeritoneal(vals)) return { ...classicPeritonealAlert, ...legacyUSScope, _severity: "danger" };
 
     // Category 0: Incomplete
     if (study_complete === "no") {
@@ -651,7 +687,6 @@ Key concepts:
 
     // Peritoneal disease -> Category 5
     if (peritoneal === "present") {
-      if (isClassicUS(vals)) return { ...classicPeritonealAlert, ...legacyUSScope, _severity: "danger" };
       return {
         "O-RADS Category": `O-RADS ${modality.toUpperCase()} 5 - High Risk`,
         "Malignancy Risk": modality === "us" ? "≥50%" : "~90%",

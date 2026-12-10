@@ -127,7 +127,7 @@ export const classicConfirmationField = {
   subLabel: "Choose a plan for this examination. The report includes all ACR options.",
   type: "radio",
   showIf: vals => classicPath(vals) && isTypical(vals) && positiveNumber(vals.us_size) < 10 &&
-    vals.peritoneal !== "present" &&
+    !["present", "yes"].includes(vals.peritoneal) &&
     ((vals.us_classic_subtype === "hemorrhagic" && hemorrhagicStage(vals) === "early") ||
       (initialExamRelevant(vals) && vals.us_classic_endometrioma_exam === "initial")),
   opts: [
