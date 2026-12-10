@@ -324,9 +324,11 @@ function expectWaiting(reasonCode, options = {}) {
   const created = {
     id: 7001,
     ...payload,
+    url: `https://api.github.com/repos/${REPOSITORY}/statuses/${HEAD}`,
     creator: { id: 41898282, login: "github-actions[bot]" },
   };
   const calls = [];
+  let reads = 0;
   const readback = await independentGate.publishAuthorizationStatus(
     "token",
     "momomojo",
@@ -340,8 +342,10 @@ function expectWaiting(reasonCode, options = {}) {
       },
       async list(token, path) {
         calls.push({ token, path });
-        return [created];
+        reads += 1;
+        return reads === 1 ? [{ ...created, id: 7000 }] : [created];
       },
+      wait: async () => {},
     },
   );
   assert.ok(readback, "status readback must be returned");
@@ -349,7 +353,7 @@ function expectWaiting(reasonCode, options = {}) {
   assert.equal(calls[0].path, `/repos/momomojo/Radulator/statuses/${HEAD}`);
   assert.equal(calls[0].options.method, "POST");
   assert.deepEqual(JSON.parse(calls[0].options.body), payload);
-  assert.equal(calls[1].path, `/repos/momomojo/Radulator/commits/${HEAD}/statuses`);
+  assert.deepEqual(calls.slice(1), Array(2).fill({ token: "token", path: `/repos/momomojo/Radulator/commits/${HEAD}/statuses` }));
 }
 
 {
@@ -359,26 +363,113 @@ function expectWaiting(reasonCode, options = {}) {
     description: `PASS ${"f".repeat(64)}`,
     target_url: "https://github.com/momomojo/Radulator/runs/5001",
   };
-  const created = {
-    id: 7002,
-    ...payload,
-    creator: { id: 1, login: "untrusted-bot" },
-  };
-  await assert.rejects(
-    independentGate.publishAuthorizationStatus(
-      "token",
-      "momomojo",
-      "Radulator",
-      HEAD,
-      payload,
-      {
-        async request() { return created; },
-        async list() { return [created]; },
+  const created = { ...payload, id: 7002, url: `https://api.github.com/repos/${REPOSITORY}/statuses/${HEAD}`,
+    creator: { id: 41898282, login: "github-actions[bot]" } };
+  for (const fields of [
+    { id: 6999 }, { state: "pending" }, { context: "other" }, { description: "wrong fingerprint" },
+    { target_url: "https://github.com/other" }, { url: `https://api.github.com/repos/${REPOSITORY}/statuses/${BASE}` },
+    { creator: { ...created.creator, id: 1 } },
+    { creator: { ...created.creator, login: "untrusted-bot" } },
+  ]) {
+    let writes = 0;
+    let reads = 0;
+    await assert.rejects(
+      independentGate.publishAuthorizationStatus("token", "momomojo", "Radulator", HEAD, payload, {
+        async request() { writes++; return created; },
+        async list() { reads++; return [{ ...created, ...fields }]; },
+        wait: async () => {},
+      }),
+      /failed exact readback verification/,
+    );
+    assert.equal(writes, 1, "rechecking a status must never post a duplicate");
+    if (fields.id) assert.equal(reads, 4, "stop polling when the created status remains absent");
+    else assert.equal(reads, 1, "a mismatched immutable status fails immediately");
+  }
+  const state = { pr: { headSha: HEAD, baseSha: BASE } };
+  const check = { id: 5001, head_sha: HEAD, html_url: payload.target_url };
+  const statuses = [];
+  const checks = [];
+  const outcome = await independentGate.runGateForPullRequest({
+    prNumber: 99, initial: state.pr, runId: "45001", runUrl: payload.target_url, dryRun: false,
+    fingerprintImpl: () => "stable",
+    evaluateGateImpl: () => ({ ...state.pr, reasonCode: "PASS", conclusion: "success", fingerprint: "f".repeat(64) }),
+    api: {
+      loadState: async () => state,
+      createCheck: async () => check,
+      async completeAndVerify(_check, result) { checks.push(result.reasonCode); return check; },
+      async publishStatus(head, status) {
+        statuses.push(status.state);
+        if (status.state === "success") {
+          return independentGate.publishAuthorizationStatus("token", "momomojo", "Radulator", head, status, {
+            request: async () => created,
+            list: async () => [{ ...created, id: 7003, state: "pending" }, created],
+          });
+        }
       },
-    ),
-    /failed exact readback verification/,
-    "a status whose readback source is not GitHub Actions must fail closed",
-  );
+    },
+  });
+  assert.match(outcome.error.message, /newer publication superseded/);
+  assert.deepEqual(checks, ["PASS", "EVALUATION_ERROR"], "a superseded evaluation closes its own check");
+  assert.deepEqual(statuses, ["pending", "success"], "never override the newer status with recovery writes");
+}
+
+{
+  const checkId = 5001;
+  const result = {
+    headSha: HEAD, baseSha: BASE, conclusion: "success", fingerprint: "f".repeat(64),
+    reasonCode: "PASS", eligible: true, summary: "Exact-state fixture",
+  };
+  const completed = {
+    ...checkCompletionPayload(result),
+    id: checkId, head_sha: HEAD, app: { id: CI_APP_ID, slug: "github-actions" },
+    html_url: `https://github.com/${REPOSITORY}/runs/${checkId}`,
+  };
+  const path = `/repos/${REPOSITORY}/check-runs/${checkId}`;
+  async function publishWith(read, methods, publication = result) {
+    return independentGate.completeAndVerifyCheck("token", "momomojo", "Radulator", checkId, publication, {
+      async request(_token, actualPath, options = {}) {
+        assert.equal(actualPath, path);
+        methods.push(options.method || "GET");
+        if (options.method === "PATCH") {
+          assert.deepEqual(JSON.parse(options.body), checkCompletionPayload(publication));
+          return completed;
+        }
+        return read();
+      },
+      wait: async () => {},
+    });
+  }
+  const methods = [];
+  let reads = 0;
+  const readback = await publishWith(() => {
+    reads++;
+    if (reads === 1) throw Object.assign(new Error("not found"), { status: 404 });
+    if (reads === 2) return { ...completed, status: "in_progress", conclusion: null, external_id: "pending" };
+    return completed;
+  }, methods);
+  assert.deepEqual(readback, completed);
+  assert.deepEqual(methods, ["PATCH", "GET", "GET", "GET"]);
+  const waiting = { ...result, conclusion: "neutral", eligible: false, fingerprint: "e".repeat(64) };
+  const revoked = { ...completed, ...checkCompletionPayload(waiting) };
+  const revocationReads = [];
+  assert.deepEqual(await publishWith(() => revocationReads.length === 2 ? completed : revoked, revocationReads, waiting), revoked);
+  assert.deepEqual(revocationReads, ["PATCH", "GET", "GET"]);
+  for (const fields of [
+    { id: checkId + 1 }, { name: "Other check" }, { head_sha: BASE }, { app: { id: 1 } }, { app: { id: CI_APP_ID, slug: "other" } },
+    { status: "in_progress" }, { conclusion: "failure" }, { external_id: "other fingerprint" },
+    { html_url: "https://github.com/other/runs/5001" },
+    { output: { ...completed.output, title: "Wrong title" } },
+    { output: { ...completed.output, summary: "Wrong summary" } },
+    { output: { ...completed.output, text: "Wrong evidence" } },
+  ]) {
+    const attempts = [];
+    await assert.rejects(publishWith(() => ({ ...completed, ...fields }), attempts), /failed exact readback verification/);
+    const expectedReads = fields.status === "in_progress" ? 4 : 1;
+    assert.deepEqual(attempts, ["PATCH", ...Array(expectedReads).fill("GET")]);
+  }
+  const denied = [];
+  await assert.rejects(publishWith(() => { throw Object.assign(new Error("forbidden"), { status: 403 }); }, denied), /forbidden/);
+  assert.deepEqual(denied, ["PATCH", "GET"]);
 }
 
 {

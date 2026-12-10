@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import {
   isPromotionPr,
@@ -850,6 +851,22 @@ export function pendingAuthorizationStatusPayload(targetUrl, prNumber, runId) {
   };
 }
 
+class SupersededPublication extends Error {}
+
+// GitHub can return an older view immediately after a successful write. Retry only the read.
+async function readAfterPublication(read, failureMessage, wait = sleep) {
+  for (const delayMs of [0, 500, 1500, 3000]) {
+    if (delayMs) await wait(delayMs);
+    try {
+      const record = await read();
+      if (record) return record;
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+  }
+  throw new Error(failureMessage);
+}
+
 export async function publishAuthorizationStatus(token, owner, repo, headSha, payload, api = null) {
   if (!owner || !repo || !sha(headSha)) throw new Error("Authorization status repository/head identity is malformed.");
   if (
@@ -871,18 +888,25 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
     body: JSON.stringify(payload),
   });
   if (!positiveInteger(created?.id)) throw new Error("Authorization status creation returned a malformed identity.");
-  const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
-  const readback = statuses.find((status) => status.id === created.id);
-  if (
-    !readback ||
-    readback.state !== payload.state ||
-    readback.context !== payload.context ||
-    readback.description !== payload.description ||
-    readback.target_url !== payload.target_url ||
-    readback.creator?.id !== PUBLISHER_USER_ID ||
-    readback.creator?.login !== "github-actions[bot]"
-  ) throw new Error(`Published authorization status ${created.id} failed exact readback verification.`);
-  return readback;
+  const failureMessage = `Published authorization status ${created.id} failed exact readback verification.`;
+  return readAfterPublication(async () => {
+    const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
+    if (statuses.some((status) => status.context === payload.context && status.id > created.id)) {
+      throw new SupersededPublication(failureMessage + " A newer publication superseded this status.");
+    }
+    const readback = statuses.find((status) => status.id === created.id);
+    if (!readback) return null;
+    if (
+      readback.url !== `https://api.github.com/repos/${owner}/${repo}/statuses/${headSha}` ||
+      readback.state !== payload.state ||
+      readback.context !== payload.context ||
+      readback.description !== payload.description ||
+      readback.target_url !== payload.target_url ||
+      readback.creator?.id !== PUBLISHER_USER_ID ||
+      readback.creator?.login !== "github-actions[bot]"
+    ) throw new Error(failureMessage);
+    return readback;
+  }, failureMessage, client.wait);
 }
 
 export async function runGateForPullRequest({
@@ -984,7 +1008,12 @@ export async function runGateForPullRequest({
     let publicationError = null;
     if (!dryRun && active.check) {
       try {
-        await completePublication(result);
+        if (error instanceof SupersededPublication) {
+          // Close our own check without replacing the newer evaluator's status.
+          await api.completeAndVerify(active.check, result);
+        } else {
+          await completePublication(result);
+        }
       } catch (publishError) {
         publicationError = publishError;
       }
@@ -993,24 +1022,35 @@ export async function runGateForPullRequest({
   }
 }
 
-async function completeCheck(token, owner, repo, checkId, result) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`, {
+export async function completeAndVerifyCheck(token, owner, repo, checkId, result, { request = githubRequest, wait } = {}) {
+  const path = `/repos/${owner}/${repo}/check-runs/${checkId}`;
+  const payload = checkCompletionPayload(result);
+  await request(token, path, {
     method: "PATCH",
-    body: JSON.stringify(checkCompletionPayload(result)),
+    body: JSON.stringify(payload),
   });
-}
-
-async function verifyCheck(token, owner, repo, checkId, result) {
-  const check = await githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`);
-  if (
-    check.name !== REQUIRED_CONTEXT ||
-    check.head_sha !== result.headSha ||
-    check.app?.id !== PUBLISHER_APP_ID ||
-    check.status !== "completed" ||
-    check.conclusion !== result.conclusion ||
-    check.external_id !== `radulator-clinical-gate/v1/${result.fingerprint}`
-  ) throw new Error(`Published check ${checkId} failed exact readback verification.`);
-  return check;
+  const failureMessage = `Published check ${checkId} failed exact readback verification.`;
+  return readAfterPublication(async () => {
+    const check = await request(token, path);
+    if (
+      check?.id !== checkId ||
+      check.html_url !== `https://github.com/${owner}/${repo}/runs/${checkId}` ||
+      check.name !== REQUIRED_CONTEXT ||
+      check.head_sha !== result.headSha ||
+      check.app?.id !== PUBLISHER_APP_ID || check.app.slug !== "github-actions"
+    ) throw new Error(failureMessage);
+    if (
+      check.status === payload.status &&
+      check.conclusion === payload.conclusion &&
+      check.external_id === payload.external_id &&
+      check.output?.title === payload.output.title &&
+      check.output?.summary === payload.output.summary &&
+      check.output?.text === payload.output.text
+    ) return check;
+    // A conflicting terminal result cannot be polled past to authorize a release.
+    if (result.conclusion === "success" && check.status === "completed" && check.conclusion) throw new Error(failureMessage);
+    return null;
+  }, failureMessage, wait);
 }
 
 export async function findPullNumbers(token, owner, repo, env = process.env) {
@@ -1054,10 +1094,7 @@ async function run() {
         loadState: () => loadGateState(token, owner, repo, prNumber, config),
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
         createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
-        completeAndVerify: async (check, result) => {
-          await completeCheck(token, owner, repo, check.id, result);
-          return verifyCheck(token, owner, repo, check.id, result);
-        },
+        completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result),
       },
     });
     const { result } = outcome;
