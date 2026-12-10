@@ -217,10 +217,15 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate(page);
       await checkReports(page, context, [options, /Selected confirmation plan:\s*MRI/i]);
       await choose(page, "us_classic_postmenopause-late");
+      const suggestive = page.locator('label[for="us_classic_confidence-suggestive"]');
+      await expect(suggestive).not.toContainText(/within 3 months/i);
       await expect(page.locator("#us_classic_confirmation_plan-mri")).toHaveCount(0);
       await expect(page.locator("#us_classic_next_step")).toContainText(/reassess|recategorize/i);
       await calculate(page);
       await checkReports(page, context, [/late postmenopause/i], [/Selected confirmation plan/i]);
+      await suggestive.click();
+      await expect(page.locator("#us_classic_postmenopause-late")).toBeChecked();
+      await expect(page.locator("#us_classic_next_step")).not.toContainText(/within 3 months/i);
     });
 
     test("distinguishes an unanswered field from uncertain and atypical morphology at the decision step", async ({ page, context }) => {

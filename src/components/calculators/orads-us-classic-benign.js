@@ -34,6 +34,17 @@ const hemorrhagicStage = vals => {
   if (!postmenopausal(vals)) return;
   return positiveNumber(vals.us_simple_age) < 55 ? "early" : "late";
 };
+const suggestiveContext = vals => {
+  if (vals.us_classic_subtype !== "hemorrhagic" || premenopausal(vals)) return "ordinary";
+  const stage = hemorrhagicStage(vals);
+  if (stage === "late") return "late";
+  return stage === "early" ? "ordinary" : "uncertain";
+};
+const suggestiveGuidance = {
+  ordinary: suggestivePlan,
+  uncertain: `Clarify menopausal status and time since menopause. If premenopausal or less than 5 years postmenopausal, ${suggestivePlan} If 5 years or more postmenopausal, ${recategorize}`,
+  late: `${lateHemorrhagic} ${recategorize}`,
+};
 const earlyLateRelevant = vals => classicPath(vals) && vals.us_classic_subtype === "hemorrhagic" &&
   ["typical", "suggestive"].includes(vals.us_classic_confidence) && vals.us_menopausal === "postmenopausal";
 const initialExamRelevant = vals => classicPath(vals) && isTypical(vals) &&
@@ -49,9 +60,11 @@ export const classicSubtypeFields = [
     label: "Choosing a classic benign lesion subtype",
     type: "derived",
     showIf: vals => isClassicUS(vals) && vals.study_complete === "yes",
-    derive: vals => hasUSExamContext(vals)
-      ? "Reassess this lesion with the ACR O-RADS US lexicon. The report retains prior findings and referrals for this examination."
-      : "Management depends on the lesion type and its features. For example, a typical 8 cm hemorrhagic cyst before menopause needs ultrasound in 2–3 months. A typical 8 cm dermoid managed without excision needs ultrasound in 12 months.",
+    derive: vals => {
+      if (hasUSExamContext(vals)) return "Reassess this lesion with the ACR O-RADS US lexicon. The report retains prior findings and referrals for this examination.";
+      if (suggestiveContext(vals) === "late") return suggestiveGuidance.late;
+      return "Management depends on the lesion type and its features. For example, a typical 8 cm hemorrhagic cyst before menopause needs ultrasound in 2–3 months. A typical 8 cm dermoid managed without excision needs ultrasound in 12 months.";
+    },
   },
   {
     id: "us_classic_subtype",
@@ -68,10 +81,14 @@ export const classicSubtypeFields = [
     type: "radio",
     showIf: vals => classicPath(vals) && Boolean(subtypeOf(vals)),
     clearOnChange: (vals, next) => vals.us_classic_confidence !== next
-      ? classicMenopauseFields : [],
+      ? ["us_classic_endometrioma_exam", classicConfirmationId] : [],
     opts: [
-      { value: "typical", label: "Confirmed typical features with no atypical features. Use the subtype-specific row." },
-      { value: "suggestive", label: `Suggestive features with an uncertain overall assessment. ${suggestivePlan}` },
+      { value: "typical", label: "Confirmed typical features with no atypical features." },
+      ...Object.entries(suggestiveGuidance).map(([context, guidance]) => ({
+        value: "suggestive",
+        label: `Suggestive features with an uncertain overall assessment. ${guidance}`,
+        showIf: vals => suggestiveContext(vals) === context,
+      })),
       { value: "atypical", label: "Atypical features on initial or follow-up imaging. Reassess with the other ultrasound lexicon descriptors." },
     ],
   },
@@ -85,7 +102,7 @@ export const classicManagementFields = [
     showIf: earlyLateRelevant,
     clearOnChange: clearClassicConfirmationOnChange("us_classic_postmenopause"),
     opts: [
-      { value: "early", label: `Early postmenopause, less than 5 years. For typical morphology under 10 cm, confirm the diagnosis. ${confirmationOptions}` },
+      { value: "early", label: "Early postmenopause, less than 5 years. For typical morphology under 10 cm, confirm the diagnosis." },
       { value: "late", label: `Late postmenopause, 5 years or more. ${lateHemorrhagic} Reassess using the ultrasound lexicon.` },
       { value: "uncertain", label: "Time since menopause uncertain. Clarify whether menopause began less than 5 years ago before applying a classic hemorrhagic cyst row." },
     ],
@@ -179,14 +196,10 @@ export function assessClassicBenignUS(vals) {
 
   if (hemorrhagic && stage === "late" &&
     (isTypical(vals) || vals.us_classic_confidence === "suggestive")) {
-    return pending("O-RADS US reassessment required", `${lateHemorrhagic} ${recategorize}`);
+    return pending("O-RADS US reassessment required", suggestiveGuidance.late);
   }
   if (vals.us_classic_confidence === "suggestive") {
-    const uncertainStage = hemorrhagic && !premenopausal(vals) && stage !== "early";
-    const guidance = uncertainStage
-      ? `Clarify menopausal status and time since menopause. If premenopausal or less than 5 years postmenopausal, ${suggestivePlan} If 5 years or more postmenopausal, ${recategorize}`
-      : suggestivePlan;
-    return pending("Suspected classic benign lesion", guidance);
+    return pending("Suspected classic benign lesion", suggestiveGuidance[suggestiveContext(vals)]);
   }
   if (!isTypical(vals)) return pending("Classic benign morphology confirmation needed", "Confirm whether the ultrasound findings are typical, suggestive, or atypical before selecting a management row.");
   if (subtype.ovarian && !Number.isFinite(size)) return pending("Classic benign lesion measurement needed", "Enter the largest positive lesion diameter in centimeters.");
