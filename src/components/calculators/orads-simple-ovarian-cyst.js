@@ -679,8 +679,11 @@ function peritonealFindings(vals) {
   const notes = [fluidLabel || "Confirm whether qualifying ascites is present and its cause", noduleLabel || "Confirm whether peritoneal nodules are present and their cause"];
   const earlier = [vals.peritoneal, vals.us_peritoneal].filter(Boolean);
   if (earlier.length) {
-    if (fluidLabel && noduleLabel) notes.push("The current separate assessments supersede the earlier combined entry");
-    else {
+    if (fluidLabel && noduleLabel) {
+      notes.push(earlier.includes(classicCombinedPeritoneal)
+        ? "The current examination records the fluid and nodule assessments separately from the earlier combined alert"
+        : "The current separate assessments supersede the earlier combined entry");
+    } else {
       if (earlier.includes("present") || earlier.includes("yes") || earlier.includes("us_unexplained_ascites_or_nodules") || earlier.includes(classicCombinedPeritoneal)) notes.push("An earlier combined answer recorded ascites or nodules");
       if (earlier.includes("other_cause")) notes.push("An earlier answer recorded a separate cause without identifying which finding it explained");
       if (earlier.includes("none")) notes.push("An earlier combined negative is historical and is not linked to this ultrasound examination");

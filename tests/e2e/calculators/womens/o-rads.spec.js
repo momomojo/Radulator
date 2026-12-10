@@ -244,8 +244,10 @@ test.describe("ACR O-RADS Calculator", () => {
       ]);
 
       await choose(page, "us_ascites-none");
+      await choose(page, "us_peritoneal_nodules-uncertain");
       await calculate(page);
       await expect(result(page)).toContainText(/nodul/i);
+      await expect(result(page)).not.toContainText(/supersede|entry was corrected/i);
       await expect(result(page)).not.toContainText(/O-RADS Category:\s*O-RADS US 5/i);
       await choose(page, "us_peritoneal_nodules-none");
       await expect(guidance).toContainText(/replac|correct|supersed|clarif/i);

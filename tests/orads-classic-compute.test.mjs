@@ -312,7 +312,9 @@ test("separate reassessment distinguishes an unresolved combined answer from est
   const revised = select(observed, "us_finding", "normal");
   const otherFluidCause = select(revised, "us_ascites", "qualifying_other_cause");
   const nodulesUncertain = select(otherFluidCause, "us_peritoneal_nodules", "uncertain");
-  legacyPeritonealAlert(ORADS.compute(nodulesUncertain));
+  const unresolved = ORADS.compute(nodulesUncertain);
+  legacyPeritonealAlert(unresolved);
+  assert.doesNotMatch(unresolved["Peritoneal findings"], /supersede|corrected/i);
 
   const separateCauses = select(otherFluidCause, "us_peritoneal_nodules", "other_cause");
   const report = ORADS.compute(separateCauses);
