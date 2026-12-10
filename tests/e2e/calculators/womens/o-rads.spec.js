@@ -2601,7 +2601,8 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(refLinks).toHaveCount(before + Number(hidden));
       await expect(refLinks.filter({ hasText: /v2022 Governing Concepts/i })).toHaveAttribute("href", /Governing-Concepts\.pdf$/);
       await expect(refLinks.filter({ hasText: /FAQ-216/ })).toHaveAttribute("href", /radssupport\.acr\.org/);
-      await expect(refLinks.filter({ hasText: /v2022 assessment categories/ })).toHaveAttribute("href", /Assessment-Categories\.pdf$/);
+      await expect(refLinks.filter({ hasText: /assessment categories, page 1/i })).toHaveAttribute("href", /Assessment-Categories\.pdf$/);
+      await expect(refLinks.filter({ hasText: /assessment categories, page 2/i })).toHaveAttribute("href", /Assessment-Categories\.pdf#page=2$/);
     });
 
     test("should have valid PubMed links for primary sources", async ({
