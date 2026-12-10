@@ -261,6 +261,7 @@ export function parseArgs(argv, selfDir) {
   const options = {
     all: false,
     allowMissing: false,
+    freshSources: false,
     selection: null,
     manifest: path.join(selfDir, "source-audit-manifest.json"),
     cwd: process.cwd(),
@@ -275,6 +276,10 @@ export function parseArgs(argv, selfDir) {
     const name = argv[index];
     if (name === "--all") {
       options.all = true;
+      continue;
+    }
+    if (name === "--fresh-sources") {
+      options.freshSources = true;
       continue;
     }
     if (name === "--allow-missing") {
@@ -544,6 +549,41 @@ export function fingerprintChanges(before, after) {
   return [...before.keys()].filter((key) => before.get(key) !== after.get(key));
 }
 
+const fleischnerTest = "scripts/audit-fleischner-primary-source.test.mjs";
+const reuseCommand = "scripts/verify-fleischner-source-reuse.mjs";
+const reusePolicyFiles = [
+  reuseCommand,
+  "scripts/lib/fleischner-signed-evidence.mjs",
+  "scripts/lib/fleischner-reuse-contract.mjs",
+  "scripts/release-policy.mjs",
+  "docs/evidence/fleischner-2017-source-receipt.json",
+];
+
+// This runner is copied from the PR base. A candidate cannot introduce its own
+// receipt or verifier and use it to approve the same change. Missing history, a
+// force-refresh, and events without an exact PR base retain the live command.
+export function sourceAuditCommand({ cwd, audit, base, head, freshSources }) {
+  const original = audit.command;
+  if (freshSources || audit.id !== "fleischner" || audit.test !== fleischnerTest ||
+      original.length !== 2 || original[0] !== "node" || original[1] !== fleischnerTest ||
+      !/^[0-9a-f]{40}$/.test(base ?? "") || !/^[0-9a-f]{40}$/.test(head ?? "")) return original;
+
+  const treeEntries = (ref) => git(cwd, ["--no-replace-objects", "ls-tree", "-rz", "--full-tree", ref, "--", ...reusePolicyFiles]);
+  try {
+    // A merged/rebased PR must contain the policy from its base. Mere equality
+    // to a lookalike policy on a diverged, unreviewed branch is insufficient.
+    git(cwd, ["--no-replace-objects", "merge-base", "--is-ancestor", base, head]);
+    const trusted = treeEntries(base);
+    const entries = trusted.split("\0").filter(Boolean);
+    if (entries.length !== reusePolicyFiles.length ||
+        !entries.every(row => /^100644 blob [0-9a-f]{40}\t/.test(row)) ||
+        trusted !== treeEntries(head)) return original;
+  } catch {
+    return original;
+  }
+  return ["node", reuseCommand];
+}
+
 function headOf(cwd) {
   try {
     return execFileSync("git", ["-C", cwd, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -632,7 +672,9 @@ export async function runSourceAudits({
   try {
     for (const audit of plan.run) {
       if (actualHead) assertExactHead(cwd, snapshot, `before ${audit.id}`);
-      const command = audit.command[0] === "node" ? [process.execPath, ...audit.command.slice(1)] : audit.command;
+      const selected = sourceAuditCommand({ cwd, audit, base: env.BASE_SHA, head: headSha,
+        freshSources: options.freshSources || env.RADULATOR_SOURCE_REFRESH === "1" });
+      const command = selected[0] === "node" ? [process.execPath, ...selected.slice(1)] : selected;
       const attemptLog = [];
       let final = null;
       let transient = [];
@@ -723,7 +765,7 @@ export async function runSourceAudits({
         status,
         attempts: attemptLog.length,
         head_sha: headSha,
-        command: audit.command.join(" "),
+        command: selected.join(" "),
         stdout_sha256: final?.stdout_sha256 ?? null,
         pass_line: final?.pass_line ?? null,
         failure_class: status === "not-run" ? "budget" : final?.failure_class ?? null,
