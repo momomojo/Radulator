@@ -794,6 +794,7 @@ async function createPendingCheck(token, owner, repo, headSha, prNumber) {
     body: JSON.stringify({
       name: REQUIRED_CONTEXT,
       head_sha: headSha,
+      details_url: `https://github.com/${owner}/${repo}/pull/${prNumber}`,
       status: "in_progress",
       external_id: `radulator-clinical-gate/v1/pending/${process.env.GITHUB_RUN_ID || "manual"}/${prNumber}`,
       output: {
@@ -1084,6 +1085,12 @@ async function run() {
 
   for (const prNumber of prNumbers) {
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
+    const catchUp = process.argv.includes("--catch-up-pass");
+    if (catchUp) {
+      const { catchUpApi, stalePass } = await import("./independent-review-gate-catch-up.mjs");
+      if (!sha(process.env.CATCH_UP_HEAD || "") || process.env.CATCH_UP_HEAD !== initial.headSha) continue;
+      if (!await stalePass(catchUpApi(process.env), prNumber, initial.headSha)) continue;
+    }
     const outcome = await runGateForPullRequest({
       prNumber,
       initial,
@@ -1091,7 +1098,11 @@ async function run() {
       runUrl,
       dryRun,
       api: {
-        loadState: () => loadGateState(token, owner, repo, prNumber, config),
+        loadState: async () => {
+          const state = await loadGateState(token, owner, repo, prNumber, config);
+          if (catchUp && state.pr.headSha !== initial.headSha) throw new Error("Catch-up head changed during publication.");
+          return state;
+        },
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
         createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
         completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result),

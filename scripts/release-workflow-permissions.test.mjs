@@ -79,6 +79,19 @@ for (const privileged of [gate.jobs.evaluate, merge.jobs.merge]) {
   assert.equal(checkouts[0].with["persist-credentials"], false);
 }
 
+const catchUp = await workflow("../.github/workflows/clinical-authorization-catch-up.yml");
+assert.deepEqual(Object.keys(catchUp.on), ["schedule"]);
+assert.equal(catchUp.jobs.discover.if, "vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true'");
+assert.equal(catchUp.jobs.discover.steps.at(-1).name, "Scan updated PRs", "successful cursors must match this exact step");
+assert.ok(Object.values(catchUp.permissions).every((permission) => permission === "read"));
+assert.equal(catchUp.jobs.reconcile.concurrency.group, "radulator-clinical-gate-${{ matrix.target.number }}");
+assert.equal(catchUp.jobs.reconcile.permissions.contents, "read");
+assert.equal(catchUp.jobs.reconcile.permissions["pull-requests"], "read");
+assert.equal(catchUp.jobs.reconcile.steps.at(-1).run, "node scripts/independent-review-gate.mjs --catch-up-pass");
+assert.equal(catchUp.jobs.reconcile.steps[0].with.ref, gate.jobs.evaluate.steps[0].with.ref);
+assert.equal(catchUp.jobs.reconcile.strategy["fail-fast"], false);
+assert.equal(catchUp.jobs.retry.steps.at(-1).run, "exit 1");
+
 assert.deepEqual(
   rollback.on.repository_dispatch?.types,
   ["radulator-live-smoke-rollback-request"],
