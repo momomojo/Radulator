@@ -60,7 +60,7 @@ From the desired repository revision on the mini, install this on-demand skill i
 )
 ```
 
-Set the owner's default Chrome display label as a single line in `chrome-profile.txt` beside the installed skill, private to the Mac mini profile. In a Radulator chat, invoke `/openevidence-research` with the calculator task or PR and the clinical decision to investigate. An explicitly requested Chrome label overrides the local default for that task.
+Set the owner's default Chrome display label as a single line in `chrome-profile.txt` beside the installed skill, private to the Mac mini profile. The Mac mini hosts account consultations even when a request starts on another device. In a Radulator chat, invoke `/openevidence-research` with the calculator task or PR and the clinical decision to investigate. An explicitly requested Chrome label overrides the local default for that task.
 
 ## Install and verify
 
