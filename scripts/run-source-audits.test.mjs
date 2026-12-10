@@ -198,15 +198,29 @@ try {
       [["fail", "transport"], ["pass", null]]);
   }
 
-  // Always failing: every attempt is used, the job fails, and drift is recognised.
+  // A publisher's explicit refusal stops this audit for the run; its failure still blocks CI.
+  {
+    const sleeps = [];
+    audit("deferred", 'console.error("SourceAuditDeferred: publisher HTTP 429; source verification deferred"); process.exit(1);');
+    const outcome = await run(["--selection", selectionFile("deferred", ["deferred", "pass"]), "--attempts", "3", "--backoff-seconds", "60,180"], { sleeps });
+    assert.equal(outcome.ok, false);
+    assert.deepEqual(sleeps, []);
+    rmSync(path.join(checkout, "scripts/audit-deferred-source.test.mjs"));
+    const deferred = outcome.resultLines.find((result) => result.id === "deferred");
+    assert.deepEqual([deferred.status, deferred.attempts, deferred.failure_class], ["fail", 1, "transport"]);
+    assert.deepEqual(outcome.results.summary.failed_ids, ["deferred"]);
+    assert.equal(outcome.resultLines.find((result) => result.id === "pass").status, "pass");
+  }
+
+  // Source drift blocks this head immediately, even with unused retry attempts.
   {
     const sleeps = [];
     const outcome = await run(["--selection", selectionFile("broken", ["broken", "pass"]), "--attempts", "3", "--backoff-seconds", "60,180"], { sleeps });
     assert.equal(outcome.ok, false);
-    assert.deepEqual(sleeps, [60000, 180000]);
+    assert.deepEqual(sleeps, []);
     const broken = outcome.resultLines.find((result) => result.id === "broken");
     assert.equal(broken.status, "fail");
-    assert.equal(broken.attempts, 3);
+    assert.equal(broken.attempts, 1);
     assert.equal(broken.failure_class, "drift");
     assert.equal(broken.pass_line, null);
     assert.equal(outcome.resultLines.find((result) => result.id === "pass").status, "pass", "later audits still run");

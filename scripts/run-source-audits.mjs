@@ -86,6 +86,7 @@ const KILL_GRACE_MS = 5000;
 const WORKFLOW_FILE_VARIABLES = ["GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"];
 // Output of audits that do not use the shared fetch helper yet.
 const TRANSPORT_OUTPUT = /(?:HTTP\s*(?:429|5\d\d)\b|status(?:\s*code)?[:=]?\s*(?:429|5\d\d)\b|Too Many Requests|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR_\w+|fetch failed|socket hang up|retrieval failed after|challenge page|bot protection)/i;
+const SOURCE_DEFERRED = /\bSourceAuditDeferred: /;
 const DRIFT_OUTPUT = /(?:sha-?256|digest|byte length|pinned|drift)/i;
 
 // One printable log line: control characters, carriage returns and Unicode line separators become
@@ -150,7 +151,7 @@ export function readFetchLog(file) {
 export function classifyFailure({ output, fetchLog = [], timedOut = false }) {
   if (fetchLog.some((record) => record.outcome === "drift")) return "drift";
   if (timedOut || fetchLog.at(-1)?.outcome === "transport") return "transport";
-  if (TRANSPORT_OUTPUT.test(output)) return "transport";
+  if (SOURCE_DEFERRED.test(output) || TRANSPORT_OUTPUT.test(output)) return "transport";
   if (DRIFT_OUTPUT.test(output)) return "drift";
   return "assertion";
 }
@@ -712,9 +713,8 @@ export async function runSourceAudits({
           ncbi: ncbiStats(fetchLog, manifest.ncbi_hosts),
         };
         attemptLog.push(final);
-        // A leak is deterministic, and printing it again would not help; a rewritten tree is no
-        // longer the head, so nothing more may run on it.
-        if (status === "pass" || status === "key-leak" || status === "tampered") break;
+        // Retry only recoverable transport failures. A source refusal must wait for a later run.
+        if (failureClass !== "transport" || SOURCE_DEFERRED.test(combined)) break;
       }
       const status = final?.status ?? "not-run";
       const result = {
