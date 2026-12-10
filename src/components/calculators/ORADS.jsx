@@ -68,7 +68,7 @@ const legacyUSScope = { "Ultrasound scope": "Legacy ultrasound pathway. Use the 
 const classicPeritonealAlert = {
   Assessment: "Lesion assessment pending clarification of peritoneal findings",
   "Legacy high-risk alert": "O-RADS US 5 - High Risk",
-  "Critical Finding": "The legacy combined answer records ascites, peritoneal nodularity, or both. Confirm whether each finding meets ACR criteria, evaluate other causes, and establish attribution before assigning an O-RADS category to this lesion.",
+  "Critical Finding": "The legacy combined answer records ascites, peritoneal nodularity, or both. Confirm whether each finding meets ACR criteria, evaluate other causes, and establish attribution before using this observation to assign O-RADS US 5 to a lesion. Assess the current lesion from its documented morphology and findings.",
   Management: "Referral to gynecologic oncologist",
 };
 const rawClassicPeritoneal = vals => isClassicUS(vals) && ["present", "yes"].includes(vals.peritoneal);

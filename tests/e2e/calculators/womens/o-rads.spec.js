@@ -262,6 +262,25 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).not.toContainText(/legacy high-risk alert|gynecologic oncolog/i);
     });
 
+    test("unresolved peritoneal history limits attribution while the current cyst keeps its morphology grade", async ({ page, context }) => {
+      await choose(page, "peritoneal-present");
+      await choose(page, "us_finding-simple_ovarian_cyst");
+      await choose(page, "us_simple_applicability-applicable");
+      await choose(page, "us_simple_morphology-confirmed_v2022_no_septa");
+      await page.locator("#us_size").fill("8");
+      await choose(page, "us_ascites-none");
+      await choose(page, "us_peritoneal_nodules-none");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 2/);
+      await choose(page, "us_ascites-uncertain");
+      await expect(page.locator("#us_classic_peritoneal_review")).toContainText(/attribution.*assign O-RADS US 5/i);
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2/, /Conditional cyst plan:.*12 months/i,
+        /Legacy high-risk alert:.*US 5/i, /attribution.*assign O-RADS US 5/i, /retain the earlier referral/i,
+      ], [/before assigning an O-RADS category/i]);
+    });
+
     test("distinguishes an unanswered field from uncertain and atypical morphology at the decision step", async ({ page, context }) => {
       await choose(page, "us_classic_subtype-dermoid");
       await calculate(page);

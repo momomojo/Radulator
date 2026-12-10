@@ -338,6 +338,13 @@ test("classic history on a simple cyst requires the usual separate peritoneal as
   assert.match(report.Management, /ultrasound.*12 months/i);
   assert.equal(report["Legacy high-risk alert"], undefined);
 
+  const uncertainFluid = ORADS.compute(select(resolved, "us_ascites", "uncertain"));
+  category(uncertainFluid, 2);
+  assert.match(uncertainFluid["Conditional cyst plan"], /12 months/i);
+  assert.match(uncertainFluid["Legacy high-risk alert"], /US 5/);
+  assert.match(uncertainFluid["Critical Finding"], /attribution.*before using this observation to assign O-RADS US 5/i);
+  assert.match(uncertainFluid.Management, /retain the earlier referral/i);
+
   const large = select(resolved, "us_size", "10");
   const confirmedLarge = select(select(large, "us_simple_applicability", "applicable"),
     "us_simple_morphology", "confirmed_v2022_no_septa");
