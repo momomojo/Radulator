@@ -1,0 +1,84 @@
+name: Reconcile Stale Clinical Authorizations
+
+on:
+  schedule:
+    - cron: '47 */4 * * *'
+
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+  checks: read
+  statuses: read
+
+concurrency:
+  group: radulator-authorization-catch-up
+  cancel-in-progress: false
+
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
+  RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
+  RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
+
+jobs:
+  discover:
+    if: vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      targets: ${{ steps.scan.outputs.targets }}
+      incomplete: ${{ steps.scan.outputs.incomplete }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
+          persist-credentials: false
+      - name: Scan updated PRs
+        id: scan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/independent-review-gate-catch-up.mjs
+
+  reconcile:
+    needs: discover
+    if: needs.discover.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        target: ${{ fromJSON(needs.discover.outputs.targets) }}
+    concurrency:
+      group: radulator-clinical-gate-${{ matrix.target.number }}
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      checks: write
+      statuses: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
+          persist-credentials: false
+      - name: Recheck the published PASS and reconcile current state
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ matrix.target.number }}
+          CATCH_UP_HEAD: ${{ matrix.target.head }}
+        run: node scripts/independent-review-gate.mjs --catch-up-pass
+
+  retry:
+    needs: [discover, reconcile]
+    if: always() && needs.discover.outputs.incomplete == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Keep the previous cursor when the scan has remaining work or errors
+        run: exit 1

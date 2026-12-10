@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 
 import * as independentGate from "./independent-review-gate.mjs";
+import "./independent-review-gate-catch-up.test.mjs";
 import { resolveSignalPull } from "./independent-review-gate-pr-signal.mjs";
 
 import {
