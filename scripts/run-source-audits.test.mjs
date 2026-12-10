@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -869,6 +870,53 @@ try {
           ? ["/redirect", "/next", "/last", "/bytes"] : ["/first", "/next", "/last"], accepted);
         assert.ok(requests.every((req) => req.accept === "application/octet-stream"), accepted);
         if (accepted !== "transient") assert.ok(requests.slice(1).every((req) => req.time >= deadline), accepted);
+      }
+      // A redirect may reflect a source key into a different path or obscure parameter.
+      // Only inert inputs go to loopback; no configured credential is needed by this fixture.
+      const cert = path.join(root, "loopback.cert");
+      const key = path.join(root, "loopback.key");
+      execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert],
+      { stdio: "ignore" });
+      const listen = (endpoint) => new Promise((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
+      const close = (endpoint) => new Promise((resolve) => endpoint.close(resolve));
+      let deliveries = 0;
+      const recipient = createServer((_req, res) => { deliveries++; res.end("received public request"); });
+      await listen(recipient);
+      const receiver = `http://127.0.0.1:${recipient.address().port}`;
+      const forward = (req, res) => {
+        let location = receiver + "/destination";
+        if (mode === "target-query") location += "?unfamiliar_parameter=inert-fixture";
+        if (mode === "target-userinfo") location = location.replace("http://", "http://inert-fixture@");
+        if (mode === "reflected") location = req.url.startsWith("/start") ? "/hop" : receiver + "/inert-fixture";
+        res.writeHead(302, { location }).end();
+      };
+      const source = createServer(forward);
+      const secureSource = createHttpsServer({ key: readFileSync(key), cert: readFileSync(cert) }, forward);
+      await Promise.all([listen(source), listen(secureSource)]);
+      write("scripts/audit-fleischner-primary-source.mjs", `import assert from "node:assert/strict";
+        const url = new URL("/start", process.env.WIRE_ORIGIN);
+        const mode = process.env.WIRE_CASE;
+        if (["source-query", "reflected"].includes(mode)) url.search = "api_key=inert-fixture";
+        if (mode === "source-userinfo") url.username = "inert-fixture";
+        const headers = mode === "authorization" ? { authorization: "Bearer inert-fixture" } : { accept: "text/plain" };
+        const response = await fetch(url, { headers });
+        assert.equal(await response.text(), "received public request");`);
+      try {
+        for (const name of ["source-query", "reflected", "target-query", "source-userinfo", "target-userinfo", "authorization", "downgrade", "public"]) {
+          deliveries = 0;
+          const origin = name === "downgrade" ? `https://127.0.0.1:${secureSource.address().port}`
+            : `http://127.0.0.1:${source.address().port}`;
+          const outcome = await exercise(name, [targets[1]], { WIRE_ORIGIN: origin, NODE_EXTRA_CA_CERTS: cert });
+          const allowed = name === "public";
+          assert.equal(outcome.ok, allowed, outcome.log);
+          assert.equal(deliveries, allowed ? 1 : 0, name);
+          assert.equal(outcome.resultLines[0].attempts, 1);
+          if (!allowed) assert.match(outcome.log, /SourceAuditDeferred: .* (?:source URL userinfo|unsafe source redirect) refused/, name);
+          assert.ok(!outcome.log.includes("inert-fixture"), "redirect diagnostics cannot contain supplied values");
+        }
+      } finally {
+        await Promise.all([close(secureSource), close(source), close(recipient)]);
       }
     } finally {
       await new Promise((resolve) => server.close(resolve));

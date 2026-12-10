@@ -98,6 +98,7 @@ const PUBLISHER_VERIFIERS = new Map([
 ]);
 const MAX_PUBLISHER_WAIT_MS = 20_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const PUBLIC_AUDIT_HEADERS = new Set(["accept", "user-agent"]);
 
 function retryAfterDeadline(header, now) {
   if (!header) return 0;
@@ -171,7 +172,12 @@ function installPublisherPolicy(stateFile) {
     return { response, deadline };
   }
   globalThis.fetch = async (input, options) => {
+    const initial = new URL(input instanceof Request ? input.url : input);
+    if (initial.username || initial.password) defer(initial.origin, "source URL userinfo refused");
     let current = new Request(input, options);
+    // Treat query data and headers outside the public audit contract as private without reading
+    // their values. A later same-origin hop cannot clear this flag by removing the original query.
+    let privateInput = Boolean(initial.search) || [...current.headers.keys()].some((name) => !PUBLIC_AUDIT_HEADERS.has(name));
     if (current.method !== "GET" && current.method !== "HEAD") {
       defer(new URL(current.url).origin, "source audits require read-only requests");
     }
@@ -189,16 +195,22 @@ function installPublisherPolicy(stateFile) {
       }
       await response.body?.cancel();
       if (current.redirect === "error" || redirects === 20) throw new Error("Unexpected or excessive source redirects");
-      const target = new URL(location, current.url);
-      if (!["https:", "http:"].includes(target.protocol) || target.username || target.password) {
-        throw new Error("Invalid HTTP source redirect destination");
+      let target;
+      try {
+        target = new URL(location, current.url);
+      } catch {
+        defer(origin, "invalid source redirect refused");
+      }
+      privateInput ||= Boolean(target.search);
+      if (!["https:", "http:"].includes(target.protocol) || target.username || target.password ||
+          (origin.startsWith("https:") && target.protocol !== "https:") || (origin !== target.origin && privateInput)) {
+        // Location can reflect credentials into its path, query or hostname. Never log its value.
+        defer(origin, "unsafe source redirect refused");
       }
       await respectDeadline(deadline);
-      const headers = new Headers(current.headers);
-      if (origin !== target.origin) {
-        for (const name of ["authorization", "proxy-authorization", "cookie", "cookie2", "host"]) headers.delete(name);
-      }
-      current = new Request(target, { method: current.method, headers, signal: current.signal, redirect: current.redirect });
+      current = new Request(target, {
+        method: current.method, headers: current.headers, signal: current.signal, redirect: current.redirect,
+      });
     }
   };
 }
