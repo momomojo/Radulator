@@ -100,6 +100,9 @@ test("hemorrhagic cyst age fallback preserves the exact 50 and 55 boundaries", (
   const late = evaluate("hemorrhagic", { ...fallback, us_simple_age: "55" });
   pending(late);
   assert.match(late.Management, /late postmenopaus.*(?:lexicon|reassess)/i);
+  const missingConfidence = evaluate("hemorrhagic", { ...fallback, us_simple_age: "55", us_classic_confidence: "" });
+  pending(missingConfidence);
+  assert.equal(missingConfidence.Management, late.Management);
 
   const documentedPre = evaluate("hemorrhagic", { ...fallback, ...pre, us_simple_age: "55" });
   category(documentedPre, 2);

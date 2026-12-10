@@ -192,12 +192,10 @@ export function assessClassicBenignUS(vals) {
   });
 
   if (!subtype) return pending("Classic benign subtype needed", "Identify the lesion subtype and confirm its ultrasound features before using a classic benign surveillance recommendation.");
-  if (vals.us_classic_confidence === "atypical") return pending("O-RADS US reassessment required", recategorize);
-
-  if (hemorrhagic && stage === "late" &&
-    (isTypical(vals) || vals.us_classic_confidence === "suggestive")) {
+  if (hemorrhagic && stage === "late") {
     return pending("O-RADS US reassessment required", suggestiveGuidance.late);
   }
+  if (vals.us_classic_confidence === "atypical") return pending("O-RADS US reassessment required", recategorize);
   if (vals.us_classic_confidence === "suggestive") {
     return pending("Suspected classic benign lesion", suggestiveGuidance[suggestiveContext(vals)]);
   }
