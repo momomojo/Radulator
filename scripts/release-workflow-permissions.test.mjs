@@ -59,11 +59,25 @@ assert.equal(
   "read",
   "the reusable merge workflow must request commit-status read permission",
 );
-assert.equal(
-  gate.jobs.evaluate.steps[0].with.ref,
-  "${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}",
-  "trusted gate checkout must follow the current protected base branch instead of a stale event SHA",
-);
+const signal = await workflow("../.github/workflows/pr-lifecycle-signal.yml");
+assert.deepEqual(signal.on, {
+  pull_request: { types: ["opened", "reopened", "closed", "synchronize", "edited", "labeled", "unlabeled", "ready_for_review", "converted_to_draft"] },
+});
+assert.deepEqual(signal.permissions, {});
+assert.deepEqual(signal.jobs, { signal: { "runs-on": "ubuntu-latest", steps: [{ run: "true" }] } });
+assert.deepEqual(gate.on.workflow_run, { workflows: [e2e.name, signal.name], types: ["completed"] });
+assert.equal(gate.on.pull_request_target, undefined);
+assert.equal(merge.on.pull_request_target, undefined);
+assert.equal(merge.on.workflow_run, undefined, "a signal reaches the merge controller only after the gate");
+assert.equal(gate.jobs["reconcile-merge"].needs, "evaluate");
+assert.equal(gate.jobs["reconcile-merge"].with.pr_number, "${{ fromJSON(needs.evaluate.outputs.pr_number) }}");
+assert.equal(gate.jobs.evaluate.steps[1].env.SIGNAL_RUN_ID, "${{ github.event.workflow_run.id }}");
+for (const privileged of [gate.jobs.evaluate, merge.jobs.merge]) {
+  const checkouts = privileged.steps.filter((step) => step.uses);
+  assert.deepEqual(checkouts.map((step) => step.uses), ["actions/checkout@v4"]);
+  assert.equal(checkouts[0].with.ref, "${{ format('refs/heads/{0}', github.event.repository.default_branch) }}");
+  assert.equal(checkouts[0].with["persist-credentials"], false);
+}
 
 assert.deepEqual(
   rollback.on.repository_dispatch?.types,

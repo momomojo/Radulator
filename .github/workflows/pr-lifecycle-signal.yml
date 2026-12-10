@@ -1,0 +1,14 @@
+name: Radulator PR Lifecycle Signal
+
+on:
+  pull_request:
+    # An edit can retarget a PR away from a protected branch.
+    types: [opened, reopened, closed, synchronize, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
+
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'

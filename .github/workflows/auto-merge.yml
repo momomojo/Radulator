@@ -15,10 +15,6 @@ on:
         required: false
         default: ''
         type: string
-  # Trusted workflow only. PR-controlled code is never checked out or run.
-  pull_request_target:
-    branches: [develop, main]
-    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review, converted_to_draft]
   check_run:
     types: [completed]
   workflow_dispatch:
@@ -56,14 +52,15 @@ jobs:
       RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
       RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
       RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
-      PR_NUMBER: ${{ inputs.pr_number || github.event.pull_request.number || 0 }}
+      PR_NUMBER: ${{ inputs.pr_number || 0 }}
       BASE_REF: ${{ inputs.base_ref || '' }}
       CHECK_SUITE_HEAD_SHA: ${{ inputs.check_suite_head_sha || (github.event_name == 'check_run' && github.event.check_run.head_sha) || '' }}
     steps:
       - name: Checkout trusted merge controller
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          persist-credentials: false
+          ref: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
 
       - name: Re-evaluate and merge exact authorized head
         run: node scripts/auto-merge.mjs
