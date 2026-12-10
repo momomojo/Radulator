@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -198,15 +200,29 @@ try {
       [["fail", "transport"], ["pass", null]]);
   }
 
-  // Always failing: every attempt is used, the job fails, and drift is recognised.
+  // A publisher's explicit refusal stops this audit for the run; its failure still blocks CI.
+  {
+    const sleeps = [];
+    audit("deferred", 'console.error("SourceAuditDeferred: publisher HTTP 429; source verification deferred"); process.exit(1);');
+    const outcome = await run(["--selection", selectionFile("deferred", ["deferred", "pass"]), "--attempts", "3", "--backoff-seconds", "60,180"], { sleeps });
+    assert.equal(outcome.ok, false);
+    assert.deepEqual(sleeps, []);
+    rmSync(path.join(checkout, "scripts/audit-deferred-source.test.mjs"));
+    const deferred = outcome.resultLines.find((result) => result.id === "deferred");
+    assert.deepEqual([deferred.status, deferred.attempts, deferred.failure_class], ["fail", 1, "transport"]);
+    assert.deepEqual(outcome.results.summary.failed_ids, ["deferred"]);
+    assert.equal(outcome.resultLines.find((result) => result.id === "pass").status, "pass");
+  }
+
+  // Source drift blocks this head immediately, even with unused retry attempts.
   {
     const sleeps = [];
     const outcome = await run(["--selection", selectionFile("broken", ["broken", "pass"]), "--attempts", "3", "--backoff-seconds", "60,180"], { sleeps });
     assert.equal(outcome.ok, false);
-    assert.deepEqual(sleeps, [60000, 180000]);
+    assert.deepEqual(sleeps, []);
     const broken = outcome.resultLines.find((result) => result.id === "broken");
     assert.equal(broken.status, "fail");
-    assert.equal(broken.attempts, 3);
+    assert.equal(broken.attempts, 1);
     assert.equal(broken.failure_class, "drift");
     assert.equal(broken.pass_line, null);
     assert.equal(outcome.resultLines.find((result) => result.id === "pass").status, "pass", "later audits still run");
@@ -739,6 +755,172 @@ try {
     const mismatch = cli(["--all"], { HEAD_SHA: FAKE_KEY });
     assert.equal(mismatch.status, 1);
     assert.equal(mismatch.stdout.includes(FAKE_KEY), false, "error messages are redacted");
+  }
+
+  // Exercise the real runner -> test -> verifier preload boundary on loopback only. Concurrent
+  // requests, redirect hops and a second audit must all respect the publisher's actual response.
+  {
+    const manifest = JSON.parse(readFileSync(manifestFile));
+    manifest.audits.push({ id: "fleischner", test: "scripts/audit-fleischner-primary-source.test.mjs" });
+    writeFileSync(manifestFile, JSON.stringify(manifest));
+    const targets = ["aast-injury-modifier", "fleischner-primary"];
+    for (const target of targets) {
+      const cli = `scripts/audit-${target}-source.mjs`;
+      audit(target, `import { spawnSync } from "node:child_process";
+        const child = spawnSync(process.execPath, [${JSON.stringify(cli)}], { stdio: "inherit" });
+        process.exit(child.status ?? 1);`);
+      write(cli, `import assert from "node:assert/strict";
+        const base = process.env.WIRE_ORIGIN;
+        const mode = process.env.WIRE_CASE;
+        const first = mode === "redirect" ? "/redirect" : "/first";
+        const [response, ...rest] = await Promise.all([first, "/next", "/last"].map((route) =>
+          fetch(new Request(base + route, { headers: { accept: "application/octet-stream" } }))));
+        if (mode === "delay" || mode === "date" || mode === "transient") {
+          assert.equal(response.status, 503);
+          assert.equal(await response.text(), "temporary outage");
+        } else if (mode === "drift") {
+          rest.push(response);
+        } else {
+          assert.equal(response.url, base + "/bytes");
+          assert.equal(response.redirected, true);
+          rest.push(response);
+        }
+        for (const item of rest) {
+          assert.equal(item.headers.get("x-source-version"), "pinned");
+          assert.deepEqual([...new Uint8Array(await item.arrayBuffer())], [0, 1, 254, 255], "pinned bytes changed");
+        }
+        console.log("verified all original source bytes");`);
+    }
+
+    let mode;
+    let deadline;
+    let requests;
+    const server = createServer((req, res) => {
+      requests.push({ path: req.url, time: Date.now(), accept: req.headers.accept });
+      if (req.url !== "/first" && req.url !== "/redirect") {
+        res.writeHead(200, { "x-source-version": "pinned" }).end(Buffer.from([0, 1, 254, 255]));
+        return;
+      }
+      const speak = (status, headers, body) => res.writeHead(status, headers).end(body);
+      const date = new Date(Date.now() + (mode === "date" ? 1600 : 120000)).toUTCString();
+      deadline = mode === "date" ? Date.parse(date) : Date.now() + 1000;
+      switch (mode) {
+        case "429": return speak(429, { "Retry-After": "1" }, "");
+        case "forbidden": return speak(403, {}, "");
+        case "bot": return speak(503, { "Retry-After": "1" }, "flagged for suspected abusive bot traffic");
+        case "large-block": return speak(503, {}, " ".repeat(9000) + "flagged for suspected abusive bot traffic");
+        case "drift": return speak(200, { "x-source-version": "pinned" }, Buffer.from([0, 1, 254, 7]));
+        case "date-over-budget": return speak(503, { "Retry-After": date }, "temporary outage");
+        case "seconds-over-budget": return speak(503, { "Retry-After": "120" }, "temporary outage");
+        case "redirect": return speak(302, { "Retry-After": "1", location: "/bytes" }, "");
+        case "delay": return speak(503, { "Retry-After": "1" }, "temporary outage");
+        case "date": return speak(503, { "Retry-After": date }, "temporary outage");
+        default: return speak(503, {}, "temporary outage");
+      }
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    async function exercise(name, tests, env = {}) {
+      mode = name;
+      requests = [];
+      return run(["--selection", selectionFile("wire", tests), "--attempts", "3", "--backoff-seconds", "0"], {
+        env: { WIRE_CASE: mode, WIRE_ORIGIN: `http://127.0.0.1:${server.address().port}`, ...env },
+      });
+    }
+    try {
+      for (const refusal of ["429", "forbidden", "bot", "large-block", "date-over-budget", "seconds-over-budget"]) {
+        const outcome = await exercise(refusal, targets);
+        assert.equal(outcome.ok, false, refusal);
+        assert.deepEqual(outcome.resultLines.map((result) => [result.status, result.attempts, result.failure_class]),
+          [["fail", 1, "transport"], ["fail", 1, "transport"]], outcome.log);
+        assert.deepEqual(requests.map((req) => req.path), ["/first"], refusal);
+        assert.match(outcome.log, /already deferred during this audit run/, refusal);
+      }
+      const drift = await exercise("drift", [targets[1]]);
+      assert.equal(drift.ok, false, drift.log);
+      assert.equal(drift.resultLines[0].attempts, 1);
+      assert.equal(drift.resultLines[0].failure_class, "drift");
+      // The nightly runner starts a second process for develop after main. Even a different
+      // initial URL redirecting into the denied origin must stop before contacting it again.
+      const runnerTemp = mkdtempSync(path.join(root, "nightly-"));
+      const denied = await exercise("429", [targets[0]], { RUNNER_TEMP: runnerTemp });
+      assert.equal(denied.ok, false);
+      let aliasCalls = 0;
+      const alias = createServer((req, res) => {
+        aliasCalls++;
+        res.writeHead(302, { location: `http://127.0.0.1:${server.address().port}/destination` }).end();
+      });
+      await new Promise((resolve) => alias.listen(0, "127.0.0.1", resolve));
+      try {
+        const nextRef = await exercise("429", [targets[1]], {
+          RUNNER_TEMP: runnerTemp, WIRE_ORIGIN: `http://127.0.0.1:${alias.address().port}`,
+        });
+        assert.equal(nextRef.ok, false, nextRef.log);
+        assert.equal(nextRef.resultLines[0].attempts, 1);
+        assert.match(nextRef.log, /already deferred during this audit run/);
+        assert.ok(aliasCalls >= 1, "the previously accessible redirect host was reached");
+        assert.deepEqual(requests, [], "the denied redirect target received no new request");
+      } finally {
+        await new Promise((resolve) => alias.close(resolve));
+      }
+      for (const accepted of ["delay", "date", "redirect", "transient"]) {
+        const outcome = await exercise(accepted, [targets[1]]);
+        assert.equal(outcome.ok, true, outcome.log);
+        assert.equal(outcome.resultLines[0].attempts, 1, accepted);
+        assert.deepEqual(requests.map((req) => req.path), accepted === "redirect"
+          ? ["/redirect", "/next", "/last", "/bytes"] : ["/first", "/next", "/last"], accepted);
+        assert.ok(requests.every((req) => req.accept === "application/octet-stream"), accepted);
+        if (accepted !== "transient") assert.ok(requests.slice(1).every((req) => req.time >= deadline), accepted);
+      }
+      // A redirect may reflect a source key into a different path or obscure parameter.
+      // Only inert inputs go to loopback; no configured credential is needed by this fixture.
+      const cert = path.join(root, "loopback.cert");
+      const key = path.join(root, "loopback.key");
+      execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert],
+      { stdio: "ignore" });
+      const listen = (endpoint) => new Promise((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
+      const close = (endpoint) => new Promise((resolve) => endpoint.close(resolve));
+      let deliveries = 0;
+      const recipient = createServer((_req, res) => { deliveries++; res.end("received public request"); });
+      await listen(recipient);
+      const receiver = `http://127.0.0.1:${recipient.address().port}`;
+      const forward = (req, res) => {
+        let location = receiver + "/destination";
+        if (mode === "target-query") location += "?unfamiliar_parameter=inert-fixture";
+        if (mode === "target-userinfo") location = location.replace("http://", "http://inert-fixture@");
+        if (mode === "reflected") location = req.url.startsWith("/start") ? "/hop" : receiver + "/inert-fixture";
+        res.writeHead(302, { location }).end();
+      };
+      const source = createServer(forward);
+      const secureSource = createHttpsServer({ key: readFileSync(key), cert: readFileSync(cert) }, forward);
+      await Promise.all([listen(source), listen(secureSource)]);
+      write("scripts/audit-fleischner-primary-source.mjs", `import assert from "node:assert/strict";
+        const url = new URL("/start", process.env.WIRE_ORIGIN);
+        const mode = process.env.WIRE_CASE;
+        if (["source-query", "reflected"].includes(mode)) url.search = "api_key=inert-fixture";
+        if (mode === "source-userinfo") url.username = "inert-fixture";
+        const headers = mode === "authorization" ? { authorization: "Bearer inert-fixture" } : { accept: "text/plain" };
+        const response = await fetch(url, { headers });
+        assert.equal(await response.text(), "received public request");`);
+      try {
+        for (const name of ["source-query", "reflected", "target-query", "source-userinfo", "target-userinfo", "authorization", "downgrade", "public"]) {
+          deliveries = 0;
+          const origin = name === "downgrade" ? `https://127.0.0.1:${secureSource.address().port}`
+            : `http://127.0.0.1:${source.address().port}`;
+          const outcome = await exercise(name, [targets[1]], { WIRE_ORIGIN: origin, NODE_EXTRA_CA_CERTS: cert });
+          const allowed = name === "public";
+          assert.equal(outcome.ok, allowed, outcome.log);
+          assert.equal(deliveries, allowed ? 1 : 0, name);
+          assert.equal(outcome.resultLines[0].attempts, 1);
+          if (!allowed) assert.match(outcome.log, /SourceAuditDeferred: .* (?:source URL userinfo|unsafe source redirect) refused/, name);
+          assert.ok(!outcome.log.includes("inert-fixture"), "redirect diagnostics cannot contain supplied values");
+        }
+      } finally {
+        await Promise.all([close(secureSource), close(source), close(recipient)]);
+      }
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   }
 } finally {
   rmSync(root, { recursive: true, force: true });
