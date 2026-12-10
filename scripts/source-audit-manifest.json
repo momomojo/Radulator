@@ -14,6 +14,10 @@
     "scripts/jsx-loader.mjs",
     "scripts/register-jsx-loader.mjs",
     "scripts/run-source-audits.mjs",
+    "scripts/verify-fleischner-source-reuse.mjs",
+    "scripts/lib/fleischner-signed-evidence.mjs",
+    "scripts/lib/fleischner-reuse-contract.mjs",
+    "docs/evidence/fleischner-2017-source-receipt.json",
     "scripts/select-source-audits.mjs",
     "scripts/source-audit-manifest.json"
   ],
