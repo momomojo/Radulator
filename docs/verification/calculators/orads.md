@@ -1,4 +1,4 @@
-# O-RADS US verification for a confirmed simple ovarian cyst
+# O-RADS US verification for simple ovarian cysts and classic benign lesions
 
 ## Eligibility and size
 
@@ -17,9 +17,24 @@ Consider indication and origin before assigning a score. An ectopic pregnancy, p
 
 For an otherwise smooth non-simple unilocular cyst greater than 3 cm and smaller than 10 cm, the ACR committee specifies a six-month interval. This difference is why an incomplete septum must be recognized before using the simple-cyst table above. The scoped calculator directs these findings to reassessment. [ACR committee update](https://doi.org/10.1148/radiol.230685)
 
+## Classic benign decisions
+
+Before choosing a subtype, the clinician can compare the characteristic ultrasound findings and initial management implications of hemorrhagic cyst, dermoid, endometrioma, paraovarian cyst, peritoneal inclusion cyst and hydrosalpinx. Before confirming typical morphology, the step explains what supports each confidence option and what the clinician can do next. A blank response requests the missing evidence. A suggestive pattern with genuine uncertainty may warrant repeat ultrasound within three months. An atypical finding requires reassessment with the relevant lexicon descriptors. An old untyped “classic benign” entry requires current subtype and morphology before assigning a classic category or surveillance interval. [ACR assessment table, p. 2](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf#page=2)
+
+| Typical morphology | Initial management below 10 cm for ovarian lesions |
+| --- | --- |
+| Hemorrhagic cyst | Premenopausal at 5 cm or less, no routine imaging. Greater than 5 cm, ultrasound in 2–3 months. In early postmenopause, confirm with ultrasound in 2–3 months, specialist ultrasound or MRI. In late postmenopause, recategorize using the lexicon. |
+| Dermoid | At 3 cm or less, consider ultrasound at 12 months. Greater than 3 cm, recommend ultrasound at 12 months if managed without excision. |
+| Endometrioma | Recommend ultrasound at 12 months if managed without excision. At the initial postmenopausal examination, first confirm with ultrasound in 2–3 months, specialist ultrasound or MRI. |
+| Paraovarian cyst, peritoneal inclusion cyst or hydrosalpinx | No routine imaging for a typical lesion at any size. Gynecologic care as clinically needed. |
+
+Typical ovarian lesions below 10 cm are US 2. At 10 cm or greater, the typical ovarian pathway assigns US 3 and recommends gynecology evaluation with consideration of ultrasound within six months if managed without excision. Late postmenopausal hemorrhagic-appearing lesions require lexicon reassessment. If menopausal status is uncertain or the uterus is absent, the ACR age fallback for this decision is early postmenopause above 50 and below 55, and late postmenopause at 55 or older. At exactly 50 the step presents conditional actions and asks the clinician to clarify status. On screen and in copied and printed reports, verify that the selected morphology or reason for reassessment is recorded with the applicable action and options. Changing the subtype requires new confirmation of its morphology, and leaving the classic pathway clears its selections. [ACR assessment table, pp. 1–2](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf)
+
+For typical early postmenopausal hemorrhagic cysts and typical endometriomas at the initial postmenopausal examination, both below 10 cm, clinicians can optionally record which confirmation option they plan to use. The report retains the applicable alternatives and records a selection only when the clinician made one. When the assessment changes and the selection no longer applies, the report omits it. [ACR assessment table, p. 2](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf#page=2)
+
 ## Peritoneal findings and separate lesions
 
-Record qualifying ascites and peritoneal nodules separately for the current examination. The lexicon defines qualifying fluid by its extent relative to uterine position and describes nodules on the peritoneal lining or bowel serosa. A confirmed separate cause explains that observation alone. A historical combined ascites/nodules answer requires clarification. [ACR lexicon, p. 3](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Lexicon.pdf#page=3) · [ACR report template](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Report-Template.pdf#page=1)
+Record qualifying ascites and peritoneal nodules separately for the current examination. The lexicon defines qualifying fluid by its extent relative to uterine position and describes nodules on the peritoneal lining or bowel serosa. A confirmed separate cause explains that observation alone. A historical combined ascites/nodules answer requires clarification. In the fresh classic benign pathway, a positive combined answer retains a high-risk alert and prompts oncology evaluation while qualification and attribution are clarified. [ACR lexicon, p. 3](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Lexicon.pdf#page=3) · [ACR report template](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Report-Template.pdf#page=1)
 
 | Current evidence | Expected report |
 | --- | --- |
@@ -30,6 +45,10 @@ Record qualifying ascites and peritoneal nodules separately for the current exam
 | Current cyst is lesion #2 and nodules are confirmed to arise from lesion #1 | With no other qualifying finding, report the current cyst’s own category and plan. Assess lesion #1 and its nodules separately. Guide overall care by the highest established lesion score. |
 
 These examples use the assessment table, the committee’s upgrade algorithm and the report template together. For a lesion with US 1 or 2 morphology, unexplained peritoneal findings require evaluation for other causes. Attribution of a nodule to a different numbered lesion does not supply that lesion’s morphology or score. [ACR assessment table, p. 1](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf#page=1) · [ACR report template](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Report-Template.pdf#page=1) · [ACR committee update, Figure 18](https://doi.org/10.1148/radiol.230685) · [ACR governing concepts](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Governing-Concepts.pdf#page=1)
+
+### Menopausal status at exactly age 50
+
+For uncertain menopause or an absent uterus, the calculator uses the age fallback in the standalone ACR v2022 assessment table and Governing Concept 4. Both specify **older than 50**. The 2023 committee article includes **age 50** in its text on page 3 and in Table 1 on page 6. Its reprinted ACR charts in Figure 1A–B use the strict threshold. The ACR ultrasound resource lists the standalone assessment table as its current release. At exactly 50, leave menopause unassigned until the clinician confirms it. A 3 cm finding can be a premenopausal physiologic follicle (US 1) or a postmenopausal simple cyst (US 2). Neither requires routine imaging when otherwise isolated. A 5 cm confirmed simple cyst is US 2 in either group. The premenopausal plan needs no routine imaging. The postmenopausal plan is ultrasound at 12 months. A documented clinical menopausal status takes precedence over the age proxy. [ACR current release](https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/O-RADS/Ultrasound) · [ACR governing concepts, item 4](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Governing-Concepts.pdf#page=1) · [ACR assessment table and glossary](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf#page=1) · [Committee publication](https://doi.org/10.1148/radiol.230685)
 
 ## Same-examination reassessment
 
@@ -42,6 +61,6 @@ When a clinician reclassifies a previously simple cyst, the screen, copied repor
 
 [ACR assessment table, p. 1](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf#page=1) · [ACR governing concepts](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Governing-Concepts.pdf#page=1)
 
-Fresh diagnostic ultrasound exams for other lesion types and MRI exams continue through their existing pathways. Complete non-simple US scoring and MRI changes have separate review records. [Non-simple ultrasound work](https://github.com/momomojo/Radulator/pull/354) · [MRI work](https://github.com/momomojo/Radulator/pull/353)
+Other diagnostic ultrasound lesion types and MRI retain their separate review scope. Complete non-simple US scoring and MRI changes have separate review records. [Non-simple ultrasound work](https://github.com/momomojo/Radulator/pull/354) · [MRI work](https://github.com/momomojo/Radulator/pull/353)
 
 Run `node scripts/audit-orads-primary-source.test.mjs` for the pinned source publications and their links to clinical outputs. The compute fixtures and browser tests cover boundaries, saved answers, lesion identity, current examination findings and report exports.

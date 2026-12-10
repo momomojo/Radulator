@@ -27,6 +27,52 @@ import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js
  */
 
 test.describe("ACR O-RADS Calculator", () => {
+  const choose = (page, id) => page.locator(`label[for="${id}"]`).click();
+  const result = page => page.getByRole("status", { name: "Calculator results" });
+  const calculate = page => page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+  async function checkReports(page, context, expected, excluded = []) {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByRole("button", { name: /^copy results$/i }).click();
+    const copy = await page.evaluate(() => navigator.clipboard.readText());
+    await page.evaluate(() => {
+      delete document.body.dataset.printRequested;
+      window.print = () => { document.body.dataset.printRequested = "yes"; };
+    });
+    await page.getByRole("button", { name: /^print results$/i }).click();
+    await expect(page.locator("body")).toHaveAttribute("data-print-requested", "yes");
+    const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const printout = await page.pdf();
+    await test.info().attach("printed-report", { body: printout, contentType: "application/pdf" });
+    await test.info().attach("copied-report", { body: copy, contentType: "text/plain" });
+    const pdf = await getDocument({ data: new Uint8Array(printout), useSystemFonts: true }).promise;
+    try {
+      const pages = [];
+      for (let n = 1; n <= pdf.numPages; n++) {
+        const content = await (await pdf.getPage(n)).getTextContent();
+        pages.push(content.items.map(item => item.str + (item.hasEOL ? "\n" : "")).join(""));
+      }
+      // Print includes current form choices before the clinical report.
+      // Chromium can wrap both a compound word and a numeric range at its dash.
+      const printText = pages.join("\n")
+        .replace(/([a-z]-)\n+(?=[a-z])/gi, "$1")
+        .replace(/(?<=\d)\s*([–-])\s*(?=\d)/g, "$1")
+        .replace(/\s+/g, " ");
+      const heading = copy.split("\n").find(line => /^(Assessment|O-RADS Category): /.test(line)).split(": ").slice(1).join(": ");
+      const start = printText.indexOf(heading);
+      const end = printText.indexOf("References", start);
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      for (const report of [await result(page).innerText(), copy, printText.slice(start, end)]) {
+        const text = report.replace(/\s+/g, " ");
+        for (const pattern of expected) expect(text).toMatch(pattern);
+        for (const pattern of excluded) expect(text).not.toMatch(pattern);
+      }
+    } finally {
+      await pdf.destroy();
+    }
+  }
+
   test.beforeEach(async ({ page }) => {
     await navigateToCalculator(page, "ACR O-RADS");
   });
@@ -58,7 +104,7 @@ test.describe("ACR O-RADS Calculator", () => {
         page.getByText("O-RADS (Ovarian-Adnexal Reporting and Data System)"),
       ).toBeVisible();
       await expect(
-        page.getByText("ULTRASOUND (O-RADS US v2022)"),
+        page.getByText(/ultrasound.*(?:v2022.*(?:simple|classic)|(?:simple|classic).*v2022)/i).first(),
       ).toBeVisible();
       await expect(page.getByText("MRI (O-RADS MRI):")).toBeVisible();
     });
@@ -82,13 +128,15 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("O-RADS US Category 2 - Almost Certainly Benign", () => {
-    test("should return Category 2 for classic benign lesion <10cm", async ({
+    test("should return Category 2 for a typical 4 cm dermoid", async ({
       page,
     }) => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
       await page.locator('label[for="us_finding-classic_benign"]').click();
+      await choose(page, "us_classic_subtype-dermoid");
+      await choose(page, "us_classic_confidence-typical");
       await page.fill('input[id="us_size"]', "4");
       await page.locator('label[for="peritoneal-none"]').click();
 
@@ -120,11 +168,80 @@ test.describe("ACR O-RADS Calculator", () => {
     });
   });
 
+  test.describe("Classic benign ultrasound findings", () => {
+    test.beforeEach(async ({ page }) => {
+      await choose(page, "modality-us");
+      await choose(page, "study_complete-yes");
+      await choose(page, "us_menopausal-premenopausal");
+      await choose(page, "us_finding-classic_benign");
+      await choose(page, "peritoneal-none");
+    });
+
+    test("shows why subtype matters before a choice and carries the selected plan into reports", async ({ page, context }) => {
+      const explanation = page.locator("#us_classic_entry_guidance");
+      await expect(explanation).toContainText(/hemorrhagic/i);
+      await expect(explanation).toContainText(/2[–-]3 months/i);
+      await expect(explanation).toContainText(/dermoid/i);
+      await expect(explanation).toContainText(/12 months/i);
+      await calculate(page);
+      await expect(result(page)).toContainText(/subtype/i);
+      await expect(result(page)).not.toContainText(/no imaging follow-up needed|O-RADS Category:/i);
+
+      for (const [subtype, criteria, care] of [
+        ["hemorrhagic", /fibrin|retractile clot/i, /2[–-]3 months/i],
+        ["dermoid", /echogenic lines and dots|echogenic spheres/i, /12 months/i],
+        ["paraovarian", /separate from the ovary/i, /no (?:routine )?imaging/i],
+      ]) {
+        await expect(page.locator('label[for="us_classic_subtype-' + subtype + '"]')).toContainText(criteria);
+        await choose(page, "us_classic_subtype-" + subtype);
+        await expect(page.locator("#us_classic_confidence-typical")).not.toBeChecked();
+        await choose(page, "us_classic_confidence-typical");
+        if (subtype !== "paraovarian") await page.locator("#us_size").fill("8");
+        await expect(page.locator("#us_classic_next_step")).toContainText(care);
+        await calculate(page);
+        await checkReports(page, context, [/O-RADS US 2/, new RegExp(subtype, "i"), care]);
+      }
+    });
+
+    test("an eligible physician can record a confirmation plan and revising the findings clears it", async ({ page, context }) => {
+      await choose(page, "us_menopausal-postmenopausal");
+      await choose(page, "us_classic_subtype-hemorrhagic");
+      await choose(page, "us_classic_confidence-typical");
+      await page.locator("#us_size").fill("8");
+      await choose(page, "us_classic_postmenopause-early");
+      const options = /2[–-]3 months.*(?:ultrasound|US) specialist.*MRI/i;
+      await expect(page.locator("#us_classic_next_step")).toContainText(options);
+      await calculate(page);
+      await expect(result(page)).not.toContainText(/Selected confirmation plan/i);
+      await choose(page, "us_classic_confirmation_plan-mri");
+      await calculate(page);
+      await checkReports(page, context, [options, /Selected confirmation plan:\s*MRI/i]);
+      await choose(page, "us_classic_postmenopause-late");
+      await expect(page.locator("#us_classic_confirmation_plan-mri")).toHaveCount(0);
+      await expect(page.locator("#us_classic_next_step")).toContainText(/reassess|recategorize/i);
+      await calculate(page);
+      await checkReports(page, context, [/late postmenopause/i], [/Selected confirmation plan/i]);
+    });
+
+    test("distinguishes an unanswered field from uncertain and atypical morphology at the decision step", async ({ page, context }) => {
+      await choose(page, "us_classic_subtype-dermoid");
+      await calculate(page);
+      await expect(result(page)).not.toContainText(/within 3 months|O-RADS Category:/i);
+
+      await choose(page, "us_classic_confidence-suggestive");
+      await expect(page.locator("#us_classic_next_step")).toContainText(/consider.*within 3 months/i);
+      await calculate(page);
+      await checkReports(page, context, [/consider.*within 3 months/i], [/O-RADS Category:/i]);
+
+      await choose(page, "us_classic_confidence-atypical");
+      await expect(page.locator("#us_classic_next_step")).toContainText(/lexicon|reassess/i);
+      await calculate(page);
+      await checkReports(page, context, [/lexicon|reassess/i], [/within 3 months|O-RADS Category:/i]);
+    });
+  });
+
   test.describe("Simple ovarian cyst on ultrasound", () => {
-    const choose = (page, id) => page.locator(`label[for="${id}"]`).click();
-    const result = page => page.getByRole("status", { name: "Calculator results" });
     const managementContext = /Management context:\s*Initial management guidance is for average-risk patients without acute symptoms/i;
-    const calculate = page => page.getByRole("button", { name: "Calculate", exact: true }).click();
 
     const confirmSimpleMorphology = page => choose(page, "us_simple_morphology-confirmed_v2022_no_septa");
 
@@ -284,32 +401,60 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/O-RADS US 0 - Incomplete/);
     });
 
-    test("menopause is defined at entry and the age fallback uses strictly over 50 years", async ({ page }) => {
+    test("exactly 50 preserves unknown menopausal status and explains conflicting age cutoffs", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "uncertain_or_uterus_absent", "5");
       await expect(page.locator("body")).toContainText(/(?:≥|at least|one year|1 year).{0,30}amenorrhea|amenorrhea.{0,30}(?:≥|at least|one year|1 year)/i);
       await expect(page.locator("body")).toContainText(/(?:>|over|older than|greater than).{0,10}50/i);
       await separateFindings(page);
-      for (const age of ["", "49.99", "50", "50.01"]) {
-        await page.locator("#us_simple_age").fill(age);
+      const age = page.locator("#us_simple_age");
+      for (const value of ["", "49.99"]) {
+        await age.fill(value);
         await calculate(page);
-        await expect(result(page)).toContainText("O-RADS US 2 -");
-        if (age === "50.01") await expect(result(page)).toContainText(/12 months/i);
-        else {
-          await expect(result(page)).toContainText(/menopaus/i);
-          await expect(result(page)).not.toContainText(/12 months|no routine/i);
-        }
+        await expect(result(page)).toContainText(/O-RADS US 2 -/i);
+        await expect(result(page)).toContainText(/confirm menopausal status/i);
+        await expect(result(page)).not.toContainText(/12 months|no routine imaging|committee update/i);
       }
+
+      const exactAgeConflict = [
+        /Menopausal assessment:\s*At exactly age 50, menopausal status remains unconfirmed/i,
+        /assessment table and Governing Concept 4.{0,50}age greater than 50/i,
+        /2023 Radiology committee update uses age 50 or older/i,
+      ];
+      await age.fill("50");
+      await expect(page.locator("#us_age_guidance")).toContainText(/greater than 50.*50 or older/i);
+      await expect(page.locator("#us_age_guidance")).toContainText(/5 cm.*premenopausal.*postmenopausal.*12 months/i);
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2 -/i, /simple ovarian cyst 5 cm/i, ...exactAgeConflict,
+        /If premenopausal, no routine imaging follow-up/i, /If postmenopausal, follow-up ultrasound in 12 months/i,
+      ], [/Management:\s*(?:Follow-up ultrasound in 12 months|No routine imaging follow-up)/i]);
+
+      await age.fill("50.01");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2 -/i, /50\.01 years meets the ACR postmenopausal fallback/i,
+        /Management:\s*Follow-up ultrasound in 12 months/i,
+      ], [/committee update|If postmenopausal/i]);
+
       await page.locator("#us_size").fill("3");
       await confirmSimpleMorphology(page);
       await calculate(page);
-      await expect(result(page)).toContainText("O-RADS US 2 -");
-      await page.locator("#us_simple_age").fill("50");
+      await expect(result(page)).toContainText(/O-RADS US 2 -/i);
+      await age.fill("50");
       await calculate(page);
-      await expect(result(page)).not.toContainText("O-RADS Category:");
+      await checkReports(page, context, [
+        /category pending/i, /simple ovarian cyst 3 cm/i, ...exactAgeConflict,
+        /US 1 if a premenopausal follicle; US 2 if postmenopausal/i,
+        /Neither category requires routine imaging follow-up at this size/i,
+      ], [/O-RADS Category:|Malignancy Risk:|12 months/i]);
+
       await choose(page, "us_menopausal-premenopausal");
-      await expect(page.locator("#us_simple_age")).toHaveCount(0);
+      await expect(age).toHaveCount(0);
       await calculate(page);
-      await expect(result(page)).toContainText("O-RADS US 1 -");
+      await checkReports(page, context, [
+        /O-RADS US 1 -/i, /physiologic follicle 3 cm/i, /Premenopausal status recorded/i, /no routine imaging follow-up/i,
+      ], [/committee update|age 50|category pending|12 months/i]);
     });
 
     test("diagnostic eligibility and incomplete descriptors do not establish a technical US target", async ({ page, context, browserName }) => {
@@ -381,48 +526,6 @@ test.describe("ACR O-RADS Calculator", () => {
         /category pending/i, /confirm menopausal status/i, /neither category requires routine imaging follow-up/i, managementContext,
       ], [/O-RADS Category:/i]);
     });
-
-    async function checkReports(page, context, expected, excluded = []) {
-      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-      await page.getByRole("button", { name: /^copy results$/i }).click();
-      const copy = await page.evaluate(() => navigator.clipboard.readText());
-      await page.evaluate(() => {
-        delete document.body.dataset.printRequested;
-        window.print = () => { document.body.dataset.printRequested = "yes"; };
-      });
-      await page.getByRole("button", { name: /^print results$/i }).click();
-      await expect(page.locator("body")).toHaveAttribute("data-print-requested", "yes");
-      const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-      const printout = await page.pdf();
-      await test.info().attach("printed-report", { body: printout, contentType: "application/pdf" });
-      await test.info().attach("copied-report", { body: copy, contentType: "text/plain" });
-      const pdf = await getDocument({ data: new Uint8Array(printout), useSystemFonts: true }).promise;
-      try {
-        const pages = [];
-        for (let n = 1; n <= pdf.numPages; n++) {
-          const content = await (await pdf.getPage(n)).getTextContent();
-          pages.push(content.items.map(item => item.str + (item.hasEOL ? "\n" : "")).join(""));
-        }
-        // Print includes current form choices before the clinical report.
-        // Chromium can wrap both a compound word and a numeric range at its dash.
-        const printText = pages.join("\n")
-          .replace(/([a-z]-)\n+(?=[a-z])/gi, "$1")
-          .replace(/(?<=\d)\s*([–-])\s*(?=\d)/g, "$1")
-          .replace(/\s+/g, " ");
-        const heading = copy.split("\n").find(line => /^(Assessment|O-RADS Category): /.test(line)).split(": ").slice(1).join(": ");
-        const start = printText.indexOf(heading);
-        const end = printText.indexOf("References", start);
-        expect(start).toBeGreaterThanOrEqual(0);
-        expect(end).toBeGreaterThan(start);
-        for (const report of [await result(page).innerText(), copy, printText.slice(start, end)]) {
-          const text = report.replace(/\s+/g, " ");
-          for (const pattern of expected) expect(text).toMatch(pattern);
-          for (const pattern of excluded) expect(text).not.toMatch(pattern);
-        }
-      } finally {
-        await pdf.destroy();
-      }
-    }
 
     for (const [target, name, description] of [
       ["technical_tubal", "suspected tubal lesion", /tubal|fallopian[ -]tube/i],
@@ -1912,20 +2015,23 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("O-RADS US Category 3 - Low Risk", () => {
-    test("should return Category 3 for classic benign >=10cm", async ({
+    test("should return Category 3 for a typical 11 cm ovarian dermoid", async ({
       page,
     }) => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
       await page.locator('label[for="us_finding-classic_benign"]').click();
+      await choose(page, "us_classic_subtype-dermoid");
+      await choose(page, "us_classic_confidence-typical");
       await page.fill('input[id="us_size"]', "11");
       await page.locator('label[for="peritoneal-none"]').click();
 
       await page.click('button:has-text("Calculate")');
 
       await expect(page.locator("text=O-RADS US 3 - Low Risk")).toBeVisible();
-      await expect(page.getByText("Malignancy Risk: 1-10%")).toBeVisible();
+      await expect(result(page)).toContainText(/gynecolog/i);
+      await expect(result(page)).toContainText(/within 6 months/i);
     });
 
     test("should return Category 3 for unilocular cyst with irregular wall", async ({

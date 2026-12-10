@@ -40,6 +40,7 @@ const compatibleAnatomy = (previous, current) => !previous || !current || previo
   ((previous === "lesion" || current === "lesion") && previous !== "expected_ovary" && current !== "expected_ovary");
 
 export const menopauseRule = "Postmenopause means at least 1 year of amenorrhea. If status is uncertain or the uterus is surgically absent, use the postmenopausal pathway when age is greater than 50 years.";
+export const menopauseFallbackAt50 = "At exactly age 50, menopausal status remains unconfirmed. This calculator follows the ACR O-RADS US v2022 assessment table and Governing Concept 4, which use age greater than 50. The 2023 Radiology committee update uses age 50 or older. Confirm clinical menopausal status.";
 const scopeReasons = [
   { value: "pid", label: "Pelvic inflammatory disease explains the finding" },
   { value: "ectopic", label: "Ectopic pregnancy explains the finding" },
@@ -1050,7 +1051,9 @@ export function assessSimpleOvarianCyst(vals) {
   if (size <= 5) {
     let status = pre ? "Premenopausal status recorded." : post ? "Postmenopausal status recorded." : "Menopausal status is unconfirmed.";
     if (useAge && Number.isFinite(age)) status = age > 50 ? `Age ${age} years meets the ACR postmenopausal fallback.` : `Age ${age} years does not meet the ACR postmenopausal fallback. Confirm menopausal status.`;
-    info["Menopausal assessment"] = `${status} ${menopauseRule}`;
+    info["Menopausal assessment"] = useAge && age === 50
+      ? menopauseFallbackAt50
+      : `${status} ${menopauseRule}`;
   }
   if (size <= 3 && unknown) {
     const next = "Confirm menopausal status to distinguish a physiologic follicle from a simple ovarian cyst.";
@@ -1069,7 +1072,9 @@ export function assessSimpleOvarianCyst(vals) {
   let management;
   if (grade === 5) management = highRiskPlan;
   else if (grade === 3) management = lowRiskPlan;
-  else if (size > 3 && size <= 5 && unknown) management = "Confirm menopausal status to determine the initial follow-up recommendation.";
+  else if (size > 3 && size <= 5 && unknown) management = useAge && age === 50
+    ? "Confirm menopausal status. If premenopausal, no routine imaging follow-up. If postmenopausal, follow-up ultrasound in 12 months."
+    : "Confirm menopausal status to determine the initial follow-up recommendation.";
   else if (size > 5 || (!pre && size > 3)) management = "Follow-up ultrasound in 12 months";
   else management = "No routine imaging follow-up";
   const [category, risk, severity] = categories[grade];

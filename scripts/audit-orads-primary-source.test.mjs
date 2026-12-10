@@ -133,6 +133,38 @@ function checkTable(items) {
   }
 }
 
+// Separate each p. 2 descriptor and management cell so a nearby row cannot
+// satisfy a check for a different subtype or menopausal stage.
+function checkClassicTable(items) {
+  const cell = (left, right, bottom, top) => compact(items.filter(({ transform: [, , , , x, y] }) =>
+    left <= x && x < right && bottom <= y && y < top).map(item => item.str).join(" "));
+  const check = (region, claims) => {
+    const contents = cell(...region);
+    for (const claim of claims) assert.ok(contents.includes(compact(claim)), "ACR classic table: " + claim);
+  };
+
+  check([120, 330, 665, 700], ["follow-up exam, use other lexicon descriptors"]);
+  check([330, 590, 665, 700], ["overall assessment is uncertain", "consider follow-up US within 3 months"]);
+  check([120, 330, 545, 610], ["Unilocular cyst, no internal vascularity", "Reticular pattern", "Retractile clot"]);
+  check([330, 590, 612, 655], ["Premenopausal:", "≤5 cm: None", ">5 cm but <10 cm: Follow-up US in 2–3 months"]);
+  check([330, 590, 556, 612], ["Early postmenopausal (<5 years)", "<10 cm, options to confirm include",
+    "Follow-up US in 2–3 months", "US specialist", "MRI"]);
+  check([330, 590, 505, 556], ["Late postmenopausal (≥5 years)", "recategorize using other lexicon descriptors"]);
+  check([120, 330, 423, 490], ["≤3 locules", "no internal vascularity", "with shadowing",
+    "Hyperechoic lines and dots", "Floating echogenic spherical structures"]);
+  check([330, 590, 423, 490], ["≤3 cm: May consider follow-up US in 12 months",
+    ">3 cm but <10 cm: If not surgically excised, follow-up US in 12 months"]);
+  check([120, 330, 310, 365], ["≤3 locules", "no internal vascularity", "ground glass echoes", "smooth inner walls"]);
+  check([330, 590, 365, 405], ["Premenopausal:", "<10 cm: If not surgically excised, follow-up US in 12 months"]);
+  check([330, 590, 280, 365], ["Postmenopausal:", "<10 cm and initial exam", "Follow–up US in 2–3 months",
+    "US specialist", "MRI", "Then, if not surgically excised, recommend follow-up US in 12 months"]);
+  check([120, 330, 215, 245], ["Simple cyst separate from the ovary"]);
+  check([330, 590, 215, 245], ["Imaging: None", "Clinical: Gynecologist"]);
+  check([120, 330, 173, 210], ["ovary at margin or suspended", "conforms to adjacent pelvic organs"]);
+  check([120, 330, 116, 160], ["fluid–filled tubular structure", "Incomplete septation(s)", "Endosalpingeal folds"]);
+  check([330, 590, 116, 210], ["Imaging: None", "Clinical: Gynecologist"]);
+}
+
 await Promise.all([
   checkPdf("https://x-ray.ca/wp-content/uploads/2026/02/O-RADS.pdf", 12102440,
     "b13e8a7f75e22a15aff31130a5669bc14b7f6b37c36d2c5f7b388144112beb50",
@@ -141,6 +173,9 @@ await Promise.all([
       "Wouter Froyman", "Phyllis Glanc", "Yang Guo", "Maitray D. Patel", "Caroline Reinhold",
       "Elizabeth J. Suh-Burgmann", "Dirk Timmerman", "Rochelle F. Andreotti",
       "Radiology 2023; 308(3):e230685", "https://doi.org/10.1148/radiol.230685"],
+      3: ["determine menopausal status that is unknown or cannot be de- termined by using a patient age of 50 years or older"],
+      6: ["Table 1: Summary of Major Updates to the Governing",
+        "When menopausal status is uncertain or uterus absent, use age ≥50 years to manage per the postmenopausal category"],
       10: ["Incomplete septations do not contribute to the nomenclature for cyst locularity."],
       14: ["The follow-up interval is decreased to 6 months for unilocular nonsimple smooth cysts >3 cm but <10 cm",
         "regardless of meno- pausal status."],
@@ -163,8 +198,15 @@ await Promise.all([
     { 1: ["cannot be accurately characterized due to technical factors Repeat US study or MRI",
       "must consider other etiologies of ascites in categories 1–2",
       "Shadowing: must be diffuse or broad to qualify; excludes refractive artifact",
-      "if uncertain or uterus surgically absent, use age >50 years",
-      "Imaging: Per gyn-oncologist protocol Clinical: Gyn-oncologist"] }, checkTable),
+      "if uncertain or uterus surgically absent, use age >50 years (early = >50 yrs but <55 yrs, late = ≥55 yrs)",
+      "Imaging: Per gyn-oncologist protocol Clinical: Gyn-oncologist",
+      "Typical benign ovarian lesion (see “Classic Benign Lesions” table) <10 cm",
+      "Typical benign extraovarian lesion (see “Classic Benign Lesions” table) Any size",
+      "Typical benign ovarian lesion (see “Classic Benign Lesions” table), ≥10 cm"],
+      2: ["O-RADS™ US v2022 — Classic Benign Lesions", "Excludes vascularity in walls or intervening septation(s)",
+        "If stable, consider US follow-up at 24 months from initial exam, then as clinically indicated.",
+        "increased risk of malignancy in endometriomas following menopause and those present greater than 10 years."] },
+    (items, page) => page === 1 ? checkTable(items) : checkClassicTable(items)),
   checkPdf("O-RADS-Ultrasound-v2022-Governing-Concepts.pdf", 152505,
     "93f746a69e0fcfc960af1afa8facff5da21cc9760bbfde496109baf57353738d",
     { 1: ["lesions involving (or suspected to involve) the ovaries and/or fallopian tubes, and paraovarian cysts, when the intent is to stratify risk of malignancy",
@@ -278,7 +320,8 @@ assert.match(scopeField.opts.find(option => option.value === "other_adnexal")?.l
 assert.match(otherAdnexal.Management, /(?:applicable|appropriate|other).*(?:adnexal|O-RADS).*pathway/i);
 assert.match(otherAdnexal["Peritoneal findings"], /nodules.*no other identified cause/i);
 
-// A numerical age supplies postmenopausal management only for the chosen GC4 fallback.
+// The standalone table glossary and Governing Concept 4 govern the age fallback.
+// Their threshold differs from the committee publication at exactly 50 years.
 const fallback = { ...current, ...clear, us_size: 5, us_menopausal: "uncertain_or_uterus_absent" };
 const ageField = ORADS.fields.find(field => field.id === "us_simple_age");
 assert.ok(ageField?.showIf(fallback), "age guide on current uncertain-menopause/absent-uterus choice");
@@ -297,11 +340,28 @@ for (const age of [49.99, 50, "", "unrecorded", 50.01, 52]) {
   const report = ORADS.compute({ ...fallback, us_simple_age: age });
   category(report, 2);
   if (Number(age) > 50) assert.match(report.Management, /(?:US|ultrasound) in 12 months/i);
-  else {
+  else if (age !== 50) {
     assert.match(report.Management, /confirm|clarify|determine|need/i);
     assert.doesNotMatch(report.Management, /in 12 months|no routine imaging/i);
   }
 }
+const fiftyAtThree = ORADS.compute({ ...fallback, us_size: 3, us_simple_age: "50" });
+const fiftyAtFive = ORADS.compute({ ...fallback, us_size: 5, us_simple_age: "50" });
+for (const report of [fiftyAtThree, fiftyAtFive]) {
+  const menopausalAssessment = report["Menopausal assessment"];
+  assert.match(menopausalAssessment, /(?:standalone|assessment table|governing concepts).*(?:>\s*50|greater than 50)/i);
+  assert.match(menopausalAssessment, /committee (?:update|publication).*(?:≥\s*50|50 (?:years )?or older|at least 50)/i);
+  assert.match(report.Management, /confirm menopausal status/i);
+}
+pending(fiftyAtThree);
+assert.match(fiftyAtThree["Morphology assessment"], /US 1 if a premenopausal follicle; US 2 if postmenopausal/i);
+assert.match(fiftyAtThree.Management, /neither category requires routine imaging follow-up/i);
+category(fiftyAtFive, 2);
+actionFor(fiftyAtFive.Management, /(?:US|ultrasound) in 12 months/i, /if postmenopausal/i);
+actionFor(fiftyAtFive.Management, /no routine imaging follow-up/i, /if premenopausal/i);
+const threeAfterFifty = ORADS.compute({ ...fallback, us_size: 3, us_simple_age: "50.01" });
+category(threeAfterFifty, 2);
+assert.match(threeAfterFifty.Management, /no routine imaging follow-up/i);
 const oldAge = { ...clear, us_simple_age: 52 };
 assert.match(evaluate(5, "premenopausal", oldAge).Management, /no routine imaging/i);
 assert.match(evaluate(5, "", oldAge).Management, /confirm menopausal status/i);
@@ -2236,4 +2296,4 @@ for (const input of [{ us_size: "" }, { us_size: 0 }, { us_size: "10 cm" }, { us
 const conflicting = evaluate(10, "", { us_solid_component: "papillary_1_3", us_peritoneal_nodules: "unexplained" });
 pending(conflicting);
 assert.match(conflicting["Peritoneal findings"], /nodules.*no other identified cause/i);
-console.log("The isolated simple ovarian cyst pathway agrees with the reviewed ACR US size, management and peritoneal criteria.");
+console.log("Verified the ACR criteria for classic benign lesions and the confirmed simple ovarian cyst pathway.");

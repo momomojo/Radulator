@@ -1495,7 +1495,7 @@
       "id": "orads",
       "name": "ACR O-RADS",
       "category": "Women's Imaging",
-      "guidelineVersion": "ACR O-RADS (simple ovarian cyst US v2022)",
+      "guidelineVersion": "ACR O-RADS US v2022 (simple ovarian cysts and classic benign lesions)",
       "sourcePath": "src/components/calculators/ORADS.jsx",
       "registry": {
         "status": "seed-unverified",

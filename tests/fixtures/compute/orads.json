@@ -281,7 +281,7 @@
     {
       "id": "fallback-five-cm-age-50",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_simple_morphology": "confirmed_v2022_no_septa", "us_simple_applicability": "applicable", "us_menopausal": "uncertain_or_uterus_absent", "us_size": "5", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_age": "50"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Management", "includes": "menopausal status"}]}
+      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "includes": "US 2"}, {"key": "Menopausal assessment", "includes": "committee update"}, {"key": "Management", "includes": "menopausal status"}, {"key": "Management", "includes": "12 months"}, {"key": "Management", "includes": "no routine imaging follow-up"}]}
     },
     {
       "id": "fallback-five-cm-age-50.01",
@@ -301,7 +301,7 @@
     {
       "id": "fallback-three-cm-age-50",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "simple_ovarian_cyst", "us_simple_morphology": "confirmed_v2022_no_septa", "us_simple_applicability": "applicable", "us_menopausal": "uncertain_or_uterus_absent", "us_size": "3", "us_ascites": "none", "us_peritoneal_nodules": "none", "us_simple_age": "50"},
-      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}]}
+      "expect": {"noError": true, "fields": [{"key": "Assessment", "includes": "pending"}, {"key": "Morphology assessment", "equals": "US 1 if a premenopausal follicle; US 2 if postmenopausal."}, {"key": "Menopausal assessment", "includes": "committee update"}, {"key": "Management", "includes": "menopausal status"}, {"key": "Management", "includes": "Neither category requires routine imaging follow-up"}]}
     },
     {
       "id": "fallback-three-cm-age-50.01",
@@ -654,9 +654,9 @@
       "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 1 - Normal/Physiologic"}, {"key": "Malignancy Risk", "equals": "0%"}, {"key": "Management", "equals": "No follow-up needed"}, {"key": "_severity", "equals": "success"}]}
     },
     {
-      "id": "standalone-us-classic-benign-production-parity",
+      "id": "standalone-us-classic-benign-untyped-management-pending",
       "inputs": {"modality": "us", "study_complete": "yes", "us_finding": "classic_benign", "us_size": "8"},
-      "expect": {"noError": true, "fields": [{"key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign"}, {"key": "Malignancy Risk", "equals": "<1%"}, {"key": "Management", "equals": "Symptomatic management; no imaging follow-up needed"}, {"key": "Lesion", "equals": "Classic benign lesion 8cm"}, {"key": "_severity", "equals": "success"}]}
+      "expect": {"noError": true, "fields": [{"key": "Management", "includes": "subtype"}]}
     },
     {
       "id": "standalone-us-unilocular-production-parity",

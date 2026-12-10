@@ -10,6 +10,17 @@
  * - ACR O-RADS Resources
  */
 
+import {
+  assessClassicBenignUS,
+  classicConfirmationField,
+  classicFieldIds,
+  classicManagementFields,
+  classicMenopauseFields,
+  classicSubtypeFields,
+  clearClassicConfirmationOnChange,
+  isClassicUS,
+  showsClassicSize,
+} from "./orads-us-classic-benign.js";
 import { confirmedCystTissue } from "./orads-us-cyst-tissue.js";
 import {
   assessReclassifiedUS,
@@ -28,6 +39,7 @@ import {
   keepsUnnumberedSizeTarget,
   lesionNumber,
   lesionNumberInUse,
+  menopauseFallbackAt50,
   menopauseRule,
   positiveNumber,
   resolvedScope,
@@ -49,8 +61,16 @@ import {
 const cystDescriptors = scopeDescriptorIds;
 const priorLesionFindings = "us_prior_lesion_findings";
 const genericUnilocularRow = "us_unilocular_management_row";
-const newLesionFields = ["us_finding", "us_simple_applicability", simpleMorphology.id, genericUnilocularRow, ...cystDescriptors];
-const legacyUSDescriptors = vals => vals.modality === "us" && !isSimpleUS(vals) && !hasUSExamContext(vals);
+const newLesionFields = ["us_finding", "us_simple_applicability", simpleMorphology.id, genericUnilocularRow, ...classicFieldIds, ...cystDescriptors];
+const legacyUSDescriptors = vals => vals.modality === "us" && !isSimpleUS(vals) && !isClassicUS(vals) && !hasUSExamContext(vals);
+const legacyUSScope = { "Ultrasound scope": "Legacy ultrasound pathway. Use the ACR O-RADS US v2022 assessment table to confirm the category and management." };
+const classicPeritonealAlert = {
+  Assessment: "Lesion assessment pending clarification of peritoneal findings",
+  "Legacy high-risk alert": "O-RADS US 5 - High Risk",
+  "Critical Finding": "The legacy combined answer records ascites, peritoneal nodularity, or both. Confirm whether each finding meets ACR criteria, evaluate other causes, and establish attribution before assigning an O-RADS category to this lesion.",
+  Management: "Referral to gynecologic oncologist",
+};
+const menopauseApplies = vals => isSimpleUS(vals) || isClassicUS(vals);
 const canNumberUSLesion = vals => vals.modality === "us" &&
   (usesScopedUSExam(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number));
 const needsFirstLesionAction = vals => canNumberUSLesion(vals) && !currentUSLesionNumber(vals) &&
@@ -88,10 +108,13 @@ const clearOnDescriptorChange = id => (vals, next) => {
 
 function clearOnPrimaryChange(vals, next) {
   const wasScoped = isSimpleFinding(vals.us_finding) || hasUSExamContext(vals);
-  if (vals.us_finding === next || (!wasScoped && !isSimpleFinding(next))) return [];
+  if (vals.us_finding === next) return [];
+  if (!wasScoped && !isSimpleFinding(next)) {
+    return vals.us_finding === "classic_benign" || next === "classic_benign" ? [...classicFieldIds] : [];
+  }
   // The scoped observations belong to the same US exam and survive a change of lesion description.
   // Earlier combined answers remain available as history in the scoped assessment.
-  const scoped = ["us_simple_applicability", simpleMorphology.id, genericUnilocularRow];
+  const scoped = ["us_simple_applicability", simpleMorphology.id, genericUnilocularRow, ...classicFieldIds];
   if (!isSimpleFinding(next)) return [...scoped, ...cystDescriptors];
   const descriptors = vals.us_finding === "simple_cyst" ? cystDescriptors.filter(id => id !== "us_size") : cystDescriptors;
   return [...scoped, ...descriptors];
@@ -167,7 +190,7 @@ export const ORADS = {
   category: "Women's Imaging",
   name: "ACR O-RADS",
   desc: "Ovarian-Adnexal Reporting and Data System for US and MRI",
-  guidelineVersion: "ACR O-RADS (simple ovarian cyst US v2022)",
+  guidelineVersion: "ACR O-RADS US v2022 (simple ovarian cysts and classic benign lesions)",
   keywords: ["ovarian", "ovary", "adnexal", "ovarian mass", "cyst"],
   tags: ["Women's Imaging", "Radiology", "Oncology"],
   metaDesc:
@@ -176,7 +199,10 @@ export const ORADS = {
   info: {
     text: `O-RADS (Ovarian-Adnexal Reporting and Data System) is the ACR standardized system for risk-stratifying adnexal lesions.
 
-ULTRASOUND (O-RADS US v2022):
+ULTRASOUND:
+This calculator applies the ACR O-RADS US v2022 table to confirmed simple ovarian cysts and typical classic benign lesions in the dedicated pathways. Other fresh ultrasound assessments use legacy calculator rules. Confirm those categories and recommendations using the current ACR assessment table.
+
+ACR O-RADS US v2022 categories:
 • Category 0: Technical limitations prevent characterization of the target, including an expected ovary that cannot be visualized.
 • Category 1: Normal ovary without a lesion at either menopausal status, or an appropriate physiologic follicle or corpus luteum in a premenopausal patient.
 • Category 2: Almost certainly benign (<1% malignancy)
@@ -212,6 +238,7 @@ Key concepts:
       clearOnChange: (vals, next) => {
         if (vals.modality === next) return [];
         if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || hasUSExamContext(vals) || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_exam_context || vals.us_scope_history || vals.us_scope_decision_target || vals.us_unnumbered_context || vals[priorLesionFindings]) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_exam_context", "us_scope_history", "us_scope_decision_target", "us_unnumbered_context", "us_technical_target_kind", priorLesionFindings, genericUnilocularRow];
+        if (isClassicUS(vals)) return ["us_finding", "us_size", "us_simple_age", ...classicFieldIds, "peritoneal", "us_peritoneal"];
         return vals.peritoneal || vals.us_peritoneal ? ["peritoneal", "us_peritoneal"] : [];
       },
       opts: [
@@ -286,19 +313,48 @@ Key concepts:
       id: "us_menopausal",
       label: "Menopausal Status",
       type: "radio",
-      clearOnChange: (vals, next) => isSimpleUS(vals) && vals.us_menopausal !== next ? ["us_simple_age"] : [],
+      clearOnChange: (vals, next) => vals.us_menopausal !== next && menopauseApplies(vals)
+        ? ["us_simple_age", ...classicMenopauseFields] : [],
       showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes" && !isReclassifiedUS(vals),
       opts: [
         { value: "premenopausal", label: "Premenopausal" },
         { value: "postmenopausal", label: "Postmenopausal" },
-        { value: "uncertain_or_uterus_absent", label: `Status uncertain or uterus surgically absent — enter age. ${menopauseRule}`, showIf: isSimpleUS },
+        { value: "uncertain_or_uterus_absent", label: `Status uncertain or uterus surgically absent — enter age. ${menopauseRule}`, showIf: menopauseApplies },
       ],
     },
 
     {
       id: "us_simple_age", label: "Age in years for the ACR menopause criterion", type: "number", min: 0, step: "any",
       subLabel: "Use the patient's age at this examination.",
-      showIf: vals => isSimpleUS(vals) && vals.study_complete === "yes" && vals.us_menopausal === "uncertain_or_uterus_absent",
+      clearOnChange: (vals, next) => (positiveNumber(vals.us_simple_age) > 50) !== (positiveNumber(next) > 50)
+        ? classicMenopauseFields : clearClassicConfirmationOnChange("us_simple_age")(vals, next),
+      showIf: vals => menopauseApplies(vals) && vals.study_complete === "yes" &&
+        !isReclassifiedUS(vals) && vals.us_menopausal === "uncertain_or_uterus_absent",
+    },
+
+    {
+      id: "us_age_guidance",
+      label: "How age affects the assessment",
+      type: "derived",
+      showIf: vals => menopauseApplies(vals) && vals.study_complete === "yes" &&
+        !isReclassifiedUS(vals) && vals.us_menopausal === "uncertain_or_uterus_absent" &&
+        Number.isFinite(positiveNumber(vals.us_simple_age)),
+      derive: vals => {
+        const age = positiveNumber(vals.us_simple_age);
+        if (age > 50) {
+          if (isClassicUS(vals) && vals.us_classic_subtype === "hemorrhagic") {
+            return age < 55
+              ? "Use the early postmenopausal pathway when age is the fallback and is over 50 but under 55."
+              : "Use the late postmenopausal pathway when age is the fallback and is 55 or older.";
+          }
+          return "Use the ACR postmenopausal pathway when age is the fallback.";
+        }
+        if (age < 50) return "Confirm menopausal status. Age alone has not established which pathway applies.";
+        const decision = isSimpleUS(vals)
+          ? "For example, a confirmed 3 cm simple ovarian cyst needs no surveillance in either row. At 5 cm, the premenopausal row needs no surveillance and the postmenopausal row calls for ultrasound in 12 months."
+          : "Clarify menopausal status before choosing a menopause-specific classic benign management row. For a suspected hemorrhagic cyst, also clarify time since menopause.";
+        return `${menopauseFallbackAt50} ${decision}`;
+      },
     },
 
     // US FINDING TYPE
@@ -320,8 +376,7 @@ Key concepts:
         },
         {
           value: "classic_benign",
-          label:
-            "Classic benign (hemorrhagic cyst, dermoid, endometrioma, hydrosalpinx)",
+          label: "Assess for a classic benign lesion",
         },
         { value: "unilocular", label: "Unilocular non-simple cyst" },
         { value: "multilocular", label: "Multilocular cyst" },
@@ -338,6 +393,8 @@ Key concepts:
         ? retainFindingWithContext(vals, {}) : undefined,
     },
 
+    ...classicSubtypeFields,
+
     // US CYST SIZE
     {
       id: "us_size",
@@ -347,13 +404,20 @@ Key concepts:
         const stamp = retainNumberedSizeDecision(vals, next);
         return stamp ? { ...history, us_scope_decision_target: stamp } : history;
       },
-      clearOnChange: clearOnDescriptorChange("us_size"),
+      clearOnChange: (vals, next) => [
+        ...clearOnDescriptorChange("us_size")(vals, next),
+        ...clearClassicConfirmationOnChange("us_size")(vals, next),
+      ],
       label: "Lesion Size (cm)",
       type: "number",
+      subLabel: "Largest diameter in centimeters.",
+      step: "any",
       showIf: (vals) =>
-        (isSimpleUS(vals) && vals.study_complete === "yes") ||
+        (isSimpleUS(vals) && vals.study_complete === "yes") || showsClassicSize(vals) ||
         (legacyUSDescriptors(vals) && vals.us_finding && vals.us_finding !== "normal"),
     },
+
+    ...classicManagementFields,
 
     // US INNER WALL (for cystic lesions)
     {
@@ -535,6 +599,7 @@ Key concepts:
       id: "peritoneal",
       label: "Peritoneal/Omental Findings",
       type: "radio",
+      clearOnChange: clearClassicConfirmationOnChange("peritoneal"),
       showIf: (vals) =>
         vals.study_complete === "yes" &&
         vals.modality &&
@@ -548,6 +613,17 @@ Key concepts:
         { value: "none", label: "None" },
         { value: "present", label: "Ascites and/or peritoneal nodularity" },
       ],
+    },
+    classicConfirmationField,
+    {
+      id: "us_classic_next_step",
+      label: "Management based on the entries so far",
+      type: "derived",
+      showIf: vals => isClassicUS(vals) && vals.study_complete === "yes" && !hasUSExamContext(vals) &&
+        Boolean(vals.us_classic_subtype || vals.peritoneal === "present"),
+      derive: vals => vals.peritoneal === "present"
+        ? `${classicPeritonealAlert["Critical Finding"]} ${classicPeritonealAlert.Management}.`
+        : assessClassicBenignUS(vals).Management,
     },
   ],
 
@@ -568,25 +644,32 @@ Key concepts:
       return {
         "O-RADS Category": `O-RADS ${modality.toUpperCase()} 0 - Incomplete`,
         Management: "Additional imaging required for complete evaluation",
+        ...(modality === "us" && legacyUSScope),
         _severity: "info",
       };
     }
 
     // Peritoneal disease -> Category 5
     if (peritoneal === "present") {
+      if (isClassicUS(vals)) return { ...classicPeritonealAlert, ...legacyUSScope, _severity: "danger" };
       return {
         "O-RADS Category": `O-RADS ${modality.toUpperCase()} 5 - High Risk`,
         "Malignancy Risk": modality === "us" ? "≥50%" : "~90%",
         Management: "Referral to gynecologic oncologist",
         "Critical Finding":
           "Peritoneal disease (ascites/nodularity) indicates high malignancy risk",
+        ...(modality === "us" && legacyUSScope),
         _severity: "danger",
       };
     }
 
     // ========== ULTRASOUND SCORING ==========
     if (modality === "us") {
-      return computeORADSUS(vals);
+      if (isClassicUS(vals)) {
+        return study_complete === "yes" ? assessClassicBenignUS(vals) : { Error: "Please confirm the study is diagnostic." };
+      }
+      const result = computeORADSUS(vals);
+      return result.Error ? result : { ...result, ...legacyUSScope };
     }
 
     // ========== MRI SCORING ==========
@@ -601,6 +684,10 @@ Key concepts:
     {
       t: "ACR O-RADS US v2022 assessment categories, page 1. Simple ovarian cysts and peritoneal findings.",
       u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf",
+    },
+    {
+      t: "ACR O-RADS US v2022 assessment categories, page 2. Classic benign lesions.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf#page=2",
     },
     {
       t: "ACR O-RADS US v2022 Governing Concepts, items 1, 3 and 4. Applicability, separate lesion assessment and menopausal status.",
@@ -659,27 +746,6 @@ function computeORADSUS(vals) {
       Management: "No follow-up needed",
       _severity: "success",
     };
-  }
-
-  // Classic benign
-  if (us_finding === "classic_benign") {
-    if (size < 10) {
-      return {
-        "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
-        "Malignancy Risk": "<1%",
-        Management: "Symptomatic management; no imaging follow-up needed",
-        Lesion: `Classic benign lesion ${size}cm`,
-        _severity: "success",
-      };
-    } else {
-      return {
-        "O-RADS Category": "O-RADS US 3 - Low Risk",
-        "Malignancy Risk": "1-10%",
-        Management: "Gynecologist evaluation due to size",
-        Lesion: `Classic benign lesion ${size}cm (large)`,
-        _severity: "warning",
-      };
-    }
   }
 
   // Unilocular non-simple
