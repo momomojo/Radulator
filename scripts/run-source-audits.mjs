@@ -53,6 +53,7 @@ import {
   realpathSync,
   rmSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -88,6 +89,125 @@ const WORKFLOW_FILE_VARIABLES = ["GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "
 const TRANSPORT_OUTPUT = /(?:HTTP\s*(?:429|5\d\d)\b|status(?:\s*code)?[:=]?\s*(?:429|5\d\d)\b|Too Many Requests|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR_\w+|fetch failed|socket hang up|retrieval failed after|challenge page|bot protection)/i;
 const SOURCE_DEFERRED = /\bSourceAuditDeferred: /;
 const DRIFT_OUTPUT = /(?:sha-?256|digest|byte length|pinned|drift)/i;
+// Only the two pinned verifiers run with this publisher policy. Their checked-in clinical code,
+// byte checks and nested offline test fixtures stay untouched. The trusted runner is already
+// staged separately from the checkout; NODE_OPTIONS carries that same file to the verifier CLI.
+const PUBLISHER_VERIFIERS = new Map([
+  ["aast-injury-modifier", "scripts/audit-aast-injury-modifier-source.mjs"],
+  ["fleischner", "scripts/audit-fleischner-primary-source.mjs"],
+]);
+const MAX_PUBLISHER_WAIT_MS = 20_000;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+function retryAfterDeadline(header, now) {
+  if (!header) return 0;
+  if (/^\d+$/.test(header)) return now + Number(header) * 1000;
+  return /^[a-z]{3,9}[, ]/i.test(header) ? Date.parse(header) || 0 : 0;
+}
+
+async function publisherDenied(response) {
+  if (response.status === 403 || response.status === 429 ||
+      response.headers.get("cf-mitigated")?.toLowerCase() === "challenge") return true;
+  if (response.status !== 503 || !response.body) return false;
+  // A temporary service error can also be an explicit publisher block. Inspect a bounded prefix
+  // of a clone, leaving the original response and body intact for the source verifier.
+  const reader = response.clone().body.getReader();
+  const chunks = [];
+  let length = 0;
+  try {
+    while (length < 8192) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      chunks.push(Buffer.from(value.subarray(0, 8192 - length)));
+      length += value.length;
+    }
+  } catch {
+    return true;
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  if (length >= 8192) return true; // An unidentified, oversized 503 page is unsafe to retry.
+  const prefix = Buffer.concat(chunks).toString("utf8");
+  return /suspected abusive bot traffic|<title>\s*(?:just a moment\.\.\.|attention required! \| cloudflare|access denied \| [^<]*cloudflare)/i.test(prefix)
+    || /challenges\.cloudflare\.com|id="cf-error-details"/i.test(prefix);
+}
+
+async function respectDeadline(deadline) {
+  while (deadline > Date.now()) await sleep(deadline - Date.now());
+}
+
+function installPublisherPolicy(stateFile) {
+  const fetch = globalThis.fetch;
+  const state = new Map(readFileSync(stateFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)));
+  const queues = new Map();
+  function defer(origin, reason) {
+    // Throwing would let the historical verifier start its next fetch or fallback host. Exit only
+    // its isolated CLI: the parent test asserts success and reports our reason to the CI runner.
+    writeSync(2, `SourceAuditDeferred: ${origin} ${reason}\n`);
+    process.exit(75);
+  }
+  function record(origin, value) {
+    try {
+      appendFileSync(stateFile, JSON.stringify([origin, value]) + "\n");
+      state.set(origin, value);
+    } catch {
+      defer(origin, "could not persist the publisher response");
+    }
+  }
+  async function fetchHop(origin, current) {
+    const previous = state.get(origin);
+    if (previous === "deferred") defer(origin, "already deferred during this audit run");
+    await respectDeadline(previous);
+    const response = await fetch(current, { redirect: "manual" });
+    const now = Date.now();
+    const deadline = retryAfterDeadline(response.headers.get("retry-after"), now);
+    // Persist the deadline at receipt, even if the process times out while reading a 503 body.
+    if (deadline > now && Number.isFinite(deadline)) record(origin, deadline);
+    if (deadline - now > MAX_PUBLISHER_WAIT_MS || await publisherDenied(response)) {
+      record(origin, "deferred");
+      const wait = deadline > now ? ` (Retry-After ${deadline - now} ms)` : "";
+      defer(origin, `HTTP ${response.status}${wait}; publisher access deferred for this run`);
+    }
+    return { response, deadline };
+  }
+  globalThis.fetch = async (input, options) => {
+    let current = new Request(input, options);
+    if (current.method !== "GET" && current.method !== "HEAD") {
+      defer(new URL(current.url).origin, "source audits require read-only requests");
+    }
+    for (let redirects = 0; ; redirects++) {
+      // The verifier uses Promise.all. Serialize headers per origin, including redirect hops,
+      // while allowing independent publishers to respond in parallel.
+      const origin = new URL(current.url).origin;
+      const pending = (queues.get(origin) ?? Promise.resolve()).then(() => fetchHop(origin, current));
+      queues.set(origin, pending.catch(() => {}));
+      const { response, deadline } = await pending;
+      const location = response.headers.get("location");
+      if (!REDIRECT_STATUSES.has(response.status) || !location || current.redirect === "manual") {
+        if (redirects) Object.defineProperty(response, "redirected", { value: true });
+        return response;
+      }
+      await response.body?.cancel();
+      if (current.redirect === "error" || redirects === 20) throw new Error("Unexpected or excessive source redirects");
+      const target = new URL(location, current.url);
+      if (!["https:", "http:"].includes(target.protocol) || target.username || target.password) {
+        throw new Error("Invalid HTTP source redirect destination");
+      }
+      await respectDeadline(deadline);
+      const headers = new Headers(current.headers);
+      if (origin !== target.origin) {
+        for (const name of ["authorization", "proxy-authorization", "cookie", "cookie2", "host"]) headers.delete(name);
+      }
+      current = new Request(target, { method: current.method, headers, signal: current.signal, redirect: current.redirect });
+    }
+  };
+}
+
+const verifier = PUBLISHER_VERIFIERS.get(process.env.RADULATOR_SOURCE_AUDIT_ID);
+if (verifier && process.argv[1] && path.resolve(process.argv[1]) === path.resolve(verifier) &&
+    process.env.RADULATOR_PUBLISHER_STATE_FILE) {
+  installPublisherPolicy(process.env.RADULATOR_PUBLISHER_STATE_FILE);
+}
 
 // One printable log line: control characters, carriage returns and Unicode line separators become
 // "?", so nothing interpolated into a runner line can start a new log line. Tabs are kept.
@@ -603,6 +723,8 @@ export async function runSourceAudits({
   const cacheDir = path.join(tempRoot || scratch, "source-cache");
   mkdirSync(cacheDir, { recursive: true });
   const rateFile = path.join(tempRoot || scratch, "source-audit-ncbi-rate");
+  const publisherStateFile = path.join(tempRoot || scratch, "source-audit-publisher-state.jsonl");
+  writeFileSync(publisherStateFile, "", { mode: 0o600, flag: "a" });
 
   const started = Date.now();
   const budgetMs = options.budgetSeconds * 1000;
@@ -659,6 +781,13 @@ export async function runSourceAudits({
           RADULATOR_SOURCE_AUDIT_ID: audit.id,
           RADULATOR_SOURCE_AUDIT_ATTEMPT: String(attempt),
         };
+        const verifier = PUBLISHER_VERIFIERS.get(audit.id);
+        if (verifier && audit.test === verifier.replace(/\.mjs$/, ".test.mjs")) {
+          childEnv.RADULATOR_PUBLISHER_STATE_FILE = publisherStateFile;
+          childEnv.NODE_OPTIONS = [childEnv.NODE_OPTIONS, `--import=${import.meta.url}`].filter(Boolean).join(" ");
+        } else {
+          delete childEnv.RADULATOR_PUBLISHER_STATE_FILE;
+        }
         for (const name of WORKFLOW_FILE_VARIABLES) delete childEnv[name];
         const before = actualHead ? checkoutFingerprint(cwd, snapshot, gitFiles) : null;
         const run = await runAttempt({ command, cwd, env: childEnv, timeoutMs });

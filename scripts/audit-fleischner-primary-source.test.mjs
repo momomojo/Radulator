@@ -161,7 +161,7 @@ function fakeResponse({
 
 const noSleep = async () => {};
 
-for (const status of [408, 425, 500, 502, 503, 504]) {
+for (const status of [408, 425, 429, 500, 502, 503, 504]) {
   let calls = 0;
   const parsed = await fetchParsedResource("https://example.test/resource", {
     label: `retryable-${status}`,
@@ -179,7 +179,7 @@ for (const status of [408, 425, 500, 502, 503, 504]) {
   assert.equal(calls, 2, `HTTP ${status} must be retried exactly once here`);
 }
 
-for (const status of [400, 401, 403, 404, 409, 422, 429, 501]) {
+for (const status of [400, 401, 403, 404, 409, 422, 501]) {
   let calls = 0;
   await assert.rejects(
     fetchParsedResource("https://example.test/resource", {
@@ -1037,6 +1037,27 @@ assert.equal(
   contentTypeAttempts,
   1,
   "a deterministic content-type mismatch must not be retried",
+);
+
+const retryDelays = [];
+let retryAfterCalls = 0;
+await fetchParsedResource("https://example.test/resource", {
+  label: "bounded-retry-after",
+  parseAs: "json",
+  expectedContentType: "application/json",
+  maxDelayMs: 1_500,
+  sleepImpl: async (milliseconds) => retryDelays.push(milliseconds),
+  fetchImpl: async () => {
+    retryAfterCalls += 1;
+    return retryAfterCalls === 1
+      ? fakeResponse({ status: 429, retryAfter: "120" })
+      : fakeResponse({ jsonValue: { recovered: true } });
+  },
+});
+assert.deepEqual(
+  retryDelays,
+  [1_500],
+  "Retry-After must be honored without exceeding the configured delay bound",
 );
 
 const run = spawnSync(

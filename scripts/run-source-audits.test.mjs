@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -753,6 +754,125 @@ try {
     const mismatch = cli(["--all"], { HEAD_SHA: FAKE_KEY });
     assert.equal(mismatch.status, 1);
     assert.equal(mismatch.stdout.includes(FAKE_KEY), false, "error messages are redacted");
+  }
+
+  // Exercise the real runner -> test -> verifier preload boundary on loopback only. Concurrent
+  // requests, redirect hops and a second audit must all respect the publisher's actual response.
+  {
+    const manifest = JSON.parse(readFileSync(manifestFile));
+    manifest.audits.push({ id: "fleischner", test: "scripts/audit-fleischner-primary-source.test.mjs" });
+    writeFileSync(manifestFile, JSON.stringify(manifest));
+    const targets = ["aast-injury-modifier", "fleischner-primary"];
+    for (const target of targets) {
+      const cli = `scripts/audit-${target}-source.mjs`;
+      audit(target, `import { spawnSync } from "node:child_process";
+        const child = spawnSync(process.execPath, [${JSON.stringify(cli)}], { stdio: "inherit" });
+        process.exit(child.status ?? 1);`);
+      write(cli, `import assert from "node:assert/strict";
+        const base = process.env.WIRE_ORIGIN;
+        const mode = process.env.WIRE_CASE;
+        const first = mode === "redirect" ? "/redirect" : "/first";
+        const [response, ...rest] = await Promise.all([first, "/next", "/last"].map((route) =>
+          fetch(new Request(base + route, { headers: { accept: "application/octet-stream" } }))));
+        if (mode === "delay" || mode === "date" || mode === "transient") {
+          assert.equal(response.status, 503);
+          assert.equal(await response.text(), "temporary outage");
+        } else if (mode === "drift") {
+          rest.push(response);
+        } else {
+          assert.equal(response.url, base + "/bytes");
+          assert.equal(response.redirected, true);
+          rest.push(response);
+        }
+        for (const item of rest) {
+          assert.equal(item.headers.get("x-source-version"), "pinned");
+          assert.deepEqual([...new Uint8Array(await item.arrayBuffer())], [0, 1, 254, 255], "pinned bytes changed");
+        }
+        console.log("verified all original source bytes");`);
+    }
+
+    let mode;
+    let deadline;
+    let requests;
+    const server = createServer((req, res) => {
+      requests.push({ path: req.url, time: Date.now(), accept: req.headers.accept });
+      if (req.url !== "/first" && req.url !== "/redirect") {
+        res.writeHead(200, { "x-source-version": "pinned" }).end(Buffer.from([0, 1, 254, 255]));
+        return;
+      }
+      const speak = (status, headers, body) => res.writeHead(status, headers).end(body);
+      const date = new Date(Date.now() + (mode === "date" ? 1600 : 120000)).toUTCString();
+      deadline = mode === "date" ? Date.parse(date) : Date.now() + 1000;
+      switch (mode) {
+        case "429": return speak(429, { "Retry-After": "1" }, "");
+        case "forbidden": return speak(403, {}, "");
+        case "bot": return speak(503, { "Retry-After": "1" }, "flagged for suspected abusive bot traffic");
+        case "large-block": return speak(503, {}, " ".repeat(9000) + "flagged for suspected abusive bot traffic");
+        case "drift": return speak(200, { "x-source-version": "pinned" }, Buffer.from([0, 1, 254, 7]));
+        case "date-over-budget": return speak(503, { "Retry-After": date }, "temporary outage");
+        case "seconds-over-budget": return speak(503, { "Retry-After": "120" }, "temporary outage");
+        case "redirect": return speak(302, { "Retry-After": "1", location: "/bytes" }, "");
+        case "delay": return speak(503, { "Retry-After": "1" }, "temporary outage");
+        case "date": return speak(503, { "Retry-After": date }, "temporary outage");
+        default: return speak(503, {}, "temporary outage");
+      }
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    async function exercise(name, tests, env = {}) {
+      mode = name;
+      requests = [];
+      return run(["--selection", selectionFile("wire", tests), "--attempts", "3", "--backoff-seconds", "0"], {
+        env: { WIRE_CASE: mode, WIRE_ORIGIN: `http://127.0.0.1:${server.address().port}`, ...env },
+      });
+    }
+    try {
+      for (const refusal of ["429", "forbidden", "bot", "large-block", "date-over-budget", "seconds-over-budget"]) {
+        const outcome = await exercise(refusal, targets);
+        assert.equal(outcome.ok, false, refusal);
+        assert.deepEqual(outcome.resultLines.map((result) => [result.status, result.attempts, result.failure_class]),
+          [["fail", 1, "transport"], ["fail", 1, "transport"]], outcome.log);
+        assert.deepEqual(requests.map((req) => req.path), ["/first"], refusal);
+        assert.match(outcome.log, /already deferred during this audit run/, refusal);
+      }
+      const drift = await exercise("drift", [targets[1]]);
+      assert.equal(drift.ok, false, drift.log);
+      assert.equal(drift.resultLines[0].attempts, 1);
+      assert.equal(drift.resultLines[0].failure_class, "drift");
+      // The nightly runner starts a second process for develop after main. Even a different
+      // initial URL redirecting into the denied origin must stop before contacting it again.
+      const runnerTemp = mkdtempSync(path.join(root, "nightly-"));
+      const denied = await exercise("429", [targets[0]], { RUNNER_TEMP: runnerTemp });
+      assert.equal(denied.ok, false);
+      let aliasCalls = 0;
+      const alias = createServer((req, res) => {
+        aliasCalls++;
+        res.writeHead(302, { location: `http://127.0.0.1:${server.address().port}/destination` }).end();
+      });
+      await new Promise((resolve) => alias.listen(0, "127.0.0.1", resolve));
+      try {
+        const nextRef = await exercise("429", [targets[1]], {
+          RUNNER_TEMP: runnerTemp, WIRE_ORIGIN: `http://127.0.0.1:${alias.address().port}`,
+        });
+        assert.equal(nextRef.ok, false, nextRef.log);
+        assert.equal(nextRef.resultLines[0].attempts, 1);
+        assert.match(nextRef.log, /already deferred during this audit run/);
+        assert.ok(aliasCalls >= 1, "the previously accessible redirect host was reached");
+        assert.deepEqual(requests, [], "the denied redirect target received no new request");
+      } finally {
+        await new Promise((resolve) => alias.close(resolve));
+      }
+      for (const accepted of ["delay", "date", "redirect", "transient"]) {
+        const outcome = await exercise(accepted, [targets[1]]);
+        assert.equal(outcome.ok, true, outcome.log);
+        assert.equal(outcome.resultLines[0].attempts, 1, accepted);
+        assert.deepEqual(requests.map((req) => req.path), accepted === "redirect"
+          ? ["/redirect", "/next", "/last", "/bytes"] : ["/first", "/next", "/last"], accepted);
+        assert.ok(requests.every((req) => req.accept === "application/octet-stream"), accepted);
+        if (accepted !== "transient") assert.ok(requests.slice(1).every((req) => req.time >= deadline), accepted);
+      }
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   }
 } finally {
   rmSync(root, { recursive: true, force: true });

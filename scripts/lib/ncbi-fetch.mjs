@@ -487,16 +487,7 @@ export async function fetchPinned(options) {
     }
     const status = response?.status;
     if (status !== 200) {
-      if (options.checkFailureResponse) {
-        try {
-          await options.checkFailureResponse(response, label, RETRY_AFTER_CAP_MS, attempt === MAX_ATTEMPTS);
-        } catch (error) {
-          log({ ...base, status, outcome: "transport", reason: safe(describe(error)) });
-          throw error;
-        }
-      } else {
-        await cancelBody(response);
-      }
+      await cancelBody(response);
       if (!isRetryableStatus(status, host)) {
         log({ ...base, status, outcome: "error", reason: `HTTP ${status}` });
         throw new NcbiFetchError(

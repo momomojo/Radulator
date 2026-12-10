@@ -8,7 +8,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import process from "node:process";
 import { getDocument as getPdfDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { checkSourceResponse, sourceRetryDelayMs } from "./lib/source-audit-backpressure.mjs";
 import { fetchPinned } from "./lib/ncbi-fetch.mjs";
 import { digest } from "./release-policy.mjs";
 
@@ -328,6 +327,7 @@ const FOLLOW_UP_QUALIFIERS = Object.freeze([
 const RETRYABLE_HTTP_STATUSES = new Set([
   408,
   425,
+  429,
   500,
   502,
   503,
@@ -341,6 +341,24 @@ function sha256(value) {
     return createHash("sha256").update(value).digest("hex");
   }
   return digest(value);
+}
+
+function retryDelayMilliseconds(response, attempt, baseDelayMs, maxDelayMs) {
+  const retryAfter = response?.headers?.get?.("retry-after")?.trim();
+  let requestedDelay;
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      requestedDelay = seconds * 1_000;
+    } else {
+      const retryDate = Date.parse(retryAfter);
+      if (Number.isFinite(retryDate)) {
+        requestedDelay = Math.max(0, retryDate - Date.now());
+      }
+    }
+  }
+  const exponentialDelay = baseDelayMs * 2 ** (attempt - 1);
+  return Math.min(maxDelayMs, requestedDelay ?? exponentialDelay);
 }
 
 function assertExactKeys(value, expectedKeys, label) {
@@ -419,13 +437,13 @@ export async function fetchParsedResource(
       lastError = error;
       if (attempt === maxAttempts) break;
       await sleepImpl(
-        sourceRetryDelayMs(null, attempt, baseDelayMs, maxDelayMs),
+        retryDelayMilliseconds(null, attempt, baseDelayMs, maxDelayMs),
       );
       continue;
     }
 
     if (!response.ok) {
-      await checkSourceResponse(response, label, maxDelayMs, attempt === maxAttempts);
+      await response.body?.cancel?.();
       const statusError = new Error(`${label}: HTTP ${response.status}`);
       if (!RETRYABLE_HTTP_STATUSES.has(response.status)) {
         throw new NonRetryableRetrievalError(statusError.message);
@@ -433,7 +451,7 @@ export async function fetchParsedResource(
       lastError = statusError;
       if (attempt === maxAttempts) break;
       await sleepImpl(
-        sourceRetryDelayMs(response, attempt, baseDelayMs, maxDelayMs),
+        retryDelayMilliseconds(response, attempt, baseDelayMs, maxDelayMs),
       );
       continue;
     }
@@ -472,7 +490,7 @@ export async function fetchParsedResource(
       lastError = error;
       if (attempt === maxAttempts) break;
       await sleepImpl(
-        sourceRetryDelayMs(null, attempt, baseDelayMs, maxDelayMs),
+        retryDelayMilliseconds(response, attempt, baseDelayMs, maxDelayMs),
       );
     }
   }
@@ -1247,7 +1265,7 @@ async function loadCrossref(doi) {
 /**
  * Fetch one NLM Bookshelf table page through the shared NCBI helper
  * (scripts/lib/ncbi-fetch.mjs): request spacing, and up to 5 attempts 1, 2,
- * 4 and 8 s apart for network errors, ordinary 5xx, a wrong final URL or media
+ * 4 and 8 s apart for network errors, 429/5xx, a wrong final URL or media
  * type, and an implausibly short page. The recognised reCAPTCHA interstitial
  * is handed back at once, as before, for verifyNlmTableEvidence() to check
  * against the verified pinned copy. The page is dynamic, so the pin is the
@@ -1259,7 +1277,6 @@ export async function loadNlmTable(url, objectId, { fetchImpl, sleepImpl, env } 
   const { bytes } = await fetchPinned({
     url,
     label,
-    checkFailureResponse: checkSourceResponse,
     isChallenge: (body) => detectNlmBotChallenge(body.toString("utf8")).challenged,
     challenge: "return",
     minBytes: 501,
@@ -2404,22 +2421,27 @@ export async function runAudit() {
     );
   }
 
-  // Each origin has at most one outstanding request; an access refusal stops its next call.
-  const [guidelineMetadata, solidHtml] = await Promise.all([
+  const [
+    guidelineMetadata,
+    measurementMetadata,
+    solidHtml,
+    subsolidHtml,
+    guidelineArtifactVerification,
+    measurementArtifactVerification,
+    figure1ArtifactVerification,
+  ] = await Promise.all([
     loadCrossref(GUIDELINE_DOI),
-    loadNlmTable(SOLID_TABLE_URL, EXPECTED_TABLES.solid.objectId),
-  ]);
-  const [measurementMetadata, subsolidHtml] = await Promise.all([
     loadCrossref(MEASUREMENT_DOI),
+    loadNlmTable(SOLID_TABLE_URL, EXPECTED_TABLES.solid.objectId),
     loadNlmTable(SUBSOLID_TABLE_URL, EXPECTED_TABLES.subsolid.objectId),
+    verifyMementoArtifact(applyMementoRecapture(EXPECTED_RSNA_ARTIFACTS.guideline), {
+      byteSignature: "%PDF-",
+    }),
+    verifyMementoArtifact(applyMementoRecapture(EXPECTED_RSNA_ARTIFACTS.measurement)),
+    verifyMementoArtifact(applyMementoRecapture(EXPECTED_RSNA_ARTIFACTS.figure1), {
+      byteSignature: "GIF",
+    }),
   ]);
-  const guidelineArtifactVerification = await verifyMementoArtifact(applyMementoRecapture(EXPECTED_RSNA_ARTIFACTS.guideline), {
-    byteSignature: "%PDF-",
-  });
-  const measurementArtifactVerification = await verifyMementoArtifact(applyMementoRecapture(EXPECTED_RSNA_ARTIFACTS.measurement));
-  const figure1ArtifactVerification = await verifyMementoArtifact(applyMementoRecapture(EXPECTED_RSNA_ARTIFACTS.figure1), {
-    byteSignature: "GIF",
-  });
 
   assert.deepEqual(guidelineMetadata, {
     doi: GUIDELINE_DOI,

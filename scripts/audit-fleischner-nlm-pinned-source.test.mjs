@@ -13,7 +13,6 @@ import {
   PINNED_NLM_TABLES_PATH,
   detectNlmBotChallenge,
   extractHtmlLiteralText,
-  fetchParsedResource,
   loadNlmTable,
   verifyLiteralSourceBindings,
   verifyNlmTableEvidence,
@@ -112,35 +111,6 @@ const noSleep = async () => {};
 function clone(value) {
   return structuredClone(value);
 }
-
-test("publisher backpressure stops retrieval while a short service recovery delay is honored", async () => {
-  const url = "https://example.test/publisher";
-  const future = new Date(Date.now() + 120_000).toUTCString();
-  for (const [status, value, body] of [
-    [429, null, ""], [429, "1", ""], [503, future, ""], [503, "120", ""],
-    [503, null, "Your request is blocked for suspected abusive bot traffic"],
-  ]) {
-    const headers = value === null ? {} : { "Retry-After": value };
-    let calls = 0;
-    await assert.rejects(fetchParsedResource(url, {
-      parseAs: "text", expectedContentType: "text/html", maxDelayMs: 2000,
-      sleepImpl: () => assert.fail("a deferred resource must not retry"),
-      fetchImpl: () => { calls++; return new Response(body, { status, headers }); },
-    }), /SourceAuditDeferred:/);
-    assert.equal(calls, 1);
-  }
-  const delays = [];
-  const responses = [
-    new Response(null, { status: 503, headers: { "Retry-After": "1" } }),
-    new Response("verified", { headers: { "content-type": "text/html" } }),
-  ];
-  const result = await fetchParsedResource(url, {
-    parseAs: "text", expectedContentType: "text/html",
-    sleepImpl: async (ms) => delays.push(ms), fetchImpl: () => responses.shift(),
-  });
-  assert.equal(result.body, "verified");
-  assert.deepEqual(delays, [1000]);
-});
 
 test("recognises only the NLM reCAPTCHA interstitial as a bot challenge", () => {
   assert.deepEqual(detectNlmBotChallenge(CHALLENGE_HTML), {
@@ -318,7 +288,7 @@ test("non-challenge HTML without the table and non-challenge failures still fail
         return response({ status: 403, url, body: CHALLENGE_HTML });
       },
     }),
-    /NLM ch5\.Tab1: HTTP 403.*deferred/,
+    /NLM ch5\.Tab1 retrieval failed after 1 of 5 attempts \(HTTP 403\)/,
     "a challenge that is not a successful response keeps failing",
   );
   assert.equal(forbiddenCalls, 1);

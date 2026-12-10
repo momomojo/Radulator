@@ -4,7 +4,7 @@
 // - Runs the exact-head audit live and checks its byte-pinned artifacts, statements and bindings.
 // - Artifact mutation checks: same-length digest drift, byte-length drift, and a drifted HTTP 200
 //   that fails at once (never retried, never replaced by another host).
-// - Retrieval checks: ordinary transport failures are retried with 1/2/4/8 s
+// - Retrieval checks: transport failures and Cloudflare challenges are retried with 1/2/4/8 s
 //   backoff (or Retry-After), then the next host with the same pinned bytes, then a loud failure.
 // - Runtime mutation checks: each regression must be rejected by the audit's runtime verifier.
 
@@ -131,47 +131,38 @@ test("transport failures are retried with 1/2/4/8 s backoff or Retry-After", asy
   assert.equal(ok.attempts, 3);
   assert.deepEqual(run.sleeps, [1000, 3000]);
   assert.deepEqual([1, 2, 3, 4].map((attempt) => audit.retryDelayMs(undefined, attempt)), [1000, 2000, 4000, 8000]);
-  assert.equal(audit.retryDelayMs(response({ status: 503, headers: { "retry-after": "600" } }), 1), 600000, "Retry-After is never shortened");
+  assert.equal(audit.retryDelayMs(response({ status: 429, headers: { "retry-after": "600" } }), 1), 20000, "Retry-After is capped");
 });
 
-test("a long Retry-After or an explicit 429 defers the audit without probing another host", async () => {
-  const future = new Date(Date.now() + 120_000).toUTCString();
-  for (const [status, value] of [[503, "120"], [503, future], [429, "1"], [429, null]]) {
-    const headers = value === null ? {} : { "retry-after": value };
-    const attempt = scripted({ aast: [() => response({ status, headers })], archive: [() => ARCHIVE_OK()] });
-    await assert.rejects(audit.fetchArtifact(SYNTHETIC_KOZAR, attempt), /SourceAuditDeferred:/);
-    assert.deepEqual(attempt.calls, ["aast"]);
-    assert.deepEqual(attempt.sleeps, []);
-  }
-});
-
-test("an access block stops retrieval; ordinary transport failures keep the pinned fallback", async () => {
-  const challenged = scripted({ aast: [CHALLENGE], archive: [() => ARCHIVE_OK()] });
-  await assert.rejects(audit.fetchArtifact(SYNTHETIC_KOZAR, challenged), /SourceAuditDeferred: .*HTTP 403/);
-  assert.deepEqual(challenged.calls, ["aast"]);
-  assert.deepEqual(challenged.sleeps, []);
-
-  const unavailable = scripted({
-    aast: Array.from({ length: audit.MAX_ATTEMPTS }, () => new Error("socket hang up")),
+test("a Cloudflare challenge is retried, then the identical-bytes archive host is used; exhaustion fails loudly", async () => {
+  const challenged = scripted({
+    aast: Array.from({ length: audit.MAX_ATTEMPTS }, () => CHALLENGE),
     archive: [() => ARCHIVE_OK()],
   });
-  const viaArchive = await audit.fetchArtifact(SYNTHETIC_KOZAR, unavailable);
+  const viaArchive = await audit.fetchArtifact(SYNTHETIC_KOZAR, challenged);
   assert.equal(viaArchive.host, "internet-archive");
   assert.deepEqual(viaArchive.bytes, PAYLOAD);
-  assert.equal(viaArchive.failed_hosts[0].attempts, audit.MAX_ATTEMPTS);
+  assert.deepEqual(challenged.calls, ["aast", "aast", "aast", "aast", "aast", "archive"]);
+  assert.deepEqual(challenged.sleeps, [1000, 2000, 4000, 8000]);
+  assert.equal(viaArchive.failed_hosts.length, 1);
+  assert.match(viaArchive.failed_hosts[0].last_failure, /HTTP 403 \(Cloudflare bot protection/);
 
   const exhausted = scripted({
-    aast: Array.from({ length: audit.MAX_ATTEMPTS }, () => new Error("socket hang up")),
+    aast: Array.from({ length: audit.MAX_ATTEMPTS }, () => CHALLENGE),
     archive: Array.from({ length: audit.MAX_ATTEMPTS }, () => new Error("socket hang up")),
   });
-  await assert.rejects(audit.fetchArtifact(SYNTHETIC_KOZAR, exhausted), /aast: 5 attempt.*internet-archive: 5 attempt/);
+  await assert.rejects(
+    audit.fetchArtifact(SYNTHETIC_KOZAR, exhausted),
+    /kozar2018: the pinned bytes were not verified on any host \(aast: 5 attempt\(s\), HTTP 403 .*internet-archive: 5 attempt\(s\), socket hang up\)/,
+  );
+  assert.equal(exhausted.calls.length, 2 * audit.MAX_ATTEMPTS);
 
   // A non-transient failure is a changed source: no retry and no other host.
   const missing = scripted({ aast: [() => response({ status: 404 })], archive: [() => ARCHIVE_OK()] });
   await assert.rejects(audit.fetchArtifact(SYNTHETIC_KOZAR, missing), /aast: 1 attempt\(s\), HTTP 404/);
   assert.deepEqual(missing.calls, ["aast"]);
   const forbidden = scripted({ aast: [() => response({ status: 403, body: "Forbidden", headers: { server: "cloudflare" } })], archive: [] });
-  await assert.rejects(audit.fetchArtifact(SYNTHETIC_KOZAR, forbidden), /SourceAuditDeferred: .*HTTP 403/);
+  await assert.rejects(audit.fetchArtifact(SYNTHETIC_KOZAR, forbidden), /HTTP 403\)/);
   assert.deepEqual(forbidden.calls, ["aast"]);
 });
 

@@ -100,12 +100,12 @@ Checkbox subLabels are not rendered yet (a separate renderer change will show th
 ## Audit design notes
 
 - **Exact bytes first.** Each artifact must match its pinned byte length and SHA-256 before it is parsed. A served artifact (HTTP 2xx) that misses any pin fails at once and is never retried or replaced by another host. Pins cover final URL, media type, Memento provenance for archive captures, and bytes.
-- **Retries.** Ordinary transport failures (network errors, HTTP 5xx and NCBI's transient HTTP 400) allow up to five attempts with 1/2/4/8 s backoff. A longer `Retry-After` is honored in full when the budget permits. HTTP 403, HTTP 429, explicit bot blocks and delays beyond the budget defer the audit. The resulting failed check stops CI from retrying that audit.
+- **Retries.** Transport failures are retried up to five times per host, with 1/2/4/8 s backoff or `Retry-After` (capped at 20 s). Transport failures are network errors, HTTP 429, HTTP 5xx, a recognised Cloudflare challenge or block page, and HTTP 400 from NCBI only.
 - **Fallback and failure.** Only the Kozar PDF has a second host: the Internet Archive capture with identical pinned bytes. Once every host is exhausted the audit fails loudly. A non-transient error such as HTTP 404 fails at once, with no fallback. No path passes without verifying the bytes.
 - **Source mutation checks** run at audit time on the real spans. Swapping each trigger word or ceiling (bilateral and multiple, grade III and grade IV, ≤ and <, Moore and Kozar) must change the pinned digest. The audit also confirms that the kidney table has no multiple-injury note and the liver and spleen tables have no bilateral note.
 - **Test-file mutation checks.**
   - Artifact drift: same-length digest drift, byte-length drift, and a drifted HTTP 200 that must fail at once (one request, no sleep, no second host).
-  - Retrieval: a publisher refusal stops after one request. Ordinary transport failures can use the identical-bytes fallback, and exhaustion fails the audit.
+  - Retrieval: challenge responses are retried and then the archive host is used; exhaustion fails loudly.
   - Runtime mutants, each of which must be rejected by `verifyRuntime`:
     - the former unconditional rule;
     - the rule on the kidney or pancreas;
