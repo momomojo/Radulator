@@ -11,7 +11,7 @@ function scenario(overrides = {}) {
     root: ".", head: candidate, log: line => log.push(line),
     historical: () => ({ historicalHead: previous, runId: 123, sourceJobId: 456, artifactDigest: "sha256:example" }),
     checkInputs: async () => ({ eligible: true, head: candidate, historicalHead: previous, executedVectors: 113 }),
-    fresh: () => { refreshes++; return 7; }, ...overrides,
+    corroborate: async () => {}, fresh: () => { refreshes++; return 7; }, ...overrides,
   });
   return { execute, log, refreshes: () => refreshes };
 }
@@ -37,6 +37,15 @@ test("missing evidence, switched historical identity, mismatched head and inelig
     const run = scenario(overrides);
     assert.equal(await run.execute(), 7);
     assert.equal(run.refreshes(), 1);
+  }
+});
+
+test("missing or failed current guideline verification cannot return success", async () => {
+  for (const corroborate of [undefined, async () => { throw new Error("drift"); }]) {
+    const run = scenario({ corroborate });
+    await assert.rejects(run.execute(), /corroborate|drift/);
+    assert.equal(run.log.length, 0);
+    assert.equal(run.refreshes(), 0);
   }
 });
 

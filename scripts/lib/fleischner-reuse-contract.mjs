@@ -154,6 +154,9 @@ function verifyInstalledParser(directory) {
   const parserManifest = readFileSync(join(modules, "pdfjs-dist/package.json"));
   assert.equal(sha256(parserManifest), "5e6d65964f1d770b4976dedff1f739d08879032bb61a70d3ff692a1fe379cb49",
     "installed parser package metadata changed");
+  const worker = new URL("./pdf.worker.mjs", pathToFileURL(realpathSync(parser)));
+  assert.equal(sha256(readFileSync(worker)), "5e9f76bd5e65fbd1602b29fc50e50490aeeacd34a715b2282b73f7e8029242e0",
+    "installed parser worker changed");
   const version = JSON.parse(parserManifest).version;
   assert.ok(!process.env.NAPI_RS_NATIVE_LIBRARY_PATH && !process.env.NAPI_RS_FORCE_WASI, "native parser override");
   const platform = process.platform + "-" + process.arch +

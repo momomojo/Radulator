@@ -91,10 +91,11 @@ export async function verifyGuideline(bytes) {
   console.log("Current corrected guideline verified at " + guideline + " (9 pages, 17 locator checks, 18 table cells).");
 }
 
-export function sourceReviewMode(env, policy) {
+export function sourceReviewMode(env, policy = policyFor) {
   if (env.GITHUB_EVENT_NAME !== "pull_request" || env.GITHUB_REPOSITORY !== repository ||
       !["main", "develop"].includes(env.GITHUB_BASE_REF) || env.RADULATOR_SOURCE_REFRESH === "1" ||
       !isSha(env.BASE_SHA) || !isSha(env.HEAD_SHA)) return "refresh";
+  if (typeof policy === "function") policy = policy(env);
   if (policy === "equal") return "protected";
   if (policy === "deployed" && env.GITHUB_BASE_REF === "develop") return "deployed";
   if (policy === "original" && env.BASE_SHA === originalRelease && env.GITHUB_BASE_REF === "main") return "establish";
@@ -111,7 +112,12 @@ export function deployedTreeMatches(env, main, parents, headTree, mainTree) {
 function policyFor(env) {
   const { BASE_SHA: base, HEAD_SHA: head } = env;
   if (!isSha(base) || !isSha(head)) return "changed";
-  git("merge-base", "--is-ancestor", base, head);
+  try {
+    git("merge-base", "--is-ancestor", base, head);
+  } catch (error) {
+    if (error.status === 1) return "changed";
+    throw error;
+  }
   if (base === originalRelease) return "original";
   if (env.GITHUB_BASE_REF === "develop" && env.GITHUB_HEAD_REF?.startsWith("release/align-develop-")) {
     const main = git("rev-parse", "refs/remotes/origin/main");
@@ -127,7 +133,7 @@ function policyFor(env) {
 }
 
 export async function runSourceReview(env) {
-  const mode = sourceReviewMode(env, policyFor(env));
+  const mode = sourceReviewMode(env);
   if (mode === "refresh") {
     await import("../fleischner-live-refresh.mjs");
     return 0;

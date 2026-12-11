@@ -43,7 +43,7 @@ test("direct, scheduled, forced and changed-policy runs always refresh", () => {
   for (const change of [
     { GITHUB_EVENT_NAME: "schedule" }, { GITHUB_EVENT_NAME: "workflow_dispatch" }, { BASE_SHA: "" },
     { GITHUB_REPOSITORY: "other/repository" }, { RADULATOR_SOURCE_REFRESH: "1" }, { HEAD_SHA: "bad" },
-  ]) assert.equal(sourceReviewMode({ ...pr, ...change }, "equal"), "refresh");
+  ]) assert.equal(sourceReviewMode({ ...pr, ...change }, () => assert.fail("unexpected policy lookup")), "refresh");
   assert.equal(sourceReviewMode({ ...pr, BASE_SHA: "b".repeat(40) }, "original"), "refresh");
 });
 
