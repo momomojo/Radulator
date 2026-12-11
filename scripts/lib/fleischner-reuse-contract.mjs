@@ -21,7 +21,7 @@ const SELECTION = "scripts/source-audit-manifest.json";
 const DECLARATION = "\nexport { validateManifest, validateCalculatorSource };\n";
 const HISTORICAL_DIGESTS = Object.freeze({
   "scripts/audit-fleischner-primary-source.mjs": "89412a18504a8d48012d6d1aceca5996c06123f098c8e7edf32db06499fcbf5a",
-  "scripts/audit-fleischner-primary-source.test.mjs": "bdb070473c3f0c681af779b50b643f06174ee416a1d6b6421f6fa41fef6a6d7e",
+  "scripts/fleischner-live-refresh.mjs": "bdb070473c3f0c681af779b50b643f06174ee416a1d6b6421f6fa41fef6a6d7e",
   "scripts/audit-fleischner-nlm-pinned-source.test.mjs": "183ba5ff98222f70ff2e913e17b0161c6e18e83553a36b5cdec4ef3cbb940a55",
   "scripts/lib/ncbi-fetch.mjs": "babe10cda1416b66e67d105dd7b7053dabdfb1e6f02b3e1eacbf412b202c608b",
   "scripts/release-policy.mjs": "d867c0a742aa813f8d8e8a81df184587705ef00e27febcdafde8363b349c3d10",

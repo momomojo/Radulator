@@ -1,13 +1,13 @@
-// Invoked by the protected PR runner only after matching its policy files to the base.
+// The source audit supplies the independently validated receipt and requests a live guideline check.
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { verifyFleischnerReuseInputs } from "./lib/fleischner-reuse-contract.mjs";
 import { verifyFleischnerHistoricalEvidence } from "./lib/fleischner-signed-evidence.mjs";
 
-const liveAudit = "scripts/audit-fleischner-primary-source.test.mjs";
+const liveAudit = "scripts/fleischner-live-refresh.mjs";
 
 export async function verifyOrRefresh({ root, head, historical = verifyFleischnerHistoricalEvidence,
-  checkInputs = verifyFleischnerReuseInputs, log = console.log, fresh = () => {
+  checkInputs = verifyFleischnerReuseInputs, corroborate, log = console.log, fresh = () => {
     const result = spawnSync(process.execPath, [liveAudit], { cwd: root, stdio: "inherit" });
     if (result.error) throw result.error;
     return result.status ?? 1;
@@ -25,6 +25,7 @@ export async function verifyOrRefresh({ root, head, historical = verifyFleischne
     log("Fleischner needs fresh source verification. " + (current.reason ?? "Source and candidate binding mismatch."));
     return fresh();
   }
+  if (corroborate) await corroborate();
   log(JSON.stringify({ source_acquisition: "historical-signed", historical_head: evidence.historicalHead,
     run_id: evidence.runId, job_id: evidence.sourceJobId, artifact_digest: evidence.artifactDigest,
     current_head: head, current_vector_digest: current.reviewedVectorDigest, current_vectors: current.executedVectors }));

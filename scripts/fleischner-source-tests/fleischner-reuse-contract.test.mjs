@@ -14,7 +14,7 @@ const registry = "ops/hermes/radulator/skills/radulator-operations/references/gu
 const declaration = "\nexport { validateManifest, validateCalculatorSource };\n";
 const paths = [
   audit, calculator, registry, "scripts/source-audit-manifest.json", "scripts/jsx-loader.mjs", "scripts/register-jsx-loader.mjs",
-  "scripts/audit-fleischner-primary-source.test.mjs", "scripts/audit-fleischner-nlm-pinned-source.test.mjs",
+  "scripts/fleischner-live-refresh.mjs", "scripts/audit-fleischner-nlm-pinned-source.test.mjs",
   "scripts/lib/ncbi-fetch.mjs", "scripts/release-policy.mjs", "docs/evidence/fleischner-2017-nlm-table-pins.json",
   "docs/evidence/fleischner-2017-reviewed-evidence.json", "tests/fixtures/compute/fleischner.json", "package.json", "package-lock.json",
 ];
@@ -48,7 +48,9 @@ test("bind the selected Git commit, re-execute reviewed vectors, and deny change
       return;
     }
     for (const path of paths) {
-      const raw = historicAvailable ? git(repo, "show", FLEISCHNER_HISTORICAL_HEAD + ":" + path) : readFileSync(join(repo, path), "utf8");
+      const historicalPath = path === "scripts/fleischner-live-refresh.mjs"
+        ? "scripts/audit-fleischner-primary-source.test.mjs" : path;
+      const raw = historicAvailable ? git(repo, "show", FLEISCHNER_HISTORICAL_HEAD + ":" + historicalPath) : readFileSync(join(repo, path), "utf8");
       save(path, path === audit && !raw.endsWith(declaration) ? raw + declaration : raw);
     }
     symlinkSync(join(repo, "node_modules"), source("node_modules"), "dir");
@@ -100,7 +102,7 @@ test("bind the selected Git commit, re-execute reviewed vectors, and deny change
     };
     await rejects(calculator, raw => raw + "\n// Changed candidate implementation\n");
     await rejects(audit, raw => raw.replace("function validateManifest(", "function changedManifest("));
-    await rejects("scripts/audit-fleischner-primary-source.test.mjs", raw => raw + "\n// Changed source assertion\n");
+    await rejects("scripts/fleischner-live-refresh.mjs", raw => raw + "\n// Changed source assertion\n");
     await rejects("scripts/jsx-loader.mjs", raw => raw + "\n// Changed loader\n");
     await rejects("docs/evidence/fleischner-2017-nlm-table-pins.json", raw => raw + " ");
     await rejects("tests/fixtures/compute/fleischner.json", raw => raw + " ");
