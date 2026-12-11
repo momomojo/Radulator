@@ -23,4 +23,23 @@ On 2026-10-03 this happened with the `braces` advisory fix:
 ## Prevention
 
 - **Pair the counterpart with real content.** A develop PR whose content main already has must not be the only unreleased develop change. Put real content in the same PR. Or give the counterpart the `release-remediation` label and merge it while another develop change is still unreleased. Without the label, the controller holds it as `UNRELEASED_DEVELOP_HEAD` as soon as that other change has merged. Either way, the promotion that carries it is not empty.
-- **Code fix (follow-up).** The controller could treat develop as released when the promotion of develop's exact head has main's tree. Until then, use the recovery above.
+- The controller also checks whether develop's exact tree matches its common ancestor with main. A history-only alignment leaves the next ordinary develop PR eligible after production deployment and live smoke pass. The promoter waits for an actual change on develop before opening a production PR.
+
+## Aligning develop with deployed main
+
+When develop is strictly behind main and the whole deployed baseline is intended for integration, create a unique topic on the exact live main and make one empty commit. Include the high-risk marker in the PR body so the full suite runs.
+
+```sh
+git fetch origin main develop
+live_revision=$(git rev-parse origin/main)
+git merge-base --is-ancestor origin/develop "$live_revision"
+git switch -c "release/align-develop-$live_revision" "$live_revision"
+git commit --allow-empty -m "chore(release): align develop with deployed main"
+git push -u origin HEAD
+```
+
+Open the topic PR against develop with `<!-- radulator-risk: high -->` and the production deployment evidence. The trusted controller verifies both protected refs, the topic's sole parent and entire Git tree, the authorized deployment, live smoke and public release marker. Both reviewers sign that proof and all five exact CI results. Add `ready-for-gate` after green smoke. A changed head, protected base, or deployment invalidates the corresponding evidence.
+
+The existing Actions controller makes a merge commit, verifies its parents and tree, and leaves production at the approved main revision. When a later feature lands, the normal promoter opens its full-suite production PR. Jev remains advisory.
+
+For first rollout, admit the control-only repair on main through the ordinary production gate. Update the scheduled judges' trusted collector and signer checkout to that reviewed revision and the promoter's installed script to the corresponding reviewed file. Keep both judge identities, signing keys and schedules. GitHub's existing E2E completion and PR-comment events load the gate from protected default main while develop is catching up.

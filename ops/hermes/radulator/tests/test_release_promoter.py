@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -37,6 +38,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         return mock.patch.multiple(
             promoter,
             fetch_refs=mock.DEFAULT,
+            develop_has_unreleased_content=mock.DEFAULT,
             rev_parse=mock.DEFAULT,
             open_promotions=mock.DEFAULT,
             ensure_promotion_branch=mock.DEFAULT,
@@ -46,11 +48,57 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
 
     def configure(self, patched, open_prs):
         patched["fetch_refs"].return_value = None
+        patched["develop_has_unreleased_content"].return_value = True
         patched["rev_parse"].side_effect = [self.main_sha, self.develop_sha]
         patched["open_promotions"].return_value = open_prs
         patched["ensure_promotion_branch"].return_value = self.desired_branch
         patched["exact_promotion_attempt_exists"].return_value = False
         patched["open_promotion_for_branch"].return_value = self.replacement
+
+    def test_history_only_alignment_opens_no_promotion(self):
+        with self.common_patches([]) as patched, mock.patch.object(promoter, "run",
+                return_value=completed(["git"], stdout=f"{int(time.time())} abc123 alignment\n")):
+            self.configure(patched, [])
+            patched["develop_has_unreleased_content"].return_value = False
+            promoter.main()
+        patched["develop_has_unreleased_content"].assert_called_once_with(self.main_sha, self.develop_sha)
+        patched["open_promotions"].assert_not_called()
+        patched["ensure_promotion_branch"].assert_not_called()
+
+    def test_next_documentation_change_promotes_after_alignment_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=tmp, text=True).strip()
+            git("init", "-q")
+            git("config", "user.name", "Release fixture")
+            git("config", "user.email", "release@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            git("commit", "--allow-empty", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            Path(tmp, "calculator").write_text("deployed result\n")
+            git("add", "calculator")
+            git("commit", "-qm", "already deployed fix")
+            main = git("rev-parse", "HEAD")
+            git("commit", "--allow-empty", "-qm", "alignment topic")
+            topic = git("rev-parse", "HEAD")
+            git("switch", "--detach", "-q", base)
+            git("merge", "--no-ff", "-qm", "approved alignment", topic)
+            aligned = git("rev-parse", "HEAD")
+            self.assertEqual(git("show", "-s", "--format=%P", aligned).split(), [base, topic])
+            self.assertEqual(git("rev-parse", aligned + "^{tree}"), git("rev-parse", main + "^{tree}"))
+            self.assertEqual(git("merge-base", main, aligned), main)
+            run_in_fixture = lambda args, **kwargs: subprocess.run(args, cwd=tmp, capture_output=True, **kwargs)
+            with mock.patch.object(promoter, "run", side_effect=run_in_fixture):
+                self.assertFalse(promoter.develop_has_unreleased_content(main, aligned))
+                Path(tmp, "verification.md").write_text("Verified the deployed calculator.\n")
+                git("add", "verification.md")
+                git("commit", "-qm", "record the release outcome")
+                feature = git("rev-parse", "HEAD")
+                self.assertTrue(promoter.develop_has_unreleased_content(main, feature))
+                git("switch", "--detach", "-q", main)
+                git("merge", "--no-ff", "-qm", "next promotion", feature)
+                self.assertEqual(git("show", "-s", "--format=%P").split(), [main, feature])
+                self.assertEqual(git("diff", "--name-only", main, "HEAD"), "verification.md")
 
     def cleanup_runner(
         self,

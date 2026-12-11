@@ -2,11 +2,6 @@
 import { fileURLToPath } from "node:url";
 
 import {
-  DEPLOY_WORKFLOW_PATH,
-  deploymentSourceRef,
-  isTrustedDeploymentRun,
-} from "./deployment-run-identity.mjs";
-import {
   checkRunsPath,
   configuredPublicKeys,
   ENFORCEMENT_CONTEXT,
@@ -19,15 +14,14 @@ import {
   REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 import {
-  deploymentAuthorizationSucceeded,
-  liveSmokePassed,
-} from "./select-rollback-deployment.mjs";
+  evaluateProductionSingleFlight,
+  loadProductionSingleFlightEvidence,
+  productionLaneApi,
+} from "./auto-merge-production-lane.mjs";
+export { evaluateProductionSingleFlight, loadProductionSingleFlightEvidence } from "./auto-merge-production-lane.mjs";
 
 const ALLOWED_BASE_REFS = new Set(["develop", "main"]);
 const ACTIONS_BOT_ID = 41898282;
-const SHA_PATTERN = /^[0-9a-f]{40}$/;
-const RELEASE_MARKER_SCHEMA = "radulator-release/v1";
-const PRODUCTION_BASE_URL = "https://radulator.com";
 
 function blocked(reasonCode, summary) {
   return { ok: false, reasonCode, summary };
@@ -41,117 +35,6 @@ function checkSort(left, right) {
 function statusSort(left, right) {
   const time = Date.parse(right.created_at || 0) - Date.parse(left.created_at || 0);
   return time || (right.id || 0) - (left.id || 0);
-}
-
-function deploymentRunSort(left, right) {
-  const time = Date.parse(right.created_at || 0) - Date.parse(left.created_at || 0);
-  return time || (right.id || 0) - (left.id || 0);
-}
-
-export function evaluateProductionSingleFlight({
-  pr,
-  mainRef,
-  developRef,
-  comparison,
-  deployWorkflow,
-  deployRun,
-  deployJobs,
-  marker,
-}) {
-  const mainSha = mainRef?.object?.sha;
-  const developSha = developRef?.object?.sha;
-  if (!SHA_PATTERN.test(mainSha || "") || !SHA_PATTERN.test(developSha || "")) {
-    return blocked("PRODUCTION_REF_MALFORMED", "Current main/develop refs are unavailable or malformed.");
-  }
-  if (pr?.baseRef !== "develop" || pr.baseSha !== developSha) {
-    return blocked("DEVELOP_BASE_DRIFT", "Feature PR is not based on the exact current develop head.");
-  }
-  const developReleased = !(
-    comparison?.status !== "ahead" && comparison?.status !== "identical" ||
-    comparison?.behind_by !== 0 ||
-    comparison?.merge_base_commit?.sha !== developSha
-  );
-  const releaseRemediation = (pr.labels || []).includes("release-remediation");
-  if (!developReleased && !releaseRemediation) {
-    return blocked(
-      "UNRELEASED_DEVELOP_HEAD",
-      "Current develop is not contained in current main; finish the active production release first.",
-    );
-  }
-  if (
-    !Number.isSafeInteger(deployWorkflow?.id) || deployWorkflow.id <= 0 ||
-    deployWorkflow.path !== DEPLOY_WORKFLOW_PATH ||
-    deployWorkflow.state !== "active"
-  ) {
-    return blocked("DEPLOY_WORKFLOW_IDENTITY_MISMATCH", "Trusted deployment workflow identity is unavailable.");
-  }
-  if (
-    !deployRun ||
-    !isTrustedDeploymentRun(deployRun, deployWorkflow.id) ||
-    deploymentSourceRef(deployRun) !== mainSha
-  ) {
-    return blocked("CURRENT_MAIN_DEPLOYMENT_MISSING", "No trusted deployment attempt binds the exact current main SHA.");
-  }
-  if (deployRun.status !== "completed") {
-    return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_COMPLETE", "The newest exact-main deployment attempt is not complete.");
-  }
-  if (!deploymentAuthorizationSucceeded(deployJobs)) {
-    return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_AUTHORIZED", "The newest exact-main deployment lacks successful authorization.");
-  }
-  if (!liveSmokePassed(deployJobs)) {
-    return blocked("CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING", "The newest exact-main deployment lacks successful Pages and live smoke proof.");
-  }
-  if (
-    marker?.ok !== true || marker.status !== 200 ||
-    marker.data?.schema !== RELEASE_MARKER_SCHEMA || marker.data?.sha !== mainSha
-  ) {
-    return blocked("CURRENT_MAIN_MARKER_MISMATCH", "Production does not serve the exact current-main release marker.");
-  }
-  return {
-    ok: true,
-    reasonCode: developReleased
-      ? "PRODUCTION_LANE_OPEN"
-      : "PRODUCTION_REMEDIATION_LANE_OPEN",
-    mainSha,
-    developSha,
-    deployRunId: deployRun.id,
-  };
-}
-
-export async function loadProductionSingleFlightEvidence(api, pr) {
-  const [mainRef, developRef, deployWorkflow] = await Promise.all([
-    api.getRef("main"),
-    api.getRef("develop"),
-    api.getDeployWorkflow(),
-  ]);
-  const mainSha = mainRef?.object?.sha;
-  const developSha = developRef?.object?.sha;
-  if (!SHA_PATTERN.test(mainSha || "") || !SHA_PATTERN.test(developSha || "")) {
-    return {
-      pr, mainRef, developRef, deployWorkflow,
-      comparison: null, deployRun: null, deployJobs: [], marker: null,
-    };
-  }
-  const [comparison, deployRuns, marker] = await Promise.all([
-    api.compare(developSha, mainSha),
-    api.listDeployRuns(mainSha),
-    api.getReleaseMarker(mainSha),
-  ]);
-  const trustedRuns = (deployRuns || []).filter((run) =>
-    isTrustedDeploymentRun(run, deployWorkflow?.id) &&
-    deploymentSourceRef(run) === mainSha).sort(deploymentRunSort);
-  const deployRun = trustedRuns[0] || null;
-  const deployJobs = deployRun ? await api.getRunJobs(deployRun.id) : [];
-  return {
-    pr,
-    mainRef,
-    developRef,
-    comparison,
-    deployWorkflow,
-    deployRun,
-    deployJobs,
-    marker,
-  };
 }
 
 async function requestBaseRefresh(client, prNumber, headSha, extras = {}) {
@@ -233,7 +116,7 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
       // A production promotion must retain the exact develop head as a parent
       // of main. Squashing disconnects the branch histories and makes every
       // later promotion appear to require an unsafe back-merge.
-      merge_method: pr.baseRef === "main" ? "merge" : "squash",
+      merge_method: pr.baseRef === "main" || gateResult.risk?.alignment ? "merge" : "squash",
       commit_title: `PR #${pr.number}: exact-head clinical gate passed`,
     },
   };
@@ -268,36 +151,7 @@ function defaultApi(env) {
       return { accepted: true, response };
     },
     getPr: (prNumber) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`),
-    getRef: (branch) => githubRequest(token, `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`),
-    compare: (baseSha, headSha) => githubRequest(token, `/repos/${owner}/${repo}/compare/${baseSha}...${headSha}`),
-    getDeployWorkflow: () => githubRequest(token, `/repos/${owner}/${repo}/actions/workflows/deploy.yml`),
-    listDeployRuns: (headSha) => paged(
-      token,
-      `/repos/${owner}/${repo}/actions/workflows/deploy.yml/runs?head_sha=${headSha}`,
-      "workflow_runs",
-    ),
-    getRunJobs: (runId) => paged(token, `/repos/${owner}/${repo}/actions/runs/${runId}/jobs`, "jobs"),
-    getReleaseMarker: async (sha) => {
-      try {
-        const response = await fetch(new URL(`/releases/${sha}.json`, `${PRODUCTION_BASE_URL}/`), {
-          redirect: "follow",
-          headers: {
-            "cache-control": "no-cache",
-            "user-agent": "radulator-production-single-flight/v1",
-          },
-        });
-        const body = await response.text();
-        let data = null;
-        try {
-          data = JSON.parse(body);
-        } catch {
-          data = null;
-        }
-        return { ok: response.ok, status: response.status, data };
-      } catch (error) {
-        return { ok: false, status: null, data: null, error: error.message };
-      }
-    },
+    ...productionLaneApi(owner, repo, (path) => githubRequest(token, path), (path, key) => paged(token, path, key)),
     dispatchDeployment: async (payload) => {
       await githubRequest(token, `/repos/${owner}/${repo}/dispatches`, {
         method: "POST",
@@ -391,15 +245,24 @@ export async function runAutoMerge({
       continue;
     }
     if (mergeability.mergeable_state === "behind") {
+      if (finalGate.risk?.alignment) {
+        results.push(blocked("ALIGNMENT_BASE_DRIFT", "A new protected base requires a new alignment and fresh review."));
+        continue;
+      }
       results.push(await requestBaseRefresh(client, prNumber, finalState.pr.headSha));
       continue;
     }
     if (finalState.pr.baseRef === "develop") {
-      const lane = evaluateProductionSingleFlight(
-        await client.loadProductionSingleFlightEvidence(finalState.pr),
-      );
+      const evidence = await client.loadProductionSingleFlightEvidence(finalState.pr);
+      const lane = evaluateProductionSingleFlight(evidence);
       if (!lane.ok) {
         results.push(lane);
+        continue;
+      }
+      const alignment = finalGate.risk?.alignment;
+      if (alignment && (lane.mainSha !== alignment.main || lane.deployRunId !== alignment.deploymentRun ||
+          evidence.deployRun.run_attempt !== alignment.deploymentAttempt || mergeability.base?.sha !== finalState.pr.baseSha)) {
+        results.push(blocked("ALIGNMENT_BASE_DRIFT", "Protected branch evidence changed before alignment."));
         continue;
       }
     }
@@ -415,6 +278,10 @@ export async function runAutoMerge({
         continue;
       }
       if (afterRefusal.mergeable_state !== "behind") throw error;
+      if (finalGate.risk?.alignment) {
+        results.push(blocked("ALIGNMENT_BASE_DRIFT", "A new protected base requires a new alignment and fresh review."));
+        continue;
+      }
       results.push(await requestBaseRefresh(client, prNumber, finalState.pr.headSha, {
         mergeRefusalRecovered: true,
       }));
@@ -426,6 +293,14 @@ export async function runAutoMerge({
     const readback = await client.getPr(prNumber);
     if (!readback?.merged || readback.state !== "closed" || readback.merge_commit_sha !== merged.sha) {
       throw new Error(`Merged PR #${prNumber} failed authoritative readback verification.`);
+    }
+    if (finalGate.risk?.alignment) {
+      const receipt = await client.getCommit(merged.sha);
+      if (receipt?.sha !== merged.sha || receipt.tree?.sha !== finalGate.risk.alignment.tree ||
+          receipt.parents?.length !== 2 || receipt.parents[0]?.sha !== finalState.pr.baseSha ||
+          receipt.parents[1]?.sha !== finalState.pr.headSha) {
+        throw new Error(`Develop alignment PR #${prNumber} did not return the exact parents and deployed tree.`);
+      }
     }
     let deploymentDispatched = false;
     if (finalState.pr.baseRef === "main") {

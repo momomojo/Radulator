@@ -86,6 +86,13 @@ def promotion_branch(main_sha, develop_sha):
     return f"{RELEASE_BRANCH_PREFIX}-{main_sha[:12]}-{develop_sha[:12]}"
 
 
+def develop_has_unreleased_content(main_sha, develop_sha):
+    change = run(["git", "diff", "--quiet", f"{main_sha}...{develop_sha}", "--"], check=False)
+    if change.returncode not in (0, 1):
+        raise RuntimeError("could not verify develop content against the common production ancestor")
+    return change.returncode == 1
+
+
 def open_promotions():
     existing = run(["gh", "pr", "list", "--repo", REPO, "--base", "main",
                     "--state", "open", "--label", PROMO_LABEL,
@@ -260,6 +267,8 @@ def main():
                      "origin/main..origin/develop"]).stdout
     commits = [l for l in ahead_raw.splitlines() if not l.startswith("commit ")]
     if not commits:
+        return
+    if not develop_has_unreleased_content(main_sha, develop_sha):
         return
 
     oldest_ts = min(int(l.split()[0]) for l in commits)

@@ -164,6 +164,18 @@ function productionLaneApi(overrides = {}) {
 
 {
   const open = evaluateProductionSingleFlight(productionLaneFixture());
+  const tree = "c".repeat(40);
+  const afterAlignment = productionLaneFixture({
+    comparison: { status: "diverged", ahead_by: 1, behind_by: 2, merge_base_commit: { sha: HEAD, commit: { tree: { sha: tree } } } },
+    developCommit: { sha: BASE, tree: { sha: tree } },
+  });
+  assert.equal(evaluateProductionSingleFlight(afterAlignment).reasonCode, "PRODUCTION_LANE_OPEN");
+  assert.equal(evaluateProductionSingleFlight({ ...afterAlignment,
+    comparison: { ...afterAlignment.comparison, status: "behind", ahead_by: 0 },
+  }).reasonCode, "PRODUCTION_LANE_OPEN");
+  assert.equal(evaluateProductionSingleFlight({ ...afterAlignment, developCommit: { sha: BASE, tree: { sha: HEAD } } }).reasonCode, "UNRELEASED_DEVELOP_HEAD");
+  assert.equal(evaluateProductionSingleFlight({ ...afterAlignment, marker: null }).reasonCode, "CURRENT_MAIN_MARKER_MISMATCH");
+  assert.equal(evaluateAutoMerge(decisionFixture({ gateResult: { risk: { alignment: { tree } } } })).payload.merge_method, "merge");
   assert.deepEqual(open, {
     ok: true,
     reasonCode: "PRODUCTION_LANE_OPEN",
@@ -394,6 +406,33 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(calls[0].payload.sha, HEAD);
   assert.ok(statusHeadShas.length >= 3);
   assert.ok(statusHeadShas.every((headSha) => headSha === HEAD), "every status query must be scoped to the exact current head");
+
+  const tree = "f".repeat(40);
+  const mergeSha = "e".repeat(40);
+  const alignedPr = { ...state.pr, headRef: `release/align-develop-${MAIN}` };
+  const deployRun = { ...productionLaneFixture().deployRun, run_attempt: 1 };
+  const receipt = { sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }] };
+  const alignment = { main: MAIN, tree, deploymentRun: deployRun.id, deploymentAttempt: 1 };
+  const runAlignment = (overrides = {}) => runAutoMerge({
+    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, fingerprintImpl,
+    evaluateGateImpl: () => gateFixture({ risk: { alignment } }),
+    api: {
+      ...api, loadGateState: async () => ({ ...state, pr: alignedPr }),
+      loadProductionSingleFlightEvidence: async () => productionLaneFixture({ pr: alignedPr, deployRun, latestDeploy: deployRun, deploymentIdle: true,
+        deployJobs: productionLaneFixture().deployJobs.map(job => ({ ...job, run_id: deployRun.id, run_attempt: 1, head_sha: MAIN })),
+      }),
+      getMergeability: async () => ({ mergeable_state: "clean", head: { sha: HEAD }, base: { sha: BASE } }),
+      getCommit: async () => receipt, ...overrides,
+    },
+  });
+  const [aligned] = await runAlignment();
+  assert.equal(aligned.merged, true);
+  assert.equal(aligned.deploymentDispatched, false);
+  assert.equal(calls.at(-1).payload.merge_method, "merge");
+  assert.equal((await runAlignment({ getMergeability: async () => ({ mergeable_state: "behind", head: { sha: HEAD } }) }))[0].reasonCode, "ALIGNMENT_BASE_DRIFT");
+  assert.equal((await runAlignment({ getMergeability: async () => ({ mergeable_state: "clean", head: { sha: HEAD }, base: { sha: MAIN } }) }))[0].reasonCode, "ALIGNMENT_BASE_DRIFT");
+  await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, parents: [{ sha: BASE }] }) }), /exact parents/);
+  await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, tree: { sha: BASE } }) }), /deployed tree/);
 }
 
 {

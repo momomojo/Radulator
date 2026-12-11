@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
+import { alignmentMatches, isDevelopAlignment, loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
 
 import {
   isPromotionPr,
@@ -138,6 +139,7 @@ export function requiredCiForBase(baseRef) {
 }
 
 export function requiredCiForPullRequest(pr, files) {
+  if (isDevelopAlignment(pr)) return [...requiredCiForBase("main"), "Hermes Release Control Tests", "Clinical Source Audits (exact head)"];
   const required = requiredCiForBase(pr?.baseRef);
   if (pr?.baseRef !== "develop") return required;
   if (!Array.isArray(files) || files.length === 0) return required;
@@ -146,7 +148,7 @@ export function requiredCiForPullRequest(pr, files) {
     : required;
 }
 
-export function validateCiPolicy({ pr, files, requiredCi, ci }) {
+export function validateCiPolicy({ pr, files, requiredCi, ci, alignment }) {
   let risk;
   let policyRequiredCi;
   try {
@@ -161,7 +163,13 @@ export function validateCiPolicy({ pr, files, requiredCi, ci }) {
       requiredCi: [],
     };
   }
-  if (
+  if (isDevelopAlignment(pr)) {
+    if (!alignmentMatches(pr, alignment)) return {
+      ok: false, reasonCode: "PRODUCTION_ALIGNMENT_UNVERIFIED", risk, requiredCi: policyRequiredCi,
+      summary: "Develop alignment requires an unchanged tree from the exact live main and a strictly contained develop base.",
+    };
+    risk = { ...risk, tier: "high", alignment };
+  } else if (
     risk.reasonCodes.includes("RELEASE_CONTROL_CHANGE") &&
     risk.reasonCodes.some((code) => code.startsWith("CLINICAL_"))
   ) {
@@ -453,7 +461,7 @@ function newestRequiredRecords(records, roles, state, publicKeys) {
   return selected;
 }
 
-export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain }) {
+export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain, alignment }) {
   return digest({
     pr: {
       repositoryId: pr.repositoryId,
@@ -473,6 +481,7 @@ export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain })
       labelsDigest: pr.labelsDigest,
     },
     promotionChain: promotionChain?.digest ?? null,
+    ...(alignment && { alignment }),
     ci,
     files: (files || []).map((file) => ({
       filename: file.filename,
@@ -528,7 +537,7 @@ export function evaluateGate(state, {
   return isPromotionPr(state?.pr) ? withPromotionChain(result, state.promotionChain, promotionChainEnforcement) : result;
 }
 
-function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain }, promotionChainEnforcement, promotionBatchReview) {
+function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain, alignment }, promotionChainEnforcement, promotionBatchReview) {
   if (!pr || !positiveInteger(pr.repositoryId) || !positiveInteger(pr.number) || !sha(pr.headSha) || !sha(pr.baseSha)) {
     return failure(pr?.headSha || "", pr?.baseSha || "", "Malformed PR/repository identity or head/base SHA; refusing PASS.", "MALFORMED_PR");
   }
@@ -553,7 +562,7 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
 
   if (!labels.has("ready-for-gate")) return waiting(pr.headSha, pr.baseSha, "ready-for-gate is absent.", "READY_LABEL_MISSING");
 
-  const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci });
+  const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci, alignment });
   if (!ciPolicy.ok) {
     const blocked = ciPolicy.pending === true ? waiting : failure;
     return blocked(pr.headSha, pr.baseSha, ciPolicy.summary, ciPolicy.reasonCode, ciPolicy.risk ? { risk: ciPolicy.risk } : {});
@@ -763,6 +772,10 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
     reviews: comments.map(normalizeComment),
     publicKeys: config.publicKeys,
   };
+  if (isDevelopAlignment(pr)) {
+    state.alignment = await loadDevelopAlignment(productionLaneApi(owner, repo,
+      (path) => githubRequest(token, path), (path, key) => paged(token, path, key)), pr);
+  }
   if (isPromotionPr(pr)) {
     // Memoized per process: the before/after/post loads of one run see the same chain. A loading
     // error becomes a not-ok chain (CHAIN_EVIDENCE_UNAVAILABLE), never an evaluation error.

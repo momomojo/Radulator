@@ -5,6 +5,8 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import * as independentGate from "./independent-review-gate.mjs";
 import "./independent-review-gate-catch-up.test.mjs";
 import { resolveSignalPull } from "./independent-review-gate-pr-signal.mjs";
+import { loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
+import { collectCandidates } from "../ops/hermes/radulator/judge-candidates.mjs";
 
 import {
   ATTESTATION_MARKER,
@@ -338,6 +340,119 @@ function gateFixture(options = {}) {
 }
 
 const TARGET = { html_url: "https://github.com/momomojo/Radulator/runs/5001" };
+
+{
+  const main = "c".repeat(40);
+  const tree = "d".repeat(40);
+  const pr = prFixture({ headRef: `release/align-develop-${main}`, headRepoFullName: REPOSITORY, changedFiles: 2 });
+  const files = [...HIGH_FILES, { filename: ".github/workflows/e2e-tests.yml", status: "modified", patch: "@@ -1 +1 @@\n-old\n+new" }]
+    .map(file => ({ ...file, additions: 1, deletions: 1, changes: 2 }));
+  const ancestor = { status: "ahead", ahead_by: 162, behind_by: 0, merge_base_commit: { sha: BASE } };
+  const workflow = { id: 42, path: ".github/workflows/deploy.yml", state: "active" };
+  const deployments = [{ id: 54, workflow_id: workflow.id, run_attempt: 1, path: workflow.path, event: "push", head_branch: "main",
+    head_sha: main, status: "completed", conclusion: "success" }];
+  const jobs = [{ run_id: 54, run_attempt: 1, head_sha: main,
+    steps: ["Authorize immutable deployment source", "Deploy to GitHub Pages", "Verify deployed site"]
+    .map(name => ({ name, conclusion: "success" })) }];
+  const commits = { [main]: { sha: main, tree: { sha: tree } }, [HEAD]: { sha: HEAD, parents: [{ sha: main }], tree: { sha: tree } } };
+  const api = { getRef: async name => ({ object: { sha: name === "main" ? main : BASE } }), getLatestDeployment: async () => deployments[0],
+    noActiveDeployments: async () => true,
+    compare: async () => ancestor, getDeployWorkflow: async () => workflow, listDeployRuns: async () => deployments,
+    getRunJobs: async (id, attempt) => { assert.equal(id, 54); assert.equal(attempt, 1); return jobs; }, getCommit: async sha => commits[sha],
+    getReleaseMarker: async () => ({ ok: true, status: 200, data: { schema: "radulator-release/v1", sha: main } }) };
+  const proof = await loadDevelopAlignment(api, pr);
+  assert.equal(proof?.main, main);
+  const base = { ...gateFixture({ pr, files }), alignment: proof, reviews: [] };
+  const policy = independentGate.validateCiPolicy(base);
+  assert.equal(policy.ok, true);
+  assert.equal(policy.risk.tier, "high");
+  assert.equal(policy.requiredCi.length, 5);
+  const exact = { ...exactState(pr, base.ci, files), risk: policy.risk };
+  const reviews = [carrier(signedRecord(PRIMARY, exact)), carrier(signedRecord(VERIFICATION, exact), 813)];
+  const auditName = "Clinical Source Audits (exact head)";
+  const requiredAudit = base.ci.evidence.find(row => row.name === auditName);
+  assert.ok(requiredAudit);
+  // A stale same-name supplemental row must never be offered to the reviewer.
+  const staleAudit = { ...requiredAudit, check_run_id: 10, workflow_run_id: 20, run_attempt: 2, head_sha: BASE };
+  const forReview = { ...base, ci: { ...base.ci, supplementalEvidence: [staleAudit] } };
+  const collectAlignment = (role, state) => collectCandidates({
+    repository: REPOSITORY, role, publicKeys: PUBLIC_KEYS,
+    api: { listOpenPrs: async () => [pr], loadGateState: async () => state },
+  });
+  const [clean] = await collectAlignment("primary", base);
+  assert.deepEqual(clean.ci.supplementalEvidence, [requiredAudit], "both reviewer lookups must work even when there are no extra jobs");
+  for (const role of ["primary", "verification"]) {
+    const [candidate] = await collectAlignment(role, { ...forReview, reviews: role === "verification" ? reviews.slice(0, 1) : [] });
+    assert.ok(candidate);
+    assert.deepEqual(candidate.ci.supplementalEvidence, [requiredAudit]);
+    assert.deepEqual(candidate.exactState.ci, base.ci.evidence);
+    assert.equal(candidate.exactState.ciSha256, digest(base.ci.evidence));
+  }
+  assert.deepEqual(forReview.ci.supplementalEvidence, [staleAudit], "the compatibility view must leave gate state untouched");
+  const missingAudit = { ...forReview.ci, evidence: forReview.ci.evidence.filter(row => row.name !== auditName) };
+  assert.deepEqual(await collectAlignment("primary", { ...forReview, ci: missingAudit }), []);
+  assert.equal(evaluateGate({ ...base, reviews: reviews.slice(0, 1) }).reasonCode, "MISSING_JUDGE_ROLE");
+  assert.equal(evaluateGate({ ...base, reviews }).reasonCode, "PASS");
+  assert.equal(evaluateGate({ ...base, reviews, ci: { ...base.ci, evidence: base.ci.evidence.slice(0, 4) } }).reasonCode, "CI_POLICY_MISMATCH");
+  assert.equal(evaluateGate({ ...base, reviews, alignment: structuredClone(proof) }).reasonCode, "PRODUCTION_ALIGNMENT_UNVERIFIED");
+  for (const alteredPr of [{ headRef: "main" }, { headRepoFullName: "fork/Radulator" }, { headSha: main }, { baseSha: main }]) {
+    assert.equal(await loadDevelopAlignment(api, { ...pr, ...alteredPr }), null);
+  }
+  for (const alteredApi of [
+    { getRef: async () => ({ object: { sha: HEAD } }) },
+    { compare: async () => ({ ...ancestor, behind_by: 1 }) },
+    { listDeployRuns: async () => [] }, { getRunJobs: async () => [] }, { getReleaseMarker: async () => null },
+    { getRunJobs: async () => [{ ...jobs[0], run_id: 53 }] },
+    { getRunJobs: async () => [{ ...jobs[0], run_attempt: 2 }] },
+    { getRunJobs: async () => [{ ...jobs[0], head_sha: BASE }] },
+    { getLatestDeployment: async () => ({ ...deployments[0], id: 55, display_title: "Deploy radulator-verified-rollback-deploy:older", event: "repository_dispatch" }) },
+    { getCommit: async sha => sha === HEAD ? { ...commits[HEAD], tree: { sha: BASE } } : commits[sha] },
+    { getCommit: async sha => sha === HEAD ? { ...commits[HEAD], parents: [{ sha: main }, { sha: BASE }] } : commits[sha] },
+  ]) assert.equal(await loadDevelopAlignment({ ...api, ...alteredApi }, pr), null);
+  const fresh = { ...deployments[0], id: 55 };
+  const freshDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [fresh],
+    getLatestDeployment: async () => fresh, getRunJobs: async () => [{ ...jobs[0], run_id: fresh.id }] }, pr);
+  assert.ok(freshDeployment);
+  assert.equal(evaluateGate({ ...base, alignment: freshDeployment, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
+  const retried = { ...deployments[0], run_attempt: 2 };
+  const retriedDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [retried],
+    getLatestDeployment: async () => retried, getRunJobs: async () => [{ ...jobs[0], run_attempt: 2 }] }, pr);
+  assert.ok(retriedDeployment);
+  assert.equal(evaluateGate({ ...base, alignment: retriedDeployment, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
+  let latest = deployments[0];
+  const racing = { ...api, getLatestDeployment: async () => latest, getRunJobs: async (id, attempt) => {
+    assert.equal(attempt, 1); latest = { ...retried, status: "in_progress" }; return jobs;
+  } };
+  assert.equal(await loadDevelopAlignment(racing, pr), null, "an attempt started during the jobs read supersedes the old proof");
+  const activeStatuses = new Set();
+  const olderRetry = productionLaneApi("owner", "repo", async path => {
+    const url = new URL(path, "https://api.github.com");
+    assert.equal(url.pathname, "/repos/owner/repo/actions/workflows/deploy.yml/runs");
+    assert.equal(url.searchParams.get("per_page"), "1");
+    const status = url.searchParams.get("status");
+    activeStatuses.add(status);
+    return status === "in_progress" ? { total_count: 1, workflow_runs: [{ id: 40, run_attempt: 2 }] }
+      : { total_count: 0, workflow_runs: [] };
+  });
+  assert.equal(await loadDevelopAlignment({ ...api, noActiveDeployments: olderRetry.noActiveDeployments }, pr), null);
+  assert.deepEqual([...activeStatuses].sort(), ["in_progress", "pending", "queued", "requested", "waiting"]);
+  assert.equal(await productionLaneApi("owner", "repo", async () => ({})).noActiveDeployments(), false);
+  await productionLaneApi("owner", "repo", null, (path, key) => {
+    assert.equal(path, "/repos/owner/repo/actions/runs/54/attempts/1/jobs"); assert.equal(key, "jobs");
+  }).getRunJobs(54, 1);
+  const marker = (fetchImpl) => productionLaneApi("owner", "repo", null, null, fetchImpl).getReleaseMarker(main);
+  await marker(async (url, options) => {
+    assert.equal(url.origin, "https://radulator.com");
+    assert.equal(url.pathname, `/releases/${main}.json`);
+    assert.ok(url.searchParams.get("check"));
+    assert.equal(options.redirect, "error");
+    assert.equal(options.cache, "no-store");
+    assert.ok(options.signal instanceof AbortSignal);
+    return new Response(JSON.stringify({ schema: "radulator-release/v1", sha: main }));
+  }).then(result => assert.equal(result.data.sha, main));
+  assert.equal((await marker(async () => { throw new Error("redirect or timeout"); })).ok, false);
+  assert.equal((await marker(async () => new Response("invalid"))).data, null);
+}
 
 function expectBlocked(reasonCode, options = {}) {
   const result = evaluateGate(gateFixture(options));
