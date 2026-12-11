@@ -2364,6 +2364,28 @@ function validateCalculatorSource(calculatorSource) {
   }
 }
 
+// All three captures share one archive host. Wait for each verified response
+// before starting the next. Only the outer source runner retries the audit.
+export async function verifyPublisherArtifacts({
+  verify = verifyMementoArtifact,
+  sleep = delay,
+} = {}) {
+  const { guideline, measurement, figure1 } = EXPECTED_RSNA_ARTIFACTS;
+  const artifacts = [];
+  for (const [source, byteSignature] of [
+    [guideline, "%PDF-"],
+    [measurement, null],
+    [figure1, "GIF"],
+  ]) {
+    if (artifacts.length) await sleep(15_000);
+    artifacts.push(await verify(applyMementoRecapture(source), {
+      byteSignature,
+      maxAttempts: 1,
+    }));
+  }
+  return artifacts;
+}
+
 export async function runAudit() {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
   const fixture = JSON.parse(readFileSync(FIXTURE_PATH, "utf8"));
@@ -2426,22 +2448,18 @@ export async function runAudit() {
     measurementMetadata,
     solidHtml,
     subsolidHtml,
-    guidelineArtifactVerification,
-    measurementArtifactVerification,
-    figure1ArtifactVerification,
   ] = await Promise.all([
     loadCrossref(GUIDELINE_DOI),
     loadCrossref(MEASUREMENT_DOI),
     loadNlmTable(SOLID_TABLE_URL, EXPECTED_TABLES.solid.objectId),
     loadNlmTable(SUBSOLID_TABLE_URL, EXPECTED_TABLES.subsolid.objectId),
-    verifyMementoArtifact(applyMementoRecapture(EXPECTED_RSNA_ARTIFACTS.guideline), {
-      byteSignature: "%PDF-",
-    }),
-    verifyMementoArtifact(applyMementoRecapture(EXPECTED_RSNA_ARTIFACTS.measurement)),
-    verifyMementoArtifact(applyMementoRecapture(EXPECTED_RSNA_ARTIFACTS.figure1), {
-      byteSignature: "GIF",
-    }),
   ]);
+
+  const [
+    guidelineArtifactVerification,
+    measurementArtifactVerification,
+    figure1ArtifactVerification,
+  ] = await verifyPublisherArtifacts();
 
   assert.deepEqual(guidelineMetadata, {
     doi: GUIDELINE_DOI,
@@ -2791,5 +2809,3 @@ if (isMain) {
     );
   }
 }
-
-export { validateManifest, validateCalculatorSource };
