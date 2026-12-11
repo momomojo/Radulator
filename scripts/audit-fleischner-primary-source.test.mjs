@@ -1061,6 +1061,13 @@ assert.deepEqual(
 );
 
 // Preserve every reviewed capture and stop contacting the archive on a denial.
+for (const capture of [
+  "http://web.archive.org/web/20220119075636id_/https://pubs.rsna.org/a",
+  "https://example.org/web/20220119075636id_/https://pubs.rsna.org/a",
+  "https://web.archive.org/web/20220119075636id_/https://example.org/a",
+]) {
+  assert.throws(() => auditModule.fetchArchiveCapture(capture, { headers: {} }), assert.AssertionError);
+}
 const requests = [];
 const retrieved = await auditModule.verifyPublisherArtifacts({
   async verify(artifact, options) {

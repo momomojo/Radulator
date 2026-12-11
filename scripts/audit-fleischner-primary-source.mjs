@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -2364,6 +2365,32 @@ function validateCalculatorSource(calculatorSource) {
   }
 }
 
+// Use the system HTTPS client for the archive, with no curlrc, redirects,
+// cookies, or automatic retries. Keep bytes on stdout and actual response
+// metadata on stderr. The ordinary provenance and digest checks still apply.
+export function fetchArchiveCapture(url, { headers }) {
+  const parsed = new URL(url);
+  assert.equal(parsed.origin, "https://web.archive.org");
+  assert.match(parsed.pathname, /^\/web\/\d{14}id_\/https:\/\/pubs\.rsna\.org\//);
+  assert.ok(!parsed.username && !parsed.password && !parsed.search && !parsed.hash);
+  const response = spawnSync("curl", [
+    "--disable", "--silent", "--proto", "=https", "--globoff",
+    "--user-agent", headers["user-agent"], "--max-time", "45",
+    "--max-filesize", "2500000", "--write-out",
+    "%{stderr}%{response_code}\n%{url_effective}\n%{header_json}", url,
+  ], { timeout: 50_000, maxBuffer: 2_600_000 });
+  if (response.error) throw response.error;
+  assert.equal(response.status, 0, "archive HTTPS client failed with exit " + response.status);
+  const [code, effective, ...raw] = response.stderr.toString("utf8").split("\n");
+  const fields = Object.entries(JSON.parse(raw.join("\n"))).flatMap(
+    ([name, values]) => values.map(value => [name, value]),
+  );
+  return {
+    ok: code === "200", status: Number(code), url: effective,
+    headers: new Headers(fields), arrayBuffer: async () => response.stdout,
+  };
+}
+
 // All three captures share one archive host. Wait for each verified response
 // before starting the next. Only the outer source runner retries the audit.
 export async function verifyPublisherArtifacts({
@@ -2380,6 +2407,7 @@ export async function verifyPublisherArtifacts({
     if (artifacts.length) await sleep(15_000);
     artifacts.push(await verify(applyMementoRecapture(source), {
       byteSignature,
+      fetchImpl: fetchArchiveCapture,
       maxAttempts: 1,
     }));
   }
