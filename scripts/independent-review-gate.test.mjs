@@ -422,7 +422,7 @@ for (const authorized of [true, false]) {
     clinical_analysis: "A clinical correction is required.", reviewed_at: "2026-08-23T20:02:00Z" }), 814);
   const denied = { ...base, reviews: [reviews[0], blocked] };
   for (const scenario of ["clinical denial", "clinical readback", "clinical undelivered", "clinical PATCH lost",
-    "clinical PATCH unreadable", "clinical PATCH always unreadable", "clinical PATCH always lost"]) {
+    "clinical PATCH unreadable", "clinical PATCH uncertain"]) {
     await publicationSequence(scenario, denied, passing, "NEEDS_FIX");
   }
   for (const scenario of ["first read", "second read"]) {
@@ -1574,6 +1574,7 @@ async function publicationSequence(scenario, current, passing, initialReason, de
   let greenReads = initialReason === "CONCURRENT_STATE_CHANGE" ? 1 : initialReason === "POST_PUBLISH_STATE_CHANGE" ? 2 : 0;
   let dropped = 0;
   const attempts = [];
+  const requests = [];
   let reads = 0;
   const read = async () => {
     reads++;
@@ -1595,14 +1596,21 @@ async function publicationSequence(scenario, current, passing, initialReason, de
       },
       completeAndVerify: async (started, decision) => {
         if (abandoned && run === 71) throw new Error("writer terminated before repair");
-        const payload = checkCompletionPayload(decision, pr.number, REPOSITORY);
-        attempts.push(payload);
-        if (scenario === "clinical PATCH always lost" ||
-            (scenario === "clinical PATCH lost" && attempts.length === 1)) throw new Error("PATCH not delivered");
-        check = { ...started, ...payload };
-        if (scenario === "clinical PATCH always unreadable" ||
-            (scenario === "clinical PATCH unreadable" && attempts.length === 1)) throw new Error("GET retries exhausted");
-        return check;
+        return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started.id, decision, pr.number, {
+          wait: async () => {},
+          async request(_auth, _path, options) {
+            requests.push(options?.method || "GET");
+            if (options?.method === "PATCH") {
+              const payload = JSON.parse(options.body);
+              attempts.push(payload);
+              if (scenario === "clinical PATCH lost") throw new Error("PATCH not delivered");
+              check = { ...started, ...payload };
+              if (scenario === "clinical PATCH uncertain") throw new Error("response lost");
+              return check;
+            }
+            return scenario === "clinical PATCH unreadable" ? started : check;
+          },
+        });
       },
       publishStatus: async (sha, payload) => {
         assert.equal(sha, HEAD);
@@ -1631,11 +1639,16 @@ async function publicationSequence(scenario, current, passing, initialReason, de
   assert.equal(first.result.eligible, initialReason === "PASS");
   if (initialReason !== "PASS") assert.ok(!first.publication, scenario);
   if (scenario.endsWith("readback") || scenario === "lost denial") assert.ok(first.error);
-  if (scenario === "clinical PATCH always lost") {
+  if (scenario === "clinical PATCH unreadable") {
+    assert.deepEqual(requests, ["PATCH", "GET", "GET", "GET", "GET"]);
+    assert.match(first.error.message, /failed exact readback/);
+  }
+  if (scenario === "clinical PATCH uncertain") assert.deepEqual(requests, ["PATCH"]);
+  if (scenario === "clinical PATCH lost") {
     const denial = evaluateGate(current);
     const expected = checkCompletionPayload(denial, pr.number, REPOSITORY);
-    assert.deepEqual(attempts, [expected, expected]);
-    assert.match(first.publicationError.message, /PATCH not delivered/);
+    assert.deepEqual(attempts, [expected]);
+    assert.match(first.error.message, /PATCH not delivered/);
     assert.equal(check.status, "in_progress");
     assert.equal(history[0].state, "failure");
     assert.equal(history[0].description, `NEEDS_FIX ${denial.fingerprint}`);
@@ -1655,15 +1668,20 @@ async function publicationSequence(scenario, current, passing, initialReason, de
     const denial = evaluateGate(current);
     if (scenario !== "clinical denial") assert.ok(first.error);
     assert.equal(first.result.reasonCode, "NEEDS_FIX");
-    if (scenario === "clinical PATCH always unreadable") assert.match(first.publicationError.message, /GET retries exhausted/);
-    else assert.equal(first.publicationError ?? null, null);
+    assert.equal(first.publicationError ?? null, null);
     const expected = checkCompletionPayload(denial, pr.number, REPOSITORY);
-    assert.deepEqual(attempts, scenario.includes("PATCH") ? [expected, expected] : [expected]);
+    assert.deepEqual(attempts, [expected]);
     assert.equal(check.conclusion, "failure");
     assert.equal(check.head_sha, HEAD);
     assert.equal(check.external_id, independentGate.gateReceiptId(pr.number, denial.fingerprint));
     assert.equal(output.evaluation_fingerprint, denial.fingerprint);
     assert.equal(output.eligible, false);
+    if (scenario === "clinical undelivered") {
+      assert.equal(dropped, 1);
+      assert.equal(history.length, 1);
+      assert.equal(history[0].state, "pending");
+      return;
+    }
     assert.equal(history.length, 2, "one pending and one delivered denial");
     assert.deepEqual(history[0], { ...independentGate.authorizationStatusPayload(denial, check), id: 2, created_at: STATUS_TIME, creator: actor });
   }
@@ -1680,6 +1698,7 @@ async function publicationSequence(scenario, current, passing, initialReason, de
     assert.equal(history[0].target_url, check.html_url);
     assert.equal(check.conclusion, "failure");
     assert.equal(output.revoked_pass.fingerprint, evaluateGate(passing).fingerprint);
+    assert.deepEqual(attempts.map(p => p.conclusion), ["success", "failure"]);
   }
   if (initialReason !== "PASS") return;
 

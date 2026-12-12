@@ -1003,7 +1003,8 @@ export async function runGateForPullRequest({
     pending: null,
     publication: null,
     denial: null,
-    verifiedBlock: false,
+    blockAttempted: false,
+    denialStatusAttempted: false,
     pass: null,
   };
 
@@ -1012,7 +1013,8 @@ export async function runGateForPullRequest({
     active.baseSha = baseSha;
     active.check = null;
     active.denial = null;
-    active.verifiedBlock = false;
+    active.blockAttempted = false;
+    active.denialStatusAttempted = false;
     active.pass = null;
     const history = await api.listStatuses(headSha);
     requirePublicationCapacity(history, headSha);
@@ -1039,15 +1041,14 @@ export async function runGateForPullRequest({
     if (active.pass && result.reasonCode === "POST_PUBLISH_STATE_CHANGE") {
       result = { ...result, revokedPass: { fingerprint: active.pass, run: String(runId) } };
     }
-    // Capture the original terminal denial before either network write.
-    // A lost PATCH and a delivered PATCH with unreadable GETs are
-    // indistinguishable. Only the same denial may repair either case.
+    // Record intent before each write. A lost response cannot tell us
+    // whether GitHub applied the change. Never replay an attempted denial.
     active.denial = !active.pass && result.conclusion === "failure" && !recoverableFailures.includes(result.reasonCode)
       ? result : null;
-    active.verifiedBlock = false;
-    if (result.conclusion === "success") active.pass = result.fingerprint;
+    active.blockAttempted = result.conclusion !== "success";
+    if (!active.blockAttempted) active.pass = result.fingerprint;
     const verifiedCheck = await api.completeAndVerify(active.check, result);
-    active.verifiedBlock = result.conclusion !== "success";
+    active.denialStatusAttempted = Boolean(active.denial);
     const status = await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
     return { pr: prNumber, check: verifiedCheck.id, status: status?.id };
   }
@@ -1056,7 +1057,7 @@ export async function runGateForPullRequest({
   // only revoke our own start or PASS. Never replace another writer's status
   // or turn a delivered policy/clinical decision into a retry.
   async function recoverStatus(error) {
-    if (error instanceof SupersededPublication) return;
+    if (error instanceof SupersededPublication || active.denialStatusAttempted) return;
     const statuses = await api.listStatuses(active.headSha);
     const current = currentAuthorizationStatus(statuses);
     if (current?.context !== ENFORCEMENT_CONTEXT || !positiveInteger(current.id) ||
@@ -1148,7 +1149,7 @@ export async function runGateForPullRequest({
       // depend on reading or replacing the shared commit status (or vice versa).
       const repairs = await Promise.allSettled([
         recoverStatus(error),
-        ...(active.verifiedBlock ? [] : [api.completeAndVerify(active.check, result)]),
+        ...(active.blockAttempted ? [] : [api.completeAndVerify(active.check, result)]),
       ]);
       const failures = repairs.filter(repair => repair.status === "rejected").map(repair => repair.reason);
       publicationError = failures.length > 1
