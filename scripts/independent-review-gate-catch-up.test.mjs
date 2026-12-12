@@ -58,6 +58,10 @@ function fixture(options = {}) {
         output: checkCompletionPayload(freshPass, currentPr, repository).output,
       } : {}), ...options.check };
     },
+    async listCheckRuns(sha) {
+      assert.equal(sha, head);
+      return [await this.get("/check-runs/7")];
+    },
     async list(route, key) {
       calls.push(route);
       if (route.startsWith("/issues?")) return options.issues ?? [];

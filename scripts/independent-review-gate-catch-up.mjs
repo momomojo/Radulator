@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   checkBindsPull, configuredPublicKeys, ENFORCEMENT_CONTEXT, evaluateGate, gateReceiptId, githubRequest, InsufficientStatusCapacity,
-  loadGateState, paged, passOutputMatches, RECORD_SCHEMA, recoverableFailures, REQUIRED_CONTEXT, requirePublicationCapacity,
+  currentGateCheck, listGateChecks, loadGateState, paged, passOutputMatches, RECORD_SCHEMA, recoverableFailures, REQUIRED_CONTEXT, requirePublicationCapacity,
 } from "./independent-review-gate.mjs";
 
 const FILE = "clinical-authorization-catch-up.yml";
@@ -54,7 +54,9 @@ async function interruptedReceipt(api, row, repoUrl, prNumber, head) {
   } else {
     if (!["neutral", "failure"].includes(check.conclusion)) return null;
     const state = check.conclusion === "neutral" ? "pending" : check.conclusion;
-    if (result.eligible !== false || !deferredReason({ state, description: `${result.reason_code} ${fp}` })) return null;
+    const failedStart = state === "failure" && result.reason_code === "EVALUATION_ERROR" &&
+      result.lost_start?.run === String(owner.run);
+    if (result.eligible !== false || (!failedStart && !deferredReason({ state, description: `${result.reason_code} ${fp}` }))) return null;
   }
   return { owner: prNumber, retryOnly: true };
 }
@@ -250,6 +252,28 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
       check.head_sha !== head || check.status !== "completed") {
     throw new Error(`Invalid PASS check on ${head}.`);
   }
+  const latest = currentGateCheck(await api.listCheckRuns(head), head);
+  if (!latest) return null;
+  if (latest.id !== check.id) {
+    // Accept only an authenticated failed start on this PR that tried
+    // to replace this exact status. Never hand the older pair to merge.
+    if (latest.id < check.id || latest.status !== "completed" || latest.conclusion !== "failure" ||
+        latest.app?.id !== 15368 || latest.app.slug !== "github-actions" ||
+        !checkBindsPull(latest, api.repository, prNumber)) return null;
+    const result = JSON.parse(latest.output.text);
+    const run = Number(result.lost_start?.run);
+    if (result.schema !== RECORD_SCHEMA || result.policy_mode !== "active" || result.eligible !== false ||
+        result.head_sha !== head || !/^[a-f0-9]{40}$/.test(result.base_sha) || result.reason_code !== "EVALUATION_ERROR" ||
+        !/^[a-f0-9]{64}$/.test(result.evaluation_fingerprint) ||
+        latest.external_id !== gateReceiptId(prNumber, result.evaluation_fingerprint) ||
+        result.lost_start?.previous_status !== current.id || !Number.isSafeInteger(run) || run <= 0 ||
+        result.lost_start.run !== String(run) ||
+        !await completedWriter(api, run, `${repoUrl}/actions/runs/${run}`)) return null;
+    return { owner: prNumber, retryOnly: true };
+  }
+  if (latest.conclusion !== check.conclusion || latest.external_id !== check.external_id ||
+      latest.status !== check.status || latest.output?.text !== check.output?.text ||
+      latest.app?.id !== check.app.id || latest.app.slug !== check.app.slug) return null;
   // If replacing the status failed before delivery, the revoked check and
   // preceding start identify the interrupted run. This only schedules work.
   if (check.conclusion === "failure") {
@@ -357,6 +381,7 @@ export function catchUpApi(env) {
     runNumber: Number(env.GITHUB_RUN_NUMBER),
     get: (route) => githubRequest(token, path + route),
     list: (route, key) => paged(token, path + route, key),
+    listCheckRuns: head => listGateChecks(token, owner, repo, head),
     loadState: (number) => loadGateState(token, owner, repo, number, config),
     evaluate: evaluateGate,
   };

@@ -696,6 +696,21 @@ export function checkRunsPath(owner, repo, headSha) {
   return `/repos/${owner}/${repo}/commits/${headSha}/check-runs?filter=all`;
 }
 
+// The sweep and the merger must consider the same check, even when
+// a newer writer failed before it could replace an old green status.
+export function currentGateCheck(checks, head) {
+  const exact = (checks || []).filter(check => check.name === REQUIRED_CONTEXT && check.head_sha === head);
+  if (exact.some(check => !positiveInteger(check.id)) || new Set(exact.map(check => check.id)).size !== exact.length) return null;
+  const latest = exact.sort((a, b) => b.id - a.id)[0];
+  if (exact.some(check => Date.parse(check.completed_at) > Date.parse(latest.completed_at))) return null;
+  return latest;
+}
+
+export function listGateChecks(token, owner, repo, head) {
+  const path = checkRunsPath(owner, repo, head) + "&check_name=" + encodeURIComponent(REQUIRED_CONTEXT);
+  return countedPaged(token, path, "check_runs");
+}
+
 export function attemptJobsPath(owner, repo, runId, runAttempt) {
   if (!owner || !repo || !positiveInteger(runId) || !positiveInteger(runAttempt)) {
     throw new Error("Workflow-attempt jobs query identity is malformed.");
@@ -931,6 +946,7 @@ export function checkCompletionPayload(result, prNumber, repository) {
         judge_roles: result.judgeRoles || [],
         evaluation_fingerprint: result.fingerprint,
         ...(result.revokedPass ? { revoked_pass: result.revokedPass } : {}),
+        ...(result.lostStart ? { lost_start: result.lostStart } : {}),
         ...(result.promotionChain ? { promotion_chain: result.promotionChain } : {}),
       }),
     },
@@ -1053,6 +1069,7 @@ export async function runGateForPullRequest({
     baseSha: initial.baseSha,
     check: null,
     pending: null,
+    lostStart: null,
     denial: null,
     verifiedBlock: false,
     pass: null,
@@ -1065,7 +1082,9 @@ export async function runGateForPullRequest({
     active.denial = null;
     active.verifiedBlock = false;
     active.pass = null;
-    requirePublicationCapacity(await api.listStatuses(headSha), headSha);
+    const history = await api.listStatuses(headSha);
+    requirePublicationCapacity(history, headSha);
+    const previous = history.filter(row => row.context === ENFORCEMENT_CONTEXT).sort((a, b) => b.id - a.id)[0];
     active.pending = null;
     const check = await api.createCheck(headSha);
     if (!check || check.head_sha !== headSha || !positiveInteger(check.id)) {
@@ -1074,7 +1093,9 @@ export async function runGateForPullRequest({
     active.check = check;
     // A cancelled job may leave only this status and a completed denial.
     // Bind the immutable check ID before evaluating or publishing anything.
+    active.lostStart = { run: String(runId), previous_status: previous?.id ?? null };
     active.pending = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId, check.id));
+    active.lostStart = null;
   }
 
   async function completePublication(result) {
@@ -1177,7 +1198,8 @@ export async function runGateForPullRequest({
       active.baseSha,
       `Gate evaluation error: ${error.message}`,
       "EVALUATION_ERROR",
-      active.pass ? { revocation: { fingerprint: active.pass, run: runId } } : {},
+      active.pass ? { revocation: { fingerprint: active.pass, run: runId } }
+        : active.lostStart ? { lostStart: active.lostStart } : {},
     );
     let publicationError = null;
     if (!dryRun && active.check) {

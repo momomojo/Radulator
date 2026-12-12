@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 
 import {
   assertWriterRevision,
-  checkRunsPath,
+  currentGateCheck,
+  listGateChecks,
   configuredPublicKeys,
   ENFORCEMENT_CONTEXT,
   evaluateGate,
@@ -27,11 +28,6 @@ const ACTIONS_BOT_ID = 41898282;
 
 function blocked(reasonCode, summary) {
   return { ok: false, reasonCode, summary };
-}
-
-function checkSort(left, right) {
-  const time = Date.parse(right.completed_at || 0) - Date.parse(left.completed_at || 0);
-  return time || (right.id || 0) - (left.id || 0);
 }
 
 function statusSort(left, right) {
@@ -77,10 +73,7 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
     );
   }
 
-  const exactChecks = (checkRuns || [])
-    .filter((check) => check.name === REQUIRED_CONTEXT && check.head_sha === pr.headSha)
-    .sort(checkSort);
-  const current = exactChecks[0];
+  const current = currentGateCheck(checkRuns, pr.headSha);
   if (!current) return blocked("MISSING_GATE_CHECK", "No published clinical gate check exists on the exact head.");
   if (current.app?.id !== expectedGateAppId || current.app?.slug !== "github-actions") {
     return blocked("GATE_CHECK_IDENTITY_MISMATCH", "Current gate check has the wrong publisher identity.");
@@ -138,7 +131,7 @@ function defaultApi(env) {
   const api = {
     findPullNumbers: () => findPullNumbers(token, owner, repo, env),
     loadGateState: (prNumber) => loadGateState(token, owner, repo, prNumber, config),
-    listCheckRuns: (headSha) => paged(token, checkRunsPath(owner, repo, headSha), "check_runs"),
+    listCheckRuns: (headSha) => listGateChecks(token, owner, repo, headSha),
     listCommitStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
     getBranchRules: (baseRef) => paged(token, `/repos/${owner}/${repo}/rules/branches/${encodeURIComponent(baseRef)}`),
     merge: (prNumber, payload) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}/merge`, {
