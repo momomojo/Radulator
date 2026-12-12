@@ -1069,7 +1069,7 @@ function alignmentController({ risk, start, pr }) {
   const publication = { pr, check: 8102, status: pr * 10 + 2 };
   const fingerprint = gatePassFingerprint({ headSha, baseSha, risk });
   const binding = alignmentBinding(alignment, fingerprint, publication, String(run), String(attempt));
-  const issued = Date.parse(minutes(start, 4.75)) / 1000;
+  const issued = Date.parse(minutes(start, 5)) / 1000 - 14;
   const message = `PR #${pr}: exact-head clinical gate passed\n\n` +
     `Radulator-Alignment-v1: ${run} ${attempt} ${publication.check} ${publication.status} ${issued} ${binding}`;
   const target = `https://github.com/${REPO}/runs/${publication.check}`;
@@ -1753,8 +1753,8 @@ for (const hotfix of [false, true]) {
     const proof = landed(outcome);
     const { write, timeline, pr } = proof;
     write.completed_at = at(1);
-    // The request started at 10:04:45. GitHub recorded the merge at the
-    // inclusive 15-second limit, after the controller's step had stopped.
+    // GitHub reported 14 seconds between issuance and settlement. Even
+    // the end of that second is inside the original request window.
     const event = { id: 901 * 7 + 52, event: "merged", created_at: pr.merged_at, commit_id: aligned,
       actor: { id: 41898282, login: "github-actions[bot]" } };
     timeline.push(event);
@@ -1763,8 +1763,18 @@ for (const hotfix of [false, true]) {
   for (const outcome of ["failure", "cancelled"]) {
     await expectLanded(cleanupInterrupted(outcome), outcome);
     const delayed = lateLanding(outcome);
-    delayed.merge.completed_at = at(16);
+    delayed.merge.completed_at = at(15);
     await expectLanded(delayed, outcome);
+    const tied = lateLanding(outcome);
+    tied.write.completed_at = tied.pr.merged_at;
+    await expectLanded(tied, outcome);
+    for (const proof of [landed(outcome), lateLanding(outcome)]) {
+      // Move issuance to the first second of the step, leaving both Git
+      // records, the merge timestamp and the job lock untouched.
+      proof.exact.message = proof.commit.message = proof.commit.message.replace(
+        String(controller.issued), String(controller.issued - 1));
+      await expectBlocked(readers(proof.responses), "ambiguous 15-second elapsed time");
+    }
     for (const [label, alter] of [
       ["unrelated failure", ({ cleanup }) => { cleanup.name = "Other cleanup"; }],
       ["unfinished cleanup", ({ cleanup }) => { cleanup.status = "in_progress"; }],
@@ -1780,11 +1790,12 @@ for (const hotfix of [false, true]) {
       await expectBlocked(readers(proof.responses), `${outcome}: ${label}`);
     }
     for (const [label, alter] of [
-      ["merged after Pages lock release", ({ merge }) => { merge.completed_at = at(14); }],
-      ["subsecond Pages lock release", ({ merge }) => { merge.completed_at = at(15.9); }],
-      ["indistinguishable Pages lock release", ({ merge }) => { merge.completed_at = at(15); }],
+      ["no event at step cutoff", ({ write, pr, timeline }) => { write.completed_at = pr.merged_at; timeline.pop(); }],
+      ["merged after Pages lock release", ({ merge }) => { merge.completed_at = at(13); }],
+      ["subsecond Pages lock release", ({ merge }) => { merge.completed_at = at(14.9); }],
+      ["indistinguishable Pages lock release", ({ merge }) => { merge.completed_at = at(14); }],
       ["interruption and release in merge second", ({ merge, write }) => {
-        merge.completed_at = write.completed_at = at(15);
+        merge.completed_at = write.completed_at = at(14);
       }],
       ["landing at 16 seconds", ({ pr, event }) => { pr.merged_at = event.created_at = at(16); }],
       ["issued after interruption", ({ commit, exact }) => {
@@ -1792,12 +1803,12 @@ for (const hotfix of [false, true]) {
       }],
       ["commit before request", ({ exact, commit }) => { exact.committer.date = commit.committer.date = at(-1); }],
       ["commit after merge", ({ exact, commit }) => { exact.committer.date = commit.committer.date = at(16); }],
-      ["different exact commit time", ({ exact }) => { exact.committer.date = at(14); }],
-      ["different compare time", ({ commit }) => { commit.committer.date = at(14); }],
+      ["different exact commit time", ({ exact }) => { exact.committer.date = at(13); }],
+      ["different compare time", ({ commit }) => { commit.committer.date = at(13); }],
       ["no merge event", ({ timeline }) => { timeline.pop(); }],
       ["ambiguous merge events", ({ timeline, event }) => { timeline.push({ ...event, id: event.id + 1 }); }],
       ["invalid event identity", ({ event }) => { event.id = 0; }],
-      ["wrong event time", ({ event }) => { event.created_at = at(14); }],
+      ["wrong event time", ({ event }) => { event.created_at = at(13); }],
       ["wrong event commit", ({ event }) => { event.commit_id = D; }],
       ["wrong actor ID", ({ event }) => { event.actor.id++; }],
       ["wrong actor login", ({ event }) => { event.actor.login = "other[bot]"; }],
@@ -1819,7 +1830,7 @@ for (const hotfix of [false, true]) {
     ["duplicate receipt", ({ commit }) => { commit.message += "\n" + commit.message.split("\n").at(-1); }],
     ["missing request time", ({ commit }) => { commit.message = commit.message.replace(` ${controller.issued} `, " "); }],
     ["request before write", ({ commit }) => {
-      commit.message = commit.message.replace(String(controller.issued), String(controller.issued - 1));
+      commit.message = commit.message.replace(String(controller.issued), String(controller.issued - 2));
     }],
     ["request after merge", ({ commit }) => {
       commit.message = commit.message.replace(String(controller.issued), String(controller.issued + 16));

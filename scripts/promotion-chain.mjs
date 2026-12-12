@@ -508,10 +508,12 @@ function verifiedHandoff(loaded, message, alignment, authorization, fingerprint,
         time(publisher.completed_at) <= time(authorized.started_at) && time(authorized.completed_at) <= time(write.started_at) &&
         time(write.started_at) <= issued && issued <= time(write.completed_at) && issued <= mergedAt)) return null;
 
-  // The Pages lock ends with the job. Without a successful response,
-  // second-resolution timestamps must prove settlement strictly before then.
-  const lockEndSecond = Math.floor(time(mergerJob.completed_at) / 1000);
-  if (write.conclusion !== "success" && !(Math.floor(mergedAt / 1000) < lockEndSecond)) return null;
+  // Whole seconds of precision. A reported 15-second gap could be almost
+  // 16 seconds. The Pages lock must also outlast the entire merge second.
+  const interrupted = write.conclusion !== "success";
+  const mergeSecond = Math.floor(mergedAt / 1000);
+  if (interrupted && !(mergeSecond < receipt.issued + 15 &&
+      mergeSecond < Math.floor(time(mergerJob.completed_at) / 1000))) return null;
   if (write.conclusion !== run.conclusion) {
     // An explicit, later checkout failure is distinct from an inconsistent
     // merge result. The successful write must still cover the merge time.
@@ -520,13 +522,12 @@ function verifiedHandoff(loaded, message, alignment, authorization, fingerprint,
         !positiveInteger(cleanup.number) || cleanup.number <= write.number ||
         time(cleanup.started_at) < time(write.completed_at)) return null;
   }
-  if (mergedAt > time(write.completed_at)) {
-    // The runner may stop while GitHub is settling the one 15-second PUT.
-    // Require independent server timestamps, the signed request time inside
-    // the step, and one exact merge event. Never extend the request window.
+  if (!interrupted && mergedAt > time(write.completed_at)) return null;
+  if (interrupted && mergeSecond >= Math.floor(time(write.completed_at) / 1000)) {
+    // If step termination and settlement share a second their order is
+    // unknown. Require the same independent proof as a delayed settlement.
     const [event] = loaded.mergeEvents || [];
-    if (write.conclusion === "success" || mergedAt - issued > 15000 ||
-        !(issued <= committedAt && committedAt <= mergedAt && time(exact?.committedAt) === committedAt) ||
+    if (!(issued <= committedAt && committedAt <= mergedAt && time(exact?.committedAt) === committedAt) ||
         loaded.mergeEvents?.length !== 1 || !positiveInteger(event?.id) || event.commit_id !== loaded.pr.merge_commit_sha ||
         event.actor?.id !== CONTROLLER_MERGER_ID || event.actor.login !== CONTROLLER_MERGER_LOGIN ||
         time(event.created_at) !== mergedAt) return null;
