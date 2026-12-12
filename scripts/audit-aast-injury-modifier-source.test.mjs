@@ -461,7 +461,7 @@ test("live exact-head audit and the compute regression tests pass", () => {
     result.artifacts.map(({ key, pin, bytes, sha256 }) => [key, pin, bytes, sha256]),
     [
       ["kozar2018", "raw-bytes", 174748, "bcd66906506efee3757ce1ea39e0da66bf30e39ffa7ccf3c33cc2678b3430965"],
-      ["aastScalePage2020", "raw-bytes", 274891, "e60dd713368a7ceddf61d368cf9d8ac9dc70d183d64096753c93cb218816481b"],
+      ["aastInjuryScoringTables", "raw-bytes", 98372, "41fb2fd22ca9df053d861bea50e10a8026a046c06cfe4313cef9743c9ddc649e"],
       ["pubmed30462622", "raw-bytes", 1474, "da35009c9ef5910296f34614591307c25c4b1d2b6ca4deeae109932ae7a5eec8"],
       ["pubmed39836096", "raw-bytes", 2069, "909f136488d4777571f78604db5b9183751e88f61fc338a54f70ee45f0f723ec"],
       ["pubmed39898876", "raw-bytes", 3705, "fad50e9dcbc52c90879d1d7fdf6100de46cd94481ce9c1e2a27c9bf7f4d62911"],
@@ -469,7 +469,10 @@ test("live exact-head audit and the compute regression tests pass", () => {
   );
   const artifacts = new Map(result.artifacts.map((artifact) => [artifact.key, artifact]));
   assert.ok(["aast", "internet-archive"].includes(artifacts.get("kozar2018").verified_host));
-  assert.equal(artifacts.get("aastScalePage2020").verified_host, "internet-archive");
+  const tables = artifacts.get("aastInjuryScoringTables");
+  assert.equal(tables.verified_host, "aast");
+  assert.equal(tables.media_type, "application/pdf");
+  assert.equal(tables.final_url, "https://www.aast.org/static/1f4dadd1-4370-4465-b93235cce352a7f5/InjuryScoringTables-3.pdf");
   for (const pmid of ["30462622", "39836096", "39898876"]) {
     const artifact = artifacts.get(`pubmed${pmid}`);
     assert.equal(artifact.verified_host, "ncbi");
@@ -513,6 +516,14 @@ test("live exact-head audit and the compute regression tests pass", () => {
   assert.deepEqual(digests("aast-scale-page-pancreas-multiple-injury-note"), [
     "939484753d687225e497a3ee438eb597c0601b067a8f28bb080a90da75ecc2c4",
   ]);
+  assert.deepEqual(digests("aast-scale-page-pancreas-table-credit"), [
+    "6f5d493a025d0e1e31e25b07c3d77c46a06a62d981599d859664f64a2220764c",
+  ]);
+  for (const id of ["aast-scale-page-pancreas-multiple-injury-note", "aast-scale-page-pancreas-table-credit"]) {
+    assert.equal(statements.get(id).source, tables.key);
+    assert.equal(statements.get(id).pdf_page, 6);
+    assert.match(statements.get(id).locator, /Table 10 \(Pancreas Injury Scale\)/);
+  }
   assert.deepEqual(digests("notrica2025-abstract-duct-location"), [
     "9faf71e7e381594585e50b298613b78e5dfa487cdc5ecd71a10bc27af4ddb774",
     "a78807cbc064ef6bb0d10e7a0e0f9ee9a93ff7229d28b4db5aadef6033777c4a",

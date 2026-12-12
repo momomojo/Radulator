@@ -16,8 +16,7 @@
 //   Care Surg 2018;85:1119-1122): the AAST-hosted PDF. The Internet Archive capture of that same
 //   AAST file (identical pinned bytes) is used only after the AAST host's transport retries are
 //   exhausted.
-// - The AAST's own injury scoring scale page as served by aast.org on 2020-11-01 (Internet
-//   Archive capture; the live page no longer carries the tables): pancreas table note.
+// - AAST's Injury Scoring Tables PDF, p. 6, Table 10: historical pancreas table note and credit.
 // - PubMed plain-text abstracts (efetch rettype=abstract, retmode=text, tool parameter, no email)
 //   for Kozar 2018, Keihani 2025 and Notrica 2025. This form carries no retrieval metadata, so it
 //   changes only when the record changes.
@@ -44,7 +43,6 @@ export const NCBI_TOOL = "radulator-aast-audit";
 
 const KOZAR_STATIC_URL =
   "https://www.aast.org/static/journal_pdf_1ea6c353-e5b1-40d7-85ab-2a7cb76e886a/1ea6c353-e5b1-40d7-85ab-2a7cb76e886a.pdf";
-const AAST_SCALE_PAGE_URL = "https://www.aast.org/resources-detail/injury-scoring-scale";
 
 function pubmedArtifact(pmid, bytes, sha256, document) {
   return Object.freeze({
@@ -98,21 +96,19 @@ export const ARTIFACTS = Object.freeze({
       }),
     ]),
   }),
-  aastScalePage2020: Object.freeze({
-    key: "aastScalePage2020",
-    authority: "American Association for the Surgery of Trauma (injury scoring scale page, archived)",
-    document:
-      "AAST Injury Scoring Scale page with the organ injury scale tables, as served by aast.org on 2020-11-01",
-    media_type: "text/html",
-    bytes: 274_891,
-    sha256: "e60dd713368a7ceddf61d368cf9d8ac9dc70d183d64096753c93cb218816481b",
+  aastInjuryScoringTables: Object.freeze({
+    key: "aastInjuryScoringTables",
+    authority: "American Association for the Surgery of Trauma",
+    document: "AAST Injury Scoring Tables, Table 10 (Pancreas Injury Scale, historical Moore scale)",
+    media_type: "application/pdf",
+    bytes: 98_372,
+    sha256: "41fb2fd22ca9df053d861bea50e10a8026a046c06cfe4313cef9743c9ddc649e",
+    pages: 14,
     hosts: Object.freeze([
       Object.freeze({
-        key: "internet-archive",
-        url: `https://web.archive.org/web/20201101034458id_/${AAST_SCALE_PAGE_URL}`,
+        key: "aast",
+        url: "https://www.aast.org/static/1f4dadd1-4370-4465-b93235cce352a7f5/InjuryScoringTables-3.pdf",
         final_url_exact: true,
-        memento_datetime: "Sun, 01 Nov 2020 03:44:58 GMT",
-        memento_original: AAST_SCALE_PAGE_URL,
       }),
     ]),
   }),
@@ -264,14 +260,15 @@ export const KOZAR_STATEMENTS = Object.freeze([
   }),
 ]);
 
-// Statements on the AAST scale page (case-preserving folded text of the page with scripts,
-// styles and tags removed). `start`/`end` bound the locator region.
-export const AAST_PAGE_STATEMENTS = Object.freeze([
+// Preserve the case-sensitive statement hashes from the historical table. Both spans must
+// occur inside Table 10 on PDF page 6, before the adjacent esophagus table.
+export const AAST_TABLE_STATEMENTS = Object.freeze([
   Object.freeze({
     id: "aast-scale-page-pancreas-multiple-injury-note",
-    locator: "AAST Injury Scoring Scale page, Table 10 (Pancreas Injury Scale), table note",
+    pdf_page: 6,
+    locator: "AAST Injury Scoring Tables, Table 10 (Pancreas Injury Scale), table note",
     start: "Table 10 Pancreas Injury Scale",
-    end: "Back to Top",
+    end: "Table 11 Esophagus injury scale",
     paraphrase:
       "The AAST's pancreas injury scale table (the pre-2024 scale) notes that multiple injuries raise the grade by one, to at most grade III.",
     spans: [{ from: "*Advance one grade for multiple", to: "up to grade III.", length: 57, sha256: "939484753d687225e497a3ee438eb597c0601b067a8f28bb080a90da75ecc2c4" }],
@@ -279,9 +276,10 @@ export const AAST_PAGE_STATEMENTS = Object.freeze([
   }),
   Object.freeze({
     id: "aast-scale-page-pancreas-table-credit",
-    locator: "AAST Injury Scoring Scale page, Table 10 (Pancreas Injury Scale), credit line",
+    pdf_page: 6,
+    locator: "AAST Injury Scoring Tables, Table 10 (Pancreas Injury Scale), credit line",
     start: "Table 10 Pancreas Injury Scale",
-    end: "Back to Top",
+    end: "Table 11 Esophagus injury scale",
     paraphrase: "The AAST credits its pancreas table to Moore et al. (the original AAST organ injury scaling series), reprinted with permission.",
     spans: [{ from: "From Moore et al.", to: "with permission.", length: 39, sha256: "6f5d493a025d0e1e31e25b07c3d77c46a06a62d981599d859664f64a2220764c" }],
     must_contain: [["Moore", "Kozar"]],
@@ -538,14 +536,6 @@ export function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
 }
 
-export function decodeEntities(value) {
-  const named = { amp: "&", apos: "'", gt: ">", lt: "<", nbsp: " ", quot: '"' };
-  return String(value)
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#([0-9]+);/g, (_, decimal) => String.fromCodePoint(Number(decimal)))
-    .replace(/&(amp|apos|gt|lt|nbsp|quot);/g, (_, name) => named[name]);
-}
-
 export function foldText(value) {
   return String(value)
     .normalize("NFKC")
@@ -558,18 +548,6 @@ export function foldText(value) {
 
 export function compact(value) {
   return foldText(value).toLowerCase().replace(/[\s\-­]+/g, "");
-}
-
-export function htmlText(html) {
-  return foldText(
-    decodeEntities(
-      String(html)
-        .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
-        .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
-        .replace(/<!--[\s\S]*?-->/g, " ")
-        .replace(/<[^>]+>/g, " "),
-    ),
-  );
 }
 
 export function spanText(text, from, to, label) {
@@ -768,9 +746,9 @@ export async function fetchArtifact(artifact, { fetchImpl = fetch, sleepImpl = d
 }
 
 // ---------------------------------------------------------------------------------------------
-// Kozar 2018 PDF
+// PDF evidence
 
-export async function pdfPages(bytes, artifact = ARTIFACTS.kozar2018) {
+async function pdfPages(bytes, artifact, statements, sectionText) {
   verifyArtifactBytes(artifact, bytes);
   const document = await getDocument({
     data: new Uint8Array(bytes),
@@ -778,57 +756,39 @@ export async function pdfPages(bytes, artifact = ARTIFACTS.kozar2018) {
     useSystemFonts: true,
     verbosity: 0,
   }).promise;
-  assert.equal(document.numPages, artifact.pages, `${artifact.key}: PDF page count drifted`);
-  const pages = new Map();
-  for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
-    const page = await document.getPage(pageNumber);
-    const content = await page.getTextContent();
-    pages.set(
-      pageNumber,
-      foldText(content.items.map((item) => `${item.str}${item.hasEOL ? " " : ""}`).join("")).toLowerCase(),
-    );
+  try {
+    assert.equal(document.numPages, artifact.pages, `${artifact.key}: PDF page count drifted`);
+    const pages = new Map();
+    for (const pageNumber of new Set(statements.map(statement => statement.pdf_page))) {
+      const page = await document.getPage(pageNumber);
+      const content = await page.getTextContent();
+      pages.set(pageNumber, sectionText(content.items.map(item => `${item.str}${item.hasEOL ? " " : ""}`).join("")));
+    }
+    return pages;
+  } finally {
+    await document.destroy();
   }
-  await document.destroy();
-  return pages;
 }
 
-export function verifyKozarStatements(pages, mismatches, mutationChecks, statements = KOZAR_STATEMENTS) {
+// Kozar's section boundaries are defined in lower-case prose, while the historical pancreas
+// spans preserve case. Their existing digest conventions apply after isolating the source table.
+async function verifyPdfStatements(bytes, { artifact, statements, sectionText, normalize }, mismatches, mutationChecks) {
+  const pages = await pdfPages(bytes, artifact, statements, sectionText);
   const verified = new Map();
   for (const statement of statements) {
     const pageText = pages.get(statement.pdf_page);
     assert.ok(pageText, `${statement.id}: PDF page ${statement.pdf_page} was not extracted`);
-    const slice = compact(paragraphSlice(pageText, statement));
-    const spans = verifyStatement(statement, slice, compact, mismatches, mutationChecks);
+    const slice = normalize(paragraphSlice(pageText, statement));
+    const spans = verifyStatement(statement, slice, normalize, mismatches, mutationChecks);
     verified.set(statement.id, {
       id: statement.id,
-      source: "kozar2018",
+      source: artifact.key,
       pdf_page: statement.pdf_page,
-      printed_page: statement.printed_page,
+      ...(statement.printed_page ? { printed_page: statement.printed_page } : {}),
       locator: statement.locator,
       paraphrase: statement.paraphrase,
       spans,
       ...(statement.must_not_contain ? { absent_anchors: [...statement.must_not_contain] } : {}),
-    });
-  }
-  return verified;
-}
-
-// ---------------------------------------------------------------------------------------------
-// AAST scale page (archived)
-
-export function verifyAastPageStatements(bytes, mismatches, mutationChecks, artifact = ARTIFACTS.aastScalePage2020) {
-  verifyArtifactBytes(artifact, bytes);
-  const text = htmlText(bytes.toString("utf8"));
-  const verified = new Map();
-  for (const statement of AAST_PAGE_STATEMENTS) {
-    const slice = paragraphSlice(text, statement);
-    const spans = verifyStatement(statement, slice, foldText, mismatches, mutationChecks);
-    verified.set(statement.id, {
-      id: statement.id,
-      source: artifact.key,
-      locator: statement.locator,
-      paraphrase: statement.paraphrase,
-      spans,
     });
   }
   return verified;
@@ -1124,8 +1084,18 @@ export async function runAudit({ calculator, fetchImpl = fetch, sleepImpl = dela
 
   const mismatches = [];
   const mutationChecks = [];
-  const kozar = verifyKozarStatements(await pdfPages(retrieved.kozar2018.bytes), mismatches, mutationChecks);
-  const aastPage = verifyAastPageStatements(retrieved.aastScalePage2020.bytes, mismatches, mutationChecks);
+  const kozar = await verifyPdfStatements(retrieved.kozar2018.bytes, {
+    artifact: ARTIFACTS.kozar2018,
+    statements: KOZAR_STATEMENTS,
+    sectionText: text => foldText(text).toLowerCase(),
+    normalize: compact,
+  }, mismatches, mutationChecks);
+  const aastTables = await verifyPdfStatements(retrieved.aastInjuryScoringTables.bytes, {
+    artifact: ARTIFACTS.aastInjuryScoringTables,
+    statements: AAST_TABLE_STATEMENTS,
+    sectionText: foldText,
+    normalize: foldText,
+  }, mismatches, mutationChecks);
   const pubmed = verifyPubmed(
     Object.fromEntries(PUBMED_IDENTITIES.map(({ pmid }) => [pmid, retrieved[`pubmed${pmid}`].bytes])),
     mismatches,
@@ -1136,7 +1106,7 @@ export async function runAudit({ calculator, fetchImpl = fetch, sleepImpl = dela
     `pinned source spans drifted (re-review each statement at its locator before re-pinning):\n${JSON.stringify(mismatches, null, 2)}`,
   );
 
-  const verified = new Map([...kozar, ...aastPage, ...pubmed]);
+  const verified = new Map([...kozar, ...aastTables, ...pubmed]);
   const boundIds = new Set(CLAIM_BINDINGS.flatMap((binding) => binding.source_statement_ids));
   for (const binding of CLAIM_BINDINGS) {
     for (const statementId of binding.source_statement_ids) {

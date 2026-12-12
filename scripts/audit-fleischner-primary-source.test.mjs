@@ -1060,6 +1060,46 @@ assert.deepEqual(
   "Retry-After must be honored without exceeding the configured delay bound",
 );
 
+// Preserve every reviewed capture and stop contacting the archive on a denial.
+for (const capture of [
+  "http://web.archive.org/web/20220119075636id_/https://pubs.rsna.org/a",
+  "https://example.org/web/20220119075636id_/https://pubs.rsna.org/a",
+  "https://web.archive.org/web/20220119075636id_/https://example.org/a",
+]) {
+  assert.throws(() => auditModule.fetchArchiveCapture(capture, { headers: {} }), assert.AssertionError);
+}
+const requests = [];
+const retrieved = await auditModule.verifyPublisherArtifacts({
+  async verify(artifact, options) {
+    requests.push(artifact.id, options.byteSignature, options.maxAttempts);
+    await Promise.resolve();
+    requests.push("verified");
+    return artifact.id;
+  },
+  async sleep(ms) { requests.push(ms); },
+});
+assert.deepEqual(retrieved, ["guideline-vor-pdf", "measurement-fulltext", "measurement-figure-1"]);
+assert.deepEqual(requests, [
+  "guideline-vor-pdf", "%PDF-", 1, "verified", 15_000,
+  "measurement-fulltext", null, 1, "verified", 15_000,
+  "measurement-figure-1", "GIF", 1, "verified",
+]);
+let deniedRequests = 0;
+await assert.rejects(
+  auditModule.verifyPublisherArtifacts({
+    verify: (artifact, options) => verifyMementoArtifact(artifact, {
+      ...options,
+      fetchImpl: async () => {
+        deniedRequests++;
+        return new Response(null, { status: 429 });
+      },
+    }),
+    sleep: () => assert.fail("must stop after archive denial"),
+  }),
+  /HTTP 429/,
+);
+assert.equal(deniedRequests, 1);
+
 const run = spawnSync(
   process.execPath,
   [
