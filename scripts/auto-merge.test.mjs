@@ -594,13 +594,15 @@ console.log("approval-bound automatic merge tests passed");
   const attempt = "2";
   const binding = alignmentBinding(alignment, FINGERPRINT, publication, run, attempt);
   const alignedHandoff = { ...handoff, run, attempt, binding };
-  const body = `Radulator-Alignment-v1: 9265 2 5001 6001 ${binding}`;
+  const issued = Date.parse(landed.merged_at) - 1000;
+  const body = `Radulator-Alignment-v1: 9265 2 5001 6001 ${issued / 1000} ${binding}`;
   const receipt = {
     sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }],
     message: `PR #123: exact-head clinical gate passed\n\n${body}\n`,
   };
   const runAlignment = (overrides = {}, environment = {}, verifyAlignment = false) => runAutoMerge({
     verifyAlignment,
+    now: () => issued,
     wait: async () => {},
     env: {
       ...mergeEnv, RADULATOR_WRITE_GROUP: "pages",

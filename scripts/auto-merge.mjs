@@ -246,6 +246,7 @@ export async function runAutoMerge({
   evaluateGateImpl = evaluateGate,
   fingerprintImpl = gateStateFingerprint,
   wait = sleep,
+  now = Date.now,
   verifyAlignment = false,
 } = {}) {
   const client = api || defaultApi(env);
@@ -402,7 +403,8 @@ export async function runAutoMerge({
         results.push(blocked("ALIGNMENT_WRITE_PRECONDITION_FAILED", "The publisher did not confirm this alignment on the current main revision."));
         continue;
       }
-      decision.payload.commit_message = `Radulator-Alignment-v1: ${run} ${attempt} ${publication.check} ${publication.status} ${binding}`;
+      const issued = Math.floor(now() / 1000);
+      decision.payload.commit_message = `Radulator-Alignment-v1: ${run} ${attempt} ${publication.check} ${publication.status} ${issued} ${binding}`;
     }
 
     let merged;

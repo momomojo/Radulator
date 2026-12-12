@@ -446,13 +446,14 @@ export function alignmentBinding(alignment, fingerprint, publication, run, attem
 }
 
 function alignmentReceipt(message) {
-  const parts = /^PR #[1-9]\d*: exact-head clinical gate passed\n\nRadulator-Alignment-v1: ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([a-f0-9]{64})$/.exec(message?.trimEnd());
-  if (!parts || !parts.slice(1, 5).map(Number).every(positiveInteger)) return null;
-  return { run: Number(parts[1]), attempt: Number(parts[2]), check: Number(parts[3]), status: Number(parts[4]), binding: parts[5] };
+  const parts = /^PR #[1-9]\d*: exact-head clinical gate passed\n\nRadulator-Alignment-v1: ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([a-f0-9]{64})$/.exec(message?.trimEnd());
+  if (!parts || !parts.slice(1, 6).map(Number).every(positiveInteger)) return null;
+  return { run: Number(parts[1]), attempt: Number(parts[2]), check: Number(parts[3]), status: Number(parts[4]),
+    issued: Number(parts[5]), binding: parts[6] };
 }
 
 // Job metadata is sufficient. No log download or expiring artifact is used.
-function verifiedHandoff(loaded, message, alignment, authorization, fingerprint) {
+function verifiedHandoff(loaded, message, alignment, authorization, fingerprint, committedAt, exact) {
   const receipt = alignmentReceipt(message);
   if (!receipt || receipt.status !== authorization.id || !loaded.handoff) return null;
   const { check, run, jobs } = loaded.handoff;
@@ -488,7 +489,7 @@ function verifiedHandoff(loaded, message, alignment, authorization, fingerprint)
   function step(job, name, conclusion) {
     const matches = job?.steps?.filter(s => s.name === name);
     const item = matches?.[0];
-    if (matches?.length !== 1 || item.status !== "completed" || item.conclusion !== conclusion ||
+    if (matches?.length !== 1 || item.status !== "completed" || (conclusion && item.conclusion !== conclusion) ||
         !(time(job.started_at) <= time(item.started_at) && time(item.started_at) <= time(item.completed_at) &&
           time(item.completed_at) <= time(job.completed_at))) return null;
     return item;
@@ -497,14 +498,35 @@ function verifiedHandoff(loaded, message, alignment, authorization, fingerprint)
   const mergerJob = rows.find(j => j.name === "reconcile-merge / merge");
   const published = step(publisher, "Evaluate exact-head risk and judge quorum", "success");
   const authorized = step(mergerJob, `Verify alignment handoff ${binding}`, "success");
-  const write = step(mergerJob, `Re-evaluate and merge exact authorized head ${binding}`, run.conclusion);
+  const write = step(mergerJob, `Re-evaluate and merge exact authorized head ${binding}`);
+  const issued = receipt.issued * 1000;
   const passAt = time(authorization.created_at);
   const mergedAt = time(loaded.pr.merged_at);
   if (!published || !authorized || !write || publisher.conclusion !== "success" || mergerJob.conclusion !== run.conclusion ||
       !positiveInteger(authorized.number) || write.number !== authorized.number + 1 ||
       !(time(published.started_at) <= passAt && passAt <= time(published.completed_at) &&
         time(publisher.completed_at) <= time(authorized.started_at) && time(authorized.completed_at) <= time(write.started_at) &&
-        time(write.started_at) <= mergedAt && mergedAt <= time(write.completed_at))) return null;
+        time(write.started_at) <= issued && issued <= time(write.completed_at) && issued <= mergedAt)) return null;
+
+  if (write.conclusion !== run.conclusion) {
+    // An explicit, later checkout failure is distinct from an inconsistent
+    // merge result. The successful write must still cover the merge time.
+    const cleanup = step(mergerJob, "Post Checkout trusted merge controller", run.conclusion);
+    if (run.conclusion === "success" || write.conclusion !== "success" || !cleanup ||
+        !positiveInteger(cleanup.number) || cleanup.number <= write.number ||
+        time(cleanup.started_at) < time(write.completed_at)) return null;
+  }
+  if (mergedAt > time(write.completed_at)) {
+    // The runner may stop while GitHub is settling the one 15-second PUT.
+    // Require independent server timestamps, the signed request time inside
+    // the step, and one exact merge event. Never extend the request window.
+    const [event] = loaded.mergeEvents || [];
+    if (write.conclusion === "success" || mergedAt - issued > 15000 ||
+        !(issued <= committedAt && committedAt <= mergedAt && time(exact?.committedAt) === committedAt) ||
+        loaded.mergeEvents?.length !== 1 || !positiveInteger(event?.id) || event.commit_id !== loaded.pr.merge_commit_sha ||
+        event.actor?.id !== CONTROLLER_MERGER_ID || event.actor.login !== CONTROLLER_MERGER_LOGIN ||
+        time(event.created_at) !== mergedAt) return null;
+  }
   return run.conclusion === "success" ? receipt : { ...receipt, reconciled: true };
 }
 
@@ -678,7 +700,8 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
         !positiveInteger(proof.deploymentId)) {
       fail("CHAIN_ALIGNMENT_UNVERIFIED", `PR #${prNumber}'s signed alignment proof does not bind this merge and its deployment.`, at);
     }
-    const handoff = verifiedHandoff(loaded, commit.commit.message, proof, authorization, passFingerprint);
+    const handoff = verifiedHandoff(loaded, commit.commit.message, proof, authorization, passFingerprint,
+      committedAt, facts.topology[commit.sha]);
     if (!handoff) fail("CHAIN_ALIGNMENT_UNVERIFIED", "Missing or invalid completed alignment handoff.", at);
     return { ...proof, merge: commit.sha, ...evidence, handoff };
   }
@@ -1272,6 +1295,10 @@ async function loadCommitFacts(api, root, prNumber, expectedParent, message) {
       api.request(`${root}/check-runs/${receipt.check}`), api.request(path), api.request(`${path}/jobs`),
     ]);
     loaded.handoff = { check, run, jobs };
+    loaded.mergeEvents = timeline.filter(event => event.event === "merged").map(event => ({
+      id: event.id, commit_id: event.commit_id, created_at: event.created_at,
+      actor: { id: event.actor?.id, login: event.actor?.login },
+    }));
   }
   loaded.statuses = (Array.isArray(statuses) ? statuses : [])
     .filter(isAuthorizationStatus)
@@ -1327,7 +1354,7 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
       const exact = await api.request(`${root}/git/commits/${commit.sha}`);
       facts.topology[commit.sha] = {
         sha: exact?.sha, parents: exact?.parents?.map((parent) => parent?.sha),
-        tree: exact?.tree?.sha, message: exact?.message,
+        tree: exact?.tree?.sha, message: exact?.message, committedAt: exact?.committer?.date,
       };
     } catch (error) {
       if (deferPromotionRead(error)) throw error;

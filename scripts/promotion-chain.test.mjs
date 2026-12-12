@@ -231,6 +231,7 @@ function world({
     });
     responses[`${ROOT}/git/commits/${squash}`] = {
       sha: squash, parents: [{ sha: parent }], tree: { sha: tree }, message: rangeCommits.at(-1).commit.message,
+      committer: { date: committedAt },
     };
     responses[`${ROOT}/pulls/${spec.pr}`] = {
       number: spec.pr,
@@ -1068,8 +1069,9 @@ function alignmentController({ risk, start, pr }) {
   const publication = { pr, check: 8102, status: pr * 10 + 2 };
   const fingerprint = gatePassFingerprint({ headSha, baseSha, risk });
   const binding = alignmentBinding(alignment, fingerprint, publication, String(run), String(attempt));
+  const issued = Date.parse(minutes(start, 4.75)) / 1000;
   const message = `PR #${pr}: exact-head clinical gate passed\n\n` +
-    `Radulator-Alignment-v1: ${run} ${attempt} ${publication.check} ${publication.status} ${binding}`;
+    `Radulator-Alignment-v1: ${run} ${attempt} ${publication.check} ${publication.status} ${issued} ${binding}`;
   const target = `https://github.com/${REPO}/runs/${publication.check}`;
   const checkPath = `${ROOT}/check-runs/${publication.check}`;
   const runPath = `${ROOT}/actions/runs/${run}/attempts/${attempt}`;
@@ -1108,7 +1110,7 @@ function alignmentController({ risk, start, pr }) {
     { ...job, id: 8204, name: "stage-reconcile-merge", conclusion: "skipped" },
   ];
   return {
-    message, checkPath, runPath, jobsPath, statusPath,
+    message, issued, checkPath, runPath, jobsPath, statusPath,
     attach(responses) {
       responses[statusPath].find(row => row.id === publication.status).target_url = target;
       responses[checkPath] = check;
@@ -1692,13 +1694,14 @@ for (const hotfix of [false, true]) {
     workflow.conclusion = merge.conclusion = write.conclusion = conclusion;
     const commit = responses[`${ROOT}/compare/${M}...${D}`].commits[1].commit;
     const exact = responses[`${ROOT}/git/commits/${aligned}`];
+    const pr = responses[`${ROOT}/pulls/901`];
+    const timeline = responses[`${ROOT}/issues/901/timeline`];
     const status = responses[statusPath].find(row => row.context === ENFORCEMENT_CONTEXT && row.state === "success");
-    return { responses, jobs, evaluate, merge, verify, write, workflow, commit, exact, status, check: responses[checkPath] };
+    return { responses, jobs, evaluate, merge, verify, write, workflow, commit, exact, pr, timeline, status, check: responses[checkPath] };
   }
   // GitHub may have landed the signed commit before the writer lost its
   // response. Reconstruct that result from history without issuing a new PUT.
-  for (const outcome of ["success", "failure", "cancelled"]) {
-    const { responses } = landed(outcome);
+  async function expectLanded({ responses }, outcome) {
     const current = readers(responses);
     const admission = await current.admit();
     assert.equal(admission.reasonCode, "NOTHING_TO_RELEASE", admission.summary);
@@ -1706,12 +1709,16 @@ for (const hotfix of [false, true]) {
     assert.equal(promotion.reasonCode, "CHAIN_VERIFIED", promotion.summary);
     for (const chain of [admission, promotion]) {
       assert.equal(chain.alignment.merge, aligned);
+      assert.equal(chain.alignment.handoff.issued, controller.issued);
       assert.equal(chain.alignment.handoff.reconciled ?? false, outcome !== "success");
     }
     assert.equal(evaluateAlignmentPromotion(fixture, promotion).reasonCode, "PASS");
     assert.deepEqual(current.writes, [], "a landed merge must only be read back");
     responses[statusPath] = [];
     await expectBlocked(current, `${outcome}: lost authorization on the next read`);
+  }
+  for (const outcome of ["success", "failure", "cancelled"]) {
+    await expectLanded(landed(outcome), outcome);
     for (const [label, alter] of [
       ["missing verification", ({ merge }) => { merge.steps.shift(); }],
       ["failed verification", ({ verify }) => { verify.conclusion = "failure"; }],
@@ -1730,6 +1737,70 @@ for (const hotfix of [false, true]) {
       await expectBlocked(readers(proof.responses), `${outcome}: ${label}`);
     }
   }
+  function cleanupInterrupted(outcome) {
+    const proof = landed(outcome);
+    const { write, merge } = proof;
+    write.conclusion = "success";
+    const cleanup = {
+      name: "Post Checkout trusted merge controller", number: write.number + 1, status: "completed", conclusion: outcome,
+      started_at: write.completed_at, completed_at: merge.completed_at,
+    };
+    merge.steps.push(cleanup);
+    return { ...proof, cleanup };
+  }
+  const at = seconds => new Date((controller.issued + seconds) * 1000).toISOString().replace(".000Z", "Z");
+  function lateLanding(outcome) {
+    const proof = landed(outcome);
+    const { write, timeline, pr } = proof;
+    write.completed_at = at(1);
+    // The request started at 10:04:45. GitHub recorded the merge at the
+    // inclusive 15-second limit, after the controller's step had stopped.
+    const event = { id: 901 * 7 + 52, event: "merged", created_at: pr.merged_at, commit_id: aligned,
+      actor: { id: 41898282, login: "github-actions[bot]" } };
+    timeline.push(event);
+    return { ...proof, event };
+  }
+  for (const outcome of ["failure", "cancelled"]) {
+    await expectLanded(cleanupInterrupted(outcome), outcome);
+    await expectLanded(lateLanding(outcome), outcome);
+    for (const [label, alter] of [
+      ["unrelated failure", ({ cleanup }) => { cleanup.name = "Other cleanup"; }],
+      ["unfinished cleanup", ({ cleanup }) => { cleanup.status = "in_progress"; }],
+      ["cleanup outcome mismatch", ({ cleanup }) => { cleanup.conclusion = "success"; }],
+      ["cleanup before write", ({ cleanup, write }) => { cleanup.number = write.number - 1; }],
+      ["repeated cleanup", ({ cleanup, merge }) => { merge.steps.push({ ...cleanup, number: cleanup.number + 1 }); }],
+      ["overlapping cleanup", ({ cleanup, write }) => { cleanup.started_at = write.started_at; }],
+      ["cleanup outside job", ({ cleanup, merge }) => { cleanup.completed_at = minutes(merge.completed_at, 1); }],
+      ["unverified write", ({ verify }) => { verify.conclusion = "failure"; }],
+    ]) {
+      const proof = cleanupInterrupted(outcome);
+      alter(proof);
+      await expectBlocked(readers(proof.responses), `${outcome}: ${label}`);
+    }
+    for (const [label, alter] of [
+      ["landing at 16 seconds", ({ pr, event }) => { pr.merged_at = event.created_at = at(16); }],
+      ["issued after interruption", ({ commit, exact }) => {
+        exact.message = commit.message = commit.message.replace(String(controller.issued), String(controller.issued + 2));
+      }],
+      ["commit before request", ({ exact, commit }) => { exact.committer.date = commit.committer.date = at(-1); }],
+      ["commit after merge", ({ exact, commit }) => { exact.committer.date = commit.committer.date = at(16); }],
+      ["different exact commit time", ({ exact }) => { exact.committer.date = at(14); }],
+      ["different compare time", ({ commit }) => { commit.committer.date = at(14); }],
+      ["no merge event", ({ timeline }) => { timeline.pop(); }],
+      ["ambiguous merge events", ({ timeline, event }) => { timeline.push({ ...event, id: event.id + 1 }); }],
+      ["invalid event identity", ({ event }) => { event.id = 0; }],
+      ["wrong event time", ({ event }) => { event.created_at = at(14); }],
+      ["wrong event commit", ({ event }) => { event.commit_id = D; }],
+      ["wrong actor ID", ({ event }) => { event.actor.id++; }],
+      ["wrong actor login", ({ event }) => { event.actor.login = "other[bot]"; }],
+      ["failed original evaluation", ({ evaluate }) => { evaluate.conclusion = "failure"; }],
+    ]) {
+      const proof = lateLanding(outcome);
+      alter(proof);
+      await expectBlocked(readers(proof.responses), `${outcome}: ${label}`);
+    }
+  }
+  await expectBlocked(readers(lateLanding("success").responses), "a successful step cannot predate the merge");
   await expectBlocked(readers(landed("skipped").responses), "the write never started");
   for (const [label, alter] of [
     ["public PASS without a controller receipt", ({ commit }) => { commit.message = commit.message.split("\n")[0]; }],
@@ -1738,6 +1809,13 @@ for (const hotfix of [false, true]) {
       for (const step of merge.steps) step.name = step.name.replace(/[a-f0-9]{64}$/, hex64("other"));
     }],
     ["duplicate receipt", ({ commit }) => { commit.message += "\n" + commit.message.split("\n").at(-1); }],
+    ["missing request time", ({ commit }) => { commit.message = commit.message.replace(` ${controller.issued} `, " "); }],
+    ["request before write", ({ commit }) => {
+      commit.message = commit.message.replace(String(controller.issued), String(controller.issued - 1));
+    }],
+    ["request after merge", ({ commit }) => {
+      commit.message = commit.message.replace(String(controller.issued), String(controller.issued + 16));
+    }],
     ["another status ID", ({ status }) => { status.id++; }],
     ["status pointing to another check", ({ status }) => { status.target_url = `https://github.com/${REPO}/runs/999`; }],
     ["another check ID", ({ check }) => { check.id++; }],
