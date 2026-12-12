@@ -1683,29 +1683,56 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   const commit = { sha: develop, parents: [{ sha: BASE }] };
   const load = async mode => {
     clearPromotionChainCache(); // independent scheduled process
-    return loadPromotionChain({
+    let reads = 0;
+    const query = {
       repository: REPOSITORY, mainSha: BASE, promotionHeadSha: HEAD, publicKeys: PUBLIC_KEYS,
       api: {
         paged: async () => [],
         request: async path => {
           if (path.endsWith(`/git/commits/${HEAD}`)) return { sha: HEAD, parents: [{ sha: BASE }, { sha: develop }] };
           if (path.endsWith(`/git/commits/${develop}`)) {
-            if (mode === "offline") throw Object.assign(new Error("temporary read failure"), { status: 503 });
+            reads++;
+            if (mode instanceof Response) {
+              const original = globalThis.fetch;
+              try {
+                globalThis.fetch = async () => mode.clone();
+                return await independentGate.githubRequest("test", path);
+              } finally {
+                globalThis.fetch = original;
+              }
+            }
             return mode === "invalid" ? { ...commit, parents: [{ sha: HEAD }] } : commit;
           }
           return { status: "ahead", ahead_by: 1, behind_by: 0, total_commits: 1, commits: [commit],
             base_commit: { sha: BASE }, merge_base_commit: { sha: BASE }, files: [] };
         },
       },
-    });
+    };
+    const result = await loadPromotionChain(query);
+    assert.equal(await loadPromotionChain(query), result);
+    assert.equal(reads, 1, "no immediate retry in a throttled or failed run");
+    return result;
   };
-  const state = promotionFixture({ promotionChain: await load("offline") });
-  const invalid = { ...state, promotionChain: await load("invalid") };
-  const restored = { ...state, promotionChain: await load("restored") };
+  const restored = promotionFixture({ promotionChain: await load("restored") });
   assert.equal(restored.promotionChain.topologyVerified, true);
   assert.equal(evaluateGate(restored).reasonCode, "PASS");
-  await recoverySequence("interrupted ancestry", state, restored, "PROMOTION_READ_UNAVAILABLE");
-  await recoverySequence("invalid history", invalid, restored, "CHAIN_ALIGNMENT_UNVERIFIED");
+  for (const response of [
+    new Response(null, { status: 503 }),
+    new Response(null, { status: 429 }),
+    new Response(null, { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
+    new Response(null, { status: 403, headers: { "retry-after": "60" } }),
+    new Response(JSON.stringify({ message: "You have exceeded a secondary rate limit." }), { status: 403 }),
+  ]) {
+    const state = { ...restored, promotionChain: await load(response) };
+    await recoverySequence("interrupted ancestry", state, restored, "PROMOTION_READ_UNAVAILABLE");
+  }
+  for (const denial of ["invalid",
+    new Response(JSON.stringify({ message: "Resource not accessible by integration" }),
+      { status: 403, headers: { "x-ratelimit-remaining": "10", "x-ratelimit-reset": "1797053000" } }),
+  ]) {
+    const state = { ...restored, promotionChain: await load(denial) };
+    await recoverySequence("invalid history", state, restored, "CHAIN_ALIGNMENT_UNVERIFIED");
+  }
   clearPromotionChainCache();
 }
 

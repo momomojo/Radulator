@@ -640,8 +640,18 @@ export async function githubRequest(token, path, options = {}) {
     },
   });
   if (!response.ok) {
-    const error = new Error(`${options.method || "GET"} ${path} failed: ${response.status} ${await response.text()}`);
+    const body = await response.text();
+    const error = new Error(`${options.method || "GET"} ${path} failed: ${response.status} ${body}`);
     error.status = response.status;
+    if (response.status === 403) {
+      // Only explicit GitHub throttling signals qualify. A plain forbidden
+      // response or an ordinary reset timestamp is not a rate-limit receipt.
+      let message;
+      try { message = JSON.parse(body)?.message; } catch { /* no structured reason */ }
+      error.rateLimited = response.headers?.get("x-ratelimit-remaining") === "0" ||
+        /^\d+$/.test(response.headers?.get("retry-after") || "") ||
+        /^(?:API rate limit exceeded\b|You have exceeded (?:a |the )?(?:secondary )?rate limit\b)/i.test(message || "");
+    }
     throw error;
   }
   return response.status === 204 ? null : response.json();
