@@ -18,7 +18,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
   RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
   RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
   RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
@@ -71,5 +70,5 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - name: Keep the previous cursor when the scan has remaining work or errors
+      - name: Report discovery errors after processing the other targets
         run: exit 1

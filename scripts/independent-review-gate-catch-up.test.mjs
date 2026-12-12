@@ -28,29 +28,22 @@ const receipt = {
   external_id: `radulator-clinical-gate/v2/347/${fingerprint}`,
   output: checkCompletionPayload(freshPass, 347, repository).output,
 };
-const previous = {
-  id: 101, run_attempt: 1,
-  path: `.github/workflows/${file}`, repository: { id: 10 }, event: "schedule", status: "completed",
-  conclusion: "success", head_branch: "main", created_at: "2026-12-10T12:00:00Z",
-};
+const workflowPath = `.github/workflows/${file}`;
 
 function fixture(options = {}) {
   const calls = [];
   const summary = { ...pass };
   delete summary.creator; // GitHub omits this field on combined /status.
-  const workflow = { path: previous.path, created_at: "2026-12-05T15:00:00Z" };
+  const workflow = { path: workflowPath, created_at: "2026-12-05T15:00:00Z", ...options.workflow };
   let summaries = 0;
   let currentPr;
   return {
-    calls, repository, repositoryId: 10, defaultBranch: "main", runNumber: options.runNumber ?? 1,
+    calls, repository, repositoryId: 10, runNumber: options.runNumber ?? 1,
     async get(route) {
       calls.push(route);
-      if (route === `/actions/workflows/${file}/runs?event=schedule&status=success&branch=main&per_page=100&page=1`) {
-        return { workflow_runs: options.prior ?? [previous] };
-      }
       if (route === `/actions/workflows/${file}`) return workflow;
       if (route === "/actions/runs/70") return {
-        id: 70, html_url: started.target_url, repository: { id: 10 }, path: previous.path,
+        id: 70, html_url: started.target_url, repository: { id: 10 }, path: workflowPath,
         status: "completed", conclusion: "cancelled", ...options.run,
       };
       if (route.startsWith("/pulls/")) {
@@ -67,8 +60,6 @@ function fixture(options = {}) {
     },
     async list(route, key) {
       calls.push(route);
-      if (route === "/actions/runs/101/attempts/1/jobs") return [{ name: "discover", conclusion: "success", steps: [{ name: "Scan updated PRs", conclusion: "success" }] }];
-      if (route === "/actions/runs/102/attempts/1/jobs") return [{ name: "discover", conclusion: "skipped" }];
       if (route.startsWith("/issues?")) return options.issues ?? [];
       if (route === "/pulls?state=open") return options.open ?? [];
       if (route === `/commits/${head}/status`) {
@@ -81,7 +72,7 @@ function fixture(options = {}) {
     },
     async loadState(number) {
       calls.push(`load:${number}`);
-      if (options.failRead) throw new Error("temporary read failure");
+      if (options.failRead || number === options.failedPR) throw new Error("temporary read failure");
       return { pr: { number, repositoryId: 10, baseRef: "main", headSha: options.currentHead ?? head,
         baseSha: options.currentBase ?? baseSha } };
     },
@@ -127,7 +118,7 @@ const now = Date.parse("2026-12-10T16:00:00Z");
 const touches = [{ number: 347, pull_request: {} }, { number: 347, pull_request: {} }, { number: 356 }];
 const tick = fixture({ issues: touches });
 assert.deepEqual(await discoverCatchUp(tick, now), { targets: [{ number: 347, head }], errors: [], incomplete: false });
-assert.ok(tick.calls.includes("/issues?state=all&sort=created&direction=asc&since=2026-12-10T11%3A45%3A00.000Z"));
+assert.ok(tick.calls.includes("/issues?state=closed&sort=created&direction=asc&since=2026-12-04T15%3A00%3A00.000Z"));
 assert.ok(tick.calls.includes("/pulls?state=open"), "steady state also checks for external evidence drift");
 
 const open = [{ number: 347 }];
@@ -333,7 +324,7 @@ for (const failAt of ["check", "status", "replacement rejected", "ownership unav
 
 const interrupted = { ...started, id: 6 };
 const unfinished = { open, summary: [interrupted], history: [interrupted, pass, started] };
-for (const path of [previous.path, ".github/workflows/independent-review-gate.yml"]) {
+for (const path of [workflowPath, ".github/workflows/independent-review-gate.yml"]) {
   const cancelled = fixture({ ...unfinished, run: { path } });
   assert.deepEqual((await discoverCatchUp(cancelled, now)).targets, target, "retry an interrupted pending write without a PR edit");
   assert.equal(await stalePass(cancelled, 347, head), head);
@@ -352,13 +343,6 @@ for (const row of [
   assert.ok(!idle.calls.includes("load:347"));
 }
 await assert.rejects(stalePass(fixture({ ...unfinished, changeDuringEvaluation: true }), 347), /changed/);
-const disabled = fixture({ prior: [{ ...previous, id: 102, created_at: "2026-12-10T15:00:00Z" }, previous] });
-await discoverCatchUp(disabled, now);
-assert.ok(disabled.calls.includes("/issues?state=all&sort=created&direction=asc&since=2026-12-10T11%3A45%3A00.000Z"));
-const cold = fixture({ prior: [], open: [{ number: 347 }] });
-assert.deepEqual((await discoverCatchUp(cold, now)).targets, [{ number: 347, head }]);
-assert.ok(cold.calls.includes("/issues?state=all&sort=created&direction=asc&since=2026-12-04T15%3A00%3A00.000Z"));
-assert.ok(cold.calls.includes("/pulls?state=open"));
 const retry = await discoverCatchUp(fixture({ issues: touches, failRead: true }), now);
 assert.equal(retry.incomplete, true);
 assert.match(retry.errors[0], /temporary read failure/);
@@ -369,7 +353,7 @@ for (const runNumber of [1, 2, 3]) {
   const sweep = await discoverCatchUp(fixture({
     runNumber, open: untouched, bindCurrent: true, fresh: { eligible: true, fingerprint },
   }), now);
-  assert.equal(sweep.incomplete, false, "rotation progresses independently of the changed-issue cursor");
+  assert.equal(sweep.incomplete, false, "open and closed PRs rotate independently");
   assert.ok(sweep.targets.length <= 40);
   visited.push(...sweep.targets.map(t => t.number));
 }
@@ -385,11 +369,27 @@ assert.equal(await reconcileScheduled(changedBase, 41, head, () => "revoke stale
 const backlog = await discoverCatchUp(fixture({ bindCurrent: true, issues: manyTouches(17) }), now);
 assert.equal(backlog.targets.length, 17);
 assert.equal(backlog.incomplete, false, "an ordinary backlog can complete in one screened run");
-const overflow = await discoverCatchUp(fixture({ bindCurrent: true, issues: manyTouches(257) }), now);
-assert.equal(overflow.targets.length, 256);
-assert.equal(overflow.incomplete, true, "only GitHub's matrix ceiling defers remaining work");
-for (const row of [
-  { ...previous, path: "other" }, { ...previous, conclusion: "failure" }, { ...previous, head_branch: "develop" },
-  { ...previous, event: "pull_request" }, { ...previous, repository: { id: 3 } }, { ...previous, created_at: "invalid" },
-]) await assert.rejects(discoverCatchUp(fixture({ prior: [row] }), now), /cursor/);
+// No PR changes and no publication succeeds. Even with the first read
+// repeatedly failing, later closed PRs get their slot and the failures recur.
+const attempts = new Map();
+const closed = manyTouches(257).reverse();
+for (let runNumber = 1; runNumber <= 14; runNumber++) {
+  const scan = fixture({ bindCurrent: true, issues: closed, open: [{ number: 348 }], runNumber, failedPR: 1 });
+  const sweep = await discoverCatchUp(scan, now);
+  assert.equal(sweep.incomplete, runNumber === 1 || runNumber === 14);
+  assert.ok(sweep.targets.some(t => t.number === 348));
+  for (const { number } of sweep.targets) {
+    if (number === 348) continue;
+    await assert.rejects(reconcileScheduled(scan, number, head, () => {
+      attempts.set(number, (attempts.get(number) ?? 0) + 1);
+      throw new Error("failed before publishing");
+    }), /failed before publishing/);
+  }
+}
+assert.equal(attempts.size, 256);
+assert.equal(attempts.get(257), 1);
+assert.equal(attempts.get(2), 2);
+for (const workflow of [{ path: "other" }, { created_at: "invalid" }, { created_at: "2030-01-01" }]) {
+  await assert.rejects(discoverCatchUp(fixture({ workflow }), now), /baseline/);
+}
 console.log("clinical authorization catch-up tests passed");

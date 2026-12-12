@@ -92,7 +92,7 @@ for (const privileged of [gate.jobs.evaluate, merge.jobs.merge]) {
 const catchUp = await workflow("../.github/workflows/clinical-authorization-catch-up.yml");
 assert.deepEqual(Object.keys(catchUp.on), ["schedule"]);
 assert.equal(catchUp.jobs.discover.if, "vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true'");
-assert.equal(catchUp.jobs.discover.steps.at(-1).name, "Scan updated PRs", "successful cursors must match this exact step");
+assert.equal(catchUp.jobs.discover.steps.at(-1).name, "Scan updated PRs");
 assert.ok(Object.values(catchUp.permissions).every((permission) => permission === "read"));
 assert.equal(catchUp.jobs.reconcile.uses, "./.github/workflows/independent-review-gate.yml");
 assert.deepEqual(catchUp.jobs.reconcile.with, {

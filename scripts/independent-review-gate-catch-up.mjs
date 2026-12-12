@@ -8,10 +8,9 @@ import {
 
 const FILE = "clinical-authorization-catch-up.yml";
 const BOT = 41898282;
-const OVERLAP = 15 * 60 * 1000;
 const BOOTSTRAP = 24 * 60 * 60 * 1000;
 const OPEN_BATCH = 40; // Bound full gate reads independently of issue activity.
-const MATRIX_LIMIT = 256; // GitHub Actions maximum jobs in a single matrix.
+const CLOSED_BATCH = 20;
 
 function actionsStatus(status) {
   return status.creator?.id === BOT && status.creator.login === "github-actions[bot]";
@@ -252,60 +251,33 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
   return { fingerprint };
 }
 
-async function previousScanStart(api, now) {
-  const path = `/actions/workflows/${FILE}/runs?event=schedule&status=success&branch=${encodeURIComponent(api.defaultBranch)}`;
-  for (let page = 1; ; page++) {
-    const runs = await api.get(`${path}&per_page=100&page=${page}`);
-    if (!Array.isArray(runs.workflow_runs)) throw new Error("Missing GitHub catch-up history.");
-    for (const run of runs.workflow_runs) {
-      const started = Date.parse(run.created_at);
-      if (run.event !== "schedule" || run.status !== "completed" || run.conclusion !== "success" ||
-          run.path !== `.github/workflows/${FILE}` || run.head_branch !== api.defaultBranch ||
-          run.repository?.id !== api.repositoryId || !Number.isSafeInteger(run.id) || run.id < 1 ||
-          !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 ||
-          !Number.isFinite(started) || started > now) throw new Error("Untrusted catch-up cursor.");
-      const jobs = await api.list(`/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, "jobs");
-      const discover = jobs.find((job) => job.name === "discover");
-      if (discover?.conclusion === "skipped") continue;
-      if (discover?.conclusion !== "success" ||
-          !discover.steps?.some((step) => step.name === "Scan updated PRs" && step.conclusion === "success")) {
-        throw new Error("Scheduled run lacks a verified discovery step.");
-      }
-      return started;
-    }
-    if (runs.workflow_runs.length < 100) return null;
-  }
+// Failed reads and failed publications stay in their own rotation. A run's
+// success never advances a timestamp past work deferred by another run.
+function batch(numbers, run, size) {
+  const ordered = [...numbers].sort((a, b) => a - b);
+  const offset = ((run - 1) % Math.max(1, Math.ceil(ordered.length / size))) * size;
+  return ordered.slice(offset, offset + size);
 }
 
 export async function discoverCatchUp(api, now = Date.now()) {
-  const previousStart = await previousScanStart(api, now);
-  let since;
-  if (previousStart !== null) {
-    since = previousStart - OVERLAP;
-  } else {
-    // First installation (or expired Actions history) needs a stable baseline:
-    // repeated failed bootstrap attempts must never slide the lookback forward.
-    const workflow = await api.get(`/actions/workflows/${FILE}`);
-    const created = Date.parse(workflow.created_at);
-    if (workflow.path !== `.github/workflows/${FILE}` || !Number.isFinite(created) || created > now) {
-      throw new Error("Missing registered catch-up workflow baseline.");
-    }
-    since = created - BOOTSTRAP;
-  }
-  // Creation order is stable when concurrently updated issues join the window.
-  // Updates during this run also remain in the next run's overlapped window.
-  const issues = await api.list(`/issues?state=all&sort=created&direction=asc&since=${encodeURIComponent(new Date(since).toISOString())}`);
-  // A new deployment attempt or interrupted publication need not touch the PR.
-  // Rotate a stable, bounded slice every scheduled run, including after failures.
-  // Keep these separate from changed closed PRs so neither can fill the other's slots.
-  const open = (await api.list("/pulls?state=open")).map(pr => pr.number).sort((a, b) => a - b);
   const run = api.runNumber;
   if (!Number.isSafeInteger(run) || run < 1) throw new Error("Invalid scheduled run number.");
-  const start = ((run - 1) % Math.max(1, Math.ceil(open.length / OPEN_BATCH))) * OPEN_BATCH;
-  const pulls = new Set(open.slice(start, start + OPEN_BATCH));
-  const active = new Set(open);
-  for (const issue of issues) {
-    if (issue.pull_request && !active.has(issue.number)) pulls.add(issue.number);
+  const workflow = await api.get(`/actions/workflows/${FILE}`);
+  const created = Date.parse(workflow.created_at);
+  if (workflow.path !== `.github/workflows/${FILE}` || !Number.isFinite(created) || created > now) {
+    throw new Error("Missing registered catch-up workflow baseline.");
+  }
+  const since = encodeURIComponent(new Date(created - BOOTSTRAP).toISOString());
+  const issues = await api.list(`/issues?state=closed&sort=created&direction=asc&since=${since}`);
+  const open = new Set((await api.list("/pulls?state=open")).map(pr => pr.number));
+  const closed = new Set(issues.filter(i => i.pull_request && !open.has(i.number)).map(i => i.number));
+  const active = batch(open, run, OPEN_BATCH);
+  const inactive = batch(closed, run, CLOSED_BATCH);
+  // Interleave the two lists so a heavy first group cannot monopolize reads.
+  const pulls = [];
+  for (let i = 0; i < Math.max(active.length, inactive.length); i++) {
+    if (i < active.length) pulls.push(active[i]);
+    if (i < inactive.length) pulls.push(inactive[i]);
   }
   const targets = [];
   const errors = [];
@@ -316,15 +288,12 @@ export async function discoverCatchUp(api, now = Date.now()) {
       if (head) targets.push({ number, head });
     } catch (error) {
       // A full status history cannot recover at this SHA. Keep the PR
-      // blocked without pinning the discovery cursor for unrelated PRs.
+      // blocked without failing discovery for unrelated PRs.
       if (error instanceof InsufficientStatusCapacity) console.warn(`::warning::PR #${number}: ${error.message}`);
       else errors.push(`PR #${number}: ${error.message}`);
     }
-    if (targets.length > MATRIX_LIMIT) break;
   }
-  // The workflow finishes red after applying a partial batch. Only a fully
-  // successful scan advances the timestamp, so a later sweep resumes the rest.
-  return { targets: targets.slice(0, MATRIX_LIMIT), incomplete: targets.length > MATRIX_LIMIT || errors.length > 0, errors };
+  return { targets, incomplete: errors.length > 0, errors };
 }
 
 export function catchUpApi(env) {
@@ -338,7 +307,7 @@ export function catchUpApi(env) {
     publicKeys: configuredPublicKeys(env),
   };
   return {
-    repository, repositoryId: Number(env.GITHUB_REPOSITORY_ID), defaultBranch: env.DEFAULT_BRANCH,
+    repository, repositoryId: Number(env.GITHUB_REPOSITORY_ID),
     runNumber: Number(env.GITHUB_RUN_NUMBER),
     get: (route) => githubRequest(token, path + route),
     list: (route, key) => paged(token, path + route, key),
