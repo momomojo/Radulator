@@ -569,10 +569,12 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
     return blocked(pr.headSha, pr.baseSha, ciPolicy.summary, ciPolicy.reasonCode, ciPolicy.risk ? { risk: ciPolicy.risk } : {});
   }
   const risk = ciPolicy.risk;
-  // A full feature review cannot substitute for the signed production
-  // baseline. A malformed alignment must also fail in report mode.
-  if (isPromotionPr(pr) && promotionChain?.reasonCode === "CHAIN_ALIGNMENT_UNVERIFIED") {
-    return failure(pr.headSha, pr.baseSha, "The develop alignment lacks a verified production receipt.",
+  // Even in report mode, full review requires proof of the exact ancestry
+  // and a signed production receipt for any alignment found there.
+  if (isPromotionPr(pr) && (promotionChain?.topologyVerified !== true ||
+      promotionChain.reasonCode === "CHAIN_ALIGNMENT_UNVERIFIED" || promotionChain.repository !== pr.repositoryFullName ||
+      promotionChain.M !== pr.baseSha || promotionChain.P !== pr.headSha)) {
+    return failure(pr.headSha, pr.baseSha, "The exact develop ancestry and any required alignment receipt could not be verified.",
       "CHAIN_ALIGNMENT_UNVERIFIED", { risk });
   }
   if (
@@ -784,8 +786,8 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
       (path) => githubRequest(token, path), (path, key) => paged(token, path, key)), pr);
   }
   if (isPromotionPr(pr)) {
-    // Memoized per process: the before/after/post loads of one run see the same chain. A loading
-    // error becomes a not-ok chain (CHAIN_EVIDENCE_UNAVAILABLE), never an evaluation error.
+    // Memoized per process: the before/after/post loads of one run see the same chain. Unavailable
+    // ancestry is recorded in the chain and blocks the promotion even when batch policy only reports.
     state.promotionChain = await loadPromotionChain({
       api: {
         request: (path) => githubRequest(token, path),
@@ -816,7 +818,7 @@ async function createPendingCheck(token, owner, repo, headSha, prNumber) {
       head_sha: headSha,
       details_url: `https://github.com/${owner}/${repo}/pull/${prNumber}`,
       status: "in_progress",
-      external_id: `radulator-clinical-gate/v1/pending/${process.env.GITHUB_RUN_ID || "manual"}/${prNumber}`,
+      external_id: `radulator-clinical-gate/v2/pending/${process.env.GITHUB_RUN_ID || "manual"}/${prNumber}`,
       output: {
         title: "Clinical release evaluation in progress",
         summary: "A fresh exact-state risk and judge evaluation is running.",
@@ -825,17 +827,22 @@ async function createPendingCheck(token, owner, repo, headSha, prNumber) {
   });
 }
 
-export function checkCompletionPayload(result) {
+export function gateReceiptId(prNumber, fingerprint) {
+  if (!positiveInteger(prNumber)) throw new Error("Expected a valid PR number for the gate receipt.");
+  return `radulator-clinical-gate/v2/${prNumber}/${fingerprint}`;
+}
+
+export function checkCompletionPayload(result, prNumber) {
   return {
     name: REQUIRED_CONTEXT,
     status: "completed",
     conclusion: result.conclusion,
-    external_id: `radulator-clinical-gate/v1/${result.fingerprint}`,
+    external_id: gateReceiptId(prNumber, result.fingerprint),
     output: {
       title: result.eligible
         ? "Clinical release gate passed"
         : result.conclusion === "neutral" ? "Clinical release gate waiting" : "Clinical release gate blocked",
-      summary: result.promotionChain?.enforcement === "report"
+      summary: result.promotionChain?.enforcement === "report" && result.reasonCode !== "CHAIN_ALIGNMENT_UNVERIFIED"
         ? `${result.summary}\n\n${promotionChainLine(result.promotionChain)} Report only: it does not change this verdict.`
         : result.summary,
       text: JSON.stringify({
@@ -1071,9 +1078,9 @@ export async function runGateForPullRequest({
   }
 }
 
-export async function completeAndVerifyCheck(token, owner, repo, checkId, result, { request = githubRequest, wait } = {}) {
+export async function completeAndVerifyCheck(token, owner, repo, checkId, result, prNumber, { request = githubRequest, wait } = {}) {
   const path = `/repos/${owner}/${repo}/check-runs/${checkId}`;
-  const payload = checkCompletionPayload(result);
+  const payload = checkCompletionPayload(result, prNumber);
   await request(token, path, {
     method: "PATCH",
     body: JSON.stringify(payload),
@@ -1084,6 +1091,7 @@ export async function completeAndVerifyCheck(token, owner, repo, checkId, result
     if (
       check?.id !== checkId ||
       check.html_url !== `https://github.com/${owner}/${repo}/runs/${checkId}` ||
+      check.details_url !== `https://github.com/${owner}/${repo}/pull/${prNumber}` ||
       check.name !== REQUIRED_CONTEXT ||
       check.head_sha !== result.headSha ||
       check.app?.id !== PUBLISHER_APP_ID || check.app.slug !== "github-actions"
@@ -1163,7 +1171,7 @@ async function run() {
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
         listStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
         createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
-        completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result),
+        completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result, prNumber),
       },
     });
     const { result } = outcome;

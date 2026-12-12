@@ -29,6 +29,8 @@ On 2026-10-03 this happened with the `braces` advisory fix:
 
 The gate serializes every writer to the shared commit status, including scheduled recovery and signals without a PR association. If GitHub cannot confirm publication, recovery checks that the current start or success still belongs to this run. An interrupted publication blocks release. The scheduled scan verifies the bot, PR, commit and completed workflow before requesting a fresh evaluation. It never treats a failure as approval or retries a delivered clinical or policy denial. Only a newly verified PASS can resume the scheduled merge handoff.
 
+The read-only **Rehearse clinical authorization handoffs** workflow runs on changes to the release gate. It resolves the completed GitHub lifecycle signal, passes its PR and commit through a matrix and typed reusable workflow, and verifies the active Pages deployment against the actual attempt-specific job. The permission tests bind its inputs and matrix to the scheduled workflow. This rehearsal cannot publish a status or merge anything. After deployment, check the real default-branch gate and the next scheduled run separately.
+
 ## Aligning develop with deployed main
 
 When develop is strictly behind main and the whole deployed baseline is intended for integration, create a unique topic on the exact live main and make one empty commit. Include the high-risk marker in the PR body so the full suite runs.

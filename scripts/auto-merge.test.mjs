@@ -21,6 +21,7 @@ const DEPLOY_WORKFLOW_ID = 7001;
 function prFixture(overrides = {}) {
   return {
     number: 123,
+    repositoryFullName: "momomojo/Radulator",
     state: "open",
     draft: false,
     merged: false,
@@ -53,7 +54,8 @@ function checkFixture(overrides = {}) {
     status: "completed",
     conclusion: "success",
     completed_at: "2026-08-23T20:10:00Z",
-    external_id: `radulator-clinical-gate/v1/${FINGERPRINT}`,
+    details_url: "https://github.com/momomojo/Radulator/pull/123",
+    external_id: `radulator-clinical-gate/v2/123/${FINGERPRINT}`,
     html_url: "https://github.com/momomojo/Radulator/runs/5001",
     ...overrides,
   };
@@ -331,6 +333,9 @@ assert.equal(evaluateAutoMerge(decisionFixture({
 assert.equal(evaluateAutoMerge(decisionFixture({
   checkRuns: [checkFixture({ head_sha: "d".repeat(40) })],
 })).reasonCode, "MISSING_GATE_CHECK");
+assert.equal(evaluateAutoMerge(decisionFixture({
+  checkRuns: [checkFixture({ details_url: "https://github.com/momomojo/Radulator/pull/124" })],
+})).reasonCode, "GATE_CHECK_FINGERPRINT_MISMATCH");
 assert.equal(evaluateAutoMerge(decisionFixture({
   checkRuns: [checkFixture({ external_id: "wrong" })],
 })).reasonCode, "GATE_CHECK_FINGERPRINT_MISMATCH");

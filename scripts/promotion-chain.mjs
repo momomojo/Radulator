@@ -42,7 +42,7 @@ export const LABEL_FULL_REVIEW = "promotion-full-review";
 // Batch limits are code constants: they change only through a judged release-control PR.
 // maxPrs (N) counts non-remediation PRs; maxHighRiskClinical (M) counts non-remediation high-tier
 // PRs with a CLINICAL_* reason code. N starts at 2 for the live test plan and is raised later.
-// maxChainCommits bounds the loader's API use (about five requests per commit).
+// maxChainCommits bounds the loader's API use (at most seven requests per ordinary commit).
 // maxAgeHours bounds the batch's age: its oldest constituent merged at most maxAgeHours before its newest. Both
 // times are GitHub's merged_at, already verified for every entry, so the bound is deterministic and needs no clock
 // (wall-clock time differs between judges and gate runs, and the promotion head's commit date is an unsigned value
@@ -625,6 +625,28 @@ function verifyAlignmentPrefix({ commits, main, facts, publicKeys, policy, repos
   }
 }
 
+function verifyRangeParents(commits, topology, mergeBaseSha, developSha, hasMerge) {
+  const seen = new Set([mergeBaseSha]);
+  let parentSha = hasMerge ? commits[1]?.sha : mergeBaseSha;
+  for (const [index, commit] of commits.entries()) {
+    const exact = topology?.[commit?.sha];
+    const parents = commit?.parents?.map((parent) => parent?.sha);
+    const at = { index, commit: commit?.sha };
+    const reason = hasMerge || exact?.parents?.length > 1 ? "CHAIN_ALIGNMENT_UNVERIFIED" : "CHAIN_NOT_LINEAR";
+    if (!sha(commit?.sha) || seen.has(commit.sha) || !parents?.length || parents.some((parent) => !sha(parent)) ||
+        exact?.sha !== commit.sha || !Array.isArray(exact.parents) || canonicalJson(exact.parents) !== canonicalJson(parents)) {
+      fail(reason, `The exact parent list for develop commit ${index + 1} could not be verified.`, at);
+    }
+    seen.add(commit.sha);
+    if (hasMerge && index < 2) continue;
+    if (parents.length !== 1 || parents[0] !== parentSha) {
+      fail(reason, `Develop commit ${index + 1} does not descend from the preceding commit ${parentSha}.`, at);
+    }
+    parentSha = commit.sha;
+  }
+  if (parentSha !== developSha) fail("CHAIN_NOT_LINEAR", `The verified chain ends at ${parentSha}, not at develop ${developSha}.`);
+}
+
 function verifyPromotionContent({ facts, policy, mainSha, promotionHeadSha, mergeBaseSha }) {
   const content = facts.promotion;
   const at = { index: null, commit: promotionHeadSha, pr: null };
@@ -755,6 +777,7 @@ function verifyLimits(entries, policy) {
 export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY } = {}) {
   const entries = [];
   let alignment = null;
+  let topologyVerified = false;
   let integrationMergedPaths = [];
   const identity = {
     repository: typeof facts?.repository === "string" ? facts.repository : null,
@@ -783,31 +806,35 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
     // 1. Range.
     const range = facts.range;
     const aheadBy = range?.ahead_by;
-    const commits = Array.isArray(range?.commits) ? range.commits : [];
-    const hasMerge = commits.some((commit) => commit?.parents?.length > 1);
-    if (!range || !Number.isSafeInteger(aheadBy) || aheadBy < 0) {
-      fail(hasMerge ? "CHAIN_ALIGNMENT_UNVERIFIED" : "CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop comparison was not loaded.");
+    const behindBy = range?.behind_by;
+    const commits = range?.commits;
+    if (!Array.isArray(commits) || !Number.isSafeInteger(aheadBy) || aheadBy < 0 ||
+        !Number.isSafeInteger(behindBy) || behindBy < 0) {
+      fail("CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop comparison is unavailable or malformed.");
     }
-    if (aheadBy === 0 && !hasMerge) fail("NOTHING_TO_RELEASE", "Develop has no commits that main lacks.");
     identity.S0 = sha(range.merge_base_commit?.sha) ? range.merge_base_commit.sha : null;
-    if (!identity.S0) fail(hasMerge ? "CHAIN_ALIGNMENT_UNVERIFIED" : "CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop merge base is malformed.");
-    if (aheadBy > policy.maxChainCommits || commits.length !== aheadBy) {
-      fail(hasMerge ? "CHAIN_ALIGNMENT_UNVERIFIED" : "CHAIN_TOO_LARGE",
-        `Develop is ${aheadBy} commits ahead; the chain proof covers at most ${policy.maxChainCommits} listed commits.`);
+    const status = aheadBy ? (behindBy ? "diverged" : "ahead") : (behindBy ? "behind" : "identical");
+    if (!identity.S0 || range.base_commit_sha !== identity.M || range.total_commits !== aheadBy || range.status !== status ||
+        (identity.S0 === identity.D) !== (aheadBy === 0) || (identity.S0 === identity.M) !== (behindBy === 0)) {
+      fail("CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop comparison does not bind its exact range and merge base.");
     }
-    // 2. Verify the optional ancestry-only prefix, then each ordinary squash.
-    let parentSha = identity.S0;
+    if (aheadBy > policy.maxChainCommits || commits.length !== aheadBy) {
+      fail("CHAIN_TOO_LARGE", `Develop is ${aheadBy} commits ahead; the chain proof covers at most ${policy.maxChainCommits} listed commits.`);
+    }
+    // 2. Establish the entire ancestry before processing ordinary squash attestations. A failure on
+    // an earlier PR must not mask a gap or an unverified alignment farther along the range.
+    const hasMerge = commits.some((commit) => commit?.parents?.length > 1);
+    verifyRangeParents(commits, facts.topology, identity.S0, identity.D, hasMerge);
     if (hasMerge) {
       alignment = verifyAlignmentPrefix({ commits, main: identity.S0, facts, publicKeys, policy, repository: identity.repository });
-      parentSha = alignment.merge;
     }
+    topologyVerified = true;
+    if (!commits.length) fail("NOTHING_TO_RELEASE", "Develop has no commits that main lacks.");
+    // 3. Verify each ordinary squash.
     for (let index = alignment ? 2 : 0; index < commits.length; index += 1) {
       const commit = commits[index];
-      entries.push(verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, repository: identity.repository }));
-      parentSha = commit.sha;
+      entries.push(verifyCommit({ commit, index, parentSha: commit.parents[0].sha, facts, publicKeys, policy, repository: identity.repository }));
     }
-    // 3. The range ends at the develop head.
-    if (parentSha !== identity.D) fail("CHAIN_NOT_LINEAR", `The verified chain ends at ${parentSha}, not at develop ${identity.D}.`);
     if (!entries.length) fail("NOTHING_TO_RELEASE", "Develop contains the verified production alignment and no unreleased PRs.");
     // 4. Promotion content.
     if (identity.P) {
@@ -824,6 +851,7 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
     outcome = { ok: true, reasonCode: "CHAIN_VERIFIED", summary: `${entries.length} controller merges verified.`, failure: null };
   } catch (error) {
     const known = error instanceof ChainFailure;
+    if (known && error.reasonCode === "CHAIN_ALIGNMENT_UNVERIFIED") topologyVerified = false;
     outcome = {
       ok: false,
       reasonCode: known ? error.reasonCode : "CHAIN_EVIDENCE_UNAVAILABLE",
@@ -842,6 +870,7 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
     D: identity.D,
     S0: identity.S0,
     P: identity.P,
+    topologyVerified,
     ...(alignment && { alignment }),
     entries,
     counts: { commits: Number.isSafeInteger(facts?.range?.ahead_by) ? facts.range.ahead_by : null, ...countEntries(entries) },
@@ -876,6 +905,7 @@ export function unavailablePromotionChain({
     D: sha(developSha) ? developSha : null,
     S0: null,
     P: sha(promotionHeadSha) ? promotionHeadSha : null,
+    topologyVerified: false,
     entries: [],
     counts: { commits: null, ...countEntries([]) },
     domain: null,
@@ -935,6 +965,7 @@ export function summarizePromotionChain(chain) {
       ok: false,
       reasonCode: "CHAIN_EVIDENCE_UNAVAILABLE",
       summary: "No promotion chain was loaded for this promotion.",
+      topologyVerified: false,
       digest: null,
     };
   }
@@ -949,6 +980,7 @@ export function summarizePromotionChain(chain) {
     develop: chain.D,
     mergeBase: chain.S0,
     promotion: chain.P,
+    topologyVerified: chain.topologyVerified === true,
     ...(chain.alignment && { alignment: chain.alignment }),
     domain: chain.domain,
     counts: chain.counts,
@@ -1014,7 +1046,11 @@ function pickCompare(comparison, { commits = false } = {}) {
     ahead_by: Number.isSafeInteger(comparison?.ahead_by) ? comparison.ahead_by : null,
     behind_by: Number.isSafeInteger(comparison?.behind_by) ? comparison.behind_by : null,
     merge_base_commit: { sha: comparison?.merge_base_commit?.sha ?? null },
-    ...(commits ? { commits: Array.isArray(comparison?.commits) ? comparison.commits.map(pickCommit) : [] } : {}),
+    ...(commits ? {
+      base_commit_sha: comparison?.base_commit?.sha ?? null,
+      total_commits: comparison?.total_commits ?? null,
+      commits: Array.isArray(comparison?.commits) ? comparison.commits.map(pickCommit) : null,
+    } : {}),
     files: pickFiles(comparison?.files),
   };
 }
@@ -1090,6 +1126,7 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
     promotionHeadSha,
     promotionCommit: null,
     range: null,
+    topology: {},
     commits: {},
     promotion: null,
   };
@@ -1108,8 +1145,19 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
   const aheadBy = facts.range.ahead_by;
   const mergeBase = facts.range.merge_base_commit.sha;
   if (!Number.isSafeInteger(aheadBy) || aheadBy <= 0 || aheadBy > maxChainCommits ||
-    facts.range.commits.length !== aheadBy || !sha(mergeBase)) {
+    facts.range.commits?.length !== aheadBy || !sha(mergeBase)) {
     return facts;
+  }
+  // Independently read each immutable commit so an omitted merge parent in the comparison cannot
+  // make a nonlinear range look like a linear succession of feature squashes.
+  for (const commit of facts.range.commits) {
+    if (!sha(commit.sha)) return facts;
+    try {
+      const exact = await api.request(`${root}/git/commits/${commit.sha}`);
+      facts.topology[commit.sha] = { sha: exact?.sha, parents: exact?.parents?.map((parent) => parent?.sha) };
+    } catch {
+      return facts;
+    }
   }
   // Sequential per commit: bounded bursts keep the workflow token clear of secondary rate limits.
   // Each PR's diff is compared from the commit's first parent. A failed read is recorded as a

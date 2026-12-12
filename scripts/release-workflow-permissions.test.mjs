@@ -123,6 +123,21 @@ for (const job of [gateJob, handoff]) {
     assert.ok(grant === level || grant === "write", "missing permission for " + scope);
   }
 }
+const rehearsal = await workflow("../.github/workflows/clinical-authorization-rehearsal.yml");
+const probe = await workflow("../.github/workflows/clinical-authorization-probe.yml");
+for (const file of [rehearsal, probe]) {
+  assert.ok(Object.values(file.permissions).every(level => level === "read"));
+  for (const job of Object.values(file.jobs)) {
+    assert.equal(job.permissions, undefined);
+    assert.equal(job.secrets, undefined);
+  }
+}
+assert.deepEqual(rehearsal.jobs.reconcile.strategy.matrix, catchUp.jobs.reconcile.strategy.matrix);
+assert.deepEqual(rehearsal.jobs.reconcile.with, catchUp.jobs.reconcile.with);
+assert.equal(rehearsal.jobs.reconcile.uses, "./.github/workflows/clinical-authorization-probe.yml");
+assert.deepEqual(probe.on.workflow_call.inputs, gate.on.workflow_call.inputs);
+assert.equal(probe.jobs.probe.env.CATCH_UP_HEAD, "${{ inputs.catch_up_head }}");
+assert.equal(probe.jobs.probe.env.PR_NUMBER, "${{ inputs.catch_up_pr }}");
 assert.equal(catchUp.jobs.reconcile.strategy["fail-fast"], false);
 assert.equal(catchUp.jobs.retry.steps.at(-1).run, "exit 1");
 

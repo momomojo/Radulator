@@ -2,7 +2,7 @@ import { appendFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import {
-  configuredPublicKeys, ENFORCEMENT_CONTEXT, evaluateGate, githubRequest,
+  configuredPublicKeys, ENFORCEMENT_CONTEXT, evaluateGate, gateReceiptId, githubRequest,
   loadGateState, paged, REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 
@@ -82,17 +82,13 @@ async function passFingerprint(api, current, history, repoUrl, prNumber, head) {
   const check = await api.get(`/check-runs/${checkId}`);
   if (String(check.id) !== checkId || check.html_url !== current.target_url ||
       check.app?.id !== 15368 || check.app.slug !== "github-actions" || check.name !== REQUIRED_CONTEXT ||
-      check.head_sha !== head || check.status !== "completed" || check.conclusion !== "success" ||
-      check.external_id !== `radulator-clinical-gate/v1/${fingerprint}`) throw new Error(`Invalid PASS check on ${head}.`);
-
-  // New checks link directly to their PR. Older PASS fingerprints and statuses
-  // were commit-wide. Only use them when the gate's full start-record history
-  // unambiguously identifies one PR on that commit.
-  const linked = /\/pull\/([1-9]\d*)$/.exec(check.details_url)?.[1];
-  if (linked) {
-    if (check.details_url !== `${repoUrl}/pull/${linked}`) throw new Error("Invalid linked PR repository.");
-    if (Number(linked) !== prNumber) return null;
-  } else {
+      check.head_sha !== head || check.status !== "completed" || check.conclusion !== "success") {
+    throw new Error(`Invalid PASS check on ${head}.`);
+  }
+  // Only receipts published before PR binding may use unambiguous historical
+  // attribution. A damaged v2 link must never fall back to a sibling PR.
+  if (check.external_id === `radulator-clinical-gate/v1/${fingerprint}`) {
+    if (check.details_url != null && check.details_url !== check.html_url) throw new Error("Unexpected legacy PR link.");
     const owners = new Set();
     for (const item of history) {
       const owner = interruptedOwner(item, repoUrl);
@@ -100,6 +96,11 @@ async function passFingerprint(api, current, history, repoUrl, prNumber, head) {
     }
     if (owners.size !== 1) throw new Error(`Legacy PASS has no unique originating PR on ${head}.`);
     if (!owners.has(prNumber)) return null;
+  } else {
+    const linked = Number(/\/pull\/([1-9]\d*)$/.exec(check.details_url)?.[1]);
+    if (!Number.isSafeInteger(linked) || check.details_url !== `${repoUrl}/pull/${linked}` ||
+        check.external_id !== gateReceiptId(linked, fingerprint)) throw new Error("Invalid PR link or repository receipt.");
+    if (linked !== prNumber) return null;
   }
   return fingerprint;
 }

@@ -22,7 +22,7 @@ const started = {
 const receipt = {
   id: 7, html_url: pass.target_url, details_url: `${repoUrl}/pull/347`, app: { id: 15368, slug: "github-actions" },
   name: REQUIRED_CONTEXT, head_sha: head, status: "completed", conclusion: "success",
-  external_id: `radulator-clinical-gate/v1/${fingerprint}`,
+  external_id: `radulator-clinical-gate/v2/347/${fingerprint}`,
 };
 const previous = {
   id: 101, run_attempt: 1,
@@ -55,7 +55,9 @@ function fixture(options = {}) {
         return { number: currentPr, state, head: { sha: head }, base: { repo: { id: 10 } } };
       }
       assert.equal(route, "/check-runs/7");
-      return { ...receipt, ...(options.bindCurrent ? { details_url: `${repoUrl}/pull/${currentPr}` } : {}), ...options.check };
+      return { ...receipt, ...(options.bindCurrent ? {
+        details_url: `${repoUrl}/pull/${currentPr}`, external_id: `radulator-clinical-gate/v2/${currentPr}/${fingerprint}`,
+      } : {}), ...options.check };
     },
     async list(route, key) {
       calls.push(route);
@@ -91,11 +93,19 @@ assert.equal(noPass.calls.length, 2, "no clinical-state read for a PR without a 
 assert.equal(await stalePass(fixture(), 342), null, "a closed sibling cannot revoke a PASS on a shared SHA");
 assert.equal(await stalePass(fixture(), 347, "d".repeat(40)), null);
 assert.equal(await stalePass(fixture({ currentHead: "e".repeat(40) }), 347), null);
-assert.equal(await stalePass(fixture({ check: { details_url: pass.target_url } }), 347), head);
-assert.equal(await stalePass(fixture({ check: { details_url: null } }), 342), null);
-await assert.rejects(stalePass(fixture({ check: { details_url: "https://github.com/other/repo/pull/347" } }), 347), /repository/);
-await assert.rejects(stalePass(fixture({ check: { details_url: null }, history: [pass, started, { ...started, description: started.description.replace("#347", "#348") }] }), 347), /unique/);
-await assert.rejects(stalePass(fixture({ check: { details_url: null }, history: [pass] }), 347), /unique/);
+const legacy = { external_id: `radulator-clinical-gate/v1/${fingerprint}`, details_url: null };
+const shared = [pass, started, { ...started, description: started.description.replace("#347", "#348") }];
+assert.equal(await stalePass(fixture({ check: { ...legacy, details_url: pass.target_url } }), 347), head);
+assert.equal(await stalePass(fixture({ check: legacy }), 342), null);
+await assert.rejects(stalePass(fixture({ check: legacy, history: shared }), 347), /unique/);
+await assert.rejects(stalePass(fixture({ check: legacy, history: [pass] }), 347), /unique/);
+for (const details_url of [null, pass.target_url, `${repoUrl}/pull/348`, "https://github.com/other/repo/pull/347"]) {
+  for (const number of [347, 348]) {
+    await assert.rejects(stalePass(fixture({ check: { details_url }, history: shared }), number), /PR link/);
+  }
+}
+assert.equal(await stalePass(fixture({ history: shared }), 347), head);
+assert.equal(await stalePass(fixture({ history: shared }), 348), null);
 for (const options of [
   { history: [{ ...pass, id: 6 }] }, { history: [{ ...pass, creator: { ...bot, id: 14 } }] },
   { history: [{ ...pass, target_url: "https://other/runs/7" }] }, { check: { app: { id: 9 } } },

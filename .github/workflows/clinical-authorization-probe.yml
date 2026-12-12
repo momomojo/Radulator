@@ -1,0 +1,38 @@
+name: Check authorization inputs without publishing
+on:
+  workflow_call:
+    inputs:
+      catch_up_pr:
+        type: number
+        required: true
+      catch_up_head:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+  deployments: read
+
+jobs:
+  probe:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PR_NUMBER: ${{ inputs.catch_up_pr }}
+      CATCH_UP_HEAD: ${{ inputs.catch_up_head }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify the exact handoff and active Pages job
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/independent-review-gate-rehearsal.mjs
+      - name: Exercise recovery and protected merge decisions offline
+        run: |
+          node scripts/independent-review-gate-catch-up.test.mjs
+          node scripts/auto-merge.test.mjs

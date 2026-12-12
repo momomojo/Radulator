@@ -223,6 +223,7 @@ function world({
         verification: { verified: true, reason: "valid" },
       },
     });
+    responses[`${ROOT}/git/commits/${squash}`] = structuredClone(rangeCommits.at(-1));
     responses[`${ROOT}/pulls/${spec.pr}`] = {
       number: spec.pr,
       created_at: minutes(spec.start, -60),
@@ -294,6 +295,8 @@ function world({
     status: "diverged",
     ahead_by: rangeCommits.length,
     behind_by: 7,
+    total_commits: rangeCommits.length,
+    base_commit: { sha: M },
     merge_base_commit: { sha: S0 },
     commits: rangeCommits,
     files: withoutPatch(developFiles),
@@ -600,12 +603,15 @@ await expectReason("NOTHING_TO_RELEASE", {
   promotion: false,
   fixture: world({ promotion: false }),
   mutate(responses, fixture) {
-    Object.assign(responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`], { ahead_by: 0, commits: [], status: "behind" });
+    Object.assign(responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`], {
+      ahead_by: 0, total_commits: 0, commits: [], status: "behind", merge_base_commit: { sha: fixture.D },
+    });
   },
 }, "develop already released");
 await expectReason("CHAIN_TOO_LARGE", {
   mutate(responses, fixture) {
-    responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`].ahead_by = BATCH_POLICY.maxChainCommits + 1;
+    const range = responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`];
+    range.ahead_by = range.total_commits = BATCH_POLICY.maxChainCommits + 1;
   },
 }, "a range beyond the loader bound");
 await expectReason("CHAIN_TOO_LARGE", {
@@ -623,7 +629,7 @@ await expectReason("CHAIN_NOT_LINEAR", {
   mutate(responses, fixture) {
     const range = responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`];
     range.commits = range.commits.slice(0, 1);
-    range.ahead_by = 1;
+    range.ahead_by = range.total_commits = 1;
   },
 }, "a verified chain that stops short of the develop head");
 
@@ -1082,8 +1088,9 @@ function alignmentWorld({ hotfix = false } = {}) {
     const range = responses[`${ROOT}/compare/${main}...${featureSquash}`];
     const [alignmentCommit] = range.commits;
     alignmentCommit.parents = gitParents(aligned);
+    responses[`${ROOT}/git/commits/${aligned}`].parents = gitParents(aligned);
     range.commits.unshift({ sha: empty, parents: gitParents(empty), commit: { tree: { sha: productionTree } } });
-    range.ahead_by = Number(git(["rev-list", "--count", `${main}..${featureSquash}`]));
+    range.ahead_by = range.total_commits = Number(git(["rev-list", "--count", `${main}..${featureSquash}`]));
     range.behind_by = Number(hotfix);
     range.status = hotfix ? "diverged" : "ahead";
     range.merge_base_commit.sha = git(["merge-base", main, featureSquash]);
@@ -1091,7 +1098,9 @@ function alignmentWorld({ hotfix = false } = {}) {
     responses[`${ROOT}/git/commits/${empty}`].parents = gitParents(empty);
     responses[`${ROOT}/git/commits/${production}`] = { sha: production, tree: { sha: productionTree } };
     responses[`${ROOT}/compare/${production}...${main}`] = { merge_base_commit: { sha: production }, files: hotfixFiles };
-    responses[`${ROOT}/compare/${main}...${aligned}`] = { ...range, commits: range.commits.slice(0, 2), ahead_by: 2, files: [] };
+    responses[`${ROOT}/compare/${main}...${aligned}`] = {
+      ...range, commits: range.commits.slice(0, 2), ahead_by: 2, total_commits: 2, files: [],
+    };
     assert.equal(git(["diff", "--name-only", production, aligned]), "");
     assert.equal(git(["diff", "--name-only", main, promotion]), featureFile.filename);
     return { ...fixture, S0: production, alignment, files: [featureFile] };
@@ -1136,6 +1145,7 @@ for (const hotfix of [false, true]) {
   const fixture = alignmentWorld({ hotfix });
   const { chain } = await run(fixture);
   assert.equal(chain.reasonCode, "CHAIN_VERIFIED", chain.summary);
+  assert.equal(chain.topologyVerified, true);
   assert.deepEqual(chain.entries.map((entry) => entry.pr), [902], "only the feature counts toward batch limits");
   assert.equal(chain.counts.commits, 3);
   assert.equal(chain.S0, fixture.alignment.main);
@@ -1192,12 +1202,52 @@ for (const hotfix of [false, true]) {
     }],
   ]) {
     const chain = await expectReason("CHAIN_ALIGNMENT_UNVERIFIED", { fixture, mutate }, label);
+    assert.equal(chain.topologyVerified, false, label);
     for (const labels of [["ready-for-gate"], ["ready-for-gate", "promotion-full-review"]]) {
       const result = evaluateAlignmentPromotion(fixture, chain, labels);
       assert.equal(result.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", `${label}: ${result.summary}`);
       assert.equal(result.eligible, false, label);
     }
   }
+}
+
+{
+  const fixture = alignmentWorld();
+  const rangePath = `${ROOT}/compare/${fixture.M}...${fixture.D}`;
+  const alignmentCommit = fixture.heads[901].squash;
+  for (const [label, mutate] of [
+    ["unavailable comparison", (responses) => { delete responses[rangePath]; }],
+    ["malformed commit list", (responses) => { responses[rangePath].commits = null; }],
+    ["comparison rooted at another main", (responses) => { responses[rangePath].base_commit.sha = hex("previous-main"); }],
+    ["contradictory comparison totals", (responses) => { responses[rangePath].total_commits = 0; }],
+    ["partial list with no visible merge", (responses) => { responses[rangePath].commits.splice(0, 2); }],
+    ["omitted prefix with self-consistent counts", (responses) => {
+      const range = responses[rangePath];
+      range.commits.splice(0, 2);
+      range.ahead_by = range.total_commits = range.commits.length;
+    }],
+    ["omitted parent makes the range look linear", (responses) => {
+      responses[rangePath].commits[1].parents.shift();
+    }],
+    ["immutable alignment commit unavailable", (responses) => { delete responses[`${ROOT}/git/commits/${alignmentCommit}`]; }],
+    ["immutable commit response names another SHA", (responses) => {
+      responses[`${ROOT}/git/commits/${alignmentCommit}`].sha = hex("other-alignment");
+    }],
+  ]) {
+    const { chain } = await run(fixture, { mutate });
+    assert.equal(chain.topologyVerified, false, label);
+    for (const labels of [["ready-for-gate"], ["ready-for-gate", "promotion-full-review"]]) {
+      const result = evaluateAlignmentPromotion(fixture, chain, labels);
+      assert.equal(result.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", `${label}: ${result.summary}`);
+      assert.equal(result.eligible, false, label);
+    }
+  }
+  const { chain } = await run(fixture, {
+    mutate(responses) { responses[`${ROOT}/issues/902/comments`] = []; },
+  });
+  assert.equal(chain.topologyVerified, true, "the signed prefix establishes topology independently of later feature evidence");
+  assert.equal(chain.reasonCode, "CHAIN_ATTESTATION_MISSING");
+  assert.equal(evaluateAlignmentPromotion(fixture, chain).reasonCode, "PASS", "report mode preserves full feature review");
 }
 
 // ---- Step 4: promotion content -----------------------------------------------------------------------
