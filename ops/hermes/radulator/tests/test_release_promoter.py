@@ -55,10 +55,10 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         patched["exact_promotion_attempt_exists"].return_value = False
         patched["open_promotion_for_branch"].return_value = self.replacement
 
-    def test_history_only_alignment_opens_no_promotion(self):
+    def test_net_zero_range_creates_no_replacement_even_with_open_promotion(self):
         with self.common_patches([]) as patched, mock.patch.object(promoter, "run",
                 return_value=completed(["git"], stdout=f"{int(time.time())} abc123 alignment\n")):
-            self.configure(patched, [])
+            self.configure(patched, [self.stale])
             patched["develop_has_unreleased_content"].return_value = False
             promoter.main()
         patched["develop_has_unreleased_content"].assert_called_once_with(self.main_sha, self.develop_sha)

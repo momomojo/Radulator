@@ -14,6 +14,7 @@ import {
   promotionExactStateReview,
   summarizePromotionChain,
   temporaryReadError,
+  unavailablePromotionChain,
 } from "./promotion-chain.mjs";
 import {
   classifyRisk,
@@ -754,6 +755,20 @@ function normalizeFile(file) {
   };
 }
 
+// A signed remediation can supersede a ready promotion without changing
+// that PR, even when no replacement is needed. Never cache the live ref.
+export async function loadCurrentPromotionChain(options) {
+  try {
+    const ref = await options.api.request(`/repos/${options.repository}/git/ref/heads/develop`);
+    if (ref?.ref !== "refs/heads/develop" || ref.object?.type !== "commit" || !sha(ref.object.sha)) {
+      throw new Error("Invalid protected develop ref.");
+    }
+    return await loadPromotionChain({ ...options, developSha: ref.object.sha });
+  } catch (error) {
+    return unavailablePromotionChain({ ...options, error });
+  }
+}
+
 export async function loadGateState(token, owner, repo, prNumber, config) {
   const readPr = async () => normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
   const basePr = await readPr();
@@ -810,7 +825,7 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
   if (isPromotionPr(pr)) {
     // Reuse immutable history only where safe. The required alignment receipt is refreshed
     // at preflight, publication, post-publication and the final protected merge check.
-    state.promotionChain = await loadPromotionChain({
+    state.promotionChain = await loadCurrentPromotionChain({
       api: {
         request: (path) => githubRequest(token, path),
         paged: (path, key = null) => paged(token, path, key),

@@ -2051,6 +2051,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   });
   const routes = new Map([
     [`/repos/${REPOSITORY}/pulls/310`, pullBody(310, "main", PROMOTION_HEAD_REF, promotionHead, mainHead)],
+    [`/repos/${REPOSITORY}/git/ref/heads/develop`, { ref: "refs/heads/develop", object: { type: "commit", sha: developHead } }],
     [`/repos/${REPOSITORY}/pulls/311`, pullBody(311, "develop", "feature/x", developHead, mainHead)],
   ]);
   const originalFetch = globalThis.fetch;
@@ -2073,6 +2074,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     assert.equal(first.promotionChain.reasonCode, "CHAIN_EVIDENCE_UNAVAILABLE", "an unreadable promotion head is reported, not thrown");
     assert.equal(first.promotionChain.P, promotionHead);
     assert.equal(second.promotionChain, first.promotionChain, "the chain is memoized for the process");
+    assert.equal(calls.filter(path => path.endsWith("/git/ref/heads/develop")).length, 2, "reread the protected ref");
     assert.equal(calls.filter((path) => path === `/repos/${REPOSITORY}/git/commits/${promotionHead}`).length, 1);
     assert.equal(gateStateFingerprint(first), gateStateFingerprint(second), "memoization keeps before/after fingerprints equal");
     const develop = await independentGate.loadGateState("token", "momomojo", "Radulator", 311, config);

@@ -1034,7 +1034,10 @@ for (const [label, fingerprint] of [
 function alignmentWorld({ hotfix = false, reverted = false, edits = 0 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "radulator-promotion-"));
   try {
-    const git = (args, input) => execFileSync("git", args, { cwd: directory, input, encoding: "utf8" }).trim();
+    const date = "2026-09-27T00:00:00Z";
+    const git = (args, input) => execFileSync("git", args, {
+      cwd: directory, input, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+    }).trim();
     git(["init", "--quiet", "--object-format=sha1"]);
     git(["config", "user.name", "Release fixture"]);
     git(["config", "user.email", "release@example.invalid"]);
@@ -1334,6 +1337,54 @@ for (const stage of ["publication", "merge"]) {
     assert.equal(result.reasonCode, "CONCURRENT_GATE_STATE_CHANGE");
   }
   assert.equal(source.calls.filter(path => path === `${ROOT}/git/commits/${P}`).length, 1, "reuse immutable parents");
+  assert.equal((await load()).topologyVerified, false);
+}
+
+// A ready promotion is unchanged, but a signed remediation removes the
+// feature from develop. No replacement PR or close event is necessary.
+{
+  clearPromotionChainCache();
+  const feature = alignmentWorld();
+  const reverted = alignmentWorld({ reverted: true });
+  assert.equal(feature.D, reverted.heads[904].base);
+  const { M, P, D, responses } = feature;
+  const ref = `${ROOT}/git/ref/heads/develop`;
+  responses[ref] = { ref: "refs/heads/develop", object: { type: "commit", sha: D } };
+  const source = fakeApi(responses);
+  const load = () => gate.loadCurrentPromotionChain({
+    api: source, repository: REPO, mainSha: M, promotionHeadSha: P, publicKeys: PUBLIC_KEYS,
+  });
+  const chain = await load();
+  const state = alignmentPromotionState(feature, chain, ["ready-for-gate", "promotion-full-review"]);
+  const pass = gate.evaluateGate(state);
+  assert.equal(pass.reasonCode, "PASS");
+  const later = await loadPromotionChain({
+    api: fakeApi(reverted.responses), repository: REPO, mainSha: M, developSha: reverted.D, publicKeys: PUBLIC_KEYS,
+  });
+  assert.equal(later.ok, true);
+  assert.ok(later.entries.at(-1).remediation);
+  assert.equal(later.entries.at(-1).tree, later.alignment.tree);
+  const check = { ...gate.checkCompletionPayload(pass, state.pr.number, REPO),
+    id: 81, head_sha: P, app: { id: 15368, slug: "github-actions" },
+    html_url: `https://github.com/${REPO}/runs/81`, details_url: `https://github.com/${REPO}/runs/81` };
+  const [decision] = await runAutoMerge({
+    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+    api: {
+      ...passingReceipts(pass, check),
+      findPullNumbers: async () => [state.pr.number],
+      loadGateState: async () => ({ ...state, promotionChain: await load() }),
+      getMergeability: async () => {
+        responses[ref].object.sha = reverted.D;
+        return { head: { sha: P }, mergeable_state: "clean" };
+      },
+      merge: async () => assert.fail("a superseded promotion must be ineligible"),
+    },
+  });
+  assert.equal(decision.reasonCode, "CONCURRENT_GATE_STATE_CHANGE");
+  const superseded = await load();
+  assert.equal(superseded.reasonCode, "PROMOTION_HEAD_NOT_EXACT_MERGE");
+  assert.equal(gate.evaluateGate({ ...state, promotionChain: superseded }).eligible, false);
+  responses[ref].ref = "refs/heads/other";
   assert.equal((await load()).topologyVerified, false);
 }
 
