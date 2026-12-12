@@ -77,8 +77,12 @@ assert.deepEqual(signal.on, {
 });
 assert.deepEqual(signal.permissions, {});
 assert.deepEqual(signal.jobs, { signal: { "runs-on": "ubuntu-latest", steps: [{ run: "true" }] } });
-assert.deepEqual(gate.on.workflow_run, { workflows: [e2e.name, signal.name], types: ["completed"] });
-assert.equal(gate.on.pull_request_target, undefined);
+assert.deepEqual(gate.on, {
+  workflow_dispatch: null,
+  issue_comment: { types: ["created", "edited", "deleted"] },
+  workflow_run: { workflows: [e2e.name, signal.name], types: ["completed"] },
+  push: { branches: ["main"] },
+});
 assert.equal(merge.on.pull_request_target, undefined);
 assert.equal(merge.on.workflow_run, undefined, "a signal reaches the merge controller only after the gate");
 assert.equal(gate.jobs["reconcile-merge"].needs, "evaluate");
@@ -91,67 +95,36 @@ for (const privileged of [gate.jobs.evaluate, merge.jobs.merge]) {
   assert.equal(checkouts[0].with["persist-credentials"], false);
 }
 
-const catchUp = await workflow("../.github/workflows/clinical-authorization-catch-up.yml");
-assert.deepEqual(Object.keys(catchUp.on), ["schedule"]);
 const cutover = "vars.RADULATOR_CUTOVER_357 == 'drained-and-proven'";
-for (const job of [catchUp.jobs.discover, catchUp.jobs.prove]) {
-  assert.equal(job.if, "vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' && " + cutover);
-}
-assert.ok(catchUp.jobs.retry.if.includes(cutover));
-assert.equal(catchUp.jobs.discover.steps.at(-1).name, "Scan updated PRs");
-assert.ok(Object.values(catchUp.permissions).every((permission) => permission === "read"));
-assert.equal(catchUp.jobs.reconcile.uses, "./.github/workflows/independent-review-gate.yml");
-assert.deepEqual(catchUp.jobs.reconcile.with, {
-  catch_up_pr: "${{ matrix.target.number }}", catch_up_head: "${{ matrix.target.head }}",
-});
-assert.deepEqual(gate.on.workflow_call.inputs, {
-  guard_only: { type: "boolean", default: false },
-  catch_up_pr: { type: "number", required: true }, catch_up_head: { type: "string", required: true },
-});
 assert.deepEqual(gate.concurrency, {
   group: "radulator-clinical-authorization-publication", queue: "max", "cancel-in-progress": false,
-}, "comments, empty-association lifecycle signals, CI, pushes and catch-up share one writer");
-for (const scope of [gate.jobs.evaluate.permissions, gate.jobs["reconcile-merge"].permissions,
-  merge.permissions, catchUp.permissions, catchUp.jobs.reconcile.permissions]) {
-  assert.equal(scope.deployments, "read", "the Pages receipt must be readable throughout the trusted chain");
-}
+}, "comments, lifecycle signals, CI and pushes share one writer");
 const gateJob = gate.jobs.evaluate;
 const handoff = gate.jobs["reconcile-merge"];
 assert.equal(gateJob.permissions.contents, "read");
 assert.equal(gateJob.permissions["pull-requests"], "read");
-assert.equal(gateJob.steps.at(-1).env.CATCH_UP_HEAD, "${{ inputs.catch_up_head || '' }}");
-assert.equal(gateJob.steps.at(-1).id, "gate");
-assert.equal(gateJob.outputs.catch_up_eligible, "${{ steps.gate.outputs.catch_up_eligible }}");
-assert.match(handoff.if, /github.event_name != 'schedule' \|\| needs.evaluate.outputs.catch_up_eligible == 'true'/);
+assert.equal(gateJob.permissions.deployments, "read");
+assert.equal(merge.permissions.deployments, "read");
+assert.deepEqual(handoff.permissions, merge.permissions);
 assert.equal(handoff.uses, "./.github/workflows/auto-merge.yml");
-assert.equal(handoff.with.catch_up_head, gateJob.steps.at(-1).env.CATCH_UP_HEAD);
-assert.equal(merge.jobs.merge.env.CATCH_UP_HEAD, gateJob.steps.at(-1).env.CATCH_UP_HEAD);
-for (const job of [gateJob, handoff]) {
-  for (const [scope, level] of Object.entries(job.permissions)) {
-    const grant = catchUp.jobs.reconcile.permissions[scope];
-    assert.ok(grant === level || grant === "write", "missing permission for " + scope);
-  }
-}
-// The schedule enters both actual jobs in proof mode before calling
-// either release command. A skipped or failed nested step yields no SHA.
-assert.equal(catchUp.jobs.prove.uses, catchUp.jobs.reconcile.uses);
-assert.deepEqual(catchUp.jobs.prove.with, { guard_only: true, catch_up_pr: 0, catch_up_head: "${{ github.sha }}" });
-assert.deepEqual(catchUp.jobs.reconcile.needs, ["prove", "discover"]);
-assert.match(catchUp.jobs.reconcile.if, /^needs.prove.outputs.proven_sha == github.sha &&/);
+assert.deepEqual(Object.keys(handoff.with).sort(), Object.keys(merge.on.workflow_call.inputs).sort());
+assert.deepEqual(merge.on.workflow_call.inputs.guard_only, { type: "boolean", default: false });
+assert.match(gateJob.if, /github.event_name != 'issue_comment' \|\| github.event.issue.pull_request/);
+assert.equal(gateJob.steps.at(-1).env.PR_NUMBER, "${{ steps.signal.outputs.pr_number || github.event.issue.number || 0 }}");
+assert.equal(gateJob.outputs.pr_number, "${{ steps.signal.outputs.pr_number || github.event.issue.number || '0' }}");
+assert.ok(gateJob.steps.at(-1).if.includes("steps.signal.outputs.pr_number != '0'"));
+assert.ok(handoff.if.includes("needs.evaluate.outputs.pr_number != '0'"));
+assert.equal(gateJob.env.CHECK_SUITE_HEAD_SHA, handoff.with.check_suite_head_sha);
 // With the repository marker absent, only a proof-only main dispatch
-// can enter both jobs. A dispatch can never invoke a release command.
-assert.equal(gate.on.workflow_dispatch, null);
+// can enter both jobs. A gate dispatch can never invoke a release command.
 assert.ok(gateJob.if.includes(`(github.event_name == 'workflow_dispatch' || ${cutover}) &&`));
 assert.ok(merge.jobs.merge.if.includes(`(inputs.guard_only || ${cutover}) &&`));
 assert.ok(handoff.if.includes("github.event_name != 'workflow_dispatch' || needs.evaluate.outputs.proven_sha == github.sha"));
-assert.equal(handoff.with.guard_only, "${{ inputs.guard_only || github.event_name == 'workflow_dispatch' }}");
-assert.match(handoff.if, /inputs.guard_only && needs.evaluate.outputs.proven_sha == github.sha/);
-assert.equal(gate.on.workflow_call.outputs.proven_sha.value, "${{ jobs.reconcile-merge.outputs.proven_sha }}");
+assert.equal(handoff.with.guard_only, "${{ github.event_name == 'workflow_dispatch' }}");
 assert.equal(merge.on.workflow_call.outputs.proven_sha.value, "${{ jobs.merge.outputs.proven_sha }}");
 
 // Reproduce the migration boundary with the real executables and no
 // credentials. An older queued run may check out the current main.
-assert.deepEqual(gate.on.push.branches, ["main"]);
 assert.equal(gateJob.env.RADULATOR_WRITE_GROUP, gate.concurrency.group);
 assert.equal(gateJob.env.BASE_REF, handoff.with.base_ref);
 assert.match(gateJob.env.BASE_REF, /workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop'/);
@@ -169,7 +142,7 @@ for (const [job, writer, file] of [
     GITHUB_WORKFLOW_REF: "momomojo/Radulator/.github/workflows/independent-review-gate.yml@refs/heads/main",
     RADULATOR_WRITE_GROUP: writer.env.RADULATOR_WRITE_GROUP,
   };
-  for (const caller of new Set([file, "independent-review-gate", "clinical-authorization-catch-up"])) {
+  for (const caller of new Set([file, "independent-review-gate"])) {
     assertWriterRevision(job, {
       ...context, GITHUB_WORKFLOW_REF: `momomojo/Radulator/.github/workflows/${caller}.yml@refs/heads/main`,
     });
@@ -190,7 +163,7 @@ for (const [job, writer, file] of [
 }
 
 // Exercise the actual guard and a real older checkout in a disposable
-// repository. This checks the code path, not GitHub's hosted schedule context.
+// repository, with the same dispatch caller for both jobs.
 const temp = await mkdtemp(join(tmpdir(), "radulator-writer-"));
 try {
   const env = { PATH: process.env.PATH, HOME: temp };
@@ -206,25 +179,33 @@ try {
   const sha = git("rev-parse", "HEAD");
   for (const [job, writer] of [["evaluate", gateJob], ["merge", merge.jobs.merge]]) {
     const guard = writer.steps.find(s => s.id === "guard");
-    const proofMode = job === "evaluate" ? "inputs.guard_only || github.event_name == 'workflow_dispatch'" : "inputs.guard_only";
-    const writeMode = job === "evaluate" ? "!inputs.guard_only && github.event_name != 'workflow_dispatch'" : "!inputs.guard_only";
+    const proofMode = job === "evaluate" ? "github.event_name == 'workflow_dispatch'" : "inputs.guard_only";
+    const writeMode = job === "evaluate" ? "github.event_name != 'workflow_dispatch'" : "!inputs.guard_only";
     assert.equal(guard.if, proofMode);
     assert.ok(writer.steps[0].with["fetch-depth"].includes(proofMode));
     assert.equal(guard.run, `node scripts/independent-review-gate-writer-proof.mjs ${job}`);
     assert.equal(writer.outputs.proven_sha, "${{ steps.guard.outputs.proven_sha }}");
     assert.ok(writer.steps.at(-1).if.startsWith("${{ " + writeMode + " "));
     assert.equal(writer.env.GITHUB_TOKEN, "${{ " + writeMode + " && github.token || '' }}");
-    for (const [event, caller] of [["workflow_dispatch", "independent-review-gate"], ["schedule", "clinical-authorization-catch-up"]]) {
-      const output = join(temp, job + event);
-      const proof = execFileSync(process.execPath, guard.run.split(" ").slice(1), { cwd: temp, encoding: "utf8",
-        env: { ...env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "momomojo/Radulator", GITHUB_ACTIONS: "true",
-          GITHUB_EVENT_NAME: event, GITHUB_JOB: job, RADULATOR_WRITE_GROUP: writer.env.RADULATOR_WRITE_GROUP,
-          GITHUB_WORKFLOW_REF: `momomojo/Radulator/.github/workflows/${caller}.yml@refs/heads/main`,
-          GITHUB_SHA: sha, GITHUB_WORKFLOW_SHA: sha, GITHUB_REF: "refs/heads/main" } });
-      assert.equal(JSON.parse(proof).refused, older);
-      assert.equal(git("rev-parse", "HEAD"), sha);
-      assert.equal((await readFile(output, "utf8")).trim(), `proven_sha=${sha}`);
+    const output = join(temp, job);
+    const args = guard.run.split(" ").slice(1);
+    const guardEnv = {
+      ...env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "momomojo/Radulator", GITHUB_ACTIONS: "true",
+      GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_JOB: job, RADULATOR_WRITE_GROUP: writer.env.RADULATOR_WRITE_GROUP,
+      GITHUB_WORKFLOW_REF: "momomojo/Radulator/.github/workflows/independent-review-gate.yml@refs/heads/main",
+      GITHUB_SHA: sha, GITHUB_WORKFLOW_SHA: sha, GITHUB_REF: "refs/heads/main",
+    };
+    // A normal merge job can be its own caller, but cannot prove the nested handoff.
+    if (job === "merge") {
+      const direct = spawnSync(process.execPath, args, { cwd: temp, env: {
+        ...guardEnv, GITHUB_WORKFLOW_REF: guardEnv.GITHUB_WORKFLOW_REF.replace("independent-review-gate", "auto-merge"),
+      } });
+      assert.equal(direct.status, 1, "a direct merge dispatch must not prove the gate's handoff");
     }
+    const proof = execFileSync(process.execPath, args, { cwd: temp, encoding: "utf8", env: guardEnv });
+    assert.equal(JSON.parse(proof).refused, older);
+    assert.equal(git("rev-parse", "HEAD"), sha);
+    assert.equal((await readFile(output, "utf8")).trim(), `proven_sha=${sha}`);
   }
 } finally {
   await rm(temp, { recursive: true, force: true });
@@ -239,16 +220,19 @@ for (const file of [rehearsal, probe]) {
     assert.equal(job.secrets, undefined);
   }
 }
-assert.deepEqual(rehearsal.jobs.reconcile.strategy.matrix, catchUp.jobs.reconcile.strategy.matrix);
-assert.deepEqual(rehearsal.jobs.reconcile.with, catchUp.jobs.reconcile.with);
+assert.equal(rehearsal.jobs.discover.outputs.pr_number, "${{ steps.signal.outputs.pr_number }}");
+assert.equal(rehearsal.jobs.reconcile.needs, "discover");
 assert.equal(rehearsal.jobs.reconcile.uses, "./.github/workflows/clinical-authorization-probe.yml");
-const { guard_only, ...targetInputs } = gate.on.workflow_call.inputs;
-assert.deepEqual(probe.on.workflow_call.inputs, targetInputs);
-assert.deepEqual(merge.on.workflow_call.inputs.guard_only, guard_only);
-assert.equal(probe.jobs.probe.env.CATCH_UP_HEAD, "${{ inputs.catch_up_head }}");
-assert.equal(probe.jobs.probe.env.PR_NUMBER, "${{ inputs.catch_up_pr }}");
-assert.equal(catchUp.jobs.reconcile.strategy["fail-fast"], false);
-assert.equal(catchUp.jobs.retry.steps.at(-1).run, "exit 1");
+assert.deepEqual(rehearsal.jobs.reconcile.with, {
+  pr_number: "${{ fromJSON(needs.discover.outputs.pr_number) }}",
+  pr_head_sha: "${{ github.event.pull_request.head.sha }}",
+});
+assert.deepEqual(probe.on.workflow_call.inputs, {
+  pr_number: { type: "number", required: true },
+  pr_head_sha: { type: "string", required: true },
+});
+assert.equal(probe.jobs.probe.env.PR_HEAD_SHA, "${{ inputs.pr_head_sha }}");
+assert.equal(probe.jobs.probe.env.PR_NUMBER, "${{ inputs.pr_number }}");
 
 assert.deepEqual(
   rollback.on.repository_dispatch?.types,

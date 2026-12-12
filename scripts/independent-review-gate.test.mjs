@@ -5,8 +5,6 @@ import { readFile } from "node:fs/promises";
 
 import * as independentGate from "./independent-review-gate.mjs";
 import { evaluateAutoMerge, runAutoMerge } from "./auto-merge.mjs";
-import "./independent-review-gate-catch-up.test.mjs";
-import { reconcileScheduled } from "./independent-review-gate-catch-up.mjs";
 import { resolveSignalPull } from "./independent-review-gate-pr-signal.mjs";
 import { loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
 import { collectCandidates } from "../ops/hermes/radulator/judge-candidates.mjs";
@@ -378,8 +376,7 @@ function gateFixture(options = {}) {
 
 const TARGET = { html_url: "https://github.com/momomojo/Radulator/runs/5001" };
 
-// A scheduled repair uses the real signed gate. Only a verified terminal
-// PASS can ask the merger to recheck the same head.
+// A high-risk publication requires both signed roles before it can authorize a merge.
 for (const authorized of [true, false]) {
   const state = gateFixture({ files: HIGH_FILES });
   if (authorized) {
@@ -402,12 +399,9 @@ for (const authorized of [true, false]) {
     },
   });
   assert.deepEqual(published, authorized ? ["pending", "PASS", "success"] : ["pending", "MISSING_JUDGE_ROLE", "pending"]);
-  assert.equal(independentGate.catchUpEligible(outcome, HEAD, false), authorized);
-  assert.equal(independentGate.catchUpEligible(outcome, BASE, false), false);
-  assert.equal(independentGate.catchUpEligible(outcome, HEAD, true), false);
-  assert.equal(independentGate.catchUpEligible({ ...outcome, publicationError: new Error() }, HEAD, false), false);
+  assert.equal(outcome.error, null);
+  assert.equal(outcome.result.eligible, authorized);
 }
-
 
 {
   const main = "c".repeat(40);
@@ -508,60 +502,30 @@ for (const authorized of [true, false]) {
   assert.equal(evaluateGate({ ...base, alignment: freshDeployment, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
   const changedReceipt = await loadDevelopAlignment({ ...api, getPagesWrite: async () => pages(54, 82, 93) }, pr);
   assert.equal(evaluateGate({ ...base, alignment: changedReceipt, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
-  // A temporary missing deployment proof was delivered as a denial.
-  // Keep the PR, head, CI and signed records fixed while the marker returns.
-  const denied = evaluateGate({ ...base, reviews, alignment: null });
-  assert.equal(denied.reasonCode, "PRODUCTION_ALIGNMENT_UNVERIFIED");
-  const failedCheck = {
-    ...independentGate.checkCompletionPayload(denied, pr.number, REPOSITORY),
-    id: 8, head_sha: HEAD, app: { id: CI_APP_ID, slug: "github-actions" },
-    html_url: `https://github.com/${REPOSITORY}/runs/8`, details_url: `https://github.com/${REPOSITORY}/runs/8`,
-  };
-  const failureRow = { ...independentGate.authorizationStatusPayload(denied, failedCheck),
-    id: 7, creator: { id: 41898282, login: "github-actions[bot]" } };
-  const restore = (alignment, signed = reviews, check = failedCheck) => reconcileScheduled({
-    repository: REPOSITORY, repositoryId: pr.repositoryId,
-    get: async path => path === "/check-runs/8" ? check : {
-      number: pr.number, state: "open", draft: false, labels: [{ name: "ready-for-gate" }],
-      head: { sha: HEAD, repo: { id: pr.repositoryId } }, base: { ref: "develop", sha: BASE, repo: { id: pr.repositoryId } },
-    },
-    list: async () => [failureRow],
-    loadState: async () => ({ ...base, alignment, reviews: signed }),
-    evaluate: evaluateGate,
-  }, pr.number, HEAD, () => "reevaluate and publish");
-  assert.equal(await restore(null), null);
-  assert.equal(await restore(proof, reviews.slice(0, 1)), null);
-  assert.equal(await restore(proof, reviews, { ...failedCheck, head_sha: BASE }), null);
-  assert.equal(await restore(proof), "reevaluate and publish");
-  assert.equal(await restore(changedReceipt), null, "a different Pages receipt needs both signatures again");
-  // Exercise the actual publisher and scheduled recovery on one head,
-  // with the same two test keys, CI jobs and deployed tree throughout.
+  const passing = { ...base, reviews };
+  const unverified = { ...passing, alignment: null };
+  assert.equal(evaluateGate(unverified).reasonCode, "PRODUCTION_ALIGNMENT_UNVERIFIED");
   const blocked = carrier(signedRecord(VERIFICATION, exact, { verdict: "NEEDS_FIX",
     clinical_analysis: "A clinical correction is required.", reviewed_at: "2026-08-23T20:02:00Z" }), 814);
-  for (const scenario of ["missing signature", "wait readback", "lost denial", "denial readback", "clinical denial", "legacy wait"]) {
-    const transient = scenario.includes("denial") && scenario !== "clinical denial";
-    const initial = { ...base, alignment: transient ? null : proof,
-      reviews: transient ? reviews : scenario === "clinical denial" ? [reviews[0], blocked] : [reviews[0]] };
-    const initialReason = scenario === "clinical denial" ? "NEEDS_FIX" :
-      transient ? "PRODUCTION_ALIGNMENT_UNVERIFIED" : "MISSING_JUDGE_ROLE";
-    await recoverySequence(scenario, initial, { ...base, reviews }, initialReason);
-  }
-  for (const scenario of ["clinical readback", "clinical undelivered", "clinical PATCH lost", "clinical PATCH unreadable",
-    "clinical PATCH always unreadable", "clinical PATCH always lost"]) {
-    await recoverySequence(scenario, { ...base, reviews: [reviews[0], blocked] }, { ...base, reviews }, "NEEDS_FIX");
-  }
-  for (const reason of ["CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE"]) {
-    await recoverySequence(reason, { ...base, alignment: null, reviews }, { ...base, reviews }, reason);
-  }
-  for (const fault of ["lost start", "unreadable start", "abandoned start", "closed owner", "closed owner pending", "closed owner replacement"]) {
-    await recoverySequence(fault, { ...base, reviews }, { ...base, reviews }, "PASS",
-      { ...base, reviews: [reviews[0], blocked] });
+  const denied = { ...base, reviews: [reviews[0], blocked] };
+  for (const scenario of ["clinical denial", "clinical readback", "clinical undelivered", "clinical PATCH lost",
+    "clinical PATCH unreadable", "clinical PATCH always unreadable", "clinical PATCH always lost"]) {
+    await publicationSequence(scenario, denied, passing, "NEEDS_FIX");
   }
   for (const scenario of ["first read", "second read"]) {
-    await recoverySequence(scenario, { ...base, reviews: [reviews[0], blocked] }, { ...base, reviews }, "EVALUATION_ERROR");
+    await publicationSequence(scenario, denied, passing, "EVALUATION_ERROR");
   }
-  await recoverySequence("lost revocation", { ...base, alignment: null, reviews }, { ...base, reviews },
-    "POST_PUBLISH_STATE_CHANGE", { ...base, reviews: [reviews[0], blocked] });
+  for (const scenario of ["lost denial", "denial readback"]) {
+    await publicationSequence(scenario, unverified, passing, "PRODUCTION_ALIGNMENT_UNVERIFIED");
+  }
+  for (const reason of ["CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE"]) {
+    await publicationSequence(reason, unverified, passing, reason);
+  }
+  await publicationSequence("lost revocation", unverified, passing, "POST_PUBLISH_STATE_CHANGE");
+  await publicationSequence("wait readback", { ...base, reviews: [reviews[0]] }, passing, "MISSING_JUDGE_ROLE");
+  for (const fault of ["lost start", "unreadable start", "abandoned start", "abandoned before denial"]) {
+    await publicationSequence(fault, passing, passing, "PASS", denied);
+  }
   const retried = { ...deployments[0], run_attempt: 2 };
   const retriedDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [retried],
     getLatestDeployment: async () => retried, getPagesWrite: async () => pages(54, 84, 92),
@@ -754,42 +718,6 @@ function expectWaiting(reasonCode, options = {}) {
   // below were read from GitHub, not constructed by the payload helpers.
   const receipts = JSON.parse(await readFile(new URL("./independent-review-gate-github-receipts.json", import.meta.url)));
   const { opened, success, revoked } = receipts;
-  // Replay only the original two status rows at the time the old gate
-  // finished. The current GitHub PR association no longer has that SHA.
-  const { run: legacy, check: wait, history } = receipts.legacy_wait;
-  const id = legacy.repository.id;
-  const number = legacy.pull_requests[0].number;
-  const head = legacy.head_sha;
-  const base = JSON.parse(wait.output.text).base_sha;
-  const ready = { number, state: "open", draft: false, labels: [{ name: "ready-for-gate" }],
-    head: { sha: head, repo: { id } }, base: { sha: base, ref: "develop", repo: { id } } };
-  async function replay(run, rows = history, pass = true) {
-    return reconcileScheduled({
-      repository: REPOSITORY, repositoryId: id,
-      list: async path => path.endsWith("/status") ? rows.slice(0, 1) : rows,
-      get: async path => {
-        if (path === `/pulls/${number}`) return ready;
-        if (path === `/check-runs/${wait.id}`) return wait;
-        assert.equal(path, `/actions/runs/${legacy.id}`);
-        return run;
-      },
-      loadState: async () => ({ pr: { number, repositoryId: id, headSha: head, baseSha: base, baseRef: "develop" } }),
-      evaluate: () => ({ eligible: pass, reasonCode: pass ? "PASS" : "NEEDS_FIX",
-        conclusion: pass ? "success" : "failure", headSha: head, baseSha: base }),
-    }, number, head, () => "request fresh publication");
-  }
-  assert.equal(await replay(legacy), "request fresh publication");
-  assert.equal(await replay(legacy, history, false), null);
-  const oldPush = { ...legacy, event: "push", head_branch: "develop", head_sha: base, pull_requests: [] };
-  assert.equal(await replay(oldPush), "request fresh publication");
-  assert.equal(await replay({ ...oldPush, head_sha: HEAD }), null);
-  for (const change of [{ repository: { id: 9 } }, { head_repository: { id: 9 } }, { path: "unknown" },
-    { head_sha: HEAD }, { workflow_id: 1 }, { head_branch: "other" }, { pull_requests: [] },
-    { pull_requests: [...legacy.pull_requests, ...legacy.pull_requests] }, { conclusion: "startup_failure" },
-    { status: "in_progress" }]) assert.equal(await replay({ ...legacy, ...change }), null);
-  const another = { ...history[1], id: 1, description: history[1].description.replace("#352", "#353") };
-  assert.equal(await replay(legacy, [...history, another]), null);
-  console.log("Legacy wait migration verified", legacy.html_url);
   // The non-enforcing probe closed neutral. The create and GET responses
   // were identical. Map only the isolated check name to the real context.
   const captured = receipts.pending.created_and_read;
@@ -823,7 +751,7 @@ function expectWaiting(reasonCode, options = {}) {
         completeAndVerify: async () => {},
       },
     });
-    assert.equal(independentGate.catchUpEligible(outcome, pending.head_sha, false), false);
+    assert.equal(outcome.result.eligible, false);
     return methods;
   };
   assert.deepEqual(await probe(pending, pending, true), ["POST", "GET", "GET", "pending"]);
@@ -1703,18 +1631,14 @@ function verifiedChain(overrides = {}) {
   return chain;
 }
 
-async function recoverySequence(scenario, current, restored, initialReason, denied) {
+async function publicationSequence(scenario, current, passing, initialReason, denied) {
   const { pr } = current;
   const history = [];
   const actor = { id: 41898282, login: "github-actions[bot]" };
-  let check, prior;
-  let writer = {};
-  const sibling = scenario.startsWith("closed owner");
-  const abandoned = scenario === "abandoned start" || sibling;
-  let ownerState = "closed";
+  let check;
+  const abandoned = scenario.startsWith("abandoned");
   let run = 70;
-  // Lose evidence before the second snapshot or after publication. Keep
-  // the head, base, CI and signed records unchanged as the proof returns.
+  // Simulate evidence disappearing before the second snapshot or after publication.
   let greenReads = initialReason === "CONCURRENT_STATE_CHANGE" ? 1 : initialReason === "POST_PUBLISH_STATE_CHANGE" ? 2 : 0;
   let dropped = 0;
   const attempts = [];
@@ -1724,28 +1648,7 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     if (scenario === "first read" && reads === 1 || scenario === "second read" && reads === 2) {
       throw new Error("GitHub temporarily unavailable");
     }
-    return greenReads-- > 0 ? restored : current;
-  };
-  const scheduled = {
-    repository: REPOSITORY, repositoryId: pr.repositoryId, evaluate: evaluateGate, loadState: read,
-    listCheckRuns: async () => prior ? [prior, check] : [check],
-    list: async path => path.endsWith("/status") ? history.slice(0, 1) : history,
-    get: async path => {
-      if (path === "/actions/runs/70" || path === "/actions/runs/71") return {
-        id: Number(path.split("/").pop()), repository: { id: pr.repositoryId }, status: "completed",
-        html_url: `https://github.com/${REPOSITORY}${path}`, path: ".github/workflows/independent-review-gate.yml",
-        head_branch: "main", event: "issue_comment", ...writer,
-      };
-      if (prior && path === `/check-runs/${prior.id}`) return prior;
-      if (path === `/check-runs/${check.id}`) return check;
-      if (path === "/pulls/101") return {
-        number: 101, state: ownerState, head: { sha: HEAD, repo: { id: pr.repositoryId } },
-        base: { ref: pr.baseRef, sha: BASE, repo: { id: pr.repositoryId } },
-      };
-      assert.equal(path, `/pulls/${pr.number}`);
-      return { number: pr.number, state: "open", draft: false, labels: [{ name: "ready-for-gate" }],
-        head: { sha: HEAD, repo: { id: pr.repositoryId } }, base: { ref: pr.baseRef, sha: BASE, repo: { id: pr.repositoryId } } };
-    },
+    return greenReads-- > 0 ? passing : current;
   };
   const publish = () => independentGate.runGateForPullRequest({
     prNumber: pr.number, initial: pr, runId: run, runUrl: `https://github.com/${REPOSITORY}/actions/runs/${run}`,
@@ -1793,7 +1696,7 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     },
   });
   const first = await publish();
-  assert.equal(independentGate.catchUpEligible(first, HEAD, false), initialReason === "PASS");
+  assert.equal(first.result.eligible, initialReason === "PASS");
   if (scenario.endsWith("readback") || scenario === "lost denial") assert.ok(first.error);
   if (scenario === "clinical PATCH always lost") {
     const denial = evaluateGate(current);
@@ -1803,7 +1706,6 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     assert.equal(check.status, "in_progress");
     assert.equal(history[0].state, "failure");
     assert.equal(history[0].description, `NEEDS_FIX ${denial.fingerprint}`);
-    assert.equal(await reconcileScheduled(scheduled, pr.number, HEAD, publish), null);
     return;
   }
   const output = JSON.parse(check.output.text);
@@ -1832,207 +1734,73 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     assert.equal(history.length, 2, "one pending and one delivered denial");
     assert.deepEqual(history[0], { ...independentGate.authorizationStatusPayload(denial, check), id: 2, creator: actor });
   }
-  const retry = () => reconcileScheduled(scheduled, pr.number, HEAD, publish);
-  if (initialReason === "PASS") {
-    const rules = [{ type: "required_status_checks", parameters: { strict_required_status_checks_policy: true,
-      required_status_checks: [{ context: independentGate.ENFORCEMENT_CONTEXT, integration_id: CI_APP_ID }] } }];
-    const decision = () => evaluateAutoMerge({ pr, gateResult: evaluateGate(current), checkRuns: [prior, check],
-      commitStatuses: history, branchRules: rules, expectedGateAppId: CI_APP_ID });
-    if (sibling) {
-      // PR 101 was approved while open, then closed on the same commit.
-      const old = evaluateGate(gateFixture({ pr: { number: 101 } }));
-      assert.equal(old.reasonCode, "PASS");
-      check = { ...check, ...checkCompletionPayload(old, 101, REPOSITORY) };
-      Object.assign(history[0], independentGate.authorizationStatusPayload(old, check));
-      history[1].description = history[1].description.replace("#99", "#101");
-    }
-    prior = check;
-    run++;
-    assert.match((await publish()).error.message, /pending (lost|unreadable)/);
-    if (scenario === "unreadable start") assert.equal(history[0].state, "pending");
-    else assert.equal(history[0].target_url, prior.html_url);
-    if (sibling && scenario !== "closed owner replacement") {
-      Object.assign(check, independentGate.pendingCheckPayload(REPOSITORY, 101, HEAD, run, history[0].id));
-      if (scenario === "closed owner pending") {
-        const payload = independentGate.pendingAuthorizationStatusPayload(
-          `https://github.com/${REPOSITORY}/actions/runs/${run}`, 101, run, check.id);
-        history.unshift({ ...payload, creator: actor, id: history.length + 1 });
-      }
-    }
-    if (abandoned) {
-      assert.equal(check.status, "in_progress");
-      assert.equal(check.conclusion, null);
-      assert.equal(attempts.length, 1);
-      assert.equal(JSON.parse(check.output.text).previous_status, 2);
-    } else assert.equal(check.conclusion, "failure");
-    const [blocked] = await runAutoMerge({ env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, api: {
-      findPullNumbers: async () => [pr.number], loadGateState: read, listCheckRuns: scheduled.listCheckRuns,
-      listCommitStatuses: async () => history, getBranchRules: async () => rules,
-      merge: () => assert.fail("stale pair cannot merge"),
-    } });
-    assert.equal(blocked.reasonCode, "GATE_CHECK_NOT_SUCCESS");
-    run++;
-    current = denied;
-    assert.equal(await retry(), null, "a signed denial must prevent retry");
-    current = restored;
-    const interruption = check;
-    for (const bad of [{ app: null }, { external_id: "unbound" }, { output: checkCompletionPayload(evaluateGate(denied), pr.number, REPOSITORY).output }]) {
-      check = { ...interruption, ...bad };
-      assert.equal(await retry(), null, "uncertain evidence must not reauthorize");
-    }
-    check = interruption;
-    if (sibling) {
-      ownerState = "open";
-      assert.equal(await retry(), null, "the prior owner must still be closed");
-      ownerState = "closed";
-      current = { ...restored, reviews: restored.reviews.slice(0, 1) };
-      assert.equal(await retry(), null, "the new owner needs both signatures");
-      current = restored;
-    }
-    if (abandoned) {
-      for (writer of [{ status: "in_progress" }, { path: "unknown" }, { head_branch: "develop" },
-        { repository: { id: 0 } }, { event: "pull_request" }, { id: 72 }]) assert.equal(await retry(), null);
-      writer = {};
-      const original = check.output.text;
-      check.output.text = JSON.stringify({ ...JSON.parse(original), previous_status: 1 });
-      assert.equal(await retry(), null);
-      check.output.text = original;
-    }
-    const repaired = await retry();
-    assert.equal(independentGate.catchUpEligible(repaired, HEAD, false), true);
-    assert.equal(check.id, 72);
-    assert.equal(history[0].target_url, check.html_url);
-    assert.equal(independentGate.passOutputMatches(check, REPOSITORY, pr.number, repaired.result), true);
-    assert.equal(decision().ok, true);
-    assert.deepEqual(await retry(), { handoffOnly: true });
-    return;
-  }
-  if (scenario === "clinical denial") {
-    // Reproduce process death after the check completed but before the
-    // terminal status landed. No in-process exception handler ran.
-    const delivered = history.shift();
-    assert.equal(history[0].state, "pending");
-    current = restored;
-    const original = check;
-    assert.equal(await retry(), null, "a completed signed denial cannot be republished by the sweep");
-    assert.equal(check, original);
-    assert.equal(history.length, 1);
-    history.unshift(delivered);
-  }
-  if (scenario === "legacy wait") {
-    writer = { event: "pull_request_target", head_branch: "previous-topic", head_sha: HEAD,
-      head_repository: { id: pr.repositoryId }, workflow_id: 325360961, conclusion: "success",
-      pull_requests: [{ number: pr.number, head: { ref: "previous-topic", repo: { id: pr.repositoryId } },
-        base: { ref: pr.baseRef, repo: { id: pr.repositoryId } } }] };
-    history[1].description = history[1].description.replace(/ check [0-9]+$/, "");
-    const text = JSON.parse(check.output.text);
-    delete text.pull_request_url;
-    check.external_id = `radulator-clinical-gate/v1/${text.evaluation_fingerprint}`;
-    check.output.text = JSON.stringify(text);
-  }
-  const count = history.length;
-  run++;
-  if (scenario !== "lost denial") {
-    assert.equal(await retry(), null);
-    assert.equal(history.length, count, "unchanged waiting evidence is read-only");
-  } else {
-    assert.match(history[0].description, /^Publication interrupted/);
-    assert.equal(await retry(), null, "a failed status needs fresh signed evidence");
-    assert.equal(history.length, count);
-  }
-  current = restored;
-  if (initialReason === "NEEDS_FIX" || scenario === "invalid history") {
-    assert.equal(await retry(), null, "the scanner never rearms an authenticated denial");
-    return;
-  }
-  if (scenario === "legacy wait") {
-    history.push({ ...history[1], id: 0, description: history[1].description.replace("#99", "#101") });
-    assert.equal(await retry(), null, "ambiguous legacy ownership must not wake a writer");
-    history.pop();
-    const pending = history[0];
-    history[0] = { ...pending, state: "failure", description: pending.description.replace("MISSING_JUDGE_ROLE", "NEEDS_FIX") };
-    assert.equal(await retry(), null, "a terminal denial is not a legacy wait");
-    history[0] = pending;
-  }
-  if (initialReason === "EVALUATION_ERROR") {
-    const stored = check.output.text;
-    for (const change of [{ run: "71" }, { previous_status: 2 }, { pending_status: 2 }]) {
-      check.output.text = JSON.stringify({ ...output, interruption: { ...output.interruption, ...change } });
-      assert.equal(await retry(), null, "the interruption must bind this writer and status history");
-    }
-    check.output.text = stored;
-    assert.equal(history.length, count);
+  if (scenario === "lost denial") assert.match(history[0].description, /^Publication interrupted/);
+  if (scenario === "wait readback" || scenario === "denial readback") {
+    assert.equal(history.length, 2, "a delivered decision survives a readback error");
+    assert.equal(history[0].state, scenario === "wait readback" ? "pending" : "failure");
+    assert.equal(history[0].description, `${initialReason} ${output.evaluation_fingerprint}`);
   }
   if (scenario === "lost revocation") {
     assert.ok(first.error && first.publicationError);
     assert.equal(dropped, 2);
-    assert.equal(check.conclusion, "failure");
     assert.equal(history[0].state, "success");
     assert.equal(history[0].target_url, check.html_url);
-    current = denied;
-    assert.equal(evaluateGate(current).reasonCode, "NEEDS_FIX");
-    assert.equal(await retry(), null);
-    current = restored;
-    const original = check.output.text;
-    const receipt = JSON.parse(original);
-    for (const invalid of [{ revoked_pass: null }, { revoked_pass: { ...receipt.revoked_pass, run: "71" } },
-      { revoked_pass: { ...receipt.revoked_pass, fingerprint: "0".repeat(64) } }, { reason_code: "NEEDS_FIX" },
-      { eligible: true }, { head_sha: BASE }, { evaluation_fingerprint: "0".repeat(64) }]) {
-      check.output.text = JSON.stringify({ ...receipt, ...invalid });
-      assert.equal(await retry(), null);
-    }
-    check.output.text = original;
-    assert.equal(history.length, count);
+    assert.equal(check.conclusion, "failure");
+    assert.equal(output.revoked_pass.fingerprint, evaluateGate(passing).fingerprint);
   }
-  if (scenario.endsWith("_STATE_CHANGE")) {
-    const original = check;
-    for (const invalid of [{ head_sha: BASE }, { external_id: check.external_id.replace(`/${pr.number}/`, "/101/") },
-      { output: { text: "malformed" } }]) {
-      check = { ...original, ...invalid };
-      assert.equal(await retry(), null);
-    }
-    check = original;
-    current = { ...restored, reviews: restored.reviews.slice(0, 1) };
-    assert.equal(await retry(), null);
-    current = restored;
-    assert.equal(history.length, count);
-  }
-  const recovered = await retry();
-  if (scenario === "lost revocation") assert.equal(check.id, 71, "must publish a new verified check before handoff");
-  assert.ok(recovered && !recovered.handoffOnly, "recovery must publish before handoff");
-  assert.equal(independentGate.catchUpEligible(recovered, HEAD, false), true);
-  assert.equal(independentGate.passOutputMatches(check, REPOSITORY, pr.number, recovered.result), true);
-  assert.equal(history[0].target_url, check.html_url);
-  assert.equal(history[0].state, "success");
-  assert.equal(check.conclusion, "success");
-  const writes = history.length;
-  assert.deepEqual(await retry(), { handoffOnly: true });
-  assert.equal(history.length, writes);
+  if (initialReason !== "PASS") return;
 
-  if (scenario !== "missing signature") return;
-  // Close with and without a delivered lifecycle signal. Neither receipt
-  // belongs to the still-open PR even though its signed state is unchanged.
-  for (const state of ["closed", "open"]) {
-    const oldId = check.id;
-    const closed = evaluateGate(gateFixture({ pr: { number: 101, state }, reviews: [] }));
-    assert.equal(closed.reasonCode, state === "closed" ? "PR_NOT_OPEN_READY" : "MISSING_JUDGE_ROLE");
-    const start = history.length;
-    const retiredUrl = `https://github.com/${REPOSITORY}/runs/900`;
-    check = { ...check, id: 900, html_url: retiredUrl, details_url: retiredUrl,
-      ...checkCompletionPayload(closed, 101, REPOSITORY) };
-    history.unshift({ ...independentGate.authorizationStatusPayload(closed, check), id: start + 1, creator: actor });
-    run++;
-    current = { ...restored, reviews: restored.reviews.slice(0, 1) };
-    assert.equal(await retry(), null, "a stale approval is not reused");
-    current = restored;
-    const replacement = await retry();
-    assert.equal(independentGate.catchUpEligible(replacement, HEAD, false), true);
-    assert.equal(history.length, start + 3);
-    assert.notEqual(check.id, oldId);
-    assert.equal(independentGate.passOutputMatches(check, REPOSITORY, pr.number, replacement.result), true);
-    assert.equal(history[0].target_url, check.html_url);
-    assert.deepEqual(await retry(), { handoffOnly: true });
+  // At cutover a legacy check and status can still say PASS for this
+  // exact state. Neither can stand in for a fresh PR-bound publication.
+  history[1].description = `Evaluating exact state for PR #${pr.number} in run ${run}`;
+  const legacyStatuses = history.slice();
+  delete output.pull_request_url;
+  const legacy = { ...check, external_id: `radulator-clinical-gate/v1/${first.result.fingerprint}`,
+    output: { ...check.output, text: JSON.stringify(output) } };
+  const rules = [{ type: "required_status_checks", parameters: { strict_required_status_checks_policy: true,
+    required_status_checks: [{ context: independentGate.ENFORCEMENT_CONTEXT, integration_id: CI_APP_ID }] } }];
+  const decision = (checkRuns, commitStatuses = history) => evaluateAutoMerge({
+    pr, gateResult: evaluateGate(current), checkRuns, commitStatuses, branchRules: rules, expectedGateAppId: CI_APP_ID,
+  });
+  assert.equal(decision([legacy]).reasonCode, "GATE_CHECK_FINGERPRINT_MISMATCH");
+
+  run++;
+  assert.match((await publish()).error.message, /pending (lost|unreadable)/);
+  if (scenario === "unreadable start") assert.equal(history[0].state, "pending");
+  else assert.equal(history[0].target_url, legacy.html_url);
+  if (abandoned) {
+    assert.equal(check.status, "in_progress");
+    assert.equal(check.conclusion, null);
+    assert.equal(JSON.parse(check.output.text).previous_status, 2);
+  } else assert.equal(check.conclusion, "failure");
+  const interrupted = check;
+  const [blocked] = await runAutoMerge({ env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, api: {
+    findPullNumbers: async () => [pr.number], loadGateState: read, listCheckRuns: async () => [legacy, interrupted],
+    listCommitStatuses: async () => history, getBranchRules: async () => rules,
+    merge: () => assert.fail("stale pair cannot merge"),
+  } });
+  assert.equal(blocked.reasonCode, "GATE_CHECK_NOT_SUCCESS");
+
+  // The next normal event reads the current signatures on the same head.
+  run++;
+  if (scenario === "abandoned before denial") current = denied;
+  const next = await publish();
+  assert.equal(next.error, null);
+  assert.equal(check.id, 72);
+  assert.equal(history[0].target_url, check.html_url);
+  const checks = [legacy, interrupted, check];
+  if (current === denied) {
+    assert.equal(next.result.reasonCode, "NEEDS_FIX");
+    assert.equal(check.conclusion, "failure");
+    assert.equal(history[0].state, "failure");
+    assert.equal(decision(checks).reasonCode, "LIVE_GATE_NOT_PASSING");
+    return;
   }
+  assert.equal(next.result.reasonCode, "PASS");
+  assert.equal(history[0].state, "success");
+  assert.equal(decision(checks, history.slice(1)).reasonCode, "GATE_AUTHORIZATION_STATUS_NOT_SUCCESS");
+  assert.equal(decision(checks, legacyStatuses).reasonCode, "GATE_AUTHORIZATION_STATUS_CHECK_LINK_MISMATCH");
+  assert.equal(decision(checks).reasonCode, "MERGE_AUTHORIZED");
 }
 
 function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionChain = verifiedChain(), pr = {} } = {}) {
@@ -2050,7 +1818,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   const develop = "d".repeat(40);
   const commit = { sha: develop, parents: [{ sha: BASE }] };
   const load = async mode => {
-    clearPromotionChainCache(); // independent scheduled process
+    clearPromotionChainCache(); // separate workflow run
     let reads = 0;
     const query = {
       repository: REPOSITORY, mainSha: BASE, promotionHeadSha: HEAD, publicKeys: PUBLIC_KEYS,
@@ -2092,15 +1860,15 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     new Response(JSON.stringify({ message: "You have exceeded a secondary rate limit." }), { status: 403 }),
   ]) {
     const state = { ...restored, promotionChain: await load(response) };
-    await recoverySequence("interrupted ancestry", state, restored, "PROMOTION_READ_UNAVAILABLE");
+    await publicationSequence("interrupted ancestry", state, restored, "PROMOTION_READ_UNAVAILABLE");
   }
   for (const denial of ["invalid",
     new Response(JSON.stringify({ message: "Resource not accessible by integration" }),
       { status: 403, headers: { "x-ratelimit-remaining": "10", "x-ratelimit-reset": "1797053000" } }),
   ]) {
     const state = { ...restored, promotionChain: await load(denial) };
-    await recoverySequence("invalid history", state, restored, "CHAIN_ALIGNMENT_UNVERIFIED");
-    if (denial === "invalid") await recoverySequence("CONCURRENT_STATE_CHANGE", state, restored, "CONCURRENT_STATE_CHANGE");
+    await publicationSequence("invalid history", state, restored, "CHAIN_ALIGNMENT_UNVERIFIED");
+    if (denial === "invalid") await publicationSequence("CONCURRENT_STATE_CHANGE", state, restored, "CONCURRENT_STATE_CHANGE");
   }
   clearPromotionChainCache();
 }

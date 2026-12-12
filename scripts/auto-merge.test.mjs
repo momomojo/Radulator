@@ -429,15 +429,8 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(dry[0].dryRun, true);
   assert.equal(calls.length, 0);
 
-  const [staleRepair] = await runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "true", CATCH_UP_HEAD: BASE },
-    api, evaluateGateImpl, fingerprintImpl,
-  });
-  assert.equal(staleRepair.reasonCode, "CONCURRENT_GATE_STATE_CHANGE");
-  assert.equal(calls.length, 0, "a scheduled handoff cannot authorize the next head");
-
   const live = await runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "true", CATCH_UP_HEAD: HEAD },
+    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
     api,
     evaluateGateImpl,
     fingerprintImpl,

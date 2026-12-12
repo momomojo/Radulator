@@ -3,14 +3,12 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { assertWriterRevision } from "./independent-review-gate.mjs";
 
-// No API client or token. Exercise the real jobs at cutover and before
-// scheduled repairs. The runner checkout is disposable.
+// Exercise both protected jobs at cutover without a token or an API client.
 const job = process.argv[2];
 const env = process.env;
 assert.ok(job === "evaluate" || job === "merge");
-const caller = env.GITHUB_EVENT_NAME === "schedule" ? "clinical-authorization-catch-up" : "independent-review-gate";
-assert.ok(["schedule", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME));
-assert.equal(env.GITHUB_WORKFLOW_REF, `${env.GITHUB_REPOSITORY}/.github/workflows/${caller}.yml@refs/heads/main`);
+assert.equal(env.GITHUB_EVENT_NAME, "workflow_dispatch");
+assert.equal(env.GITHUB_WORKFLOW_REF, `${env.GITHUB_REPOSITORY}/.github/workflows/independent-review-gate.yml@refs/heads/main`);
 assert.ok(!env.GITHUB_TOKEN);
 assertWriterRevision(job, env);
 

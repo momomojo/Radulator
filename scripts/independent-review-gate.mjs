@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { appendFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { alignmentMatches, isDevelopAlignment, loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
@@ -696,7 +695,7 @@ export function checkRunsPath(owner, repo, headSha) {
   return `/repos/${owner}/${repo}/commits/${headSha}/check-runs?filter=all`;
 }
 
-// The sweep and the merger must consider the same check, even when
+// Require the latest check in the merge controller, even when
 // a newer writer failed before it could replace an old green status.
 export function currentGateCheck(checks, head) {
   const exact = (checks || []).filter(check => check.name === REQUIRED_CONTEXT && check.head_sha === head);
@@ -1290,21 +1289,12 @@ export async function findPullNumbers(token, owner, repo, env = process.env) {
   return [...new Set(pulls.filter((pr) => pr.state === "open" && ALLOWED_BASE_REFS.has(pr.base.ref)).map((pr) => pr.number))];
 }
 
-// Only a completed and verified publication may wake the protected merger.
-// The merger still loads the current head, gate, signatures and CI independently.
-export function catchUpEligible(outcome, expectedHead, dryRun) {
-  const { result, error, publicationError } = outcome;
-  return !dryRun && !error && !publicationError && sha(expectedHead) &&
-    result.headSha === expectedHead && result.eligible === true &&
-    result.conclusion === "success" && result.reasonCode === "PASS";
-}
-
 // A queued workflow from before rollout can check out a newer main. Do not
 // let an old definition run the new writer outside its concurrency groups.
 // Local reusable workflows share the protected caller's immutable revision.
 export function assertWriterRevision(job, env) {
   const group = job === "evaluate" ? "radulator-clinical-authorization-publication" : "pages";
-  const callers = ["independent-review-gate", "clinical-authorization-catch-up"];
+  const callers = ["independent-review-gate"];
   if (job === "merge") callers.push("auto-merge");
   const expectedRef = (name) => `${env.GITHUB_REPOSITORY}/.github/workflows/${name}.yml@refs/heads/main`;
   if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_JOB !== job || env.RADULATOR_WRITE_GROUP !== group ||
@@ -1338,19 +1328,14 @@ async function run() {
 
   for (const prNumber of prNumbers) {
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
-    const catchUp = process.env.GITHUB_EVENT_NAME === "schedule" || process.argv.includes("--catch-up-pass");
-    const publish = () => runGateForPullRequest({
+    const outcome = await runGateForPullRequest({
       prNumber,
       initial,
       runId,
       runUrl,
       dryRun,
       api: {
-        loadState: async () => {
-          const state = await loadGateState(token, owner, repo, prNumber, config);
-          if (catchUp && state.pr.headSha !== initial.headSha) throw new Error("Catch-up head changed during publication.");
-          return state;
-        },
+        loadState: () => loadGateState(token, owner, repo, prNumber, config),
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
         listStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
         createCheck: (headSha, previous) => createAndVerifyPendingCheck(token, repository,
@@ -1358,19 +1343,6 @@ async function run() {
         completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result, prNumber),
       },
     });
-    let outcome;
-    if (catchUp) {
-      const { catchUpApi, reconcileScheduled } = await import("./independent-review-gate-catch-up.mjs");
-      if (!sha(process.env.CATCH_UP_HEAD || "") || process.env.CATCH_UP_HEAD !== initial.headSha) continue;
-      outcome = await reconcileScheduled(catchUpApi(process.env), prNumber, initial.headSha, publish);
-      if (!outcome) continue;
-      if (outcome.handoffOnly) {
-        if (!dryRun) await appendFile(process.env.GITHUB_OUTPUT, "catch_up_eligible=true\n");
-        continue;
-      }
-    } else {
-      outcome = await publish();
-    }
     const { result } = outcome;
     const output = {
       pr: prNumber,
@@ -1390,9 +1362,6 @@ async function run() {
       }));
       process.exitCode = 1;
     } else {
-      if (catchUp && catchUpEligible(outcome, process.env.CATCH_UP_HEAD, dryRun)) {
-        await appendFile(process.env.GITHUB_OUTPUT, "catch_up_eligible=true\n");
-      }
       console.log(JSON.stringify(output));
     }
   }

@@ -190,10 +190,6 @@ export async function runAutoMerge({
 
   for (const prNumber of prNumbers) {
     const before = await client.loadGateState(prNumber);
-    if (env.CATCH_UP_HEAD && before.pr.headSha !== env.CATCH_UP_HEAD) {
-      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "The scheduled publication was for an earlier PR head."));
-      continue;
-    }
     const beforeFingerprint = fingerprintImpl(before);
     const current = await client.loadGateState(prNumber);
     const currentFingerprint = fingerprintImpl(current);

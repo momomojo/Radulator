@@ -3,20 +3,6 @@ name: Clinical Release Exact-Head Gate
 on:
   # Always proof-only, even after the normal writers have been activated.
   workflow_dispatch:
-  workflow_call:
-    outputs:
-      proven_sha:
-        value: ${{ jobs.reconcile-merge.outputs.proven_sha }}
-    inputs:
-      guard_only:
-        type: boolean
-        default: false
-      catch_up_pr:
-        type: number
-        required: true
-      catch_up_head:
-        type: string
-        required: true
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
@@ -38,11 +24,6 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' && vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' &&
       (github.event_name == 'workflow_dispatch' || vars.RADULATOR_CUTOVER_357 == 'drained-and-proven') &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'schedule' && inputs.guard_only && inputs.catch_up_pr == 0 && inputs.catch_up_head == github.sha) ||
-       (github.event_name == 'schedule' && !inputs.guard_only && inputs.catch_up_pr > 0 && inputs.catch_up_head != '') ||
-        (!inputs.catch_up_pr && !inputs.catch_up_head &&
-          (github.event_name == 'issue_comment' || github.event_name == 'push' || github.event_name == 'workflow_run'))) &&
       (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
       (github.event_name != 'workflow_run' ||
         (github.event.workflow_run.repository.id == github.event.repository.id &&
@@ -50,8 +31,7 @@ jobs:
            (github.event.workflow_run.path == '.github/workflows/e2e-tests.yml' && github.event.workflow_run.workflow_id == fromJSON(vars.RADULATOR_E2E_WORKFLOW_ID || '0')))))
     outputs:
       proven_sha: ${{ steps.guard.outputs.proven_sha }}
-      catch_up_eligible: ${{ steps.gate.outputs.catch_up_eligible }}
-      pr_number: ${{ inputs.catch_up_pr || steps.signal.outputs.pr_number || github.event.issue.number || '0' }}
+      pr_number: ${{ steps.signal.outputs.pr_number || github.event.issue.number || '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -64,7 +44,7 @@ jobs:
       deployments: read
     env:
       RADULATOR_WRITE_GROUP: radulator-clinical-authorization-publication
-      GITHUB_TOKEN: ${{ !inputs.guard_only && github.event_name != 'workflow_dispatch' && github.token || '' }}
+      GITHUB_TOKEN: ${{ github.event_name != 'workflow_dispatch' && github.token || '' }}
       RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
       RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
       RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
@@ -75,7 +55,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: ${{ (inputs.guard_only || github.event_name == 'workflow_dispatch') && 2 || 1 }}
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && 2 || 1 }}
           ref: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
 
       - name: Resolve the lifecycle signal using GitHub's PR association
@@ -86,16 +66,14 @@ jobs:
         run: node scripts/independent-review-gate-pr-signal.mjs
 
       - name: Verify the evaluate guard without release writes
-        if: inputs.guard_only || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         id: guard
         run: node scripts/independent-review-gate-writer-proof.mjs evaluate
 
       - name: Evaluate exact-head risk and judge quorum
-        id: gate
-        if: ${{ !inputs.guard_only && github.event_name != 'workflow_dispatch' && (github.event.workflow_run.path != '.github/workflows/pr-lifecycle-signal.yml' || steps.signal.outputs.pr_number != '0') }}
+        if: ${{ github.event_name != 'workflow_dispatch' && (github.event.workflow_run.path != '.github/workflows/pr-lifecycle-signal.yml' || steps.signal.outputs.pr_number != '0') }}
         env:
-          CATCH_UP_HEAD: ${{ inputs.catch_up_head || '' }}
-          PR_NUMBER: ${{ inputs.catch_up_pr || steps.signal.outputs.pr_number || github.event.issue.number || 0 }}
+          PR_NUMBER: ${{ steps.signal.outputs.pr_number || github.event.issue.number || 0 }}
         run: node scripts/independent-review-gate.mjs
 
   reconcile-merge:
@@ -103,8 +81,6 @@ jobs:
     if: >-
       needs.evaluate.result == 'success' &&
       (github.event_name != 'workflow_dispatch' || needs.evaluate.outputs.proven_sha == github.sha) &&
-      (github.event_name != 'schedule' || needs.evaluate.outputs.catch_up_eligible == 'true' ||
-        (inputs.guard_only && needs.evaluate.outputs.proven_sha == github.sha)) &&
       (github.event.workflow_run.path != '.github/workflows/pr-lifecycle-signal.yml' || needs.evaluate.outputs.pr_number != '0')
     permissions:
       contents: write
@@ -116,8 +92,7 @@ jobs:
       deployments: read
     uses: ./.github/workflows/auto-merge.yml
     with:
-      guard_only: ${{ inputs.guard_only || github.event_name == 'workflow_dispatch' }}
+      guard_only: ${{ github.event_name == 'workflow_dispatch' }}
       pr_number: ${{ fromJSON(needs.evaluate.outputs.pr_number) }}
-      catch_up_head: ${{ inputs.catch_up_head || '' }}
       base_ref: ${{ github.event_name == 'push' && github.ref_name || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop' && 'develop') || '' }}
       check_suite_head_sha: ${{ github.event.workflow_run.path == '.github/workflows/e2e-tests.yml' && github.event.workflow_run.head_sha || '' }}

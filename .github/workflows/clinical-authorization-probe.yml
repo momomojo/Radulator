@@ -2,10 +2,10 @@ name: Check authorization inputs without publishing
 on:
   workflow_call:
     inputs:
-      catch_up_pr:
+      pr_number:
         type: number
         required: true
-      catch_up_head:
+      pr_head_sha:
         type: string
         required: true
 
@@ -21,8 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      PR_NUMBER: ${{ inputs.catch_up_pr }}
-      CATCH_UP_HEAD: ${{ inputs.catch_up_head }}
+      PR_NUMBER: ${{ inputs.pr_number }}
+      PR_HEAD_SHA: ${{ inputs.pr_head_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,7 +32,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/independent-review-gate-rehearsal.mjs
-      - name: Exercise recovery and protected merge decisions offline
+      - name: Exercise gate and protected merge decisions offline
         run: |
-          node scripts/independent-review-gate-catch-up.test.mjs
+          node scripts/independent-review-gate.test.mjs
           node scripts/auto-merge.test.mjs
