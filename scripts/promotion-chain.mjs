@@ -778,7 +778,13 @@ function verifyLimits(entries, policy) {
   }
 }
 
-export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY } = {}) {
+export function verifyPromotionChain(options = {}) {
+  return verifyChain(options, false);
+}
+
+// History-only admission has no production candidate. It requires every
+// signed constituent but does not decide whether a batch may ship.
+function verifyChain({ facts, publicKeys, policy = BATCH_POLICY }, admission) {
   const entries = [];
   let alignment = null;
   let topologyVerified = false;
@@ -854,8 +860,8 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
         mergeBaseSha: identity.S0,
       });
     }
-    // 5. Batch limits.
-    verifyLimits(entries, policy);
+    // 5. Batch limits. A promotion always uses the production policy.
+    if (identity.P || !admission) verifyLimits(entries, policy);
     outcome = { ok: true, reasonCode: "CHAIN_VERIFIED", summary: `${entries.length} controller merges verified.`, failure: null };
   } catch (error) {
     const known = error instanceof ChainFailure;
@@ -1258,21 +1264,33 @@ export function loadPromotionChainFacts(api, {
 // Loads and verifies; a loading error becomes a not-ok chain (CHAIN_EVIDENCE_UNAVAILABLE) instead of
 // an exception. Never reuse a mutable alignment receipt from an earlier successful read. A
 // failed proof remains blocked for the run, including throttled reads.
-export async function loadPromotionChain({ api, repository, mainSha, developSha = null, promotionHeadSha = null, publicKeys, policy = BATCH_POLICY }) {
-  const key = canonicalJson([repository, mainSha, developSha, promotionHeadSha, digest(publicKeys || {}), policy]);
+export async function loadPromotionChain(options) {
+  return loadChain(options, false);
+}
+
+export function loadDevelopHistory({ api, repository, mainSha, developSha, publicKeys }) {
+  return loadChain({
+    api, repository, mainSha, developSha, publicKeys,
+    policy: { ...BATCH_POLICY, maxChainCommits: MAX_ANCESTRY_COMMITS },
+  }, true);
+}
+
+async function loadChain({ api, repository, mainSha, developSha = null, promotionHeadSha = null, publicKeys, policy = BATCH_POLICY }, admission) {
+  const key = canonicalJson([repository, mainSha, developSha, promotionHeadSha, digest(publicKeys || {}), policy, admission]);
   const previous = chainCache.get(key);
   const snapshot = (async () => {
     try {
       const prior = await previous;
       // Feature admission also depends on ordinary signed squashes if they
       // cancel each other out. Promotions retain their own full batch review.
-      const recheckEntries = !promotionHeadSha && prior?.ok;
+      if (admission && prior && !prior.ok && prior.reasonCode !== "NOTHING_TO_RELEASE") return prior;
+      const recheckEntries = admission && prior?.ok;
       if (prior && (!prior.topologyVerified || !(prior.alignment || recheckEntries))) return prior;
       const facts = await loadPromotionChainFacts(api, {
         repository, mainSha, developSha, promotionHeadSha,
         maxChainCommits: policy?.maxChainCommits ?? BATCH_POLICY.maxChainCommits,
       });
-      if (!prior) return verifyPromotionChain({ facts, publicKeys, policy });
+      if (!prior) return verifyChain({ facts, publicKeys, policy }, admission);
       const commits = { ...facts.commits };
       if (prior.alignment) {
         const { merge, pr, base } = prior.alignment;
@@ -1283,7 +1301,7 @@ export async function loadPromotionChain({ api, repository, mainSha, developSha 
           commits[squash] = await loadCommitFacts(api, `/repos/${repository}`, pr, base);
         }
       }
-      return verifyPromotionChain({ facts: { ...facts, commits }, publicKeys, policy });
+      return verifyChain({ facts: { ...facts, commits }, publicKeys, policy }, admission);
     } catch (error) {
       return unavailablePromotionChain({ repository, mainSha, developSha, promotionHeadSha, policy, error });
     }

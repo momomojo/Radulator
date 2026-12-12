@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { loadPromotionChain } from "./promotion-chain.mjs";
+import { loadDevelopHistory } from "./promotion-chain.mjs";
 import {
   DEPLOY_WORKFLOW_PATH,
   deploymentSourceRef,
@@ -245,7 +245,7 @@ export function alignmentMatches(pr, proof) {
 
 export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch, publicKeys = {}) {
   return {
-    getDevelopHistory: (mainSha, developSha) => loadPromotionChain({
+    getDevelopHistory: (mainSha, developSha) => loadDevelopHistory({
       api: { request, paged }, repository: `${owner}/${repo}`, mainSha, developSha, publicKeys,
     }),
     getCommit: (sha) => request(`/repos/${owner}/${repo}/git/commits/${sha}`),

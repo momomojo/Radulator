@@ -1031,7 +1031,7 @@ for (const [label, fingerprint] of [
 }
 
 // ---- A signed develop alignment is ancestry, followed by an ordinary feature promotion ------------
-function alignmentWorld({ hotfix = false, reverted = false } = {}) {
+function alignmentWorld({ hotfix = false, reverted = false, edits = 0 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "radulator-promotion-"));
   try {
     const git = (args, input) => execFileSync("git", args, { cwd: directory, input, encoding: "utf8" }).trim();
@@ -1055,7 +1055,21 @@ function alignmentWorld({ hotfix = false, reverted = false } = {}) {
     const featureHead = commit("Feature PR head", featureTree, aligned);
     const featureSquash = commit("Feature controller squash", featureTree, aligned);
     const main = hotfix ? commit("Later main hotfix", tree(deployedFile, ...hotfixFiles), production) : production;
-    const tip = reverted ? commit("Controller squash of revert", productionTree, featureSquash) : featureSquash;
+    let parent = featureSquash;
+    let latestFile = featureFile;
+    const fixes = Array.from({ length: edits }, (_, i) => {
+      latestFile = { ...featureFile, status: "modified", sha: git(["hash-object", "-w", "--stdin"], `fix-${i}`) };
+      const updatedTree = tree(deployedFile, latestFile);
+      const spec = entrySpec(1000 + i, {
+        start: minutes("2026-09-29T10:00:00Z", (i + 1) * 10),
+        labels: ["ready-for-gate", "release-remediation"], files: [latestFile],
+        head: commit("Fix PR head", updatedTree, parent),
+        squash: commit("Fix controller squash", updatedTree, parent), tree: updatedTree,
+      });
+      parent = spec.squash;
+      return spec;
+    });
+    const tip = reverted ? commit("Controller squash of revert", productionTree, parent) : parent;
     const promotion = commit("Next promotion", reverted ? git(["rev-parse", main + "^{tree}"]) :
       tree(deployedFile, featureFile, ...hotfixFiles), main, tip);
     const gitParents = (sha) => git(["show", "-s", "--format=%P", sha]).split(" ").map((parent) => ({ sha: parent }));
@@ -1083,11 +1097,11 @@ function alignmentWorld({ hotfix = false, reverted = false } = {}) {
       mainSha: main,
       mergeBaseSha: older,
       promotionSha: promotion,
-      entries: [alignmentSpec, featureSpec, ...(reverted ? [entrySpec(904, {
-        start: "2026-09-29T10:20:00Z",
+      entries: [alignmentSpec, featureSpec, ...fixes, ...(reverted ? [entrySpec(904, {
+        start: minutes("2026-09-29T10:20:00Z", edits * 10),
         labels: ["ready-for-gate", "release-remediation"],
-        files: [{ ...featureFile, status: "removed", additions: 0, deletions: 1 }],
-        head: commit("Revert PR head", productionTree, featureSquash), squash: tip, tree: productionTree,
+        files: [{ ...latestFile, status: "removed", additions: 0, deletions: 1 }],
+        head: commit("Revert PR head", productionTree, parent), squash: tip, tree: productionTree,
       })] : [])],
       developFiles: reverted ? [] : [featureFile],
       mainDriftFiles: hotfixFiles,
@@ -1156,17 +1170,25 @@ function evaluateAlignmentPromotion(...args) {
 
 // One mutable alignment receipt is required both for admitting the next
 // feature and for promoting it. The Git objects never change in these runs.
-for (const [hotfix, lostReview] of [[false, 901], [true, 901], [false, 902], [true, 904]]) {
+for (const [hotfix, lostReview, edits = 0] of [
+  [false, 901], [true, 901], [false, 902], [true, 904],
+  [true, 1015, BATCH_POLICY.maxChainCommits - 1], // first over budget with feature and revert
+]) {
   clearPromotionChainCache();
   const reverted = lostReview !== 901;
-  const { M, S0, heads, responses, alignment } = alignmentWorld({ hotfix, reverted });
+  const fixture = alignmentWorld({ hotfix, reverted, edits });
+  const { M, S0, heads, responses, alignment } = fixture;
+  if (edits) {
+    assert.equal((await run(fixture)).chain.reasonCode, "CHAIN_TOO_LARGE", "no production policy change");
+    clearPromotionChainCache();
+  }
   const D = heads[reverted ? 904 : 901].squash;
   const source = fakeApi(responses);
   const api = {
     ...productionLaneApi("momomojo", "Radulator", source.request, source.paged, fetch, PUBLIC_KEYS),
     getRef: async name => ({ object: { sha: name === "main" ? M : D } }),
     getCommit: async sha => { assert.equal(sha, D); return { sha: D, tree: { sha: alignment.tree } }; },
-    compare: async () => ({ status: hotfix ? "diverged" : "behind", ahead_by: Number(hotfix), behind_by: reverted ? 4 : 2,
+    compare: async () => ({ status: hotfix ? "diverged" : "behind", ahead_by: Number(hotfix), behind_by: reverted ? 4 + edits : 2,
       merge_base_commit: { sha: S0, commit: { tree: { sha: alignment.tree } } } }),
     getDeployWorkflow: async () => ({ id: 10, path: ".github/workflows/deploy.yml", state: "active" }),
     listDeployRuns: async () => [{ id: 50, workflow_id: 10, path: ".github/workflows/deploy.yml", event: "push",
@@ -1180,7 +1202,14 @@ for (const [hotfix, lostReview] of [[false, 901], [true, 901], [false, 902], [tr
   assert.equal((await read()).reasonCode, "PRODUCTION_LANE_OPEN");
   feature.labels = ["release-remediation"];
   assert.equal((await read()).reasonCode, "PRODUCTION_LANE_OPEN");
+  if (edits) {
+    for (const pr of Object.keys(heads)) {
+      assert.equal(source.calls.filter(path => path === `${ROOT}/issues/${pr}/comments`).length, 2);
+    }
+  }
   responses[`${ROOT}/issues/${lostReview}/comments`].pop();
+  assert.equal((await read()).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
+  feature.labels = [];
   assert.equal((await read()).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
 }
 
