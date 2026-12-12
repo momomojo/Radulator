@@ -466,7 +466,7 @@ function expectWaiting(reasonCode, options = {}) {
           writes.push(next.state);
           if (next.state === "success") {
             return independentGate.publishAuthorizationStatus("test", "momomojo", "Radulator", HEAD, next, {
-              request: async () => status, list: async () => [{ ...status, id: 7002, state: "failure" }],
+              request: async () => status, list: async () => [{ ...status, id: 6999, state: "failure" }, status],
             });
           }
         },
@@ -486,10 +486,61 @@ function expectWaiting(reasonCode, options = {}) {
     assert.deepEqual(checks, decision === pass ? ["success", "failure"] : ["failure"]);
     assert.deepEqual(writes, superseded ? ["pending", "success"] : ["pending", "failure"]);
   }
+  // A verified PASS becomes stale after publication. A status outage
+  // must not suppress its revocation, or cause a blind second PATCH.
+  for (const mode of ["stale", "lost", "contradiction", "exhausted"]) {
+    const state = gateFixture();
+    const calls = [];
+    let id = check.id;
+    let reads = 0;
+    let statusFailures = 0;
+    let observations = 0;
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 46, runUrl: "https://github.com/test/run/46",
+      fingerprintImpl: s => s.snapshot,
+      evaluateGateImpl: () => pass,
+      api: {
+        loadState: async () => ({ ...state, snapshot: ++reads === 3 ? "changed" : "stable" }),
+        createCheck: async () => ({ ...pending, id: id++ }),
+        async publishStatus(_head, next) {
+          if (next.state === "failure") {
+            statusFailures++;
+            throw new Error("status unavailable");
+          }
+        },
+        async completeAndVerify(started, result, priorPass) {
+          const row = { ...started, ...checkCompletionPayload(result),
+            html_url: `https://github.com/${REPOSITORY}/runs/${started.id}` };
+          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started.id, result, {
+            priorPass, wait: async () => {},
+            async request(_auth, _path, options) {
+              if (options?.method === "PATCH") {
+                calls.push([started.id, result.conclusion]);
+                if (priorPass && mode === "lost") throw new Error("revocation lost");
+              } else if (priorPass) {
+                observations++;
+                if (mode === "contradiction") return { ...priorPass, external_id: "other" };
+                if (mode === "exhausted" || observations === 1) return priorPass;
+              }
+              return row;
+            },
+          });
+        },
+      },
+    });
+    assert.ok(outcome.error && outcome.publicationError && !outcome.result.eligible);
+    assert.ok(statusFailures > 0);
+    assert.equal(observations, { stale: 2, lost: 0, contradiction: 1, exhausted: 4 }[mode]);
+    const expected = [[5001, "success"], [5001, "failure"]];
+    if (mode !== "stale") expected.push([5002, "failure"]);
+    assert.deepEqual(calls, expected);
+  }
   await verify("status", [[status, status]], invalid);
   await verify("status", [[status, { ...status, id: 6999, created_at: "2026-08-23T20:11:01Z" }]], invalid);
   for (const context of [status.context, status.context.toUpperCase()]) {
-    await verify("status", [[status, { ...status, id: 7002, context, state: "failure" }]], /superseded|failed exact readback/i);
+    const other = { ...status, id: 6999, context, state: "failure" };
+    await verify("status", [[other, status]], /superseded/);
+    await verify("status", [[status, { ...other, id: 7002 }]], status);
   }
 }
 

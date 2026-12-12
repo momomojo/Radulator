@@ -14,6 +14,7 @@ import {
   findPullNumbers,
   gateStateFingerprint,
   githubRequest,
+  latestAuthorizationStatus,
   loadGateState,
   paged,
   REQUIRED_CONTEXT,
@@ -35,11 +36,6 @@ function blocked(reasonCode, summary) {
 
 function checkSort(left, right) {
   const time = Date.parse(right.completed_at || 0) - Date.parse(left.completed_at || 0);
-  return time || (right.id || 0) - (left.id || 0);
-}
-
-function statusSort(left, right) {
-  const time = Date.parse(right.created_at || 0) - Date.parse(left.created_at || 0);
   return time || (right.id || 0) - (left.id || 0);
 }
 
@@ -206,14 +202,13 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
   if (current.external_id !== `radulator-clinical-gate/v1/${gateResult.fingerprint}`) {
     return blocked("GATE_CHECK_FINGERPRINT_MISMATCH", "Published check does not match the fresh gate evaluation fingerprint.");
   }
-  const authorization = (commitStatuses || [])
-    .filter((status) => status.context === ENFORCEMENT_CONTEXT)
-    .sort(statusSort)[0];
+  const authorization = latestAuthorizationStatus(commitStatuses || []);
   if (!authorization) {
-    return blocked("MISSING_GATE_AUTHORIZATION_STATUS", "No server-enforced clinical authorization status exists on the exact head.");
+    return blocked("MISSING_GATE_AUTHORIZATION_STATUS", "No unambiguous clinical authorization status exists on the exact head.");
   }
-  if (authorization.creator?.id !== ACTIONS_BOT_ID || authorization.creator?.login !== "github-actions[bot]") {
-    return blocked("GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH", "Clinical authorization status has the wrong publisher identity.");
+  if (authorization.context !== ENFORCEMENT_CONTEXT ||
+      authorization.creator?.id !== ACTIONS_BOT_ID || authorization.creator?.login !== "github-actions[bot]") {
+    return blocked("GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH", "Clinical authorization status has the wrong context or publisher.");
   }
   if (authorization.state !== "success") {
     return blocked("GATE_AUTHORIZATION_STATUS_NOT_SUCCESS", "Current clinical authorization status is not successful.");

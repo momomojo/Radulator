@@ -871,6 +871,24 @@ async function readPublished(read, message, wait = sleep) {
   throw new Error(message);
 }
 
+// GitHub lists statuses newest first. IDs identify records, not their
+// order. Equal-second timestamps must retain the server's order.
+// https://docs.github.com/en/rest/commits/statuses#list-commit-statuses-for-a-reference
+export function latestAuthorizationStatus(statuses) {
+  const seen = new Set();
+  let latest = null;
+  let previous = Infinity;
+  for (const row of statuses) {
+    if (row.context?.toLowerCase() !== ENFORCEMENT_CONTEXT.toLowerCase()) continue;
+    const time = Date.parse(row.created_at);
+    if (!positiveInteger(row.id) || seen.has(row.id) || !Number.isFinite(time) || time > previous) return null;
+    latest ??= row;
+    previous = time;
+    seen.add(row.id);
+  }
+  return latest;
+}
+
 export async function publishAuthorizationStatus(token, owner, repo, headSha, payload, api = null) {
   if (!owner || !repo || !sha(headSha)) throw new Error("Authorization status repository/head identity is malformed.");
   if (
@@ -895,16 +913,11 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
   const message = `Published authorization status ${created.id} failed exact readback verification.`;
   return readPublished(async () => {
     const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
-    const sameContext = statuses.filter(row => row.context?.toLowerCase() === payload.context.toLowerCase());
-    if (sameContext.some(row => !positiveInteger(row.id) || row.id > created.id)) {
-      throw new SupersededPublication(message + " A competing status superseded the publication.");
-    }
     const matches = statuses.filter(row => row.id === created.id);
     if (!matches.length) return null;
     const [row] = matches;
-    const published = Date.parse(row.created_at);
-    if (!Number.isFinite(published) || sameContext.some(other => !(Date.parse(other.created_at) <= published))) {
-      throw new SupersededPublication(message + " Ambiguous publication ordering.");
+    if (latestAuthorizationStatus(statuses) !== row) {
+      throw new SupersededPublication(message + " A competing or ambiguous status superseded the publication.");
     }
     if (matches.length !== 1 || row.url !== `https://api.github.com/repos/${owner}/${repo}/statuses/${headSha}` ||
         row.state !== payload.state || row.context !== payload.context || row.description !== payload.description ||
@@ -934,14 +947,18 @@ export async function runGateForPullRequest({
     headSha: initial.headSha,
     baseSha: initial.baseSha,
     check: null,
-    blockingCheck: false,
+    pass: null,
+    blockingAttempted: false,
+    blockingVerified: false,
   };
 
   async function beginPublication(headSha, baseSha) {
     active.headSha = headSha;
     active.baseSha = baseSha;
     active.check = null;
-    active.blockingCheck = false;
+    active.pass = null;
+    active.blockingAttempted = false;
+    active.blockingVerified = false;
     await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
     active.check = await api.createCheck(headSha);
     if (!active.check || active.check.head_sha !== headSha || !positiveInteger(active.check.id)) {
@@ -955,8 +972,10 @@ export async function runGateForPullRequest({
     }
     // Once a non-passing PATCH has been attempted, do not overwrite it
     // on ambiguous delivery. Error cleanup can still block the status.
-    active.blockingCheck = result.conclusion !== "success";
-    const verifiedCheck = await api.completeAndVerify(active.check, result);
+    active.blockingAttempted = result.conclusion !== "success";
+    const verifiedCheck = await api.completeAndVerify(active.check, result, active.pass);
+    if (active.blockingAttempted) active.blockingVerified = true;
+    else active.pass = verifiedCheck;
     await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
     return verifiedCheck;
   }
@@ -1019,18 +1038,31 @@ export async function runGateForPullRequest({
     if (!dryRun && active.check) {
       // A prior PASS must be revoked even if one API is unavailable.
       // Never replace the shared status after observing a competing writer.
-      const cleanup = await Promise.allSettled([
-        ...(active.blockingCheck ? [] : [api.completeAndVerify(active.check, result)]),
-        ...(error instanceof SupersededPublication ? [] :
-          [api.publishStatus(active.headSha, authorizationStatusPayload(result, active.check))]),
+      const [check, status] = await Promise.allSettled([
+        active.blockingAttempted ? null : api.completeAndVerify(active.check, result, active.pass),
+        error instanceof SupersededPublication ? null :
+          api.publishStatus(active.headSha, authorizationStatusPayload(result, active.check)),
       ]);
-      publicationError = cleanup.find(attempt => attempt.status === "rejected")?.reason ?? null;
+      publicationError = check.reason ?? status.reason ?? null;
+      // If neither channel confirmed revocation, do not blindly PATCH the
+      // same record again. Complete a distinct blocking check on this head.
+      const blocked = active.blockingAttempted ? active.blockingVerified : check.status === "fulfilled";
+      if (active.pass && !blocked && status.status === "rejected") {
+        try {
+          const replacement = await api.createCheck(active.headSha);
+          if (replacement?.head_sha !== active.headSha || !positiveInteger(replacement.id) ||
+              replacement.id === active.check.id) throw new Error("Invalid replacement check identity.");
+          await api.completeAndVerify(replacement, result);
+        } catch (replacementError) {
+          publicationError = new AggregateError([publicationError, replacementError], "Could not confirm PASS revocation.");
+        }
+      }
     }
     return { result, error, publicationError };
   }
 }
 
-export async function completeAndVerifyCheck(token, owner, repo, checkId, result, { request = githubRequest, wait } = {}) {
+export async function completeAndVerifyCheck(token, owner, repo, checkId, result, { request = githubRequest, wait, priorPass } = {}) {
   const path = `/repos/${owner}/${repo}/check-runs/${checkId}`;
   const payload = checkCompletionPayload(result);
   await request(token, path, { method: "PATCH", body: JSON.stringify(payload) });
@@ -1041,6 +1073,12 @@ export async function completeAndVerifyCheck(token, owner, repo, checkId, result
         row.html_url !== `https://github.com/${owner}/${repo}/runs/${checkId}` ||
         row.app?.id !== PUBLISHER_APP_ID || row.app.slug !== "github-actions") throw new Error(message);
     if (row.status === "in_progress" && row.conclusion == null) return null;
+    // A revocation may still read the exact PASS verified by this invocation.
+    // Never poll past a different completed decision or fingerprint.
+    if (priorPass && result.conclusion === "failure" && row.status === "completed" && row.conclusion === "success" &&
+        priorPass.conclusion === "success" && row.id === priorPass.id && row.head_sha === priorPass.head_sha &&
+        row.external_id === priorPass.external_id && row.output?.title === priorPass.output.title &&
+        row.output?.summary === priorPass.output.summary && row.output?.text === priorPass.output.text) return null;
     if (row.status !== "completed" || row.conclusion !== result.conclusion || row.external_id !== payload.external_id ||
         row.output?.title !== payload.output.title || row.output?.summary !== payload.output.summary ||
         row.output?.text !== payload.output.text) throw new Error(message);
@@ -1089,7 +1127,8 @@ async function run() {
         loadState: () => loadGateState(token, owner, repo, prNumber, config),
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
         createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
-        completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result),
+        completeAndVerify: (check, result, priorPass) =>
+          completeAndVerifyCheck(token, owner, repo, check.id, result, { priorPass }),
       },
     });
     const { result } = outcome;

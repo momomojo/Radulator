@@ -335,11 +335,23 @@ assert.equal(evaluateAutoMerge(decisionFixture({
   const olderSuccess = statusFixture({ id: 6000, created_at: "2026-08-23T20:09:00Z" });
   const newerPending = statusFixture({ id: 6002, state: "pending", created_at: "2026-08-23T20:11:00Z" });
   assert.equal(
-    evaluateAutoMerge(decisionFixture({ commitStatuses: [olderSuccess, newerPending] })).reasonCode,
+    evaluateAutoMerge(decisionFixture({ commitStatuses: [newerPending, olderSuccess] })).reasonCode,
     "GATE_AUTHORIZATION_STATUS_NOT_SUCCESS",
   );
   const newestSuccess = statusFixture({ id: 6003, created_at: "2026-08-23T20:12:00Z" });
-  assert.equal(evaluateAutoMerge(decisionFixture({ commitStatuses: [newerPending, newestSuccess] })).ok, true);
+  assert.equal(evaluateAutoMerge(decisionFixture({ commitStatuses: [newestSuccess, newerPending] })).ok, true);
+
+  // GitHub returns the newest status first, including ties within a second.
+  const current = statusFixture();
+  const previous = statusFixture({ id: 6002 });
+  const decide = (...commitStatuses) => evaluateAutoMerge(decisionFixture({ commitStatuses }));
+  assert.equal(decide({ ...current, state: "failure" }, previous).reasonCode, "GATE_AUTHORIZATION_STATUS_NOT_SUCCESS");
+  assert.equal(decide(current, { ...previous, state: "failure" }).ok, true);
+  const variant = { ...current, context: ENFORCEMENT_CONTEXT.toLowerCase() };
+  assert.equal(decide(variant, previous).reasonCode, "GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH");
+  assert.equal(decide({ ...variant, state: "pending" }, previous).ok, false);
+  assert.equal(decide(current, newestSuccess).ok, false, "timestamps contradict newest-first order");
+  assert.equal(decide(current, variant).ok, false, "duplicate IDs across case variants are ambiguous");
 }
 
 console.log("approval-bound automatic merge tests passed");
