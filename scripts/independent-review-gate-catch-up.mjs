@@ -19,10 +19,44 @@ function actionsStatus(status) {
 function interruptedOwner(row, repoUrl) {
   if (row.context !== ENFORCEMENT_CONTEXT) return null;
   const match = row.state === "pending"
-    ? /^Evaluating exact state for PR #([1-9]\d*) in run ([1-9]\d*)$/.exec(row.description)
+    ? /^Evaluating exact state for PR #([1-9]\d*) in run ([1-9]\d*)(?: check ([1-9]\d*))?$/.exec(row.description)
     : row.state === "failure" && /^Publication interrupted for PR #([1-9]\d*) in run ([1-9]\d*)$/.exec(row.description);
   return match && row.target_url === `${repoUrl}/actions/runs/${match[2]}`
-    ? { number: Number(match[1]), run: Number(match[2]) } : null;
+    ? { number: Number(match[1]), run: Number(match[2]), check: Number(match[3]) } : null;
+}
+
+// An interrupted start is bound to one immutable check. A completed
+// denial, an unbound legacy start or an uncertain read never wakes a
+// writer. A split PASS or wait requires a fresh PASS and new publication.
+async function interruptedReceipt(api, row, repoUrl, prNumber, head) {
+  const owner = interruptedOwner(row, repoUrl);
+  if (!actionsStatus(row) || owner?.number !== prNumber ||
+      !await completedWriter(api, owner.run, row.target_url)) return null;
+  if (row.state === "failure") return { owner: prNumber };
+  if (!Number.isSafeInteger(owner.check)) return null;
+  const check = await api.get(`/check-runs/${owner.check}`);
+  const url = `${repoUrl}/runs/${owner.check}`;
+  if (check?.id !== owner.check || check.html_url !== url || check.head_sha !== head ||
+      check.name !== REQUIRED_CONTEXT || check.app?.id !== 15368 || check.app.slug !== "github-actions") return null;
+  if (check.status === "in_progress") {
+    if (check.conclusion !== null || check.external_id !== `radulator-clinical-gate/v2/pending/${owner.run}/${prNumber}` ||
+        (check.details_url !== url && check.details_url !== `${repoUrl}/pull/${prNumber}`)) return null;
+    return { owner: prNumber };
+  }
+  if (check.status !== "completed" || !checkBindsPull(check, api.repository, prNumber)) return null;
+  const result = JSON.parse(check.output.text);
+  const fp = result.evaluation_fingerprint;
+  if (result.schema !== RECORD_SCHEMA || result.policy_mode !== "active" || result.head_sha !== head ||
+      !/^[a-f0-9]{40}$/.test(result.base_sha) || !/^[a-f0-9]{64}$/.test(fp) ||
+      check.external_id !== gateReceiptId(prNumber, fp)) return null;
+  if (check.conclusion === "success") {
+    if (result.reason_code !== "PASS" || result.eligible !== true) return null;
+  } else {
+    if (!["neutral", "failure"].includes(check.conclusion)) return null;
+    const state = check.conclusion === "neutral" ? "pending" : check.conclusion;
+    if (result.eligible !== false || !deferredReason({ state, description: `${result.reason_code} ${fp}` })) return null;
+  }
+  return { owner: prNumber, retryOnly: true };
 }
 
 async function completedWriter(api, runId, url) {
@@ -163,11 +197,14 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   if (Number.isSafeInteger(current.creator?.id) && current.creator.id > 0 && current.creator.id !== BOT &&
       current.creator.login && current.creator.login !== "github-actions[bot]") return null;
   let handoffOnly = false;
-  const receipt = current.state === "success" ? await passReceipt(api, current, history, repoUrl, prNumber, head) : null;
-  const owner = deferred ? await deferralOwner(api, current, head, deferred, history, prNumber) : receipt?.owner;
+  const receipt = deferred ? { owner: await deferralOwner(api, current, head, deferred, history, prNumber), retryOnly: true }
+    : current.state === "success" ? await passReceipt(api, current, history, repoUrl, prNumber, head)
+      : await interruptedReceipt(api, current, repoUrl, prNumber, head);
+  if (!receipt) return null;
+  const { owner } = receipt;
   if (owner && owner !== prNumber) {
     if (!await recoverSibling(api, pr, owner, head)) return null;
-  } else if (deferred || receipt?.retryOnly) {
+  } else if (receipt.retryOnly) {
     if (owner !== prNumber || !ready(pr)) return null;
     const state = await api.loadState(prNumber);
     if (state.pr.number !== prNumber || state.pr.repositoryId !== api.repositoryId ||
@@ -178,12 +215,7 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
     if (!fresh.eligible || fresh.reasonCode !== "PASS" || fresh.conclusion !== "success" ||
         fresh.headSha !== head || fresh.baseSha !== pr.base.sha || (deferred === "PRODUCTION_ALIGNMENT_UNVERIFIED" && !fresh.risk?.alignment) ||
         (deferred === "PROMOTION_READ_UNAVAILABLE" && !fresh.promotionChain?.topologyVerified)) return null;
-  } else if (current.state !== "success") {
-    const owner = interruptedOwner(current, repoUrl);
-    if (!actionsStatus(current) || owner?.number !== prNumber) return null;
-    if (!await completedWriter(api, owner.run, current.target_url)) return null;
-  } else {
-    if (!receipt) return null;
+  } else if (current.state === "success") {
     const state = await api.loadState(prNumber);
     if (state.pr.headSha !== head) return null;
     const fresh = api.evaluate(state);
@@ -225,6 +257,7 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
       .sort((a, b) => b.id - a.id)[0];
     const owner = start && interruptedOwner(start, repoUrl);
     if (!owner || !actionsStatus(start) || start.state !== "pending" ||
+        (Number.isSafeInteger(owner.check) && owner.check !== check.id) ||
         !checkBindsPull(check, api.repository, owner.number) ||
         !await completedWriter(api, owner.run, start.target_url)) return null;
     if (check.external_id === `${gateReceiptId(owner.number, fingerprint)}/revoked/${owner.run}`) {

@@ -946,11 +946,12 @@ export function authorizationStatusPayload(result, check) {
   };
 }
 
-export function pendingAuthorizationStatusPayload(targetUrl, prNumber, runId) {
+export function pendingAuthorizationStatusPayload(targetUrl, prNumber, runId, checkId) {
+  if (!positiveInteger(checkId)) throw new Error("Missing exact publication check ID.");
   return {
     state: "pending",
     context: ENFORCEMENT_CONTEXT,
-    description: `Evaluating exact state for PR #${prNumber} in run ${runId}`,
+    description: `Evaluating exact state for PR #${prNumber} in run ${runId} check ${checkId}`,
     target_url: targetUrl,
   };
 }
@@ -1065,12 +1066,15 @@ export async function runGateForPullRequest({
     active.verifiedBlock = false;
     active.pass = null;
     requirePublicationCapacity(await api.listStatuses(headSha), headSha);
-    active.pending = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
+    active.pending = null;
     const check = await api.createCheck(headSha);
     if (!check || check.head_sha !== headSha || !positiveInteger(check.id)) {
       throw new Error("Pending gate check creation returned the wrong head or identity.");
     }
     active.check = check;
+    // A cancelled job may leave only this status and a completed denial.
+    // Bind the immutable check ID before evaluating or publishing anything.
+    active.pending = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId, check.id));
   }
 
   async function completePublication(result) {

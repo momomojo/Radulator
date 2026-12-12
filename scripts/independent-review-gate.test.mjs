@@ -909,14 +909,14 @@ function expectWaiting(reasonCode, options = {}) {
   assert.deepEqual(
     log.map(({ operation, headSha, state, conclusion, reasonCode }) => ({ operation, headSha, state, conclusion, reasonCode })),
     [
-      { operation: "status", headSha: HEAD, state: "pending", conclusion: undefined, reasonCode: undefined },
       { operation: "create-check", headSha: HEAD, state: undefined, conclusion: undefined, reasonCode: undefined },
+      { operation: "status", headSha: HEAD, state: "pending", conclusion: undefined, reasonCode: undefined },
       { operation: "complete-check", headSha: HEAD, state: undefined, conclusion: "success", reasonCode: "PASS" },
       { operation: "status", headSha: HEAD, state: "success", conclusion: undefined, reasonCode: undefined },
       { operation: "complete-check", headSha: HEAD, state: undefined, conclusion: "failure", reasonCode: "POST_PUBLISH_STATE_CHANGE" },
       { operation: "status", headSha: HEAD, state: "failure", conclusion: undefined, reasonCode: undefined },
-      { operation: "status", headSha: nextHead, state: "pending", conclusion: undefined, reasonCode: undefined },
       { operation: "create-check", headSha: nextHead, state: undefined, conclusion: undefined, reasonCode: undefined },
+      { operation: "status", headSha: nextHead, state: "pending", conclusion: undefined, reasonCode: undefined },
       { operation: "complete-check", headSha: nextHead, state: undefined, conclusion: "failure", reasonCode: "POST_PUBLISH_STATE_CHANGE" },
       { operation: "status", headSha: nextHead, state: "failure", conclusion: undefined, reasonCode: undefined },
     ],
@@ -1020,11 +1020,12 @@ function expectWaiting(reasonCode, options = {}) {
       "https://github.com/momomojo/Radulator/actions/runs/45001",
       99,
       "45001",
+      5001,
     ),
     {
       state: "pending",
       context: "Radulator Clinical Release Authorization",
-      description: "Evaluating exact state for PR #99 in run 45001",
+      description: "Evaluating exact state for PR #99 in run 45001 check 5001",
       target_url: "https://github.com/momomojo/Radulator/actions/runs/45001",
     },
   );
@@ -1713,6 +1714,18 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     assert.deepEqual(history[0], { ...independentGate.authorizationStatusPayload(denial, check), id: 2, creator: actor });
   }
   const retry = () => reconcileScheduled(scheduled, pr.number, HEAD, publish);
+  if (scenario === "clinical denial") {
+    // Reproduce process death after the check completed but before the
+    // terminal status landed. No in-process exception handler ran.
+    const delivered = history.shift();
+    assert.equal(history[0].state, "pending");
+    current = restored;
+    const original = check;
+    assert.equal(await retry(), null, "a completed signed denial cannot be republished by the sweep");
+    assert.equal(check, original);
+    assert.equal(history.length, 1);
+    history.unshift(delivered);
+  }
   if (scenario === "legacy wait") {
     const text = JSON.parse(check.output.text);
     delete text.pull_request_url;

@@ -339,8 +339,24 @@ for (const failAt of ["check", "status", "replacement rejected", "ownership unav
   if (!fresh.result.eligible) assert.equal(await stalePass(scan(), 347, head), null, "never retry a clinical denial");
 }
 
-const interrupted = { ...started, id: 6 };
-const unfinished = { open, summary: [interrupted], history: [interrupted, pass, started] };
+const interrupted = { ...started, id: 6, description: started.description + " check 7" };
+const pending = { ...receipt, status: "in_progress", conclusion: null, output: {},
+  external_id: "radulator-clinical-gate/v2/pending/70/347" };
+const unfinished = { open, summary: [interrupted], history: [interrupted, pass, started], check: pending };
+for (const changed of [{ id: 8 }, { head_sha: baseSha }, { app: recoveryApp }, { name: "other" },
+  { external_id: "radulator-clinical-gate/v2/pending/71/347" }, { external_id: "radulator-clinical-gate/v2/pending/70/348" },
+  { conclusion: "failure" }, { details_url: "other" }, { status: "completed" }, { status: "queued" }]) {
+  assert.equal(await stalePass(fixture({ ...unfinished, check: { ...pending, ...changed } }), 347), null);
+}
+assert.equal(await stalePass(fixture({ ...unfinished, summary: [started], history: [started] }), 347), null);
+for (const decision of [freshPass,
+  { ...freshPass, eligible: false, conclusion: "neutral", reasonCode: "MISSING_JUDGE_ROLE" },
+  { ...freshPass, eligible: false, conclusion: "failure", reasonCode: "NEEDS_FIX" }]) {
+  const split = { ...unfinished, check: { ...receipt, ...checkCompletionPayload(decision, 347, repository) } };
+  assert.equal(await stalePass(fixture(split), 347), null, "a completed check alone cannot wake a writer");
+  const plan = await reconcileScheduled(fixture({ ...split, fresh: freshPass }), 347, head, () => "republish");
+  assert.equal(plan, decision.reasonCode === "NEEDS_FIX" ? null : "republish");
+}
 for (const path of [workflowPath, ".github/workflows/independent-review-gate.yml"]) {
   const cancelled = fixture({ ...unfinished, run: { path } });
   assert.deepEqual((await discoverCatchUp(cancelled, now)).targets, target, "retry an interrupted pending write without a PR edit");
