@@ -255,7 +255,7 @@ function world({
     ];
     responses[`${ROOT}/commits/${head}/statuses`] = [
       {
-        id: spec.pr * 10 + 4, // leave room for a competing pre-merge status
+        id: spec.pr * 10 + 3,
         state: "failure",
         context: ENFORCEMENT_CONTEXT,
         description: `PR_NOT_OPEN_READY ${hex64(`after-${spec.pr}`)}`,
@@ -278,7 +278,7 @@ function world({
         created_at: minutes(spec.start, 3),
         creator: { id: 41898282, login: "github-actions[bot]" },
       },
-      { id: spec.pr * 10, state: "success", context: "ci/other", description: "unrelated", created_at: epochAt, creator: { id: 1, login: "x" } },
+      { id: spec.pr * 10 + 4, state: "success", context: "ci/other", description: "unrelated", created_at: epochAt, creator: { id: 1, login: "x" } },
     ];
     parent = squash;
   }
@@ -812,30 +812,10 @@ await expectReason("CHAIN_LABELS_UNDECODABLE", {
 }, "an attested label set that could never pass the gate");
 
 // ---- Step 2f and 2i: gate authorization ---------------------------------------------------------------------
-// A valid PASS at 10:04 is followed by a failure at 10:06, after the 10:05 merge.
-// Unknown times must not disappear when taking a snapshot as of the merge.
 for (const [label, mutateStatuses] of [
-  ["winning PASS with an invalid timestamp", rows => { rows.find(row => row.state === "success").created_at = "unknown"; }],
-  ["winning PASS with a non-UTC suffix", rows => {
-    rows.find(row => row.state === "success").created_at = "2026-09-27T10:04:00+00:00";
-  }],
-  ["newer competing failure with unknown time", rows => {
-    const failure = rows.find(row => row.state === "failure");
-    failure.context = ENFORCEMENT_CONTEXT.toLowerCase();
-    delete failure.created_at;
-  }],
-  ["impossible calendar date on a newer failure", rows => {
-    rows.find(row => row.state === "failure").created_at = "2026-09-31T10:06:00Z";
-  }],
-  ["older pending row dated after the merge", rows => {
-    rows.find(row => row.state === "pending").created_at = "2026-09-27T10:05:30Z";
-  }],
   ["no authorization status", (statuses) => statuses.splice(0)],
-  ["a newer case variant of the authorization context", (statuses) => statuses.push({
-    ...statuses.find(row => row.state === "success"), id: 1013, context: ENFORCEMENT_CONTEXT.toLowerCase(),
-  })],
   ["a revoked authorization before the merge", (statuses) => statuses.push({
-    id: 1013,
+    id: 1099,
     state: "failure",
     context: ENFORCEMENT_CONTEXT,
     description: `POST_PUBLISH_STATE_CHANGE ${hex64("revoked")}`,

@@ -365,66 +365,10 @@ export function stateEpochAt(timeline, prCreatedAt, at = Number.POSITIVE_INFINIT
   return relevant[0] || { eventId: 0, eventCreatedAt: prCreatedAt };
 }
 
-// GitHub groups status contexts without regard to case. Select the latest
-// competing row first, then require canonical spelling on accepted receipts.
-export function isAuthorizationStatus(status) {
-  return status?.context?.toLowerCase() === ENFORCEMENT_CONTEXT.toLowerCase();
-}
-
-export function currentAuthorizationStatus(statuses, asOf = Infinity) {
-  // Validate the entire stream before applying a historical cutoff. Unknown
-  // times must never disappear from an as-of lookup and expose an old PASS.
-  const rows = statuses.filter(isAuthorizationStatus).sort((a, b) => b.id - a.id);
-  let previousAt = Infinity;
-  for (const [index, row] of rows.entries()) {
-    const at = time(row.created_at);
-    if (!positiveInteger(row.id) || row.id === rows[index - 1]?.id || !Number.isFinite(at) || at > previousAt ||
-        new Date(at).toISOString() !== row.created_at.replace(/(T\d\d:\d\d:\d\d)Z$/, "$1.000Z")) {
-      throw new Error("Ambiguous authorization status history.");
-    }
-    previousAt = at;
-  }
-  return rows.find(row => time(row.created_at) <= asOf);
-}
-
-export const RECORD_SCHEMA = "radulator-clinical-gate-result/v1";
-
-export function gateReceiptId(prNumber, fingerprint) {
-  if (!positiveInteger(prNumber)) throw new Error("Expected a valid PR number for the gate receipt.");
-  return `radulator-clinical-gate/v2/${prNumber}/${fingerprint}`;
-}
-
-// GitHub Actions can replace the supplied details_url with the check's
-// own URL. Bind the PR in two independently read fields instead. An unknown
-// link (including a different PR on the same commit) is never acceptable.
-export function checkBindsPull(check, repository, prNumber) {
-  const prUrl = `https://github.com/${repository}/pull/${prNumber}`;
-  if (check.html_url !== `https://github.com/${repository}/runs/${check.id}` ||
-      (check.details_url !== prUrl && check.details_url !== check.html_url)) return false;
-  try {
-    return JSON.parse(check.output.text).pull_request_url === prUrl;
-  } catch {
-    return false;
-  }
-}
-
-// Receipt consumers must agree with the fresh evaluation, even when
-// the surrounding GitHub check and status metadata look valid.
-export function passOutputMatches(check, repository, number, result) {
-  if (!result?.eligible || result.reasonCode !== "PASS" || result.conclusion !== "success" ||
-      !sha(result.headSha) || !sha(result.baseSha) || !/^[a-f0-9]{64}$/.test(result.fingerprint) ||
-      !checkBindsPull(check, repository, number) || check.head_sha !== result.headSha ||
-      check.external_id !== gateReceiptId(number, result.fingerprint)) return false;
-  const output = JSON.parse(check.output.text);
-  return output.schema === RECORD_SCHEMA && output.policy_mode === "active" &&
-    output.reason_code === "PASS" && output.eligible === true && output.head_sha === result.headSha &&
-    output.base_sha === result.baseSha && output.evaluation_fingerprint === result.fingerprint;
-}
-
-export function temporaryReadError(error) {
-  return [408, 500, 502, 503, 504].includes(error?.status) ||
-    (!error?.status && ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]
-      .includes(error?.cause?.code));
+function latestGateAuthorization(statuses, mergedAt) {
+  return (statuses || [])
+    .filter((status) => status?.context === ENFORCEMENT_CONTEXT && time(status.created_at) <= mergedAt)
+    .sort((left, right) => time(right.created_at) - time(left.created_at) || (right.id || 0) - (left.id || 0))[0] || null;
 }
 
 // -- The verifier ---------------------------------------------------------------------------------
@@ -498,15 +442,9 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
   }
   // f. The gate authorized this head before the merge: the latest authorization status at or before the merge is the
   //    gate's PASS. Every record and carrier used below must predate it.
-  let authorization;
-  try {
-    authorization = currentAuthorizationStatus(loaded.statuses || [], mergedAt);
-  } catch {
-    fail("CHAIN_GATE_AUTHORIZATION_MISSING", "Invalid authorization history at merge time.", at);
-  }
+  const authorization = latestGateAuthorization(loaded.statuses, mergedAt);
   if (
-    authorization?.context !== ENFORCEMENT_CONTEXT || !positiveInteger(authorization.id) ||
-    authorization.state !== "success" || authorization.creator?.id !== GATE_STATUS_CREATOR_ID ||
+    authorization?.state !== "success" || authorization.creator?.id !== GATE_STATUS_CREATOR_ID ||
     authorization.creator?.login !== GATE_STATUS_CREATOR_LOGIN || !GATE_PASS_DESCRIPTION.test(authorization.description || "")
   ) {
     fail("CHAIN_GATE_AUTHORIZATION_MISSING", `PR #${prNumber} head ${headSha} had no gate PASS authorization at merge time.`, at);
@@ -1060,7 +998,7 @@ async function loadCommitFacts(api, root, prNumber, expectedParent) {
       ...(event.label ? { label: { name: event.label?.name ?? null } } : {}),
     }));
   loaded.statuses = (Array.isArray(statuses) ? statuses : [])
-    .filter(isAuthorizationStatus)
+    .filter((status) => status?.context === ENFORCEMENT_CONTEXT)
     .map((status) => ({
       id: status.id,
       state: status.state,

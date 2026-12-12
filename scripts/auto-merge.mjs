@@ -1,33 +1,157 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
-import { currentAuthorizationStatus } from "./promotion-chain.mjs";
 
 import {
-  assertWriterRevision,
-  currentGateCheck,
-  listGateChecks,
+  DEPLOY_WORKFLOW_PATH,
+  deploymentSourceRef,
+  isTrustedDeploymentRun,
+} from "./deployment-run-identity.mjs";
+import {
+  checkRunsPath,
   configuredPublicKeys,
   ENFORCEMENT_CONTEXT,
   evaluateGate,
-  readPublications,
+  findPullNumbers,
   gateStateFingerprint,
   githubRequest,
   loadGateState,
   paged,
-  passOutputMatches,
+  REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 import {
-  evaluateProductionSingleFlight,
-  loadProductionSingleFlightEvidence,
-  productionLaneApi,
-} from "./auto-merge-production-lane.mjs";
-export { evaluateProductionSingleFlight, loadProductionSingleFlightEvidence } from "./auto-merge-production-lane.mjs";
+  deploymentAuthorizationSucceeded,
+  liveSmokePassed,
+} from "./select-rollback-deployment.mjs";
 
 const ALLOWED_BASE_REFS = new Set(["develop", "main"]);
 const ACTIONS_BOT_ID = 41898282;
+const SHA_PATTERN = /^[0-9a-f]{40}$/;
+const RELEASE_MARKER_SCHEMA = "radulator-release/v1";
+const PRODUCTION_BASE_URL = "https://radulator.com";
 
 function blocked(reasonCode, summary) {
   return { ok: false, reasonCode, summary };
+}
+
+function checkSort(left, right) {
+  const time = Date.parse(right.completed_at || 0) - Date.parse(left.completed_at || 0);
+  return time || (right.id || 0) - (left.id || 0);
+}
+
+function statusSort(left, right) {
+  const time = Date.parse(right.created_at || 0) - Date.parse(left.created_at || 0);
+  return time || (right.id || 0) - (left.id || 0);
+}
+
+function deploymentRunSort(left, right) {
+  const time = Date.parse(right.created_at || 0) - Date.parse(left.created_at || 0);
+  return time || (right.id || 0) - (left.id || 0);
+}
+
+export function evaluateProductionSingleFlight({
+  pr,
+  mainRef,
+  developRef,
+  comparison,
+  deployWorkflow,
+  deployRun,
+  deployJobs,
+  marker,
+}) {
+  const mainSha = mainRef?.object?.sha;
+  const developSha = developRef?.object?.sha;
+  if (!SHA_PATTERN.test(mainSha || "") || !SHA_PATTERN.test(developSha || "")) {
+    return blocked("PRODUCTION_REF_MALFORMED", "Current main/develop refs are unavailable or malformed.");
+  }
+  if (pr?.baseRef !== "develop" || pr.baseSha !== developSha) {
+    return blocked("DEVELOP_BASE_DRIFT", "Feature PR is not based on the exact current develop head.");
+  }
+  const developReleased = !(
+    comparison?.status !== "ahead" && comparison?.status !== "identical" ||
+    comparison?.behind_by !== 0 ||
+    comparison?.merge_base_commit?.sha !== developSha
+  );
+  const releaseRemediation = (pr.labels || []).includes("release-remediation");
+  if (!developReleased && !releaseRemediation) {
+    return blocked(
+      "UNRELEASED_DEVELOP_HEAD",
+      "Current develop is not contained in current main; finish the active production release first.",
+    );
+  }
+  if (
+    !Number.isSafeInteger(deployWorkflow?.id) || deployWorkflow.id <= 0 ||
+    deployWorkflow.path !== DEPLOY_WORKFLOW_PATH ||
+    deployWorkflow.state !== "active"
+  ) {
+    return blocked("DEPLOY_WORKFLOW_IDENTITY_MISMATCH", "Trusted deployment workflow identity is unavailable.");
+  }
+  if (
+    !deployRun ||
+    !isTrustedDeploymentRun(deployRun, deployWorkflow.id) ||
+    deploymentSourceRef(deployRun) !== mainSha
+  ) {
+    return blocked("CURRENT_MAIN_DEPLOYMENT_MISSING", "No trusted deployment attempt binds the exact current main SHA.");
+  }
+  if (deployRun.status !== "completed") {
+    return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_COMPLETE", "The newest exact-main deployment attempt is not complete.");
+  }
+  if (!deploymentAuthorizationSucceeded(deployJobs)) {
+    return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_AUTHORIZED", "The newest exact-main deployment lacks successful authorization.");
+  }
+  if (!liveSmokePassed(deployJobs)) {
+    return blocked("CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING", "The newest exact-main deployment lacks successful Pages and live smoke proof.");
+  }
+  if (
+    marker?.ok !== true || marker.status !== 200 ||
+    marker.data?.schema !== RELEASE_MARKER_SCHEMA || marker.data?.sha !== mainSha
+  ) {
+    return blocked("CURRENT_MAIN_MARKER_MISMATCH", "Production does not serve the exact current-main release marker.");
+  }
+  return {
+    ok: true,
+    reasonCode: developReleased
+      ? "PRODUCTION_LANE_OPEN"
+      : "PRODUCTION_REMEDIATION_LANE_OPEN",
+    mainSha,
+    developSha,
+    deployRunId: deployRun.id,
+  };
+}
+
+export async function loadProductionSingleFlightEvidence(api, pr) {
+  const [mainRef, developRef, deployWorkflow] = await Promise.all([
+    api.getRef("main"),
+    api.getRef("develop"),
+    api.getDeployWorkflow(),
+  ]);
+  const mainSha = mainRef?.object?.sha;
+  const developSha = developRef?.object?.sha;
+  if (!SHA_PATTERN.test(mainSha || "") || !SHA_PATTERN.test(developSha || "")) {
+    return {
+      pr, mainRef, developRef, deployWorkflow,
+      comparison: null, deployRun: null, deployJobs: [], marker: null,
+    };
+  }
+  const [comparison, deployRuns, marker] = await Promise.all([
+    api.compare(developSha, mainSha),
+    api.listDeployRuns(mainSha),
+    api.getReleaseMarker(mainSha),
+  ]);
+  const trustedRuns = (deployRuns || []).filter((run) =>
+    isTrustedDeploymentRun(run, deployWorkflow?.id) &&
+    deploymentSourceRef(run) === mainSha).sort(deploymentRunSort);
+  const deployRun = trustedRuns[0] || null;
+  const deployJobs = deployRun ? await api.getRunJobs(deployRun.id) : [];
+  return {
+    pr,
+    mainRef,
+    developRef,
+    comparison,
+    deployWorkflow,
+    deployRun,
+    deployJobs,
+    marker,
+  };
 }
 
 async function requestBaseRefresh(client, prNumber, headSha, extras = {}) {
@@ -45,7 +169,7 @@ async function requestBaseRefresh(client, prNumber, headSha, extras = {}) {
   };
 }
 
-export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, branchRules, expectedGateAppId, publication }) {
+export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, branchRules, expectedGateAppId }) {
   if (pr?.merged) return blocked("ALREADY_MERGED", "Pull request is already merged.");
   if (!pr || pr.state !== "open" || pr.draft) return blocked("PR_NOT_OPEN_READY", "Pull request is not open and ready.");
   if (!ALLOWED_BASE_REFS.has(pr.baseRef)) return blocked("UNSUPPORTED_BASE", "Pull request base is outside develop/main.");
@@ -68,7 +192,10 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
     );
   }
 
-  const current = currentGateCheck(checkRuns, pr.headSha);
+  const exactChecks = (checkRuns || [])
+    .filter((check) => check.name === REQUIRED_CONTEXT && check.head_sha === pr.headSha)
+    .sort(checkSort);
+  const current = exactChecks[0];
   if (!current) return blocked("MISSING_GATE_CHECK", "No published clinical gate check exists on the exact head.");
   if (current.app?.id !== expectedGateAppId || current.app?.slug !== "github-actions") {
     return blocked("GATE_CHECK_IDENTITY_MISMATCH", "Current gate check has the wrong publisher identity.");
@@ -76,16 +203,17 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
   if (current.status !== "completed" || current.conclusion !== "success") {
     return blocked("GATE_CHECK_NOT_SUCCESS", "Current exact-head gate check is not a completed success.");
   }
-  if (!passOutputMatches(current, pr.repositoryFullName, pr.number, gateResult)) {
-    return blocked("GATE_CHECK_FINGERPRINT_MISMATCH", "Published check does not match the PR and fresh gate evaluation fingerprint.");
+  if (current.external_id !== `radulator-clinical-gate/v1/${gateResult.fingerprint}`) {
+    return blocked("GATE_CHECK_FINGERPRINT_MISMATCH", "Published check does not match the fresh gate evaluation fingerprint.");
   }
-  const authorization = currentAuthorizationStatus(commitStatuses || []);
+  const authorization = (commitStatuses || [])
+    .filter((status) => status.context === ENFORCEMENT_CONTEXT)
+    .sort(statusSort)[0];
   if (!authorization) {
     return blocked("MISSING_GATE_AUTHORIZATION_STATUS", "No server-enforced clinical authorization status exists on the exact head.");
   }
-  if (authorization.context !== ENFORCEMENT_CONTEXT || !Number.isSafeInteger(authorization.id) || authorization.id <= 0 ||
-      authorization.creator?.id !== ACTIONS_BOT_ID || authorization.creator?.login !== "github-actions[bot]") {
-    return blocked("GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH", "Clinical authorization status has the wrong identity or publisher.");
+  if (authorization.creator?.id !== ACTIONS_BOT_ID || authorization.creator?.login !== "github-actions[bot]") {
+    return blocked("GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH", "Clinical authorization status has the wrong publisher identity.");
   }
   if (authorization.state !== "success") {
     return blocked("GATE_AUTHORIZATION_STATUS_NOT_SUCCESS", "Current clinical authorization status is not successful.");
@@ -95,10 +223,6 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
   }
   if (authorization.target_url !== current.html_url) {
     return blocked("GATE_AUTHORIZATION_STATUS_CHECK_LINK_MISMATCH", "Clinical authorization status does not link to the verified exact-head gate check.");
-  }
-
-  if (publication?.pr !== pr.number || publication.check !== current.id || publication.status !== authorization.id) {
-    return blocked("PUBLICATION_NOT_CONFIRMED", "The publisher did not finish verifying this exact check and status pair.");
   }
 
   return {
@@ -116,7 +240,6 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
 }
 
 function defaultApi(env) {
-  assertWriterRevision("merge", env);
   const token = env.GITHUB_TOKEN || "";
   const repository = env.GITHUB_REPOSITORY || "";
   if (!token || !repository.includes("/")) throw new Error("GITHUB_TOKEN and GITHUB_REPOSITORY are required.");
@@ -127,8 +250,9 @@ function defaultApi(env) {
     publicKeys: configuredPublicKeys(env),
   };
   const api = {
+    findPullNumbers: () => findPullNumbers(token, owner, repo, env),
     loadGateState: (prNumber) => loadGateState(token, owner, repo, prNumber, config),
-    listCheckRuns: (headSha) => listGateChecks(token, owner, repo, headSha),
+    listCheckRuns: (headSha) => paged(token, checkRunsPath(owner, repo, headSha), "check_runs"),
     listCommitStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
     getBranchRules: (baseRef) => paged(token, `/repos/${owner}/${repo}/rules/branches/${encodeURIComponent(baseRef)}`),
     merge: (prNumber, payload) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}/merge`, {
@@ -144,7 +268,36 @@ function defaultApi(env) {
       return { accepted: true, response };
     },
     getPr: (prNumber) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`),
-    ...productionLaneApi(owner, repo, (path) => githubRequest(token, path), (path, key) => paged(token, path, key)),
+    getRef: (branch) => githubRequest(token, `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`),
+    compare: (baseSha, headSha) => githubRequest(token, `/repos/${owner}/${repo}/compare/${baseSha}...${headSha}`),
+    getDeployWorkflow: () => githubRequest(token, `/repos/${owner}/${repo}/actions/workflows/deploy.yml`),
+    listDeployRuns: (headSha) => paged(
+      token,
+      `/repos/${owner}/${repo}/actions/workflows/deploy.yml/runs?head_sha=${headSha}`,
+      "workflow_runs",
+    ),
+    getRunJobs: (runId) => paged(token, `/repos/${owner}/${repo}/actions/runs/${runId}/jobs`, "jobs"),
+    getReleaseMarker: async (sha) => {
+      try {
+        const response = await fetch(new URL(`/releases/${sha}.json`, `${PRODUCTION_BASE_URL}/`), {
+          redirect: "follow",
+          headers: {
+            "cache-control": "no-cache",
+            "user-agent": "radulator-production-single-flight/v1",
+          },
+        });
+        const body = await response.text();
+        let data = null;
+        try {
+          data = JSON.parse(body);
+        } catch {
+          data = null;
+        }
+        return { ok: response.ok, status: response.status, data };
+      } catch (error) {
+        return { ok: false, status: null, data: null, error: error.message };
+      }
+    },
     dispatchDeployment: async (payload) => {
       await githubRequest(token, `/repos/${owner}/${repo}/dispatches`, {
         method: "POST",
@@ -164,10 +317,10 @@ export async function runAutoMerge({
   fingerprintImpl = gateStateFingerprint,
 } = {}) {
   const client = api || defaultApi(env);
+  const prNumbers = await client.findPullNumbers();
   const results = [];
 
-  for (const publication of readPublications(env)) {
-    const prNumber = publication.pr;
+  for (const prNumber of prNumbers) {
     const before = await client.loadGateState(prNumber);
     const beforeFingerprint = fingerprintImpl(before);
     const current = await client.loadGateState(prNumber);
@@ -185,7 +338,6 @@ export async function runAutoMerge({
     ]);
     let decision = evaluateAutoMerge({
       pr: current.pr,
-      publication,
       gateResult,
       checkRuns: checks,
       commitStatuses: statuses,
@@ -196,10 +348,10 @@ export async function runAutoMerge({
       results.push(decision);
       continue;
     }
-    let preflight;
     if (current.pr.baseRef === "develop") {
-      preflight = await client.loadProductionSingleFlightEvidence(current.pr);
-      const lane = evaluateProductionSingleFlight(preflight);
+      const lane = evaluateProductionSingleFlight(
+        await client.loadProductionSingleFlightEvidence(current.pr),
+      );
       if (!lane.ok) {
         results.push(lane);
         continue;
@@ -210,35 +362,6 @@ export async function runAutoMerge({
       continue;
     }
 
-    const mergeability = await client.getMergeability(prNumber);
-    if (mergeability?.head?.sha !== current.pr.headSha) {
-      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Pull request head changed during mergeability preflight."));
-      continue;
-    }
-
-    if (current.pr.baseRef === "develop") {
-      // Bracket the live deployment reads with current-PR snapshots.
-      const bound = await client.loadGateState(prNumber);
-      if (fingerprintImpl(bound) !== currentFingerprint) {
-        results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Gate state changed before production revalidation."));
-        continue;
-      }
-      const admission = await client.loadProductionSingleFlightEvidence(bound.pr);
-      const lane = evaluateProductionSingleFlight(admission);
-      if (!lane.ok) {
-        results.push(lane);
-        continue;
-      }
-      if (admission.mainRef.object.sha !== preflight.mainRef.object.sha ||
-          admission.deployRun.id !== preflight.deployRun.id || admission.deployRun.run_attempt !== preflight.deployRun.run_attempt ||
-          admission.pages.deployment.id !== preflight.pages.deployment.id) {
-        results.push(blocked("MAIN_DEPLOYMENT_SUPERSEDED", "The active production deployment changed before merge."));
-        continue;
-      }
-    }
-
-    // Under the Pages lock, bind the final PR state, publication receipts
-    // and branch policy to one merge decision.
     const finalState = await client.loadGateState(prNumber);
     if (fingerprintImpl(finalState) !== currentFingerprint) {
       results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Gate state changed immediately before merge."));
@@ -252,7 +375,6 @@ export async function runAutoMerge({
     ]);
     decision = evaluateAutoMerge({
       pr: finalState.pr,
-      publication,
       gateResult: finalGate,
       checkRuns: finalChecks,
       commitStatuses: finalStatuses,
@@ -263,10 +385,25 @@ export async function runAutoMerge({
       results.push(decision);
       continue;
     }
+    const mergeability = await client.getMergeability(prNumber);
+    if (mergeability?.head?.sha !== finalState.pr.headSha) {
+      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Pull request head changed during mergeability preflight."));
+      continue;
+    }
     if (mergeability.mergeable_state === "behind") {
       results.push(await requestBaseRefresh(client, prNumber, finalState.pr.headSha));
       continue;
     }
+    if (finalState.pr.baseRef === "develop") {
+      const lane = evaluateProductionSingleFlight(
+        await client.loadProductionSingleFlightEvidence(finalState.pr),
+      );
+      if (!lane.ok) {
+        results.push(lane);
+        continue;
+      }
+    }
+
     let merged;
     try {
       merged = await client.merge(prNumber, decision.payload);
