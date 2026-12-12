@@ -330,7 +330,25 @@ for (const failAt of ["check", "status", "replacement rejected", "ownership unav
   });
   assert.equal(decision.reasonCode, "GATE_CHECK_NOT_SUCCESS");
   const scan = (overrides = {}) => fixture({ open, summary: [history[0]], history, check: storedCheck,
-    run: { conclusion: "failure" }, ...overrides });
+    run: { conclusion: "failure" }, fresh: freshPass, ...overrides });
+  if (!stranded) {
+    const denied = checkCompletionPayload({ ...freshPass, eligible: false, conclusion: "failure", reasonCode: "NEEDS_FIX" }, 347, repository);
+    for (const check of [{ ...storedCheck, ...denied }, { ...storedCheck, id: 8 }, { ...storedCheck, head_sha: baseSha },
+      { ...storedCheck, external_id: "unbound" }, { ...storedCheck, output: {} }]) {
+      assert.equal(await stalePass(scan({ check }), 347), null);
+    }
+    const missing = scan();
+    const get = missing.get;
+    missing.get = route => route === "/check-runs/7" ? null : get(route);
+    assert.equal(await stalePass(missing, 347), null);
+    assert.equal(await stalePass(scan({ history: [history[0]] }), 347), null);
+    const start = history.at(-1);
+    for (const change of [{ id: 0 }, { creator: recoveryApp }, { target_url: "other" },
+      { description: start.description.replace("check 7", "check 8") }]) {
+      assert.equal(await stalePass(scan({ history: [...history.slice(0, -1), { ...start, ...change }] }), 347), null);
+    }
+    assert.equal(await stalePass(scan({ fresh: { eligible: false, reasonCode: "NEEDS_FIX" } }), 347), null);
+  }
   if (stranded) {
     assert.equal(await stalePass(scan({ run: { status: "in_progress" } }), 347), null);
     assert.equal(await stalePass(scan({ history: [history[0]] }), 347), null);
@@ -349,7 +367,7 @@ const interrupted = { ...started, id: 6, description: started.description + " ch
 const pending = { ...receipt, status: "in_progress", conclusion: null,
   output: { text: JSON.stringify({ pull_request_url: `${repoUrl}/pull/347`, run: "70", previous_status: pass.id, head_sha: head }) },
   external_id: "radulator-clinical-gate/v2/pending/70/347" };
-const unfinished = { open, summary: [interrupted], history: [interrupted, pass, started], check: pending };
+const unfinished = { open, summary: [interrupted], history: [interrupted, pass, started], check: pending, fresh: freshPass };
 for (const changed of [{ id: 8 }, { head_sha: baseSha }, { app: recoveryApp }, { name: "other" },
   { external_id: "radulator-clinical-gate/v2/pending/71/347" }, { external_id: "radulator-clinical-gate/v2/pending/70/348" },
   { conclusion: "failure" }, { details_url: "other" }, { status: "completed" }, { status: "queued" }]) {
@@ -359,7 +377,7 @@ assert.equal(await stalePass(fixture({ ...unfinished, summary: [started], histor
 for (const decision of [freshPass,
   { ...freshPass, eligible: false, conclusion: "neutral", reasonCode: "MISSING_JUDGE_ROLE" },
   { ...freshPass, eligible: false, conclusion: "failure", reasonCode: "NEEDS_FIX" }]) {
-  const split = { ...unfinished, check: { ...receipt, ...checkCompletionPayload(decision, 347, repository) } };
+  const split = { ...unfinished, fresh: null, check: { ...receipt, ...checkCompletionPayload(decision, 347, repository) } };
   assert.equal(await stalePass(fixture(split), 347), null, "a completed check alone cannot wake a writer");
   const plan = await reconcileScheduled(fixture({ ...split, fresh: freshPass }), 347, head, () => "republish");
   assert.equal(plan, decision.reasonCode === "NEEDS_FIX" ? null : "republish");

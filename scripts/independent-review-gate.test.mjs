@@ -1077,7 +1077,7 @@ function expectWaiting(reasonCode, options = {}) {
   );
   assert.ok(
     log.some((entry) => entry.operation === "status" && entry.headSha === nextHead &&
-      entry.state === "failure" && entry.description === "Publication interrupted for PR #99 in run 45002"),
+      entry.state === "failure" && /^Publication interrupted for PR #99 in run 45002 check \d+ pending \d+$/.test(entry.description)),
     "the current-head failure status must be retried and published",
   );
   assert.equal(
@@ -1937,6 +1937,8 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     assert.equal(history.length, count, "unchanged waiting evidence is read-only");
   } else {
     assert.match(history[0].description, /^Publication interrupted/);
+    assert.equal(await retry(), null, "a failed status needs fresh signed evidence");
+    assert.equal(history.length, count);
   }
   current = restored;
   if (initialReason === "NEEDS_FIX" || scenario === "invalid history") {

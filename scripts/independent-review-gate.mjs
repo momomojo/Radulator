@@ -1160,7 +1160,7 @@ export async function runGateForPullRequest({
       // readback times out. Only a fresh exact-state evaluation can clear it.
       await api.publishStatus(active.headSha, {
         state: "failure", context: ENFORCEMENT_CONTEXT, target_url: runUrl,
-        description: `Publication interrupted for PR #${prNumber} in run ${runId}`,
+        description: `Publication interrupted for PR #${prNumber} in run ${runId} check ${active.check.id} pending ${active.pending.id}`,
       });
     } else {
       await api.publishStatus(active.headSha, authorizationStatusPayload(active.denial, active.check));

@@ -20,33 +20,48 @@ function interruptedOwner(row, repoUrl) {
   if (row.context !== ENFORCEMENT_CONTEXT) return null;
   const match = row.state === "pending"
     ? /^Evaluating exact state for PR #([1-9]\d*) in run ([1-9]\d*)(?: check ([1-9]\d*))?$/.exec(row.description)
-    : row.state === "failure" && /^Publication interrupted for PR #([1-9]\d*) in run ([1-9]\d*)$/.exec(row.description);
+    : row.state === "failure" && /^Publication interrupted for PR #([1-9]\d*) in run ([1-9]\d*) check ([1-9]\d*) pending ([1-9]\d*)$/.exec(row.description);
   return match && row.target_url === `${repoUrl}/actions/runs/${match[2]}`
-    ? { number: Number(match[1]), run: Number(match[2]), check: Number(match[3]) } : null;
+    ? { number: Number(match[1]), run: Number(match[2]), check: Number(match[3]), pending: Number(match[4]) } : null;
 }
 
 // An interrupted start is bound to one immutable check. A completed
 // denial, an unbound legacy start or an uncertain read never wakes a
 // writer. A split PASS or wait requires a fresh PASS and new publication.
-async function interruptedReceipt(api, row, repoUrl, target, head, history) {
+async function interruptedReceipt(api, row, repoUrl, head, history) {
   const owner = interruptedOwner(row, repoUrl);
   if (!actionsStatus(row) || !Number.isSafeInteger(owner?.number) ||
       !await completedWriter(api, owner.run, row.target_url)) return null;
   const prNumber = owner.number;
-  if (row.state === "failure") return prNumber === target ? { owner: prNumber } : null;
   if (!Number.isSafeInteger(owner.check)) return null;
+  const preceding = history.filter(s => s.context === ENFORCEMENT_CONTEXT && s.id < row.id).sort((a, b) => b.id - a.id);
+  const failed = row.state === "failure";
+  let superseded;
+  if (failed) {
+    // The writer may have revoked its own PASS between the pending
+    // and failed statuses. No other intervening publication is valid.
+    if (preceding[0]?.state === "success") {
+      superseded = preceding.shift();
+      if (!actionsStatus(superseded) || superseded.target_url !== `${repoUrl}/runs/${owner.check}` ||
+          !/^PASS [a-f0-9]{64}$/.test(superseded.description)) return null;
+    }
+    const start = preceding.shift();
+    const binding = start && interruptedOwner(start, repoUrl);
+    if (start?.state !== "pending" || !actionsStatus(start) || start.id !== owner.pending ||
+        binding?.number !== prNumber || binding.run !== owner.run || binding.check !== owner.check) return null;
+  }
   const check = await api.get(`/check-runs/${owner.check}`);
   const url = `${repoUrl}/runs/${owner.check}`;
   if (check?.id !== owner.check || check.html_url !== url || check.head_sha !== head ||
       check.name !== REQUIRED_CONTEXT || check.app?.id !== 15368 || check.app.slug !== "github-actions") return null;
-  const previous = history.filter(s => s.context === ENFORCEMENT_CONTEXT && s.id < row.id).sort((a, b) => b.id - a.id)[0];
+  const previous = preceding[0];
   if (check.status === "in_progress") {
     if (check.conclusion !== null || check.external_id !== `radulator-clinical-gate/v2/pending/${owner.run}/${prNumber}` ||
         (check.details_url !== url && check.details_url !== `${repoUrl}/pull/${prNumber}`)) return null;
     if (!checkBindsPull(check, api.repository, prNumber)) return null;
     const start = JSON.parse(check.output.text);
     if (start.head_sha !== head || start.run !== String(owner.run) || start.previous_status !== (previous?.id ?? null)) return null;
-    return { owner: prNumber };
+    return { owner: prNumber, retryOnly: true };
   }
   if (check.status !== "completed" || !checkBindsPull(check, api.repository, prNumber)) return null;
   const result = JSON.parse(check.output.text);
@@ -59,12 +74,15 @@ async function interruptedReceipt(api, row, repoUrl, target, head, history) {
     const marker = result.interruption;
     if (result.eligible !== false || marker?.run !== String(owner.run) ||
         marker.previous_status !== (previous?.id ?? null) ||
-        (marker.pending_status !== null && marker.pending_status !== row.id)) return null;
+        (failed ? marker.pending_status !== owner.pending : marker.pending_status !== null && marker.pending_status !== row.id)) return null;
     const revoked = /^radulator-clinical-gate\/v2\/[1-9]\d*\/([a-f0-9]{64})\/revoked\/[1-9]\d*$/.exec(check.external_id)?.[1];
+    if (superseded && superseded.description !== `PASS ${revoked}`) return null;
     const expected = revoked ? `${gateReceiptId(prNumber, revoked)}/revoked/${owner.run}` : gateReceiptId(prNumber, fp);
     return check.external_id === expected ? { owner: prNumber, retryOnly: true } : null;
   }
   if (check.external_id !== gateReceiptId(prNumber, fp)) return null;
+  if (superseded && (result.reason_code !== "POST_PUBLISH_STATE_CHANGE" ||
+      result.revoked_pass?.run !== String(owner.run) || superseded.description !== `PASS ${result.revoked_pass.fingerprint}`)) return null;
   if (check.conclusion === "success") {
     if (result.reason_code !== "PASS" || result.eligible !== true) return null;
   } else {
@@ -229,7 +247,7 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   let handoffOnly = false;
   const receipt = deferred ? { owner: await deferralOwner(api, current, head, deferred, history, prNumber), retryOnly: true }
     : current.state === "success" ? await passReceipt(api, current, history, repoUrl, prNumber, head)
-      : await interruptedReceipt(api, current, repoUrl, prNumber, head, history);
+      : await interruptedReceipt(api, current, repoUrl, head, history);
   if (!receipt) return null;
   const { owner } = receipt;
   if (owner && owner !== prNumber) {
@@ -326,7 +344,7 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
         !checkBindsPull(check, api.repository, owner.number) ||
         !await completedWriter(api, owner.run, start.target_url)) return null;
     if (check.external_id === `${gateReceiptId(owner.number, fingerprint)}/revoked/${owner.run}`) {
-      return owner.number === prNumber ? { fingerprint } : null;
+      return { owner: owner.number, retryOnly: true };
     }
     // A verified drift check keeps its own failure ID in case the failure
     // status was delivered. The old green status can only request a retry.
