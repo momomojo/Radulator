@@ -23,9 +23,11 @@ On 2026-10-03 this happened with the `braces` advisory fix:
 ## Prevention
 
 - **Pair the counterpart with real content.** A develop PR whose content main already has must not be the only unreleased develop change. Put real content in the same PR. Or give the counterpart the `release-remediation` label and merge it while another develop change is still unreleased. Without the label, the controller holds it as `UNRELEASED_DEVELOP_HEAD` as soon as that other change has merged. Either way, the promotion that carries it is not empty.
-- The controller requires a matching tree and the same signed alignment proof used for promotion before opening the ordinary develop lane. It reuses the immutable Git graph and rechecks the alignment PR, timeline, signed comments and authorization status on subsequent gate and merge reads. The promoter waits for an actual change on develop before opening a production PR.
+- The controller requires a matching tree and the same signed alignment proof used for promotion before opening the ordinary develop lane. It reuses the immutable Git graph and rechecks the alignment PR, timeline, signed comments and authorization status on subsequent gate and merge reads. If a feature and its revert cancel out, the controller checks each intervening squash and its signed evidence before admitting the next PR. The promoter waits for an actual change on develop before opening a production PR.
 
 ## Recovering an interrupted authorization
+
+GitHub [limits commit statuses](https://docs.github.com/en/rest/commits/statuses#create-a-commit-status) to 1,000 per commit and context. A writer needs space for a pending status, the result and a possible revocation. An unchanged PASS can still go to the merge controller without a write. When fewer than three slots remain and the decision changes, push a fresh head for new CI and signed review. The sweep warns and skips this commit while continuing to check other PRs.
 
 Only protected main starts a writer. An ordinary developer push to develop that starts E2E reaches the main workflow through E2E completion. The publisher and merger check the calling workflow, job, queue and immutable workflow SHA against the trusted checkout before using any write API. An old develop push or queued workflow that checks out newer code must stop. Before cutover, confirm older gate and merge jobs have drained. A job that already loaded the old executable cannot acquire a new lock retroactively.
 

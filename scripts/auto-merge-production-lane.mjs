@@ -85,12 +85,19 @@ export function evaluateProductionSingleFlight({
     SHA_PATTERN.test(commonTree || "") &&
     developCommit?.sha === developSha && developCommit.tree?.sha === commonTree
   );
-  if (treeOnly && !(history?.topologyVerified === true && history.reasonCode === "NOTHING_TO_RELEASE" &&
-      history.repository === pr.repositoryFullName && history.M === mainSha && history.D === developSha &&
-      history.S0 === comparison.merge_base_commit.sha && history.counts?.commits === 2 &&
-      history.alignment?.merge === developSha && history.alignment.main === history.S0 &&
-      history.alignment.tree === commonTree)) {
-    return blocked("DEVELOP_ALIGNMENT_UNVERIFIED", "An unchanged develop tree requires a verified signed alignment.");
+  if (treeOnly) {
+    const aligned = history?.reasonCode === "NOTHING_TO_RELEASE" && history.counts?.commits === 2 &&
+      history.alignment?.merge === developSha;
+    // The promoter suppresses empty diffs, including a signed feature followed
+    // by its signed revert. Require proof of *every* intervening squash.
+    const netZero = history?.ok === true && history.reasonCode === "CHAIN_VERIFIED" &&
+      history.entries?.at(-1)?.squash === developSha && history.entries.at(-1).tree === commonTree;
+    if (!(aligned || netZero) || !history.topologyVerified || history.repository !== pr.repositoryFullName ||
+        history.M !== mainSha || history.D !== developSha || history.S0 !== comparison.merge_base_commit.sha ||
+        history.counts.commits !== comparison.behind_by ||
+        (history.alignment && (history.alignment.main !== history.S0 || history.alignment.tree !== commonTree))) {
+      return blocked("DEVELOP_ALIGNMENT_UNVERIFIED", "An unchanged develop tree requires verified signed history.");
+    }
   }
   const developReleased = containedByHistory || treeOnly;
   const releaseRemediation = (pr.labels || []).includes("release-remediation");

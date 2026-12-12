@@ -1031,7 +1031,7 @@ for (const [label, fingerprint] of [
 }
 
 // ---- A signed develop alignment is ancestry, followed by an ordinary feature promotion ------------
-function alignmentWorld({ hotfix = false } = {}) {
+function alignmentWorld({ hotfix = false, reverted = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "radulator-promotion-"));
   try {
     const git = (args, input) => execFileSync("git", args, { cwd: directory, input, encoding: "utf8" }).trim();
@@ -1055,7 +1055,9 @@ function alignmentWorld({ hotfix = false } = {}) {
     const featureHead = commit("Feature PR head", featureTree, aligned);
     const featureSquash = commit("Feature controller squash", featureTree, aligned);
     const main = hotfix ? commit("Later main hotfix", tree(deployedFile, ...hotfixFiles), production) : production;
-    const promotion = commit("Next promotion", tree(deployedFile, featureFile, ...hotfixFiles), main, featureSquash);
+    const tip = reverted ? commit("Controller squash of revert", productionTree, featureSquash) : featureSquash;
+    const promotion = commit("Next promotion", reverted ? git(["rev-parse", main + "^{tree}"]) :
+      tree(deployedFile, featureFile, ...hotfixFiles), main, tip);
     const gitParents = (sha) => git(["show", "-s", "--format=%P", sha]).split(" ").map((parent) => ({ sha: parent }));
     const alignment = {
       repository: REPO, pr: 901, base: older, head: empty, main: production, tree: productionTree,
@@ -1081,21 +1083,26 @@ function alignmentWorld({ hotfix = false } = {}) {
       mainSha: main,
       mergeBaseSha: older,
       promotionSha: promotion,
-      entries: [alignmentSpec, featureSpec],
-      developFiles: [featureFile],
+      entries: [alignmentSpec, featureSpec, ...(reverted ? [entrySpec(904, {
+        start: "2026-09-29T10:20:00Z",
+        labels: ["ready-for-gate", "release-remediation"],
+        files: [{ ...featureFile, status: "removed", additions: 0, deletions: 1 }],
+        head: commit("Revert PR head", productionTree, featureSquash), squash: tip, tree: productionTree,
+      })] : [])],
+      developFiles: reverted ? [] : [featureFile],
       mainDriftFiles: hotfixFiles,
-      promotionFiles: [featureFile],
+      promotionFiles: reverted ? [] : [featureFile],
     });
     const { responses } = fixture;
-    const range = responses[`${ROOT}/compare/${main}...${featureSquash}`];
+    const range = responses[`${ROOT}/compare/${main}...${tip}`];
     const [alignmentCommit] = range.commits;
     alignmentCommit.parents = gitParents(aligned);
     responses[`${ROOT}/git/commits/${aligned}`].parents = gitParents(aligned);
     range.commits.unshift({ sha: empty, parents: gitParents(empty), commit: { tree: { sha: productionTree } } });
-    range.ahead_by = range.total_commits = Number(git(["rev-list", "--count", `${main}..${featureSquash}`]));
+    range.ahead_by = range.total_commits = Number(git(["rev-list", "--count", `${main}..${tip}`]));
     range.behind_by = Number(hotfix);
     range.status = hotfix ? "diverged" : "ahead";
-    range.merge_base_commit.sha = git(["merge-base", main, featureSquash]);
+    range.merge_base_commit.sha = git(["merge-base", main, tip]);
     responses[`${ROOT}/pulls/${alignment.pr}`].head.ref = headRef;
     responses[`${ROOT}/git/commits/${empty}`].parents = gitParents(empty);
     responses[`${ROOT}/git/commits/${production}`] = { sha: production, tree: { sha: productionTree } };
@@ -1104,7 +1111,7 @@ function alignmentWorld({ hotfix = false } = {}) {
       ...range, commits: range.commits.slice(0, 2), ahead_by: 2, total_commits: 2, files: [],
     };
     assert.equal(git(["diff", "--name-only", production, aligned]), "");
-    assert.equal(git(["diff", "--name-only", main, promotion]), featureFile.filename);
+    assert.equal(git(["diff", "--name-only", main, promotion]), reverted ? "" : featureFile.filename);
     return { ...fixture, S0: production, alignment, files: [featureFile] };
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -1149,16 +1156,17 @@ function evaluateAlignmentPromotion(...args) {
 
 // One mutable alignment receipt is required both for admitting the next
 // feature and for promoting it. The Git objects never change in these runs.
-for (const hotfix of [false, true]) {
+for (const [hotfix, lostReview] of [[false, 901], [true, 901], [false, 902], [true, 904]]) {
   clearPromotionChainCache();
-  const { M, S0, heads, responses, alignment } = alignmentWorld({ hotfix });
-  const D = heads[901].squash;
+  const reverted = lostReview !== 901;
+  const { M, S0, heads, responses, alignment } = alignmentWorld({ hotfix, reverted });
+  const D = heads[reverted ? 904 : 901].squash;
   const source = fakeApi(responses);
   const api = {
     ...productionLaneApi("momomojo", "Radulator", source.request, source.paged, fetch, PUBLIC_KEYS),
     getRef: async name => ({ object: { sha: name === "main" ? M : D } }),
     getCommit: async sha => { assert.equal(sha, D); return { sha: D, tree: { sha: alignment.tree } }; },
-    compare: async () => ({ status: hotfix ? "diverged" : "behind", ahead_by: Number(hotfix), behind_by: 2,
+    compare: async () => ({ status: hotfix ? "diverged" : "behind", ahead_by: Number(hotfix), behind_by: reverted ? 4 : 2,
       merge_base_commit: { sha: S0, commit: { tree: { sha: alignment.tree } } } }),
     getDeployWorkflow: async () => ({ id: 10, path: ".github/workflows/deploy.yml", state: "active" }),
     listDeployRuns: async () => [{ id: 50, workflow_id: 10, path: ".github/workflows/deploy.yml", event: "push",
@@ -1170,7 +1178,9 @@ for (const hotfix of [false, true]) {
   const feature = { baseSha: D, baseRef: "develop", repositoryFullName: REPO };
   const read = async () => evaluateProductionSingleFlight(await loadProductionSingleFlightEvidence(api, feature));
   assert.equal((await read()).reasonCode, "PRODUCTION_LANE_OPEN");
-  responses[`${ROOT}/issues/901/comments`].pop();
+  feature.labels = ["release-remediation"];
+  assert.equal((await read()).reasonCode, "PRODUCTION_LANE_OPEN");
+  responses[`${ROOT}/issues/${lostReview}/comments`].pop();
   assert.equal((await read()).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
 }
 
@@ -1199,7 +1209,7 @@ for (const stage of ["publication", "merge"]) {
     const result = await gate.runGateForPullRequest({
       prNumber: state.pr.number, initial: state.pr, runId: 70, runUrl: "https://github.com/momomojo/Radulator/actions/runs/70",
       dryRun: false, api: {
-        loadState: snapshot, createCheck: async () => check,
+        listStatuses: async () => [], loadState: snapshot, createCheck: async () => check,
         publishStatus: async (_, row) => log.push(row.state),
         completeAndVerify: async (_, row) => { log.push(row.conclusion); return check; },
       },

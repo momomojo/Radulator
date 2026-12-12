@@ -390,6 +390,7 @@ for (const authorized of [true, false]) {
     prNumber: state.pr.number, initial: state.pr, runId: "45001",
     runUrl: "https://github.com/momomojo/Radulator/actions/runs/45001", dryRun: false,
     api: {
+      listStatuses: async () => [],
       loadState: async () => state,
       createCheck: async head => ({ id: 5001, head_sha: head, ...TARGET }),
       completeAndVerify: async (check, result) => {
@@ -709,6 +710,7 @@ function expectWaiting(reasonCode, options = {}) {
     fingerprintImpl: () => "stable",
     evaluateGateImpl: () => ({ ...state.pr, reasonCode: "PASS", conclusion: "success", fingerprint: "f".repeat(64) }),
     api: {
+      listStatuses: async () => [],
       loadState: async () => state,
       createCheck: async () => check,
       async completeAndVerify(_check, result) { checks.push(result.reasonCode); return check; },
@@ -866,6 +868,7 @@ function expectWaiting(reasonCode, options = {}) {
     runUrl: "https://github.com/momomojo/Radulator/actions/runs/45001",
     dryRun: false,
     api: {
+      listStatuses: async () => [],
       async loadState() { return structuredClone(states.shift()); },
       async publishStatus(headSha, payload) {
         log.push({ operation: "status", headSha, state: payload.state, description: payload.description });
@@ -940,7 +943,7 @@ function expectWaiting(reasonCode, options = {}) {
           throw new Error("injected current-head terminal status failure");
         }
       },
-      listStatuses: async () => [pending],
+      listStatuses: async () => pending ? [pending] : [],
       async createCheck(headSha) {
         checkId += 1;
         log.push({ operation: "create-check", headSha });

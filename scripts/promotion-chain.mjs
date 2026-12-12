@@ -1264,17 +1264,26 @@ export async function loadPromotionChain({ api, repository, mainSha, developSha 
   const snapshot = (async () => {
     try {
       const prior = await previous;
-      if (prior && (!prior.topologyVerified || !prior.alignment)) return prior;
+      // Feature admission also depends on ordinary signed squashes if they
+      // cancel each other out. Promotions retain their own full batch review.
+      const recheckEntries = !promotionHeadSha && prior?.ok;
+      if (prior && (!prior.topologyVerified || !(prior.alignment || recheckEntries))) return prior;
       const facts = await loadPromotionChainFacts(api, {
         repository, mainSha, developSha, promotionHeadSha,
         maxChainCommits: policy?.maxChainCommits ?? BATCH_POLICY.maxChainCommits,
       });
       if (!prior) return verifyPromotionChain({ facts, publicKeys, policy });
-      const { merge, pr, base } = prior.alignment;
-      const refreshed = await loadCommitFacts(api, `/repos/${repository}`, pr, base);
-      return verifyPromotionChain({
-        facts: { ...facts, commits: { ...facts.commits, [merge]: refreshed } }, publicKeys, policy,
-      });
+      const commits = { ...facts.commits };
+      if (prior.alignment) {
+        const { merge, pr, base } = prior.alignment;
+        commits[merge] = await loadCommitFacts(api, `/repos/${repository}`, pr, base);
+      }
+      if (recheckEntries) {
+        for (const { squash, pr, base } of prior.entries) {
+          commits[squash] = await loadCommitFacts(api, `/repos/${repository}`, pr, base);
+        }
+      }
+      return verifyPromotionChain({ facts: { ...facts, commits }, publicKeys, policy });
     } catch (error) {
       return unavailablePromotionChain({ repository, mainSha, developSha, promotionHeadSha, policy, error });
     }

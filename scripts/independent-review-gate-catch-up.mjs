@@ -2,8 +2,8 @@ import { appendFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import {
-  checkBindsPull, configuredPublicKeys, ENFORCEMENT_CONTEXT, evaluateGate, gateReceiptId, githubRequest,
-  loadGateState, paged, passOutputMatches, RECORD_SCHEMA, REQUIRED_CONTEXT,
+  checkBindsPull, configuredPublicKeys, ENFORCEMENT_CONTEXT, evaluateGate, gateReceiptId, githubRequest, InsufficientStatusCapacity,
+  loadGateState, paged, passOutputMatches, RECORD_SCHEMA, REQUIRED_CONTEXT, requirePublicationCapacity,
 } from "./independent-review-gate.mjs";
 
 const FILE = "clinical-authorization-catch-up.yml";
@@ -200,6 +200,7 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   if (readback.find((s) => s.context === ENFORCEMENT_CONTEXT)?.id !== current.id) {
     throw new Error(`Authorization changed during evaluation on ${head}.`);
   }
+  if (!handoffOnly) requirePublicationCapacity(history, head);
   return { head, handoffOnly };
 }
 
@@ -314,7 +315,10 @@ export async function discoverCatchUp(api, now = Date.now()) {
       const head = await stalePass(api, number);
       if (head) targets.push({ number, head });
     } catch (error) {
-      errors.push(`PR #${number}: ${error.message}`);
+      // A full status history cannot recover at this SHA. Keep the PR
+      // blocked without pinning the discovery cursor for unrelated PRs.
+      if (error instanceof InsufficientStatusCapacity) console.warn(`::warning::PR #${number}: ${error.message}`);
+      else errors.push(`PR #${number}: ${error.message}`);
     }
     if (targets.length > MATRIX_LIMIT) break;
   }

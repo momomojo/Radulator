@@ -181,7 +181,7 @@ for (const [state, conclusion, reason] of [
 }
 
 // A held PR can outlive hundreds of sweeps. Preserve the last available
-// status for a real change, even when the merge controller keeps refusing.
+// status by handing off an unchanged PASS without a new publication.
 const healthy = { ...pass, id: 999 };
 const nearCap = [healthy, ...Array.from({ length: 998 }, (_, i) => ({ ...started, id: i + 1 }))];
 const held = fixture({ open, summary: [healthy], history: nearCap,
@@ -192,6 +192,39 @@ for (let sweep = 0; sweep < 3; sweep++) {
     { handoffOnly: true });
 }
 assert.equal(nearCap.length, 999);
+const changedPass = { ...freshPass, fingerprint: "e".repeat(64) };
+for (const remaining of [0, 1, 2, 3]) {
+  const history = [...nearCap.slice(0, 999 - remaining), { ...started, id: 0, context: ENFORCEMENT_CONTEXT.toLowerCase() },
+    { context: "other" }];
+  const changed = fixture({ open, summary: [healthy], history, fresh: changedPass });
+  let writes = 0;
+  const attempt = () => reconcileScheduled(changed, 347, head, () => ++writes);
+  if (remaining === 3) {
+    assert.equal(await attempt(), 1);
+    continue;
+  }
+  await assert.rejects(attempt(), /fresh head.*fresh CI and signed approvals/);
+  const warnings = [];
+  const warn = console.warn;
+  try {
+    console.warn = line => warnings.push(line);
+    assert.deepEqual(await discoverCatchUp(changed, now), { targets: [], incomplete: false, errors: [] });
+  } finally {
+    console.warn = warn;
+  }
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /PR #347: Insufficient authorization status capacity/);
+  const direct = await runGateForPullRequest({
+    prNumber: 347, initial: { headSha: head, baseSha }, dryRun: false,
+    api: {
+      listStatuses: async () => history, loadState: async () => assert.fail("gate started"),
+      publishStatus: async () => ++writes, createCheck: async () => ++writes, completeAndVerify: async () => ++writes,
+    },
+  });
+  assert.match(direct.error.message, /Insufficient authorization status capacity/);
+  assert.equal(direct.result.eligible, false);
+  assert.equal(writes, 0);
+}
 for (const change of [
   { schema: "other" }, { policy_mode: "report" }, { reason_code: "NEEDS_FIX" }, { eligible: false },
   { head_sha: baseSha }, { base_sha: head }, { evaluation_fingerprint: "e".repeat(64) },
@@ -243,7 +276,7 @@ for (const failAt of ["check", "status", "replacement rejected", "ownership unav
         });
       },
       listStatuses: async () => {
-        if (failAt === "ownership unavailable") throw new Error("cannot load ownership");
+        if (runId === 70 && history.length && failAt === "ownership unavailable") throw new Error("cannot load ownership");
         return history;
       },
       publishStatus: (sha, payload) => publishAuthorizationStatus("test", "momomojo", "Radulator", sha, payload, {

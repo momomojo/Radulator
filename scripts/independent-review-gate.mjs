@@ -991,6 +991,17 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
   }, failureMessage, client.wait);
 }
 
+export class InsufficientStatusCapacity extends Error {}
+
+// GitHub limits statuses per commit and case-insensitive context. Reserve
+// pending, terminal and a possible revocation before creating either receipt.
+export function requirePublicationCapacity(history, head) {
+  const used = history.filter(s => s.context.toLowerCase() === ENFORCEMENT_CONTEXT.toLowerCase()).length;
+  if (used + 3 > 1000) {
+    throw new InsufficientStatusCapacity(`Insufficient authorization status capacity on ${head} (${used}/1000). Push a fresh head and obtain fresh CI and signed approvals.`);
+  }
+}
+
 export async function runGateForPullRequest({
   prNumber,
   initial,
@@ -1024,6 +1035,7 @@ export async function runGateForPullRequest({
     active.publishing = null;
     active.verifiedWait = false;
     active.pass = null;
+    requirePublicationCapacity(await api.listStatuses(headSha), headSha);
     active.pending = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
     const check = await api.createCheck(headSha);
     if (!check || check.head_sha !== headSha || !positiveInteger(check.id)) {
