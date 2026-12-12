@@ -33,6 +33,8 @@ Only protected main starts a writer. An ordinary developer push to develop that 
 
 ### One-time activation of the #357 writers
 
+Before replacing the live controller, the owner runs `gh workflow run independent-review-gate.yml --ref codex/clinical-gate-publication-readback` with the activation marker absent. Verify the exact candidate SHA and first attempt in both the real evaluate and nested merge jobs. Both guards must confirm the dispatched checkout, reject its parent, restore the checkout and demonstrate that the production writer refuses the topic. Both release steps must be skipped. Require the same run and attempt on the empty handoff. Retain both job links. An absent or skipped guard stops rollout while the previous controller remains live. The staging route closes on activation.
+
 Leave the repository variable `RADULATOR_CUTOVER_357` absent through the deployment. This disables new writes. The merger has no independent event or dispatch entry point. Keep the existing review, branch and CI requirements enabled. The previous controller completes its own deployment handoff.
 
 1. Verify the signed #357 merge, production deployment and marker. Stop if the main SHA changes. Wait for the legacy runs to finish. Do not rerun old workflow definitions.

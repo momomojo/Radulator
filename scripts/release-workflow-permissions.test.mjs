@@ -88,7 +88,7 @@ assert.equal(gate.jobs.evaluate.steps[1].env.SIGNAL_RUN_ID, "${{ github.event.wo
 for (const privileged of [gate.jobs.evaluate, merge.jobs.merge]) {
   const checkouts = privileged.steps.filter((step) => step.uses);
   assert.deepEqual(checkouts.map((step) => step.uses), ["actions/checkout@v4"]);
-  assert.equal(checkouts[0].with.ref, "${{ format('refs/heads/{0}', github.event.repository.default_branch) }}");
+  assert.equal(checkouts[0].with.ref, "${{ github.event_name == 'workflow_dispatch' && github.sha || format('refs/heads/{0}', github.event.repository.default_branch) }}");
   assert.equal(checkouts[0].with["persist-credentials"], false);
 }
 
@@ -131,11 +131,14 @@ assert.equal(merge.jobs.merge.env.PUBLISHED_RECEIPTS, "${{ inputs.publications }
 for (const selector of ["PR_NUMBER", "BASE_REF", "CHECK_SUITE_HEAD_SHA"]) {
   assert.equal(merge.jobs.merge.env[selector], undefined, "only the gate resolves PRs");
 }
-// With the repository marker absent, only a proof-only main dispatch
+// With the repository marker absent, only a proof-only dispatch
 // can enter both jobs. A gate dispatch can never invoke a release command.
 assert.ok(gateJob.if.includes(`(github.event_name == 'workflow_dispatch' || ${cutover}) &&`));
+const trustedRef = "(github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'momomojo' && " +
+  "github.ref == 'refs/heads/codex/clinical-gate-publication-readback' && !vars.RADULATOR_CUTOVER_357)) && ";
+assert.ok(gateJob.if.replace(/\s+/g, " ").startsWith(trustedRef));
 assert.equal(merge.jobs.merge.if.replace(/\s+/g, " "),
-  "github.ref == 'refs/heads/main' && inputs.publications != '' && " +
+  trustedRef + "inputs.publications != '' && " +
   "((inputs.guard_only && github.event_name == 'workflow_dispatch') || " +
   `(!inputs.guard_only && github.event_name != 'workflow_dispatch' && ${cutover}))`);
 assert.equal(merge.on.workflow_call.outputs.proven_sha.value, "${{ jobs.merge.outputs.proven_sha }}");
@@ -219,6 +222,19 @@ try {
       } });
       assert.equal(retry.status, 1, "a rerun of the merge job cannot reuse an earlier attempt's proof");
     }
+    const ref = "refs/heads/codex/clinical-gate-publication-readback";
+    const staged = {
+      ...guardEnv, GITHUB_REF: ref, GITHUB_ACTOR: "momomojo", GITHUB_OUTPUT: output + "-staged",
+      GITHUB_WORKFLOW_REF: guardEnv.GITHUB_WORKFLOW_REF.replace("refs/heads/main", ref),
+    };
+    assert.throws(() => assertWriterRevision(job, staged), /outside the protected workflow queues/);
+    for (const change of [{ GITHUB_ACTOR: "other" }, { GITHUB_EVENT_NAME: "push" }, { GITHUB_TOKEN: "present" }]) {
+      assert.equal(spawnSync(process.execPath, args, { cwd: temp, env: { ...staged, ...change } }).status, 1);
+    }
+    const stagedProof = JSON.parse(execFileSync(process.execPath, args, { cwd: temp, encoding: "utf8", env: staged }));
+    assert.equal(stagedProof.writerRefused, true);
+    assert.equal(stagedProof.attempt, envelope.attempt);
+    assert.equal(stagedProof.refused, older);
     const proof = execFileSync(process.execPath, args, { cwd: temp, encoding: "utf8", env: guardEnv });
     assert.equal(JSON.parse(proof).refused, older);
     assert.equal(git("rev-parse", "HEAD"), sha);

@@ -1298,10 +1298,23 @@ export async function findPullNumbers(token, owner, repo, env = process.env) {
 // let an old definition run the new writer outside its concurrency groups.
 // Local reusable workflows share the protected caller's immutable revision.
 export function assertWriterRevision(job, env) {
+  assertJobRevision(job, env, "refs/heads/main");
+}
+
+// A staging dispatch can exercise the same guards on the candidate but
+// cannot enter either writer. No write client calls this proof-only check.
+export function assertStagedRevision(job, env) {
+  if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_TOKEN || env.GITHUB_ACTOR !== "momomojo") {
+    throw new Error("Expected a token-free owner rehearsal.");
+  }
+  assertJobRevision(job, env, "refs/heads/codex/clinical-gate-publication-readback");
+}
+
+function assertJobRevision(job, env, ref) {
   const group = job === "evaluate" ? "radulator-clinical-authorization-publication" : "pages";
-  const expectedRef = `${env.GITHUB_REPOSITORY}/.github/workflows/independent-review-gate.yml@refs/heads/main`;
+  const expectedRef = `${env.GITHUB_REPOSITORY}/.github/workflows/independent-review-gate.yml@${ref}`;
   if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_JOB !== job || env.RADULATOR_WRITE_GROUP !== group ||
-      env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_WORKFLOW_REF !== expectedRef ||
+      env.GITHUB_REF !== ref || env.GITHUB_WORKFLOW_REF !== expectedRef ||
       !sha(env.GITHUB_WORKFLOW_SHA) || env.GITHUB_SHA !== env.GITHUB_WORKFLOW_SHA) {
     throw new Error("Refusing a release write outside the protected workflow queues.");
   }
