@@ -535,6 +535,48 @@ function expectWaiting(reasonCode, options = {}) {
     if (mode !== "stale") expected.push([5002, "failure"]);
     assert.deepEqual(calls, expected);
   }
+  // An attempted PASS might be live without any successful read. A skipped
+  // status write is never proof of revocation, even after supersession.
+  for (const mode of ["unreadable", "superseded", "ambiguous", "unavailable"]) {
+    const state = gateFixture();
+    const writes = [];
+    const ids = [];
+    let id = 5001;
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 47, runUrl: "https://github.com/test/run/47",
+      evaluateGateImpl: () => pass,
+      api: {
+        loadState: async () => state,
+        createCheck: async () => ({ ...pending, id: id++ }),
+        async publishStatus(_head, next) {
+          writes.push(next.state);
+          if (next.state === "failure") throw new Error("status failure");
+          if (next.state === "success") return independentGate.publishAuthorizationStatus(
+            "test", "momomojo", "Radulator", HEAD, next, {
+              request: async () => status,
+              list: async () => mode === "ambiguous" ? [status, status] : [{ ...status, id: 6999, state: "failure" }, status],
+            });
+        },
+        async completeAndVerify(started, result) {
+          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started.id, result, {
+            wait: async () => {},
+            async request(_auth, _path, options) {
+              if (options?.method === "PATCH") ids.push([started.id, result.conclusion]);
+              if (mode === "unavailable" || (started.id === 5001 && result.conclusion === "failure")) throw new Error("lost write");
+              if (!options && mode === "unreadable" && result.conclusion === "success") return pending;
+              return { ...started, ...checkCompletionPayload(result),
+                html_url: `https://github.com/${REPOSITORY}/runs/${started.id}` };
+            },
+          });
+        },
+      },
+    });
+    assert.ok(outcome.error && !outcome.result.eligible);
+    assert.deepEqual(ids, [[5001, "success"], [5001, "failure"], [5002, "failure"]]);
+    assert.deepEqual(writes, ["pending", ["unreadable", "unavailable"].includes(mode) ? "failure" : "success"]);
+    if (mode === "unavailable") assert.match(outcome.publicationError.message, /Could not confirm PASS revocation/);
+    else assert.match(outcome.publicationError.message, /lost write/);
+  }
   await verify("status", [[status, status]], invalid);
   await verify("status", [[status, { ...status, id: 6999, created_at: "2026-08-23T20:11:01Z" }]], invalid);
   for (const context of [status.context, status.context.toUpperCase()]) {

@@ -916,9 +916,9 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
     const matches = statuses.filter(row => row.id === created.id);
     if (!matches.length) return null;
     const [row] = matches;
-    if (latestAuthorizationStatus(statuses) !== row) {
-      throw new SupersededPublication(message + " A competing or ambiguous status superseded the publication.");
-    }
+    const latest = latestAuthorizationStatus(statuses);
+    if (!latest) throw new SupersededPublication(message + " Ambiguous publication history.");
+    if (latest !== row) throw new SupersededPublication(message + " A competing status superseded the publication.");
     if (matches.length !== 1 || row.url !== `https://api.github.com/repos/${owner}/${repo}/statuses/${headSha}` ||
         row.state !== payload.state || row.context !== payload.context || row.description !== payload.description ||
         row.target_url !== payload.target_url || row.creator?.id !== PUBLISHER_USER_ID ||
@@ -947,6 +947,7 @@ export async function runGateForPullRequest({
     headSha: initial.headSha,
     baseSha: initial.baseSha,
     check: null,
+    passAttempted: false,
     pass: null,
     blockingAttempted: false,
     blockingVerified: false,
@@ -956,6 +957,7 @@ export async function runGateForPullRequest({
     active.headSha = headSha;
     active.baseSha = baseSha;
     active.check = null;
+    active.passAttempted = false;
     active.pass = null;
     active.blockingAttempted = false;
     active.blockingVerified = false;
@@ -973,6 +975,7 @@ export async function runGateForPullRequest({
     // Once a non-passing PATCH has been attempted, do not overwrite it
     // on ambiguous delivery. Error cleanup can still block the status.
     active.blockingAttempted = result.conclusion !== "success";
+    if (!active.blockingAttempted) active.passAttempted = true;
     const verifiedCheck = await api.completeAndVerify(active.check, result, active.pass);
     if (active.blockingAttempted) active.blockingVerified = true;
     else active.pass = verifiedCheck;
@@ -1038,16 +1041,18 @@ export async function runGateForPullRequest({
     if (!dryRun && active.check) {
       // A prior PASS must be revoked even if one API is unavailable.
       // Never replace the shared status after observing a competing writer.
+      const skipStatus = error instanceof SupersededPublication;
       const [check, status] = await Promise.allSettled([
         active.blockingAttempted ? null : api.completeAndVerify(active.check, result, active.pass),
-        error instanceof SupersededPublication ? null :
+        skipStatus ? null :
           api.publishStatus(active.headSha, authorizationStatusPayload(result, active.check)),
       ]);
       publicationError = check.reason ?? status.reason ?? null;
       // If neither channel confirmed revocation, do not blindly PATCH the
       // same record again. Complete a distinct blocking check on this head.
-      const blocked = active.blockingAttempted ? active.blockingVerified : check.status === "fulfilled";
-      if (active.pass && !blocked && status.status === "rejected") {
+      const checkBlocked = active.blockingAttempted ? active.blockingVerified : check.status === "fulfilled";
+      const statusBlocked = !skipStatus && status.status === "fulfilled";
+      if (active.passAttempted && !checkBlocked && !statusBlocked) {
         try {
           const replacement = await api.createCheck(active.headSha);
           if (replacement?.head_sha !== active.headSha || !positiveInteger(replacement.id) ||
