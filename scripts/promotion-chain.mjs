@@ -893,6 +893,14 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
   return result;
 }
 
+// Only network interruptions are recoverable. A returned but inconsistent
+// parent list, malformed response or permission denial remains a hard stop.
+export function temporaryReadError(error) {
+  return [408, 500, 502, 503, 504].includes(error?.status) ||
+    (!error?.status && ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]
+      .includes(error?.cause?.code));
+}
+
 // A not-ok chain for evidence that could not be loaded at all.
 export function unavailablePromotionChain({
   repository = null,
@@ -906,6 +914,7 @@ export function unavailablePromotionChain({
     schema: PROMOTION_CHAIN_SCHEMA,
     ok: false,
     reasonCode: "CHAIN_EVIDENCE_UNAVAILABLE",
+    ...(temporaryReadError(error) && { readInterrupted: true }),
     summary: `Promotion chain evidence could not be loaded: ${`${error?.message || error || "unknown error"}`.slice(0, 300)}`,
     failure: null,
     repository: REPOSITORY.test(repository || "") ? repository : null,
@@ -1163,7 +1172,8 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
     try {
       const exact = await api.request(`${root}/git/commits/${commit.sha}`);
       facts.topology[commit.sha] = { sha: exact?.sha, parents: exact?.parents?.map((parent) => parent?.sha) };
-    } catch {
+    } catch (error) {
+      if (temporaryReadError(error)) throw error;
       return facts;
     }
   }
@@ -1175,7 +1185,8 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
     try {
       const production = await api.request(`${root}/git/commits/${mergeBase}`);
       facts.alignmentMain = { sha: production?.sha, tree: { sha: production?.tree?.sha } };
-    } catch {
+    } catch (error) {
+      if (temporaryReadError(error)) throw error;
       // Missing production-tree evidence fails verification of the alignment prefix.
     }
   }
@@ -1191,6 +1202,7 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
     try {
       facts.commits[commit.sha] = await loadCommitFacts(api, root, Number(match[1]), parents[0]);
     } catch (error) {
+      if (parents.length === 2 && temporaryReadError(error)) throw error;
       facts.commits[commit.sha] = { error: `${error?.message || error}`.slice(0, 300) };
     }
   }

@@ -13,6 +13,7 @@ import {
   PROMOTION_BATCH_REVIEW,
   promotionExactStateReview,
   summarizePromotionChain,
+  temporaryReadError,
 } from "./promotion-chain.mjs";
 import {
   classifyRisk,
@@ -575,6 +576,11 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
   if (isPromotionPr(pr) && (promotionChain?.topologyVerified !== true ||
       promotionChain.reasonCode === "CHAIN_ALIGNMENT_UNVERIFIED" || promotionChain.repository !== pr.repositoryFullName ||
       promotionChain.M !== pr.baseSha || promotionChain.P !== pr.headSha)) {
+    if (promotionChain?.readInterrupted && promotionChain.reasonCode === "CHAIN_EVIDENCE_UNAVAILABLE" &&
+        promotionChain.repository === pr.repositoryFullName && promotionChain.M === pr.baseSha && promotionChain.P === pr.headSha) {
+      return waiting(pr.headSha, pr.baseSha, "A GitHub read interrupted ancestry verification. Fresh evidence is required.",
+        "PROMOTION_READ_UNAVAILABLE", { risk });
+    }
     return failure(pr.headSha, pr.baseSha, "The exact develop ancestry and any required alignment receipt could not be verified.",
       "CHAIN_ALIGNMENT_UNVERIFIED", { risk });
   }
@@ -864,7 +870,8 @@ export function checkCompletionPayload(result, prNumber, repository) {
       title: result.eligible
         ? "Clinical release gate passed"
         : result.conclusion === "neutral" ? "Clinical release gate waiting" : "Clinical release gate blocked",
-      summary: result.promotionChain?.enforcement === "report" && result.reasonCode !== "CHAIN_ALIGNMENT_UNVERIFIED"
+      summary: result.promotionChain?.enforcement === "report" &&
+        !["CHAIN_ALIGNMENT_UNVERIFIED", "PROMOTION_READ_UNAVAILABLE"].includes(result.reasonCode)
         ? `${result.summary}\n\n${promotionChainLine(result.promotionChain)} Report only: it does not change this verdict.`
         : result.summary,
       text: JSON.stringify({
@@ -913,10 +920,7 @@ async function readAfterPublication(read, failureMessage, wait = sleep) {
       if (record) return record;
     } catch (error) {
       // Do not retry contradictory evidence, permission denials or throttling.
-      const temporary = [404, 408, 500, 502, 503, 504].includes(error.status) ||
-        (!error.status && ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]
-          .includes(error.cause?.code));
-      if (!temporary) throw error;
+      if (error.status !== 404 && !temporaryReadError(error)) throw error;
     }
   }
   throw new Error(failureMessage);

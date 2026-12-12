@@ -292,6 +292,14 @@ for (const runNumber of [1, 2, 3]) {
   visited.push(...sweep.targets.map(t => t.number));
 }
 assert.deepEqual(visited, manyTouches(89).map(pr => pr.number), "unchanged open PASSes cannot starve a later batch");
+// A controller merge to develop need not emit any downstream event. In a
+// stable 41-PR queue, even the untouched last head is reached in two ticks.
+const afterMerge = manyTouches(41);
+const changedBase = fixture({ open: afterMerge, bindCurrent: true, runNumber: 2,
+  fresh: { eligible: false, reasonCode: "MISSING_JUDGE_ROLE" } });
+const secondTick = await discoverCatchUp(changedBase, now);
+assert.deepEqual(secondTick.targets, [{ number: 41, head }]);
+assert.equal(await reconcileScheduled(changedBase, 41, head, () => "revoke stale PASS"), "revoke stale PASS");
 const backlog = await discoverCatchUp(fixture({ bindCurrent: true, issues: manyTouches(17) }), now);
 assert.equal(backlog.targets.length, 17);
 assert.equal(backlog.incomplete, false, "an ordinary backlog can complete in one screened run");
