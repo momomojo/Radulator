@@ -1195,6 +1195,15 @@ for (const [hotfix, lostReview, edits = 0] of [
     clearPromotionChainCache();
   }
   const D = heads[reverted ? 904 : 901].squash;
+  const creator = { id: 41898282, login: "github-actions[bot]" };
+  const deployed = { id: 50, workflow_id: 10, path: ".github/workflows/deploy.yml", event: "push", run_attempt: 2,
+    head_branch: "main", head_sha: M, status: "completed", conclusion: "success" };
+  const pages = {
+    deployment: { id: 93, environment: "github-pages", creator, task: "deploy", sha: M, ref: "main" },
+    status: { creator, environment: "github-pages", state: "success", environment_url: "https://radulator.com/",
+      deployment_url: `https://api.github.com/repos/${REPO}/deployments/93`,
+      log_url: `https://github.com/${REPO}/actions/runs/50/job/75` },
+  };
   const source = fakeApi(responses);
   const api = {
     ...productionLaneApi("momomojo", "Radulator", source.request, source.paged, fetch, PUBLIC_KEYS),
@@ -1204,10 +1213,14 @@ for (const [hotfix, lostReview, edits = 0] of [
       base_commit: { sha: D, commit: { tree: { sha: alignment.tree } } }, total_commits: Number(hotfix),
       commits: hotfix ? [{ sha: M }] : [], merge_base_commit: { sha: S0, commit: { tree: { sha: alignment.tree } } } }),
     getDeployWorkflow: async () => ({ id: 10, path: ".github/workflows/deploy.yml", state: "active" }),
-    listDeployRuns: async () => [{ id: 50, workflow_id: 10, path: ".github/workflows/deploy.yml", event: "push",
-      head_branch: "main", head_sha: M, status: "completed", conclusion: "success" }],
-    getRunJobs: async () => [{ steps: ["Authorize immutable deployment source", "Deploy to GitHub Pages", "Verify deployed site"]
-      .map(name => ({ name, conclusion: "success" })) }],
+    listDeployRuns: async () => [deployed], getLatestDeployment: async () => deployed,
+    noActiveDeployments: async () => true, getPagesWrite: async () => pages,
+    getRunJobs: async (run, attempt) => [{
+      name: "deploy", id: 75, status: "completed", conclusion: "success", html_url: pages.status.log_url,
+      run_id: run, run_attempt: attempt, head_sha: M,
+      steps: ["Authorize immutable deployment source", "Deploy to GitHub Pages", "Verify deployed site"]
+        .map(name => ({ name, conclusion: "success" })),
+    }],
     getReleaseMarker: async () => ({ ok: true, status: 200, data: { schema: "radulator-release/v1", sha: M } }),
   };
   const feature = { baseSha: D, baseRef: "develop", repositoryFullName: REPO };
@@ -1221,7 +1234,7 @@ for (const [hotfix, lostReview, edits = 0] of [
     }
     responses[`${ROOT}/issues/${lostReview}/comments`].pop();
   }
-  for (const withdraw of edits ? [] : [false, true]) {
+  for (const failure of edits ? [] : [null, "missing pages", "superseded pages", "active deploy", "new receipt", "historical review"]) {
     // Keep the feature's head, base, both receipts and branch policy green.
     // Lose only a historical signature while reloading the final PR state.
     const pr = { ...feature, labels: hotfix ? feature.labels : [], number: 905, state: "open", headSha: hex("next-feature") };
@@ -1238,21 +1251,37 @@ for (const [hotfix, lostReview, edits = 0] of [
         ...passingReceipts(pass, check),
         findPullNumbers: async () => [pr.number],
         getMergeability: async () => ({ head: { sha: pr.headSha }, mergeable_state: "clean" }),
-        loadProductionSingleFlightEvidence: current => loadProductionSingleFlightEvidence(api, current),
+        loadProductionSingleFlightEvidence: current => loadProductionSingleFlightEvidence({
+          ...api,
+          getPagesWrite: async () => {
+            if (failure === "missing pages") return null;
+            if (failure === "new receipt" && snapshots === 3) {
+              return { deployment: { ...pages.deployment, id: 94 },
+                status: { ...pages.status, deployment_url: pages.status.deployment_url.replace("/93", "/94") } };
+            }
+            if (failure === "superseded pages" && snapshots === 3) {
+              return { ...pages, status: { ...pages.status, log_url: pages.status.log_url.replace("/75", "/76") } };
+            }
+            return pages;
+          },
+          noActiveDeployments: async () => failure !== "active deploy" || snapshots < 3,
+        }, current),
         loadGateState: async () => {
-          if (++snapshots === 3 && withdraw) responses[`${ROOT}/issues/${lostReview}/comments`].pop();
+          if (++snapshots === 3 && failure === "historical review") responses[`${ROOT}/issues/${lostReview}/comments`].pop();
           return { pr };
         },
         merge: async (_, payload) => {
-          assert.equal(withdraw, false, "historical receipt lost at final authorization");
+          assert.equal(failure, null, "no merge without current Pages and signed history");
           assert.equal(payload.sha, pr.headSha);
           return { merged: true, sha: hex("next-merge") };
         },
         getPr: async () => ({ state: "closed", merged: true, merge_commit_sha: hex("next-merge") }),
       },
     });
-    assert.equal(snapshots, 3);
-    if (withdraw) assert.equal(decision.reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
+    assert.equal(snapshots, failure === "missing pages" ? 2 : 3);
+    if (failure === "historical review") assert.equal(decision.reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
+    else if (failure === "active deploy" || failure === "new receipt") assert.equal(decision.reasonCode, "MAIN_DEPLOYMENT_SUPERSEDED");
+    else if (failure) assert.equal(decision.reasonCode, "PAGES_WRITE_UNVERIFIED");
     else assert.equal(decision.merged, true);
   }
   assert.equal((await read()).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");

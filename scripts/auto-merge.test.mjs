@@ -94,7 +94,25 @@ function decisionFixture(overrides = {}) {
   };
 }
 
+const creator = { id: ACTIONS_BOT_ID, login: "github-actions[bot]" };
+const pages = (run = 8001, id = 90) => ({
+  deployment: { id, environment: "github-pages", creator, task: "deploy", sha: MAIN, ref: "main" },
+  status: { creator, environment: "github-pages", state: "success", environment_url: "https://radulator.com/",
+    deployment_url: `https://api.github.com/repos/${prFixture().repositoryFullName}/deployments/${id}`,
+    log_url: `https://github.com/${prFixture().repositoryFullName}/actions/runs/${run}/job/71` },
+});
+
 function productionLaneFixture(overrides = {}) {
+  const deployRun = {
+    id: 8001, run_attempt: 1,
+    workflow_id: DEPLOY_WORKFLOW_ID,
+    path: ".github/workflows/deploy.yml",
+    event: "push",
+    head_branch: "main",
+    head_sha: MAIN,
+    status: "completed",
+    conclusion: "success",
+  };
   return {
     pr: prFixture(),
     mainRef: { object: { sha: MAIN } },
@@ -110,17 +128,10 @@ function productionLaneFixture(overrides = {}) {
       path: ".github/workflows/deploy.yml",
       state: "active",
     },
-    deployRun: {
-      id: 8001,
-      workflow_id: DEPLOY_WORKFLOW_ID,
-      path: ".github/workflows/deploy.yml",
-      event: "push",
-      head_branch: "main",
-      head_sha: MAIN,
-      status: "completed",
-      conclusion: "success",
-    },
+    deployRun, latestDeploy: deployRun, deploymentIdle: true, pages: pages(),
     deployJobs: [{
+      id: 71, name: "deploy", run_id: 8001, run_attempt: 1, head_sha: MAIN,
+      status: "completed", conclusion: "success", html_url: pages().status.log_url,
       steps: [
         { name: "Authorize immutable deployment source", conclusion: "success" },
         { name: "Deploy to GitHub Pages", conclusion: "success" },
@@ -215,7 +226,7 @@ function productionLaneApi(overrides = {}) {
     },
   })).reasonCode, "CURRENT_MAIN_DEPLOYMENT_NOT_COMPLETE");
   assert.equal(evaluateProductionSingleFlight(productionLaneFixture({
-    deployJobs: [{ steps: [
+    deployJobs: [{ ...productionLaneFixture().deployJobs[0], steps: [
       { name: "Authorize immutable deployment source", conclusion: "success" },
       { name: "Deploy to GitHub Pages", conclusion: "success" },
       { name: "Verify deployed site", conclusion: "failure" },
@@ -251,6 +262,7 @@ function productionLaneApi(overrides = {}) {
     async getDeployWorkflow() { return productionLaneFixture().deployWorkflow; },
     async compare() { return productionLaneFixture().comparison; },
     async listDeployRuns() { return [older, newer]; },
+    getLatestDeployment: async () => newer, noActiveDeployments: async () => false, getPagesWrite: async () => null,
     async getReleaseMarker() { return productionLaneFixture().marker; },
     async getRunJobs(runId) {
       jobReads.push(runId);
@@ -472,13 +484,6 @@ console.log("approval-bound automatic merge tests passed");
   const deployRun = { ...productionLaneFixture().deployRun, run_attempt: 1 };
   const receipt = { sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }] };
   const alignment = { main: MAIN, tree, deploymentRun: deployRun.id, deploymentAttempt: 1, deploymentId: 90 };
-  const creator = { id: ACTIONS_BOT_ID, login: "github-actions[bot]" };
-  const pages = (run = deployRun.id, id = 90) => ({
-    deployment: { id, environment: "github-pages", creator, task: "deploy", sha: MAIN, ref: "main" },
-    status: { creator, environment: "github-pages", state: "success", environment_url: "https://radulator.com/",
-      deployment_url: `https://api.github.com/repos/${repositoryFullName}/deployments/${id}`,
-      log_url: `https://github.com/${repositoryFullName}/actions/runs/${run}/job/71` },
-  });
   const runAlignment = (overrides = {}, environment = {}) => runAutoMerge({
     env: {
       RADULATOR_AUTO_MERGE_ENABLED: "true", RADULATOR_WRITE_GROUP: "pages",

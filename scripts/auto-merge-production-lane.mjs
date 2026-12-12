@@ -132,24 +132,24 @@ export function evaluateProductionSingleFlight({
   if (deployRun.status !== "completed") {
     return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_COMPLETE", "The newest exact-main deployment attempt is not complete.");
   }
-  if (isDevelopAlignment(pr) && (deploymentIdle !== true || latestDeploy?.id !== deployRun.id || !Number.isSafeInteger(deployRun.run_attempt) ||
+  if (deploymentIdle !== true || latestDeploy?.id !== deployRun.id || !Number.isSafeInteger(deployRun.run_attempt) ||
       deployRun.run_attempt < 1 || latestDeploy.run_attempt !== deployRun.run_attempt ||
       !isTrustedDeploymentRun(latestDeploy, deployWorkflow.id) || deploymentSourceRef(latestDeploy) !== mainSha ||
-      latestDeploy.status !== "completed" || latestDeploy.conclusion !== "success")) {
+      latestDeploy.status !== "completed" || latestDeploy.conclusion !== "success" || deployRun.conclusion !== "success") {
     return blocked("MAIN_DEPLOYMENT_SUPERSEDED", "The most recent production deployment must serve this protected main.");
   }
-  if (isDevelopAlignment(pr) && (!Array.isArray(deployJobs) || !deployJobs.length ||
-      deployJobs.some(job => job.run_id !== deployRun.id || job.run_attempt !== deployRun.run_attempt || job.head_sha !== mainSha))) {
+  if (!Array.isArray(deployJobs) || !deployJobs.length ||
+      deployJobs.some(job => job.run_id !== deployRun.id || job.run_attempt !== deployRun.run_attempt || job.head_sha !== mainSha)) {
     return blocked("DEPLOYMENT_ATTEMPT_MISMATCH", "Deployment jobs must bind the reviewed main, run and attempt.");
-  }
-  if (isDevelopAlignment(pr) && !matchesPagesWrite(pr, pages, deployRun, deployJobs, mainSha)) {
-    return blocked("PAGES_WRITE_UNVERIFIED", "The active Pages deployment does not match this exact deploy job and attempt.");
   }
   if (!deploymentAuthorizationSucceeded(deployJobs)) {
     return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_AUTHORIZED", "The newest exact-main deployment lacks successful authorization.");
   }
   if (!liveSmokePassed(deployJobs)) {
     return blocked("CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING", "The newest exact-main deployment lacks successful Pages and live smoke proof.");
+  }
+  if (!matchesPagesWrite(pr, pages, deployRun, deployJobs, mainSha)) {
+    return blocked("PAGES_WRITE_UNVERIFIED", "The active Pages deployment does not match this exact deploy job and attempt.");
   }
   if (
     marker?.ok !== true || marker.status !== 200 ||
@@ -182,7 +182,6 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
       comparison: null, deployRun: null, deployJobs: [], marker: null,
     };
   }
-  const alignment = isDevelopAlignment(pr);
   const [comparison, deployRuns, marker] = await Promise.all([
     api.compare(developSha, mainSha),
     api.listDeployRuns(mainSha),
@@ -195,8 +194,8 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
   const needsTrees = ["behind", "diverged"].includes(comparison?.status);
   const common = comparison?.merge_base_commit?.sha;
   const [deployJobs, developCommit, commonCommit] = await Promise.all([
-    deployRun && (!alignment || Number.isSafeInteger(deployRun.run_attempt) && deployRun.run_attempt > 0)
-      ? api.getRunJobs(deployRun.id, alignment ? deployRun.run_attempt : undefined) : [],
+    Number.isSafeInteger(deployRun?.run_attempt) && deployRun.run_attempt > 0
+      ? api.getRunJobs(deployRun.id, deployRun.run_attempt) : [],
     needsTrees ? api.getCommit(developSha) : null,
     needsTrees && SHA_PATTERN.test(common || "") ? api.getCommit(common) : null,
   ]);
@@ -205,9 +204,9 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     ? await api.getDevelopHistory(mainSha, developSha) : null;
   // A rerun keeps its original creation date and can be active behind the
   // newest-created run. Read both views after collecting the attempt's jobs.
-  const [latestDeploy, deploymentIdle, pages] = alignment ? await Promise.all([
+  const [latestDeploy, deploymentIdle, pages] = await Promise.all([
     api.getLatestDeployment(), api.noActiveDeployments(), api.getPagesWrite(),
-  ]) : [null, null, null];
+  ]);
   return {
     pr,
     mainRef,
@@ -268,7 +267,7 @@ export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch
     getPagesWrite: async () => {
       const path = `/repos/${owner}/${repo}/deployments`;
       // Do not filter by SHA or success. Inactive, failed or ambiguous
-      // deployments must block alignment even if an earlier one matches.
+      // deployments must block admission even if an earlier one matches.
       const [deployment] = await request(`${path}?environment=github-pages&per_page=1`);
       if (!Number.isSafeInteger(deployment?.id) || deployment.id < 1) return null;
       const [status] = await request(`${path}/${deployment.id}/statuses?per_page=1`);

@@ -228,11 +228,11 @@ export async function runAutoMerge({
       continue;
     }
     const ordinaryDevelop = current.pr.baseRef === "develop" && !gateResult.risk?.alignment;
-    let history;
+    let preflight;
     if (current.pr.baseRef === "develop") {
       const evidence = await client.loadProductionSingleFlightEvidence(current.pr);
       const lane = evaluateProductionSingleFlight(evidence);
-      history = evidence.history;
+      preflight = evidence;
       if (!lane.ok) {
         results.push(lane);
         continue;
@@ -290,6 +290,13 @@ export async function runAutoMerge({
         results.push(lane);
         continue;
       }
+      if (admission.mainRef.object.sha !== preflight.mainRef.object.sha ||
+          admission.deployRun.id !== preflight.deployRun.id || admission.deployRun.run_attempt !== preflight.deployRun.run_attempt ||
+          admission.pages.deployment.id !== preflight.pages.deployment.id) {
+        results.push(blocked("MAIN_DEPLOYMENT_SUPERSEDED", "The active production deployment changed before merge."));
+        continue;
+      }
+      const { history } = preflight;
       if ((history || admission.history) && (!history?.digest || history.digest !== admission.history?.digest)) {
         results.push(blocked("DEVELOP_ALIGNMENT_UNVERIFIED", "Signed develop history changed before merge."));
         continue;
