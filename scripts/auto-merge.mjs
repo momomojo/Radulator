@@ -243,6 +243,33 @@ export async function runAutoMerge({
       continue;
     }
 
+    const mergeability = await client.getMergeability(prNumber);
+    if (mergeability?.head?.sha !== current.pr.headSha) {
+      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Pull request head changed during mergeability preflight."));
+      continue;
+    }
+    if (current.pr.baseRef === "develop") {
+      const evidence = await client.loadProductionSingleFlightEvidence(current.pr);
+      const lane = evaluateProductionSingleFlight(evidence);
+      if (!lane.ok) {
+        results.push(lane);
+        continue;
+      }
+      const alignment = gateResult.risk?.alignment;
+      if (alignment && (lane.mainSha !== alignment.main || lane.deployRunId !== alignment.deploymentRun ||
+          evidence.deployRun.run_attempt !== alignment.deploymentAttempt || evidence.pages?.deployment?.id !== alignment.deploymentId ||
+          mergeability.base?.sha !== current.pr.baseSha)) {
+        results.push(blocked("ALIGNMENT_BASE_DRIFT", "Protected branch evidence changed before alignment."));
+        continue;
+      }
+      if (alignment && !await alignmentWriteReady(client, env, alignment, evidence)) {
+        results.push(blocked("ALIGNMENT_WRITE_PRECONDITION_FAILED", "The coordinated write requires the signed production revision and live deployment."));
+        continue;
+      }
+    }
+
+    // Finish production reads under the Pages lock, then recheck the
+    // signed PR state, both receipts and branch policy before the PUT.
     const finalState = await client.loadGateState(prNumber);
     if (fingerprintImpl(finalState) !== currentFingerprint) {
       results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Gate state changed immediately before merge."));
@@ -266,11 +293,6 @@ export async function runAutoMerge({
       results.push(decision);
       continue;
     }
-    const mergeability = await client.getMergeability(prNumber);
-    if (mergeability?.head?.sha !== finalState.pr.headSha) {
-      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Pull request head changed during mergeability preflight."));
-      continue;
-    }
     if (mergeability.mergeable_state === "behind") {
       if (finalGate.risk?.alignment) {
         results.push(blocked("ALIGNMENT_BASE_DRIFT", "A new protected base requires a new alignment and fresh review."));
@@ -278,25 +300,6 @@ export async function runAutoMerge({
       }
       results.push(await requestBaseRefresh(client, prNumber, finalState.pr.headSha));
       continue;
-    }
-    if (finalState.pr.baseRef === "develop") {
-      const evidence = await client.loadProductionSingleFlightEvidence(finalState.pr);
-      const lane = evaluateProductionSingleFlight(evidence);
-      if (!lane.ok) {
-        results.push(lane);
-        continue;
-      }
-      const alignment = finalGate.risk?.alignment;
-      if (alignment && (lane.mainSha !== alignment.main || lane.deployRunId !== alignment.deploymentRun ||
-          evidence.deployRun.run_attempt !== alignment.deploymentAttempt || evidence.pages?.deployment?.id !== alignment.deploymentId ||
-          mergeability.base?.sha !== finalState.pr.baseSha)) {
-        results.push(blocked("ALIGNMENT_BASE_DRIFT", "Protected branch evidence changed before alignment."));
-        continue;
-      }
-      if (alignment && !await alignmentWriteReady(client, env, alignment, evidence)) {
-        results.push(blocked("ALIGNMENT_WRITE_PRECONDITION_FAILED", "The coordinated write requires the signed production revision and live deployment."));
-        continue;
-      }
     }
 
     let merged;

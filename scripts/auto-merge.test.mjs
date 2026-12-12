@@ -7,7 +7,7 @@ import {
   loadProductionSingleFlightEvidence,
   runAutoMerge,
 } from "./auto-merge.mjs";
-import { REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
+import { gateStateFingerprint, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -442,7 +442,7 @@ console.log("approval-bound automatic merge tests passed");
     env: {
       RADULATOR_AUTO_MERGE_ENABLED: "true", RADULATOR_WRITE_GROUP: "pages",
       GITHUB_ACTIONS: "true", GITHUB_JOB: "merge", GITHUB_WORKFLOW_SHA: MAIN, ...environment,
-    }, fingerprintImpl,
+    }, fingerprintImpl: gateStateFingerprint,
     evaluateGateImpl: () => gateFixture({ risk: { alignment } }),
     api: {
       ...api, loadGateState: async () => ({ ...state, pr: alignedPr }),
@@ -486,6 +486,32 @@ console.log("approval-bound automatic merge tests passed");
     const [result] = await runAlignment(overrides, env);
     assert.equal(result.reasonCode, "ALIGNMENT_WRITE_PRECONDITION_FAILED");
     assert.equal(calls.length, writes, "production drift must prevent the merge request");
+  }
+  // Same head and live deployment. Change an authorization input only
+  // while the merger reads the active Pages job, after the first PASS.
+  for (const [change, reason] of [
+    [{ pr: { ...alignedPr, labels: ["hold"] } }, "CONCURRENT_GATE_STATE_CHANGE"],
+    [{ pr: { ...alignedPr, stateEpoch: { eventId: 51 } } }, "CONCURRENT_GATE_STATE_CHANGE"],
+    [{ reviews: [] }, "CONCURRENT_GATE_STATE_CHANGE"],
+    [{ ci: { ok: false, evidence: [] } }, "CONCURRENT_GATE_STATE_CHANGE"],
+    [{ checks: [checkFixture({ conclusion: "failure" })] }, "GATE_CHECK_NOT_SUCCESS"],
+    [{ statuses: [statusFixture({ state: "failure" })] }, "GATE_AUTHORIZATION_STATUS_NOT_SUCCESS"],
+    [{ rules: [] }, "BASE_UPDATE_NOT_SERVER_ENFORCED"],
+  ]) {
+    let refreshed = false;
+    const [result] = await runAlignment({
+      getPagesWrite: async () => { refreshed = true; return pages(); },
+      loadGateState: async () => ({
+        ...state, pr: alignedPr, reviews: [{ id: 1, body: "primary" }, { id: 2, body: "verification" }],
+        ...(refreshed && change),
+      }),
+      listCheckRuns: async () => (refreshed && change.checks) || [checkFixture()],
+      listCommitStatuses: async () => (refreshed && change.statuses) || [statusFixture()],
+      getBranchRules: async () => (refreshed && change.rules) || decisionFixture().branchRules,
+    });
+    assert.equal(refreshed, true);
+    assert.equal(result.reasonCode, reason);
+    assert.equal(calls.length, writes, "same-head authorization drift must prevent the merge request");
   }
   await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, parents: [{ sha: BASE }] }) }), /exact parents/);
   await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, tree: { sha: BASE } }) }), /deployed tree/);

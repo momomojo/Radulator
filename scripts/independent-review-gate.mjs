@@ -739,8 +739,16 @@ function normalizeFile(file) {
 }
 
 export async function loadGateState(token, owner, repo, prNumber, config) {
-  const prData = await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`);
-  const basePr = normalizePr(prData);
+  const readPr = async () => normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
+  const basePr = await readPr();
+  // Deployment reads can be slow. Check for PR edits across them and only
+  // then fetch the mutable timeline, signed reviews and exact CI attempt.
+  let alignment;
+  if (isDevelopAlignment(basePr)) {
+    alignment = await loadDevelopAlignment(productionLaneApi(owner, repo,
+      (path) => githubRequest(token, path), (path, key) => paged(token, path, key)), basePr);
+    if (digest(await readPr()) !== digest(basePr)) throw new Error("PR changed during deployment verification.");
+  }
   const [comments, timeline, workflowRuns, checkRuns, files] = await Promise.all([
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/comments`),
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/timeline`),
@@ -782,10 +790,7 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
     reviews: comments.map(normalizeComment),
     publicKeys: config.publicKeys,
   };
-  if (isDevelopAlignment(pr)) {
-    state.alignment = await loadDevelopAlignment(productionLaneApi(owner, repo,
-      (path) => githubRequest(token, path), (path, key) => paged(token, path, key)), pr);
-  }
+  if (isDevelopAlignment(pr)) state.alignment = alignment;
   if (isPromotionPr(pr)) {
     // Memoized per process: the before/after/post loads of one run see the same chain. Unavailable
     // ancestry is recorded in the chain and blocks the promotion even when batch policy only reports.
