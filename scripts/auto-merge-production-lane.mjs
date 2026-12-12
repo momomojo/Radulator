@@ -55,6 +55,7 @@ export function evaluateProductionSingleFlight({
   developRef,
   comparison,
   developCommit,
+  commonCommit,
   history,
   deployWorkflow,
   deployRun,
@@ -72,19 +73,26 @@ export function evaluateProductionSingleFlight({
   if (pr?.baseRef !== "develop" || pr.baseSha !== developSha) {
     return blocked("DEVELOP_BASE_DRIFT", "Feature PR is not based on the exact current develop head.");
   }
-  const containedByHistory = !(
-    comparison?.status !== "ahead" && comparison?.status !== "identical" ||
-    comparison?.behind_by !== 0 ||
-    comparison?.merge_base_commit?.sha !== developSha
-  );
-  // The alignment merge puts production in develop's ancestry. Develop can
-  // then differ in history alone until the next real feature is promoted.
-  const commonTree = comparison?.merge_base_commit?.commit?.tree?.sha;
-  const treeOnly = (
-    ["behind", "diverged"].includes(comparison?.status) && SHA_PATTERN.test(comparison.merge_base_commit?.sha || "") &&
-    SHA_PATTERN.test(commonTree || "") &&
-    developCommit?.sha === developSha && developCommit.tree?.sha === commonTree
-  );
+  // GitHub compares develop...main. An unreadable comparison must never
+  // grant the remediation exception intended for known, unreleased content.
+  const { ahead_by: ahead, behind_by: behind, merge_base_commit: common } = comparison || {};
+  const expected = ahead ? (behind ? "diverged" : "ahead") : (behind ? "behind" : "identical");
+  if (!Number.isSafeInteger(ahead) || ahead < 0 || !Number.isSafeInteger(behind) || behind < 0 ||
+      comparison.status !== expected || comparison.total_commits !== ahead ||
+      comparison.base_commit?.sha !== developSha || !SHA_PATTERN.test(common?.sha || "") ||
+      (common.sha === developSha) !== (behind === 0) || (common.sha === mainSha) !== (ahead === 0) ||
+      (ahead > 0 && comparison.commits?.at(-1)?.sha !== mainSha)) {
+    return blocked("DEVELOP_COMPARISON_UNVERIFIED", "Develop comparison does not bind the current protected refs.");
+  }
+  const containedByHistory = behind === 0;
+  const commonTree = common.commit?.tree?.sha;
+  if (!containedByHistory && (
+      developCommit?.sha !== developSha || !SHA_PATTERN.test(developCommit.tree?.sha || "") ||
+      comparison.base_commit.commit?.tree?.sha !== developCommit.tree.sha ||
+      commonCommit?.sha !== common.sha || !SHA_PATTERN.test(commonTree || "") || commonCommit.tree?.sha !== commonTree)) {
+    return blocked("DEVELOP_COMPARISON_UNVERIFIED", "Both develop and the common ancestor require matching Git trees.");
+  }
+  const treeOnly = !containedByHistory && developCommit.tree.sha === commonTree;
   if (treeOnly) {
     const aligned = history?.reasonCode === "NOTHING_TO_RELEASE" && history.counts?.commits === 2 &&
       history.alignment?.merge === developSha;
@@ -184,10 +192,13 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     isTrustedDeploymentRun(run, deployWorkflow?.id) &&
     deploymentSourceRef(run) === mainSha).sort(deploymentRunSort);
   const deployRun = trustedRuns[0] || null;
-  const [deployJobs, developCommit] = await Promise.all([
+  const needsTrees = ["behind", "diverged"].includes(comparison?.status);
+  const common = comparison?.merge_base_commit?.sha;
+  const [deployJobs, developCommit, commonCommit] = await Promise.all([
     deployRun && (!alignment || Number.isSafeInteger(deployRun.run_attempt) && deployRun.run_attempt > 0)
       ? api.getRunJobs(deployRun.id, alignment ? deployRun.run_attempt : undefined) : [],
-    ["behind", "diverged"].includes(comparison?.status) ? api.getCommit(developSha) : null,
+    needsTrees ? api.getCommit(developSha) : null,
+    needsTrees && SHA_PATTERN.test(common || "") ? api.getCommit(common) : null,
   ]);
   const history = developCommit?.sha === developSha && SHA_PATTERN.test(developCommit.tree?.sha || "") &&
     developCommit.tree.sha === comparison?.merge_base_commit?.commit?.tree?.sha
@@ -203,6 +214,7 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     developRef,
     comparison,
     developCommit,
+    commonCommit,
     history,
     deployWorkflow,
     deployRun,

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   checkBindsPull, configuredPublicKeys, ENFORCEMENT_CONTEXT, evaluateGate, gateReceiptId, githubRequest, InsufficientStatusCapacity,
-  loadGateState, paged, passOutputMatches, RECORD_SCHEMA, REQUIRED_CONTEXT, requirePublicationCapacity,
+  loadGateState, paged, passOutputMatches, RECORD_SCHEMA, recoverableFailures, REQUIRED_CONTEXT, requirePublicationCapacity,
 } from "./independent-review-gate.mjs";
 
 const FILE = "clinical-authorization-catch-up.yml";
@@ -38,7 +38,10 @@ function ready(pr) {
 }
 
 function deferredReason(row) {
-  if (row?.state === "failure") return /^(PRODUCTION_ALIGNMENT_UNVERIFIED|PR_NOT_OPEN_READY) [a-f0-9]{64}$/.exec(row.description)?.[1];
+  if (row?.state === "failure") {
+    const reason = /^([A-Z_]+) [a-f0-9]{64}$/.exec(row.description)?.[1];
+    if (reason === "PR_NOT_OPEN_READY" || recoverableFailures.includes(reason)) return reason;
+  }
   if (row?.state === "pending") {
     return /^(MISSING_JUDGE_ROLE|STALE_ATTESTATION|PROMOTION_READ_UNAVAILABLE|CI_NOT_EXACT_SUCCESS|READY_LABEL_MISSING|PR_NOT_OPEN_READY) [a-f0-9]{64}$/.exec(row.description)?.[1];
   }
@@ -168,12 +171,13 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   } else if (deferred) {
     if (owner !== prNumber) return null;
     const state = await api.loadState(prNumber);
-    if (state.pr.headSha !== head) return null;
+    if (state.pr.number !== prNumber || state.pr.repositoryId !== api.repositoryId ||
+        state.pr.headSha !== head || state.pr.baseSha !== pr.base.sha || state.pr.baseRef !== pr.base.ref) return null;
     const fresh = api.evaluate(state);
     // Re-evaluate without writing until the missing evidence produces
     // a fresh PASS. This plan only requests a new full publication.
     if (!fresh.eligible || fresh.reasonCode !== "PASS" || fresh.conclusion !== "success" ||
-        fresh.headSha !== head || (deferred === "PRODUCTION_ALIGNMENT_UNVERIFIED" && !fresh.risk?.alignment) ||
+        fresh.headSha !== head || fresh.baseSha !== pr.base.sha || (deferred === "PRODUCTION_ALIGNMENT_UNVERIFIED" && !fresh.risk?.alignment) ||
         (deferred === "PROMOTION_READ_UNAVAILABLE" && !fresh.promotionChain?.topologyVerified)) return null;
   } else if (current.state !== "success") {
     const owner = interruptedOwner(current, repoUrl);

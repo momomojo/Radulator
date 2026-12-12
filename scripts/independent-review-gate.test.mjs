@@ -414,7 +414,8 @@ for (const authorized of [true, false]) {
   const pr = prFixture({ headRef: `release/align-develop-${main}`, headRepoFullName: REPOSITORY, changedFiles: 2 });
   const files = [...HIGH_FILES, { filename: ".github/workflows/e2e-tests.yml", status: "modified", patch: "@@ -1 +1 @@\n-old\n+new" }]
     .map(file => ({ ...file, additions: 1, deletions: 1, changes: 2 }));
-  const ancestor = { status: "ahead", ahead_by: 162, behind_by: 0, merge_base_commit: { sha: BASE } };
+  const ancestor = { status: "ahead", ahead_by: 162, total_commits: 162, behind_by: 0, commits: [{ sha: main }],
+    base_commit: { sha: BASE }, merge_base_commit: { sha: BASE } };
   const workflow = { id: 42, path: ".github/workflows/deploy.yml", state: "active" };
   const deployments = [{ id: 54, workflow_id: workflow.id, run_attempt: 1, path: workflow.path, event: "push", head_branch: "main",
     head_sha: main, status: "completed", conclusion: "success" }];
@@ -521,7 +522,7 @@ for (const authorized of [true, false]) {
     repository: REPOSITORY, repositoryId: pr.repositoryId,
     get: async path => path === "/check-runs/8" ? check : {
       number: pr.number, state: "open", draft: false, labels: [{ name: "ready-for-gate" }],
-      head: { sha: HEAD, repo: { id: pr.repositoryId } }, base: { ref: "develop", repo: { id: pr.repositoryId } },
+      head: { sha: HEAD, repo: { id: pr.repositoryId } }, base: { ref: "develop", sha: BASE, repo: { id: pr.repositoryId } },
     },
     list: async () => [failureRow],
     loadState: async () => ({ ...base, alignment, reviews: signed }),
@@ -543,6 +544,9 @@ for (const authorized of [true, false]) {
     const initialReason = scenario === "clinical denial" ? "NEEDS_FIX" :
       transient ? "PRODUCTION_ALIGNMENT_UNVERIFIED" : "MISSING_JUDGE_ROLE";
     await recoverySequence(scenario, initial, { ...base, reviews }, initialReason);
+  }
+  for (const reason of ["CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE"]) {
+    await recoverySequence(reason, { ...base, alignment: null, reviews }, { ...base, reviews }, reason);
   }
   const retried = { ...deployments[0], run_attempt: 2 };
   const retriedDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [retried],
@@ -969,11 +973,13 @@ function expectWaiting(reasonCode, options = {}) {
   assert.equal(outcome.result.reasonCode, "EVALUATION_ERROR");
   assert.equal(outcome.result.headSha, nextHead, "catch publication must stay bound to the current head");
   assert.ok(
-    log.some((entry) => entry.operation === "complete-check" && entry.headSha === nextHead && entry.reasonCode === "EVALUATION_ERROR"),
+    log.some((entry) => entry.operation === "complete-check" && entry.headSha === nextHead &&
+      entry.conclusion === "failure" && entry.reasonCode === "POST_PUBLISH_STATE_CHANGE"),
     "the current-head check must be terminally failed after a transient publication error",
   );
   assert.ok(
-    log.some((entry) => entry.operation === "status" && entry.headSha === nextHead && entry.description.startsWith("EVALUATION_ERROR ")),
+    log.some((entry) => entry.operation === "status" && entry.headSha === nextHead &&
+      entry.state === "failure" && entry.description === "Publication interrupted for PR #99 in run 45002"),
     "the current-head failure status must be retried and published",
   );
   assert.equal(
@@ -1604,7 +1610,10 @@ async function recoverySequence(scenario, current, restored, initialReason) {
   const actor = { id: 41898282, login: "github-actions[bot]" };
   let check;
   let run = 70;
-  const read = async () => current;
+  // Lose evidence before the second snapshot or after publication. Keep
+  // the head, base, CI and signed records unchanged as the proof returns.
+  let greenReads = scenario === "CONCURRENT_STATE_CHANGE" ? 1 : scenario === "POST_PUBLISH_STATE_CHANGE" ? 2 : 0;
+  const read = async () => greenReads-- > 0 ? restored : current;
   const scheduled = {
     repository: REPOSITORY, repositoryId: pr.repositoryId, evaluate: evaluateGate, loadState: read,
     list: async path => path.endsWith("/status") ? history.slice(0, 1) : history,
@@ -1679,6 +1688,19 @@ async function recoverySequence(scenario, current, restored, initialReason) {
     history[0] = { ...pending, state: "failure", description: pending.description.replace("MISSING_JUDGE_ROLE", "NEEDS_FIX") };
     assert.equal(await retry(), null, "a terminal denial is not a legacy wait");
     history[0] = pending;
+  }
+  if (scenario.endsWith("_STATE_CHANGE")) {
+    const original = check;
+    for (const invalid of [{ head_sha: BASE }, { external_id: check.external_id.replace(`/${pr.number}/`, "/101/") },
+      { output: { text: "malformed" } }]) {
+      check = { ...original, ...invalid };
+      assert.equal(await retry(), null);
+    }
+    check = original;
+    current = { ...restored, reviews: restored.reviews.slice(0, 1) };
+    assert.equal(await retry(), null);
+    current = restored;
+    assert.equal(history.length, count);
   }
   const recovered = await retry();
   assert.equal(independentGate.catchUpEligible(recovered, HEAD, false), true);
@@ -1778,6 +1800,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   ]) {
     const state = { ...restored, promotionChain: await load(denial) };
     await recoverySequence("invalid history", state, restored, "CHAIN_ALIGNMENT_UNVERIFIED");
+    if (denial === "invalid") await recoverySequence("CONCURRENT_STATE_CHANGE", state, restored, "CONCURRENT_STATE_CHANGE");
   }
   clearPromotionChainCache();
 }

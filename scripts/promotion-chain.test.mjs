@@ -1199,9 +1199,10 @@ for (const [hotfix, lostReview, edits = 0] of [
   const api = {
     ...productionLaneApi("momomojo", "Radulator", source.request, source.paged, fetch, PUBLIC_KEYS),
     getRef: async name => ({ object: { sha: name === "main" ? M : D } }),
-    getCommit: async sha => { assert.equal(sha, D); return { sha: D, tree: { sha: alignment.tree } }; },
+    getCommit: async sha => { assert.ok([S0, D].includes(sha)); return { sha, tree: { sha: alignment.tree } }; },
     compare: async () => ({ status: hotfix ? "diverged" : "behind", ahead_by: Number(hotfix), behind_by: reverted ? 4 + edits : 2,
-      merge_base_commit: { sha: S0, commit: { tree: { sha: alignment.tree } } } }),
+      base_commit: { sha: D, commit: { tree: { sha: alignment.tree } } }, total_commits: Number(hotfix),
+      commits: hotfix ? [{ sha: M }] : [], merge_base_commit: { sha: S0, commit: { tree: { sha: alignment.tree } } } }),
     getDeployWorkflow: async () => ({ id: 10, path: ".github/workflows/deploy.yml", state: "active" }),
     listDeployRuns: async () => [{ id: 50, workflow_id: 10, path: ".github/workflows/deploy.yml", event: "push",
       head_branch: "main", head_sha: M, status: "completed", conclusion: "success" }],

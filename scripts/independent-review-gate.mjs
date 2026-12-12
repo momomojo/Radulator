@@ -991,6 +991,12 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
   }, failureMessage, client.wait);
 }
 
+// These failed receipts can wake a fresh signed evaluation. They cannot
+// authorize a merge or stand in for a clinical decision.
+export const recoverableFailures = Object.freeze([
+  "PRODUCTION_ALIGNMENT_UNVERIFIED", "CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE",
+]);
+
 export class InsufficientStatusCapacity extends Error {}
 
 // GitHub limits statuses per commit and case-insensitive context. Reserve
@@ -1054,7 +1060,7 @@ export async function runGateForPullRequest({
     const verifiedCheck = await api.completeAndVerify(active.check, result);
     // If the status arrived but its readback failed, the paired check is
     // already non-authorizing. Keep its authenticated recovery reason.
-    active.verifiedWait = result.conclusion === "neutral" || result.reasonCode === "PRODUCTION_ALIGNMENT_UNVERIFIED";
+    active.verifiedWait = result.conclusion === "neutral" || recoverableFailures.includes(result.reasonCode);
     await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
     active.publishing = null;
     return verifiedCheck;
@@ -1074,7 +1080,7 @@ export async function runGateForPullRequest({
       typeof active.check.html_url === "string" && current.target_url === active.check.html_url;
     if (!ourStart && !ourPass) return;
     if (active.pass || active.publishing?.conclusion !== "failure" ||
-        active.publishing.reasonCode === "PRODUCTION_ALIGNMENT_UNVERIFIED") {
+        recoverableFailures.includes(active.publishing.reasonCode)) {
       // Keep this failed, run-linked receipt recognizable even if its own
       // readback times out. Only a fresh exact-state evaluation can clear it.
       await api.publishStatus(active.headSha, {

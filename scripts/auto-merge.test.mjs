@@ -101,7 +101,7 @@ function productionLaneFixture(overrides = {}) {
     developRef: { object: { sha: BASE } },
     comparison: {
       status: "ahead",
-      ahead_by: 4,
+      ahead_by: 4, total_commits: 4, base_commit: { sha: BASE }, commits: [{ sha: MAIN }],
       behind_by: 0,
       merge_base_commit: { sha: BASE },
     },
@@ -134,6 +134,16 @@ function productionLaneFixture(overrides = {}) {
     },
     ...overrides,
   };
+}
+
+function remediationEvidence(pr) {
+  const tree = { sha: "e".repeat(40) };
+  const common = { sha: "f".repeat(40) };
+  return productionLaneFixture({
+    pr, developCommit: { sha: BASE, tree }, commonCommit: { sha: MAIN, tree: common },
+    comparison: { status: "behind", ahead_by: 0, total_commits: 0, behind_by: 1, commits: [],
+      base_commit: { sha: BASE, commit: { tree } }, merge_base_commit: { sha: MAIN, commit: { tree: common } } },
+  });
 }
 
 function productionLaneApi(overrides = {}) {
@@ -171,14 +181,19 @@ function productionLaneApi(overrides = {}) {
   const open = evaluateProductionSingleFlight(productionLaneFixture());
   const tree = "c".repeat(40);
   const afterAlignment = productionLaneFixture({
-    comparison: { status: "diverged", ahead_by: 1, behind_by: 2, merge_base_commit: { sha: HEAD, commit: { tree: { sha: tree } } } },
+    comparison: { status: "diverged", ahead_by: 1, total_commits: 1, behind_by: 2, commits: [{ sha: MAIN }],
+      base_commit: { sha: BASE, commit: { tree: { sha: tree } } },
+      merge_base_commit: { sha: HEAD, commit: { tree: { sha: tree } } } },
+    commonCommit: { sha: HEAD, tree: { sha: tree } },
     developCommit: { sha: BASE, tree: { sha: tree } },
   });
   assert.equal(evaluateProductionSingleFlight(afterAlignment).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
   assert.equal(evaluateProductionSingleFlight({ ...afterAlignment,
-    comparison: { ...afterAlignment.comparison, status: "behind", ahead_by: 0 },
+    comparison: { ...afterAlignment.comparison, status: "behind", ahead_by: 0, total_commits: 0, commits: [],
+      merge_base_commit: { ...afterAlignment.comparison.merge_base_commit, sha: MAIN } },
+    commonCommit: { sha: MAIN, tree: { sha: tree } },
   }).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
-  assert.equal(evaluateProductionSingleFlight({ ...afterAlignment, developCommit: { sha: BASE, tree: { sha: HEAD } } }).reasonCode, "UNRELEASED_DEVELOP_HEAD");
+  assert.equal(evaluateProductionSingleFlight({ ...afterAlignment, developCommit: { sha: BASE, tree: { sha: HEAD } } }).reasonCode, "DEVELOP_COMPARISON_UNVERIFIED");
   assert.equal(evaluateProductionSingleFlight({ ...afterAlignment, marker: null }).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
   assert.equal(evaluateAutoMerge(decisionFixture({ gateResult: { risk: { alignment: { tree } } } })).payload.merge_method, "merge");
   assert.deepEqual(open, {
@@ -191,23 +206,7 @@ function productionLaneApi(overrides = {}) {
   assert.equal(evaluateProductionSingleFlight(productionLaneFixture({
     pr: prFixture({ baseSha: "e".repeat(40) }),
   })).reasonCode, "DEVELOP_BASE_DRIFT");
-  assert.equal(evaluateProductionSingleFlight(productionLaneFixture({
-    comparison: {
-      status: "behind",
-      ahead_by: 0,
-      behind_by: 1,
-      merge_base_commit: { sha: "f".repeat(40) },
-    },
-  })).reasonCode, "UNRELEASED_DEVELOP_HEAD");
-  assert.equal(evaluateProductionSingleFlight(productionLaneFixture({
-    pr: prFixture({ labels: ["ready-for-gate", "release-remediation"] }),
-    comparison: {
-      status: "behind",
-      ahead_by: 0,
-      behind_by: 1,
-      merge_base_commit: { sha: "f".repeat(40) },
-    },
-  })).reasonCode, "PRODUCTION_REMEDIATION_LANE_OPEN");
+  assert.equal(evaluateProductionSingleFlight(remediationEvidence(prFixture())).reasonCode, "UNRELEASED_DEVELOP_HEAD");
   assert.equal(evaluateProductionSingleFlight(productionLaneFixture({
     deployRun: {
       ...productionLaneFixture().deployRun,
@@ -436,6 +435,35 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(calls[0].payload.sha, HEAD);
   assert.ok(statusHeadShas.length >= 3);
   assert.ok(statusHeadShas.every((headSha) => headSha === HEAD), "every status query must be scoped to the exact current head");
+
+  const repair = prFixture({ labels: ["ready-for-gate", "release-remediation"] });
+  for (const change of [
+    data => { data.developCommit = null; },
+    data => { data.developCommit.sha = HEAD; },
+    data => { data.developCommit.tree = {}; },
+    data => { data.commonCommit.sha = BASE; },
+    data => { data.commonCommit.tree = { sha: HEAD }; },
+    data => { data.comparison.merge_base_commit.commit = null; },
+    data => { data.comparison.merge_base_commit.commit.tree = { sha: "bad" }; },
+    data => { data.comparison.base_commit.sha = MAIN; },
+    data => { data.comparison.base_commit.commit.tree = { sha: HEAD }; },
+    data => { data.comparison.status = "diverged"; },
+    null,
+  ]) {
+    const count = calls.length;
+    const [result] = await runAutoMerge({
+      env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, evaluateGateImpl, fingerprintImpl,
+      api: { ...api, loadGateState: async () => ({ ...state, pr: repair }),
+        loadProductionSingleFlightEvidence: async pr => {
+          const evidence = remediationEvidence(pr);
+          change?.(evidence);
+          return evidence;
+        } },
+    });
+    if (change) assert.equal(result.reasonCode, "DEVELOP_COMPARISON_UNVERIFIED");
+    else assert.equal(result.merged, true);
+    assert.equal(calls.length, count + Number(!change));
+  }
 
   const tree = "f".repeat(40);
   const mergeSha = "e".repeat(40);
