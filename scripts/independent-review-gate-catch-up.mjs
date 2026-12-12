@@ -10,10 +10,18 @@ const FILE = "clinical-authorization-catch-up.yml";
 const BOT = 41898282;
 const OVERLAP = 15 * 60 * 1000;
 const BOOTSTRAP = 24 * 60 * 60 * 1000;
+const OPEN_BATCH = 40; // Bound full gate reads independently of issue activity.
 const MATRIX_LIMIT = 256; // GitHub Actions maximum jobs in a single matrix.
 
 function actionsStatus(status) {
   return status.creator?.id === BOT && status.creator.login === "github-actions[bot]";
+}
+
+function pendingOwner(row, repoUrl) {
+  if (row.context !== ENFORCEMENT_CONTEXT || row.state !== "pending") return null;
+  const match = /^Evaluating exact state for PR #([1-9]\d*) in run ([1-9]\d*)$/.exec(row.description);
+  return match && row.target_url === `${repoUrl}/actions/runs/${match[2]}`
+    ? { number: Number(match[1]), run: Number(match[2]) } : null;
 }
 
 export async function stalePass(api, prNumber, expectedHead = null) {
@@ -26,20 +34,46 @@ export async function stalePass(api, prNumber, expectedHead = null) {
   const statuses = combined.filter((s) => s.context === ENFORCEMENT_CONTEXT);
   if (statuses.length > 1) throw new Error("Multiple current authorization statuses.");
   const summary = statuses[0];
-  if (!summary || summary.state !== "success") return null;
+  const repoUrl = `https://github.com/${api.repository}`;
+  // A completed neutral decision is pending too. Only a start record can be interrupted.
+  if (!summary || (summary.state !== "success" && pendingOwner(summary, repoUrl)?.number !== prNumber)) return null;
   // The combined-status endpoint omits the publisher. Read the concrete status
   // rows before treating this as a prior authorization from the gate.
   const history = await api.list(`/commits/${head}/statuses`);
   const current = history.filter((row) => row.context === ENFORCEMENT_CONTEXT).sort((a, b) => b.id - a.id)[0];
-  if (!current || current.id !== summary.id || current.state !== "success") {
+  if (!current || current.id !== summary.id || current.state !== summary.state) {
     throw new Error(`Authorization changed during readback on ${head}.`);
   }
 
   if (Number.isSafeInteger(current.creator?.id) && current.creator.id > 0 && current.creator.id !== BOT &&
       current.creator.login && current.creator.login !== "github-actions[bot]") return null;
+  if (current.state === "pending") {
+    const owner = pendingOwner(current, repoUrl);
+    if (!actionsStatus(current) || owner?.number !== prNumber) return null;
+    const run = await api.get(`/actions/runs/${owner.run}`);
+    if (run.id !== owner.run || run.repository?.id !== api.repositoryId || run.html_url !== current.target_url ||
+        ![`.github/workflows/${FILE}`, ".github/workflows/independent-review-gate.yml"].includes(run.path) ||
+        run.status !== "completed") return null;
+  } else {
+    const fingerprint = await passFingerprint(api, current, history, repoUrl, prNumber, head);
+    if (!fingerprint) return null;
+    const state = await api.loadState(prNumber);
+    if (state.pr.headSha !== head) return null;
+    const fresh = api.evaluate(state);
+    // The handoff can be interrupted after a verified PASS. While still open,
+    // re-enter the protected gate even if its fingerprint has not changed.
+    if (fresh.eligible && fresh.fingerprint === fingerprint && pr.state !== "open") return null;
+  }
+  const readback = await api.list(`/commits/${head}/status`, "statuses");
+  if (readback.find((s) => s.context === ENFORCEMENT_CONTEXT)?.id !== current.id) {
+    throw new Error(`Authorization changed during evaluation on ${head}.`);
+  }
+  return head;
+}
+
+async function passFingerprint(api, current, history, repoUrl, prNumber, head) {
   const fingerprint = /^PASS ([a-f0-9]{64})$/.exec(current.description)?.[1];
   const checkId = /\/runs\/(\d+)$/.exec(current.target_url)?.[1];
-  const repoUrl = `https://github.com/${api.repository}`;
   if (!actionsStatus(current) || !fingerprint || !checkId || current.target_url !== `${repoUrl}/runs/${checkId}`) {
     throw new Error(`Unrecognized successful authorization on ${head}.`);
   }
@@ -59,22 +93,13 @@ export async function stalePass(api, prNumber, expectedHead = null) {
   } else {
     const owners = new Set();
     for (const item of history) {
-      if (item.context !== ENFORCEMENT_CONTEXT || item.state !== "pending" || !actionsStatus(item)) continue;
-      const match = /^Evaluating exact state for PR #(\d+) in run (\d+)$/.exec(item.description);
-      if (match && item.target_url === `${repoUrl}/actions/runs/${match[2]}`) owners.add(Number(match[1]));
+      const owner = pendingOwner(item, repoUrl);
+      if (owner && actionsStatus(item)) owners.add(owner.number);
     }
     if (owners.size !== 1) throw new Error(`Legacy PASS has no unique originating PR on ${head}.`);
     if (!owners.has(prNumber)) return null;
   }
-  const state = await api.loadState(prNumber);
-  if (state.pr.headSha !== head) return null;
-  const fresh = api.evaluate(state);
-  if (fresh.eligible && fresh.fingerprint === fingerprint) return null;
-  const readback = await api.list(`/commits/${head}/status`, "statuses");
-  if (readback.find((s) => s.context === ENFORCEMENT_CONTEXT)?.id !== current.id) {
-    throw new Error(`Authorization changed during evaluation on ${head}.`);
-  }
-  return head;
+  return fingerprint;
 }
 
 async function previousScanStart(api, now) {
@@ -120,8 +145,18 @@ export async function discoverCatchUp(api, now = Date.now()) {
   // Creation order is stable when concurrently updated issues join the window.
   // Updates during this run also remain in the next run's overlapped window.
   const issues = await api.list(`/issues?state=all&sort=created&direction=asc&since=${encodeURIComponent(new Date(since).toISOString())}`);
-  const pulls = new Set(issues.filter((issue) => issue.pull_request).map((issue) => issue.number));
-  if (previousStart === null) for (const pr of await api.list("/pulls?state=open")) pulls.add(pr.number);
+  // A new deployment attempt or interrupted publication need not touch the PR.
+  // Rotate a stable, bounded slice every scheduled run, including after failures.
+  // Keep these separate from changed closed PRs so neither can fill the other's slots.
+  const open = (await api.list("/pulls?state=open")).map(pr => pr.number).sort((a, b) => a - b);
+  const run = api.runNumber;
+  if (!Number.isSafeInteger(run) || run < 1) throw new Error("Invalid scheduled run number.");
+  const start = ((run - 1) % Math.max(1, Math.ceil(open.length / OPEN_BATCH))) * OPEN_BATCH;
+  const pulls = new Set(open.slice(start, start + OPEN_BATCH));
+  const active = new Set(open);
+  for (const issue of issues) {
+    if (issue.pull_request && !active.has(issue.number)) pulls.add(issue.number);
+  }
   const targets = [];
   const errors = [];
   for (const number of pulls) {
@@ -151,6 +186,7 @@ export function catchUpApi(env) {
   };
   return {
     repository, repositoryId: Number(env.GITHUB_REPOSITORY_ID), defaultBranch: env.DEFAULT_BRANCH,
+    runNumber: Number(env.GITHUB_RUN_NUMBER),
     get: (route) => githubRequest(token, path + route),
     list: (route, key) => paged(token, path + route, key),
     loadState: (number) => loadGateState(token, owner, repo, number, config),

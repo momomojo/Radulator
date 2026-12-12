@@ -11,6 +11,10 @@ on:
         required: false
         default: ''
         type: string
+      catch_up_head:
+        required: false
+        default: ''
+        type: string
       check_suite_head_sha:
         required: false
         default: ''
@@ -61,6 +65,7 @@ jobs:
       RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
       PR_NUMBER: ${{ inputs.pr_number || 0 }}
       BASE_REF: ${{ inputs.base_ref || '' }}
+      CATCH_UP_HEAD: ${{ inputs.catch_up_head || '' }}
       CHECK_SUITE_HEAD_SHA: ${{ inputs.check_suite_head_sha || (github.event_name == 'check_run' && github.event.check_run.head_sha) || '' }}
     steps:
       - name: Checkout trusted merge controller

@@ -1,6 +1,14 @@
 name: Clinical Release Exact-Head Gate
 
 on:
+  workflow_call:
+    inputs:
+      catch_up_pr:
+        type: number
+        required: true
+      catch_up_head:
+        type: string
+        required: true
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
@@ -10,7 +18,7 @@ on:
     branches: [develop, main]
 
 concurrency:
-  group: radulator-clinical-gate-${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha || github.ref_name }}
+  group: radulator-clinical-gate-${{ inputs.catch_up_pr || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha || github.ref_name }}
   queue: max
   cancel-in-progress: false
 
@@ -18,13 +26,17 @@ jobs:
   evaluate:
     if: >-
       vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' &&
+      ((github.event_name == 'schedule' && inputs.catch_up_pr > 0 && inputs.catch_up_head != '') ||
+        (!inputs.catch_up_pr && !inputs.catch_up_head &&
+          (github.event_name == 'issue_comment' || github.event_name == 'push' || github.event_name == 'workflow_run'))) &&
       (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
       (github.event_name != 'workflow_run' ||
         (github.event.workflow_run.repository.id == github.event.repository.id &&
           ((github.event.workflow_run.path == '.github/workflows/pr-lifecycle-signal.yml' && github.event.workflow_run.event == 'pull_request') ||
            (github.event.workflow_run.path == '.github/workflows/e2e-tests.yml' && github.event.workflow_run.workflow_id == fromJSON(vars.RADULATOR_E2E_WORKFLOW_ID || '0')))))
     outputs:
-      pr_number: ${{ steps.signal.outputs.pr_number || github.event.issue.number || '0' }}
+      catch_up_eligible: ${{ steps.gate.outputs.catch_up_eligible }}
+      pr_number: ${{ inputs.catch_up_pr || steps.signal.outputs.pr_number || github.event.issue.number || '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -56,15 +68,18 @@ jobs:
         run: node scripts/independent-review-gate-pr-signal.mjs
 
       - name: Evaluate exact-head risk and judge quorum
+        id: gate
         if: github.event.workflow_run.path != '.github/workflows/pr-lifecycle-signal.yml' || steps.signal.outputs.pr_number != '0'
         env:
-          PR_NUMBER: ${{ steps.signal.outputs.pr_number || github.event.issue.number || 0 }}
+          CATCH_UP_HEAD: ${{ inputs.catch_up_head || '' }}
+          PR_NUMBER: ${{ inputs.catch_up_pr || steps.signal.outputs.pr_number || github.event.issue.number || 0 }}
         run: node scripts/independent-review-gate.mjs
 
   reconcile-merge:
     needs: evaluate
     if: >-
       needs.evaluate.result == 'success' &&
+      (github.event_name != 'schedule' || needs.evaluate.outputs.catch_up_eligible == 'true') &&
       (github.event.workflow_run.path != '.github/workflows/pr-lifecycle-signal.yml' || needs.evaluate.outputs.pr_number != '0')
     permissions:
       contents: write
@@ -76,5 +91,6 @@ jobs:
     uses: ./.github/workflows/auto-merge.yml
     with:
       pr_number: ${{ fromJSON(needs.evaluate.outputs.pr_number) }}
+      catch_up_head: ${{ inputs.catch_up_head || '' }}
       base_ref: ${{ github.event_name == 'push' && github.ref_name || '' }}
       check_suite_head_sha: ${{ github.event.workflow_run.path == '.github/workflows/e2e-tests.yml' && github.event.workflow_run.head_sha || '' }}

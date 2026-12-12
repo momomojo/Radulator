@@ -341,6 +341,36 @@ function gateFixture(options = {}) {
 
 const TARGET = { html_url: "https://github.com/momomojo/Radulator/runs/5001" };
 
+// A scheduled repair uses the real signed gate. Only a verified terminal
+// PASS can ask the merger to recheck the same head.
+for (const authorized of [true, false]) {
+  const state = gateFixture({ files: HIGH_FILES });
+  if (authorized) {
+    const exact = exactState(state.pr, state.ci, state.files);
+    state.reviews.push(carrier(signedRecord(VERIFICATION, exact)));
+  }
+  const published = [];
+  const outcome = await independentGate.runGateForPullRequest({
+    prNumber: state.pr.number, initial: state.pr, runId: "45001",
+    runUrl: "https://github.com/momomojo/Radulator/actions/runs/45001", dryRun: false,
+    api: {
+      loadState: async () => state,
+      createCheck: async head => ({ id: 5001, head_sha: head, ...TARGET }),
+      completeAndVerify: async (check, result) => {
+        published.push(result.reasonCode);
+        return check;
+      },
+      publishStatus: async (_head, status) => { published.push(status.state); },
+    },
+  });
+  assert.deepEqual(published, authorized ? ["pending", "PASS", "success"] : ["pending", "MISSING_JUDGE_ROLE", "pending"]);
+  assert.equal(independentGate.catchUpEligible(outcome, HEAD, false), authorized);
+  assert.equal(independentGate.catchUpEligible(outcome, BASE, false), false);
+  assert.equal(independentGate.catchUpEligible(outcome, HEAD, true), false);
+  assert.equal(independentGate.catchUpEligible({ ...outcome, publicationError: new Error() }, HEAD, false), false);
+}
+
+
 {
   const main = "c".repeat(40);
   const tree = "d".repeat(40);

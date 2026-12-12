@@ -36,16 +36,21 @@ function fixture(options = {}) {
   let summaries = 0;
   let currentPr;
   return {
-    calls, repository, repositoryId: 10, defaultBranch: "main",
+    calls, repository, repositoryId: 10, defaultBranch: "main", runNumber: options.runNumber ?? 1,
     async get(route) {
       calls.push(route);
       if (route === `/actions/workflows/${file}/runs?event=schedule&status=success&branch=main&per_page=100&page=1`) {
         return { workflow_runs: options.prior ?? [previous] };
       }
       if (route === `/actions/workflows/${file}`) return workflow;
+      if (route === "/actions/runs/70") return {
+        id: 70, html_url: started.target_url, repository: { id: 10 }, path: previous.path,
+        status: "completed", conclusion: "cancelled", ...options.run,
+      };
       if (route.startsWith("/pulls/")) {
         currentPr = Number(route.slice(7));
-        return { number: currentPr, state: "closed", head: { sha: head }, base: { repo: { id: 10 } } };
+        const state = options.open?.some(pr => pr.number === currentPr) ? "open" : "closed";
+        return { number: currentPr, state, head: { sha: head }, base: { repo: { id: 10 } } };
       }
       assert.equal(route, "/check-runs/7");
       return { ...receipt, ...(options.bindCurrent ? { details_url: `${repoUrl}/pull/${currentPr}` } : {}), ...options.check };
@@ -100,7 +105,44 @@ const touches = [{ number: 347, pull_request: {} }, { number: 347, pull_request:
 const tick = fixture({ issues: touches });
 assert.deepEqual(await discoverCatchUp(tick, now), { targets: [{ number: 347, head }], errors: [], incomplete: false });
 assert.ok(tick.calls.includes("/issues?state=all&sort=created&direction=asc&since=2026-12-10T11%3A45%3A00.000Z"));
-assert.ok(!tick.calls.includes("/pulls?state=open"), "steady state queries only changed PRs");
+assert.ok(tick.calls.includes("/pulls?state=open"), "steady state also checks for external evidence drift");
+
+const open = [{ number: 347 }];
+const target = [{ number: 347, head }];
+const drift = fixture({ open });
+drift.loadState = async () => ({ pr: { headSha: head }, alignment: { deploymentAttempt: 2 } });
+drift.evaluate = ({ alignment }) => {
+  assert.equal(alignment.deploymentAttempt, 2);
+  return { eligible: false, reasonCode: "PRODUCTION_ALIGNMENT_UNVERIFIED" };
+};
+assert.deepEqual((await discoverCatchUp(drift, now)).targets, target, "a redeploy can revoke PASS without an issue update");
+for (const next of [fingerprint, "c".repeat(64)]) {
+  const missedHandoff = fixture({ open, fresh: { eligible: true, fingerprint: next } });
+  assert.deepEqual((await discoverCatchUp(missedHandoff, now)).targets, target, "resume either unchanged or refreshed eligible handoff");
+  assert.equal(await stalePass(missedHandoff, 347, head), head, "confirmed again inside the gate");
+}
+
+const interrupted = { ...started, id: 6 };
+const unfinished = { open, summary: [interrupted], history: [interrupted, pass, started] };
+for (const path of [previous.path, ".github/workflows/independent-review-gate.yml"]) {
+  const cancelled = fixture({ ...unfinished, run: { path } });
+  assert.deepEqual((await discoverCatchUp(cancelled, now)).targets, target, "retry an interrupted pending write without a PR edit");
+  assert.equal(await stalePass(cancelled, 347, head), head);
+}
+for (const run of [{ status: "in_progress" }, { id: 71 }, { repository: { id: 20 } }, { path: "untrusted" }, { html_url: "other" }]) {
+  assert.equal(await stalePass(fixture({ ...unfinished, run }), 347), null);
+}
+for (const row of [
+  { ...interrupted, creator: recoveryApp }, { ...interrupted, creator: { ...bot, login: "other" } },
+  { ...interrupted, description: interrupted.description.replace("#347", "#348") },
+  { ...interrupted, target_url: `${repoUrl}/actions/runs/71` }, { ...interrupted, target_url: "https://other/actions/runs/70" },
+  { ...interrupted, description: `READY_LABEL_MISSING ${fingerprint}`, target_url: pass.target_url }, { ...pass, state: "failure" },
+]) {
+  const idle = fixture({ open, summary: [row], history: [row] });
+  assert.deepEqual((await discoverCatchUp(idle, now)).targets, [], "ignore foreign records and completed waiting or blocked decisions");
+  assert.ok(!idle.calls.includes("load:347"));
+}
+await assert.rejects(stalePass(fixture({ ...unfinished, changeDuringEvaluation: true }), 347), /changed/);
 const disabled = fixture({ prior: [{ ...previous, id: 102, created_at: "2026-12-10T15:00:00Z" }, previous] });
 await discoverCatchUp(disabled, now);
 assert.ok(disabled.calls.includes("/issues?state=all&sort=created&direction=asc&since=2026-12-10T11%3A45%3A00.000Z"));
@@ -112,6 +154,17 @@ const retry = await discoverCatchUp(fixture({ issues: touches, failRead: true })
 assert.equal(retry.incomplete, true);
 assert.match(retry.errors[0], /temporary read failure/);
 const manyTouches = (n) => Array.from({ length: n }, (_, i) => ({ number: i + 1, pull_request: {} }));
+const untouched = manyTouches(89).reverse();
+const visited = [];
+for (const runNumber of [1, 2, 3]) {
+  const sweep = await discoverCatchUp(fixture({
+    runNumber, open: untouched, bindCurrent: true, fresh: { eligible: true, fingerprint },
+  }), now);
+  assert.equal(sweep.incomplete, false, "rotation progresses independently of the changed-issue cursor");
+  assert.ok(sweep.targets.length <= 40);
+  visited.push(...sweep.targets.map(t => t.number));
+}
+assert.deepEqual(visited, manyTouches(89).map(pr => pr.number), "unchanged open PASSes cannot starve a later batch");
 const backlog = await discoverCatchUp(fixture({ bindCurrent: true, issues: manyTouches(17) }), now);
 assert.equal(backlog.targets.length, 17);
 assert.equal(backlog.incomplete, false, "an ordinary backlog can complete in one screened run");

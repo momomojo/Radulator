@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { appendFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { alignmentMatches, isDevelopAlignment, loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
@@ -1081,6 +1082,15 @@ export async function findPullNumbers(token, owner, repo, env = process.env) {
   return [...new Set(pulls.filter((pr) => pr.state === "open" && ALLOWED_BASE_REFS.has(pr.base.ref)).map((pr) => pr.number))];
 }
 
+// Only a completed and verified publication may wake the protected merger.
+// The merger still loads the current head, gate, signatures and CI independently.
+export function catchUpEligible(outcome, expectedHead, dryRun) {
+  const { result, error, publicationError } = outcome;
+  return !dryRun && !error && !publicationError && sha(expectedHead) &&
+    result.headSha === expectedHead && result.eligible === true &&
+    result.conclusion === "success" && result.reasonCode === "PASS";
+}
+
 async function run() {
   const token = process.env.GITHUB_TOKEN;
   const repository = process.env.GITHUB_REPOSITORY || "";
@@ -1098,7 +1108,7 @@ async function run() {
 
   for (const prNumber of prNumbers) {
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
-    const catchUp = process.argv.includes("--catch-up-pass");
+    const catchUp = process.env.GITHUB_EVENT_NAME === "schedule" || process.argv.includes("--catch-up-pass");
     if (catchUp) {
       const { catchUpApi, stalePass } = await import("./independent-review-gate-catch-up.mjs");
       if (!sha(process.env.CATCH_UP_HEAD || "") || process.env.CATCH_UP_HEAD !== initial.headSha) continue;
@@ -1140,6 +1150,9 @@ async function run() {
       }));
       process.exitCode = 1;
     } else {
+      if (catchUp && catchUpEligible(outcome, process.env.CATCH_UP_HEAD, dryRun)) {
+        await appendFile(process.env.GITHUB_OUTPUT, "catch_up_eligible=true\n");
+      }
       console.log(JSON.stringify(output));
     }
   }

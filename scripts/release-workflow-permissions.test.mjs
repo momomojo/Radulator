@@ -92,11 +92,31 @@ assert.deepEqual(Object.keys(catchUp.on), ["schedule"]);
 assert.equal(catchUp.jobs.discover.if, "vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true'");
 assert.equal(catchUp.jobs.discover.steps.at(-1).name, "Scan updated PRs", "successful cursors must match this exact step");
 assert.ok(Object.values(catchUp.permissions).every((permission) => permission === "read"));
-assert.equal(catchUp.jobs.reconcile.concurrency.group, "radulator-clinical-gate-${{ matrix.target.number }}");
-assert.equal(catchUp.jobs.reconcile.permissions.contents, "read");
-assert.equal(catchUp.jobs.reconcile.permissions["pull-requests"], "read");
-assert.equal(catchUp.jobs.reconcile.steps.at(-1).run, "node scripts/independent-review-gate.mjs --catch-up-pass");
-assert.equal(catchUp.jobs.reconcile.steps[0].with.ref, gate.jobs.evaluate.steps[0].with.ref);
+assert.equal(catchUp.jobs.reconcile.uses, "./.github/workflows/independent-review-gate.yml");
+assert.deepEqual(catchUp.jobs.reconcile.with, {
+  catch_up_pr: "${{ matrix.target.number }}", catch_up_head: "${{ matrix.target.head }}",
+});
+assert.deepEqual(gate.on.workflow_call.inputs, {
+  catch_up_pr: { type: "number", required: true }, catch_up_head: { type: "string", required: true },
+});
+assert.ok(gate.concurrency.group.startsWith("radulator-clinical-gate-${{ inputs.catch_up_pr ||"));
+const gateJob = gate.jobs.evaluate;
+const handoff = gate.jobs["reconcile-merge"];
+assert.equal(gateJob.permissions.contents, "read");
+assert.equal(gateJob.permissions["pull-requests"], "read");
+assert.equal(gateJob.steps.at(-1).env.CATCH_UP_HEAD, "${{ inputs.catch_up_head || '' }}");
+assert.equal(gateJob.steps.at(-1).id, "gate");
+assert.equal(gateJob.outputs.catch_up_eligible, "${{ steps.gate.outputs.catch_up_eligible }}");
+assert.match(handoff.if, /github.event_name != 'schedule' \|\| needs.evaluate.outputs.catch_up_eligible == 'true'/);
+assert.equal(handoff.uses, "./.github/workflows/auto-merge.yml");
+assert.equal(handoff.with.catch_up_head, gateJob.steps.at(-1).env.CATCH_UP_HEAD);
+assert.equal(merge.jobs.merge.env.CATCH_UP_HEAD, gateJob.steps.at(-1).env.CATCH_UP_HEAD);
+for (const job of [gateJob, handoff]) {
+  for (const [scope, level] of Object.entries(job.permissions)) {
+    const grant = catchUp.jobs.reconcile.permissions[scope];
+    assert.ok(grant === level || grant === "write", "missing permission for " + scope);
+  }
+}
 assert.equal(catchUp.jobs.reconcile.strategy["fail-fast"], false);
 assert.equal(catchUp.jobs.retry.steps.at(-1).run, "exit 1");
 
