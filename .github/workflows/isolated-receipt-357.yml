@@ -1,0 +1,81 @@
+name: Isolated GitHub receipt round trip
+on:
+  push:
+    branches: [codex/receipt-357-roundtrip-1211]
+permissions: {}
+jobs:
+  capture:
+    if: github.repository == 'momomojo/Radulator' && github.actor == 'momomojo' && github.ref == 'refs/heads/codex/receipt-357-roundtrip-1211'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      checks: write
+      statuses: write
+    steps:
+      - name: Capture only non-enforcing test receipts on this disposable push
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import os, json, time, urllib.request
+          repo = "momomojo/Radulator"
+          sha, run = os.environ["GITHUB_SHA"], os.environ["GITHUB_RUN_ID"]
+          assert os.environ["GITHUB_EVENT_NAME"] == "push"
+          assert os.environ["GITHUB_REF"] == "refs/heads/codex/receipt-357-roundtrip-1211"
+          assert os.environ["GITHUB_REPOSITORY"] == repo
+          name = "Isolated receipt test 357 (non-enforcing)"
+          context = "Isolated status test 357 (non-enforcing)"
+          url = "https://github.com/" + repo
+          def api(route, method="GET", data=None):
+              request = urllib.request.Request("https://api.github.com/repos/" + repo + route,
+                  method=method, data=json.dumps(data).encode() if data else None, headers={
+                      "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+                      "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json"})
+              with urllib.request.urlopen(request, timeout=12) as response:
+                  return json.load(response)
+          check = api("/check-runs", "POST", {"head_sha":sha, "name":name, "status":"in_progress",
+              "details_url":url + "/pull/357", "external_id":"isolated-probe/" + run})
+          assert check["head_sha"] == sha and check["name"] == name and check["app"]["id"] == 15368
+          path = "/check-runs/" + str(check["id"])
+          def record(kind, row):
+              print("RECEIPT_" + kind, json.dumps(row, separators=(",",":")), flush=True)
+          def select(row, fields):
+              return {k:row[k] for k in fields.split()}
+          def read_check():
+              row = api(path)
+              data = select(row,"id name head_sha html_url details_url status conclusion external_id")
+              data["app"] = select(row["app"],"id slug")
+              data["output"] = select(row["output"],"title summary text")
+              return data
+          record("OPEN",read_check())
+          success = "f"*64
+          for passing in [True,False]:
+              state = "success" if passing else "failure"
+              reason = "PASS" if passing else "EVALUATION_ERROR"
+              fp = success if passing else "e"*64
+              external = "radulator-clinical-gate/v2/357/"+success+("" if passing else "/revoked/"+run)
+              output = {"title":"Clinical release gate passed" if passing else "Clinical release gate blocked",
+                  "summary":"Synthetic receipt only. No release authority.",
+                  "text":json.dumps({"schema":"radulator-clinical-gate-result/v1","policy_mode":"active",
+                    "reason_code":reason,"eligible":passing,"head_sha":sha,
+                    "base_sha":"af98a0f16f1d3e78c2751552d26e7a985e87e0d9","risk_tier":None,
+                    "judge_roles":[],"evaluation_fingerprint":fp},separators=(",",":"))}
+              api(path, "PATCH", {"name":name, "status":"completed", "conclusion":state,"external_id":external,"output":output})
+              for delay in [0,0.5,1.5,3]:
+                  time.sleep(delay)
+                  data = read_check()
+                  if data["conclusion"] == state: break
+              record("CHECK",data)
+              status = api("/statuses/"+sha, "POST", {"state":state, "context":context,
+                  "target_url":check["html_url"] if passing else url+"/actions/runs/"+run,
+                  "description":"PASS "+fp if passing else "Publication interrupted for PR #357 in run "+run})
+              for delay in [0,0.5,1.5,3]:
+                  time.sleep(delay)
+                  rows = api("/commits/"+sha+"/statuses")
+                  row = next((r for r in rows if r["id"] == status["id"]), None)
+                  if row: break
+              data = select(row, "id state context description url target_url")
+              data["creator"] = select(row["creator"],"id login")
+              record("STATUS",data)
+              assert row["context"] == context and row["state"] == state
+          assert read_check()["conclusion"] == "failure"
