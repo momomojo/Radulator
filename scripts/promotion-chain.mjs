@@ -2,14 +2,15 @@
 // Release control: the promotion chain proof.
 //
 // A promotion to main merges an exact develop commit D. This module proves that every develop
-// commit between main (M) and D is a trusted-controller squash merge of a PR whose exact head was
-// judged (signed attestation quorum), CI-green, and gate-authorized before it merged, that each
-// squash landed exactly the attested diff, and, for a promotion head P, that P's content is
+// content commit between main (M) and D is a trusted-controller squash merge of a PR whose exact head was
+// judged (signed attestation quorum), CI-green, and gate-authorized before it merged. One verified
+// develop-alignment pair may precede those squashes and must leave the common production tree intact.
+// The proof also checks that each squash landed exactly the attested diff and that a promotion head P is
 // develop's attested content (plus three-way merges with main drift, which judges review fully).
 //
 // verifyPromotionChain() is a pure function of loaded facts. loadPromotionChainFacts() reads only
-// immutable history, signed comments on merged PRs, and commit statuses, and is memoized per
-// process. Every missing, malformed, or unexpected fact fails closed with a reason code.
+// history, signed comments on merged PRs and commit statuses. Reuse the immutable graph, but
+// re-read required alignment evidence at every gate and merge snapshot.
 
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
@@ -38,10 +39,14 @@ export const LABEL_REMEDIATION = "release-remediation";
 export const LABEL_URGENT = "release-urgent";
 export const LABEL_FULL_REVIEW = "promotion-full-review";
 
+// GitHub's unpaginated compare response lists at most 250 commits. Require a complete comparison
+// and read every immutable parent list within that independent limit, including for full review.
+const MAX_ANCESTRY_COMMITS = 250;
+
 // Batch limits are code constants: they change only through a judged release-control PR.
 // maxPrs (N) counts non-remediation PRs; maxHighRiskClinical (M) counts non-remediation high-tier
 // PRs with a CLINICAL_* reason code. N starts at 2 for the live test plan and is raised later.
-// maxChainCommits bounds the loader's API use (about five requests per commit).
+// maxChainCommits bounds batch PR hydration, excluding the two history-only alignment commits.
 // maxAgeHours bounds the batch's age: its oldest constituent merged at most maxAgeHours before its newest. Both
 // times are GitHub's merged_at, already verified for every entry, so the bound is deterministic and needs no clock
 // (wall-clock time differs between judges and gate runs, and the promotion head's commit date is an unsigned value
@@ -62,6 +67,7 @@ export const CHAIN_REASON_CODES = Object.freeze([
   "CHAIN_EVIDENCE_UNAVAILABLE",
   "CHAIN_TOO_LARGE",
   "CHAIN_NOT_LINEAR",
+  "CHAIN_ALIGNMENT_UNVERIFIED",
   "CHAIN_COMMIT_NOT_CONTROLLER_MERGE",
   "CHAIN_PR_MISMATCH",
   "CHAIN_TREE_MISMATCH",
@@ -94,9 +100,12 @@ const CONTROLLER_MERGER_ID = 41898282;
 const CONTROLLER_MERGER_LOGIN = "github-actions[bot]";
 const GATE_STATUS_CREATOR_ID = 41898282;
 const GATE_STATUS_CREATOR_LOGIN = "github-actions[bot]";
+const GITHUB_ACTIONS_APP_ID = 15368;
 const GATE_PASS_DESCRIPTION = /^PASS [0-9a-f]{64}$/;
 const REQUIRED_DEVELOP_CI = ["Smoke Tests", "Targeted Calculator Tests"];
 const FULL_SUITE_CI = "Full Test Suite";
+const ALIGNMENT_CI = [...REQUIRED_DEVELOP_CI, FULL_SUITE_CI, "Hermes Release Control Tests", "Clinical Source Audits (exact head)"];
+const ALIGNMENT_REF = /^release\/align-develop-[0-9a-f]{40}$/;
 const DECODABLE_OPTIONAL_LABELS = [LABEL_REMEDIATION, LABEL_URGENT, LABEL_FULL_REVIEW];
 const SUMMARY_LIST_LIMIT = 20;
 
@@ -302,11 +311,20 @@ function evaluateGroup(group, { publicKeys, deadline }) {
   };
 }
 
-function ciIsExact(record, headSha) {
+function ciIsExact(record, headSha, alignment) {
   const ci = record.ci;
   if (!Array.isArray(ci) || !ci.length) return false;
   if (ci.some((item) => item?.head_sha !== headSha || item?.conclusion !== "success")) return false;
   const names = new Set(ci.map((item) => item.name));
+  if (alignment) {
+    const [first] = ci;
+    return record.risk?.tier === "high" && ci.length === ALIGNMENT_CI.length &&
+      ALIGNMENT_CI.every((name) => names.has(name)) &&
+      new Set(ci.map((item) => item.check_run_id)).size === ci.length &&
+      ci.every((item) => item.app_id === GITHUB_ACTIONS_APP_ID && positiveInteger(item.check_run_id) &&
+        ["check_suite_id", "workflow_id", "workflow_run_id", "run_attempt"].every((key) =>
+          positiveInteger(item[key]) && item[key] === first[key]));
+  }
   const required = record.risk?.tier === "high" ? [...REQUIRED_DEVELOP_CI, FULL_SUITE_CI] : REQUIRED_DEVELOP_CI;
   return required.every((name) => names.has(name));
 }
@@ -365,10 +383,156 @@ export function stateEpochAt(timeline, prCreatedAt, at = Number.POSITIVE_INFINIT
   return relevant[0] || { eventId: 0, eventCreatedAt: prCreatedAt };
 }
 
-function latestGateAuthorization(statuses, mergedAt) {
-  return (statuses || [])
-    .filter((status) => status?.context === ENFORCEMENT_CONTEXT && time(status.created_at) <= mergedAt)
-    .sort((left, right) => time(right.created_at) - time(left.created_at) || (right.id || 0) - (left.id || 0))[0] || null;
+// GitHub groups status contexts without regard to case. Select the latest
+// competing row first, then require canonical spelling on accepted receipts.
+export function isAuthorizationStatus(status) {
+  return status?.context?.toLowerCase() === ENFORCEMENT_CONTEXT.toLowerCase();
+}
+
+export function currentAuthorizationStatus(statuses, asOf = Infinity) {
+  // Validate the entire stream before applying a historical cutoff. Unknown
+  // times must never disappear from an as-of lookup and expose an old PASS.
+  const rows = statuses.filter(isAuthorizationStatus).sort((a, b) => b.id - a.id);
+  let previousAt = Infinity;
+  for (const [index, row] of rows.entries()) {
+    const at = time(row.created_at);
+    if (!positiveInteger(row.id) || row.id === rows[index - 1]?.id || !Number.isFinite(at) || at > previousAt ||
+        new Date(at).toISOString() !== row.created_at.replace(/(T\d\d:\d\d:\d\d)Z$/, "$1.000Z")) {
+      throw new Error("Ambiguous authorization status history.");
+    }
+    previousAt = at;
+  }
+  return rows.find(row => time(row.created_at) <= asOf);
+}
+
+export const RECORD_SCHEMA = "radulator-clinical-gate-result/v1";
+
+export function gateReceiptId(prNumber, fingerprint) {
+  if (!positiveInteger(prNumber)) throw new Error("Expected a valid PR number for the gate receipt.");
+  return `radulator-clinical-gate/v2/${prNumber}/${fingerprint}`;
+}
+
+// GitHub Actions can replace the supplied details_url with the check's
+// own URL. Bind the PR in two independently read fields instead. An unknown
+// link (including a different PR on the same commit) is never acceptable.
+export function checkBindsPull(check, repository, prNumber) {
+  const prUrl = `https://github.com/${repository}/pull/${prNumber}`;
+  if (check.html_url !== `https://github.com/${repository}/runs/${check.id}` ||
+      (check.details_url !== prUrl && check.details_url !== check.html_url)) return false;
+  try {
+    return JSON.parse(check.output.text).pull_request_url === prUrl;
+  } catch {
+    return false;
+  }
+}
+
+// Receipt consumers must agree with the fresh evaluation, even when
+// the surrounding GitHub check and status metadata look valid.
+export function passOutputMatches(check, repository, number, result) {
+  if (!result?.eligible || result.reasonCode !== "PASS" || result.conclusion !== "success" ||
+      !sha(result.headSha) || !sha(result.baseSha) || !/^[a-f0-9]{64}$/.test(result.fingerprint) ||
+      !checkBindsPull(check, repository, number) || check.head_sha !== result.headSha ||
+      check.external_id !== gateReceiptId(number, result.fingerprint)) return false;
+  const output = JSON.parse(check.output.text);
+  return output.schema === RECORD_SCHEMA && output.policy_mode === "active" &&
+    output.reason_code === "PASS" && output.eligible === true && output.head_sha === result.headSha &&
+    output.base_sha === result.baseSha && output.evaluation_fingerprint === result.fingerprint;
+}
+
+// Both the signed merge commit and the protected merge step carry this
+// binding. Neither a public PASS nor a bot-attributed commit suffices alone.
+export function alignmentBinding(alignment, fingerprint, publication, run, attempt) {
+  return digest({ alignment, fingerprint, publication, run, attempt });
+}
+
+function alignmentReceipt(message) {
+  const parts = /^PR #[1-9]\d*: exact-head clinical gate passed\n\nRadulator-Alignment-v1: ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([a-f0-9]{64})$/.exec(message?.trimEnd());
+  if (!parts || !parts.slice(1, 6).map(Number).every(positiveInteger)) return null;
+  return { run: Number(parts[1]), attempt: Number(parts[2]), check: Number(parts[3]), status: Number(parts[4]),
+    issued: Number(parts[5]), binding: parts[6] };
+}
+
+// Job metadata is sufficient. No log download or expiring artifact is used.
+function verifiedHandoff(loaded, message, alignment, authorization, fingerprint, committedAt, exact) {
+  const receipt = alignmentReceipt(message);
+  if (!receipt || receipt.status !== authorization.id || !loaded.handoff) return null;
+  const { check, run, jobs } = loaded.handoff;
+  const { repository, main, head, base, pr } = alignment;
+  const { binding, attempt } = receipt;
+  const publication = { pr, check: receipt.check, status: receipt.status };
+  if (binding !== alignmentBinding(alignment, fingerprint, publication, String(receipt.run), String(attempt)) ||
+      check?.id !== receipt.check || check.name !== GATE_CHECK_CONTEXT || check.app?.id !== GITHUB_ACTIONS_APP_ID ||
+      check.app.slug !== "github-actions" || check.status !== "completed" || check.conclusion !== "success" ||
+      check.html_url !== authorization.target_url || !passOutputMatches(check, repository, pr, {
+        eligible: true, reasonCode: "PASS", conclusion: "success", fingerprint, headSha: head, baseSha: base,
+      })) return null;
+
+  const sameRepo = source => source?.full_name === repository && source.id === loaded.pr.base.repo.id;
+  const merger = run?.referenced_workflows?.find(row =>
+    row.path === `${repository}/.github/workflows/auto-merge.yml@${main}` && row.ref === "refs/heads/main" && row.sha === main);
+  if (!merger || run.id !== receipt.run || run.run_attempt !== attempt || run.workflow_id !== 325360961 ||
+      run.path !== ".github/workflows/independent-review-gate.yml" || run.head_branch !== "main" || run.head_sha !== main ||
+      !sameRepo(run.repository) || !sameRepo(run.head_repository) || run.status !== "completed" || !["success", "failure", "cancelled"].includes(run.conclusion) ||
+      !["issue_comment", "workflow_run", "push"].includes(run.event)) return null;
+
+  const rows = jobs?.jobs;
+  if (!Array.isArray(rows) || jobs.total_count !== 4 || rows.length !== 4 || jobs.incomplete_results ||
+      new Set(rows.map(row => row.id)).size !== 4 || !rows.every(row => positiveInteger(row.id) &&
+        row.run_id === receipt.run && row.run_attempt === attempt && row.head_sha === main && row.status === "completed") ||
+      !["stage-evaluate", "stage-reconcile-merge"].every(name => rows.some(j => j.name === name && j.conclusion === "skipped"))) {
+    return null;
+  }
+  // A controller can be interrupted after GitHub has accepted its only
+  // merge PUT. It cannot recover a failed publisher or authorization step.
+  // The protected readers re-establish the landed result from both Git reads,
+  // the merged PR, signed quorum and the original workflow on every access.
+  function step(job, name, conclusion) {
+    const matches = job?.steps?.filter(s => s.name === name);
+    const item = matches?.[0];
+    if (matches?.length !== 1 || item.status !== "completed" || (conclusion && item.conclusion !== conclusion) ||
+        !(time(job.started_at) <= time(item.started_at) && time(item.started_at) <= time(item.completed_at) &&
+          time(item.completed_at) <= time(job.completed_at))) return null;
+    return item;
+  }
+  const publisher = rows.find(j => j.name === "evaluate");
+  const mergerJob = rows.find(j => j.name === "reconcile-merge / merge");
+  const published = step(publisher, "Evaluate exact-head risk and judge quorum", "success");
+  const authorized = step(mergerJob, `Verify alignment handoff ${binding}`, "success");
+  const write = step(mergerJob, `Re-evaluate and merge exact authorized head ${binding}`);
+  const issued = receipt.issued * 1000;
+  const passAt = time(authorization.created_at);
+  const mergedAt = time(loaded.pr.merged_at);
+  if (!published || !authorized || !write || publisher.conclusion !== "success" || mergerJob.conclusion !== run.conclusion ||
+      !positiveInteger(authorized.number) || write.number !== authorized.number + 1 ||
+      !(time(published.started_at) <= passAt && passAt <= time(published.completed_at) &&
+        time(publisher.completed_at) <= time(authorized.started_at) && time(authorized.completed_at) <= time(write.started_at) &&
+        time(write.started_at) <= issued && issued <= time(write.completed_at) && issued <= mergedAt)) return null;
+
+  // Whole seconds of precision. A reported 15-second gap could be almost
+  // 16 seconds. The Pages lock must also outlast the entire merge second.
+  const interrupted = write.conclusion !== "success";
+  const mergeSecond = Math.floor(mergedAt / 1000);
+  if (interrupted && !(mergeSecond < receipt.issued + 15 &&
+      mergeSecond < Math.floor(time(mergerJob.completed_at) / 1000))) return null;
+  if (write.conclusion !== run.conclusion) {
+    // An explicit, later checkout failure is distinct from an inconsistent
+    // merge result. The successful write must still cover the merge time.
+    const cleanup = step(mergerJob, "Post Checkout trusted merge controller", run.conclusion);
+    if (run.conclusion === "success" || write.conclusion !== "success" || !cleanup ||
+        !positiveInteger(cleanup.number) || cleanup.number <= write.number ||
+        time(cleanup.started_at) < time(write.completed_at)) return null;
+  }
+  if (!interrupted && mergedAt > time(write.completed_at)) return null;
+  if (interrupted && mergeSecond >= Math.floor(time(write.completed_at) / 1000)) {
+    // If step termination and settlement share a second their order is
+    // unknown. Require the same independent proof as a delayed settlement.
+    const [event] = loaded.mergeEvents || [];
+    if (!(issued <= committedAt && committedAt <= mergedAt && time(exact?.committedAt) === committedAt) ||
+        loaded.mergeEvents?.length !== 1 || !positiveInteger(event?.id) || event.commit_id !== loaded.pr.merge_commit_sha ||
+        event.actor?.id !== CONTROLLER_MERGER_ID || event.actor.login !== CONTROLLER_MERGER_LOGIN ||
+        time(event.created_at) !== mergedAt) return null;
+  }
+  return run.conclusion === "success" ? receipt : { ...receipt, reconciled: true };
 }
 
 // -- The verifier ---------------------------------------------------------------------------------
@@ -385,18 +549,19 @@ function fail(reasonCode, summary, failure = {}) {
   throw new ChainFailure(reasonCode, summary, failure);
 }
 
-function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, repository }) {
+function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, repository, alignment }) {
   const at = { index, commit: commit?.sha || null, pr: null };
-  // a. Linear.
+  // a. The expected parents.
   const parents = Array.isArray(commit?.parents) ? commit.parents.map((parent) => parent?.sha) : [];
-  if (!sha(commit?.sha) || parents.length !== 1 || parents[0] !== parentSha) {
-    fail("CHAIN_NOT_LINEAR", `Commit ${index + 1} is not a single-parent child of ${parentSha}.`, at);
+  if (!sha(commit?.sha) || parents.length !== (alignment ? 2 : 1) || parents[0] !== parentSha ||
+      (alignment && parents[1] !== alignment.topic.sha)) {
+    fail("CHAIN_NOT_LINEAR", `Commit ${index + 1} does not have the required parents at ${parentSha}.`, at);
   }
-  // b. Trusted-controller squash merge.
+  // b. Trusted-controller merge.
   const title = firstLine(commit.commit?.message);
   const match = CONTROLLER_MERGE_TITLE.exec(title);
   if (commit.commit?.verification?.verified !== true || commit.committer?.login !== CONTROLLER_COMMITTER_LOGIN || !match) {
-    fail("CHAIN_COMMIT_NOT_CONTROLLER_MERGE", `Commit ${commit.sha} is not a GitHub-signed controller squash merge.`, at);
+    fail("CHAIN_COMMIT_NOT_CONTROLLER_MERGE", `Commit ${commit.sha} is not a GitHub-signed controller merge.`, at);
   }
   const prNumber = Number(match[1]);
   at.pr = prNumber;
@@ -428,7 +593,13 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
     );
   }
   const headSha = pr.head.sha;
-  // d. The squash tree is the attested head tree.
+  if (alignment ? (
+    pr.head?.repo?.full_name !== repository || pr.head.ref !== `release/align-develop-${alignment.main}` ||
+    headSha !== alignment.topic.sha
+  ) : ALIGNMENT_REF.test(pr.head?.ref || "")) {
+    fail("CHAIN_ALIGNMENT_UNVERIFIED", `PR #${prNumber} does not match its required alignment topology.`, at);
+  }
+  // d. The landed tree is the attested head tree.
   if (loaded.headCommit?.sha !== headSha || loaded.headCommit?.tree?.sha !== treeSha) {
     fail("CHAIN_TREE_MISMATCH", `The tree of ${commit.sha} is not the tree of PR #${prNumber} head ${headSha}.`, at);
   }
@@ -436,15 +607,22 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
   const headCompare = loaded.headCompare;
   if (
     !["ahead", "identical"].includes(headCompare?.status) || headCompare.behind_by !== 0 ||
-    headCompare.merge_base_commit?.sha !== parentSha
+    headCompare.merge_base_commit?.sha !== parentSha ||
+    (alignment && (headCompare.status !== "ahead" || !positiveInteger(headCompare.ahead_by) || headCompare.ahead_by < 2))
   ) {
     fail("CHAIN_HEAD_NOT_UP_TO_DATE", `PR #${prNumber} head ${headSha} did not contain its base ${parentSha}.`, at);
   }
   // f. The gate authorized this head before the merge: the latest authorization status at or before the merge is the
   //    gate's PASS. Every record and carrier used below must predate it.
-  const authorization = latestGateAuthorization(loaded.statuses, mergedAt);
+  let authorization;
+  try {
+    authorization = currentAuthorizationStatus(loaded.statuses || [], mergedAt);
+  } catch {
+    fail("CHAIN_GATE_AUTHORIZATION_MISSING", "Invalid authorization history at merge time.", at);
+  }
   if (
-    authorization?.state !== "success" || authorization.creator?.id !== GATE_STATUS_CREATOR_ID ||
+    authorization?.context !== ENFORCEMENT_CONTEXT || !positiveInteger(authorization.id) ||
+    authorization.state !== "success" || authorization.creator?.id !== GATE_STATUS_CREATOR_ID ||
     authorization.creator?.login !== GATE_STATUS_CREATOR_LOGIN || !GATE_PASS_DESCRIPTION.test(authorization.description || "")
   ) {
     fail("CHAIN_GATE_AUTHORIZATION_MISSING", `PR #${prNumber} head ${headSha} had no gate PASS authorization at merge time.`, at);
@@ -464,7 +642,7 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
     fail("CHAIN_ATTESTATION_MISSING", `PR #${prNumber} has no valid signed quorum at head ${headSha} that existed before its gate PASS.`, at);
   }
   // h. The attested CI is exact-head green with the tier's required checks.
-  const exact = groups.filter((group) => ciIsExact(group.record, headSha))
+  const exact = groups.filter((group) => ciIsExact(group.record, headSha, alignment))
     .sort((left, right) => right.newestPassAt - left.newestPassAt || digest(left.record).localeCompare(digest(right.record)));
   if (!exact.length) {
     fail("CHAIN_CI_NOT_EXACT", `PR #${prNumber}'s attested CI is not exact-head green with its tier's checks.`, at);
@@ -501,6 +679,40 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
   }
   const group = authorized[0];
   const recorded = group.record;
+  const labels = decodeAttestedLabels(recorded.labels_sha256);
+  if (!labels) fail("CHAIN_LABELS_UNDECODABLE", `PR #${prNumber}'s attested label set is not a PASS-eligible release label set.`, at);
+  const evidence = {
+    roles: group.selected.map(({ record, commentId }) => ({
+      role: record.judge.role,
+      verdict: record.verdict,
+      keyId: record.judge.key_id,
+      profile: record.judge.profile,
+      model: record.judge.model,
+      provider: record.judge.provider,
+      reviewedAt: record.reviewed_at,
+      commentId,
+    })),
+    attestationCommentIds: group.selected.map(({ commentId }) => commentId).sort((left, right) => left - right),
+    gateAuthorizationStatusId: authorization.id ?? null,
+  };
+  if (alignment) {
+    // E has a single parent M. Since older develop is distinct from both and is an ancestor
+    // of E (step e), it is strictly contained in the signed production revision M.
+    const proof = recorded.risk.alignment;
+    if (proof?.repository !== repository || proof.pr !== prNumber || proof.head !== headSha ||
+        proof.base !== parentSha || proof.main !== alignment.main || proof.tree !== treeSha ||
+        !positiveInteger(proof.deploymentRun) || !positiveInteger(proof.deploymentAttempt) ||
+        !positiveInteger(proof.deploymentId)) {
+      fail("CHAIN_ALIGNMENT_UNVERIFIED", `PR #${prNumber}'s signed alignment proof does not bind this merge and its deployment.`, at);
+    }
+    const handoff = verifiedHandoff(loaded, commit.commit.message, proof, authorization, passFingerprint,
+      committedAt, facts.topology[commit.sha]);
+    if (!handoff) fail("CHAIN_ALIGNMENT_UNVERIFIED", "Missing or invalid completed alignment handoff.", at);
+    return { ...proof, merge: commit.sha, ...evidence, handoff };
+  }
+  if (recorded.risk?.alignment) {
+    fail("CHAIN_ALIGNMENT_UNVERIFIED", `PR #${prNumber} records alignment as a squash merge.`, at);
+  }
   // j. The recorded tier is not lower than a conservative re-classification of the landed diff.
   const files = Array.isArray(headCompare.files) ? headCompare.files : null;
   if (!files) fail("CHAIN_EVIDENCE_UNAVAILABLE", `PR #${prNumber}'s changed files were not loaded.`, at);
@@ -527,10 +739,7 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
       at,
     );
   }
-  // k. The attested labels decode to the release flags.
-  const labels = decodeAttestedLabels(recorded.labels_sha256);
-  if (!labels) fail("CHAIN_LABELS_UNDECODABLE", `PR #${prNumber}'s attested label set is not a PASS-eligible release label set.`, at);
-  // l. The verified entry. Its domains are every domain its recorded or re-classified codes name; a PR whose own diff
+  // k. The verified entry. Its domains are every domain its recorded or re-classified codes name; a PR whose own diff
   // spans clinical and release control is "mixed" by itself.
   const reasonCodes = Array.isArray(recorded.risk?.reasonCodes) ? [...recorded.risk.reasonCodes].sort() : [];
   const domains = [...new Set([...riskDomains(reasonCodes), ...riskDomains(analyzed.reasonCodes)])].sort();
@@ -550,20 +759,57 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
     remediation: labels.remediation,
     urgent: labels.urgent,
     labels: labels.labels,
-    roles: group.selected.map(({ record, commentId }) => ({
-      role: record.judge.role,
-      verdict: record.verdict,
-      keyId: record.judge.key_id,
-      profile: record.judge.profile,
-      model: record.judge.model,
-      provider: record.judge.provider,
-      reviewedAt: record.reviewed_at,
-      commentId,
-    })),
-    attestationCommentIds: group.selected.map(({ commentId }) => commentId).sort((left, right) => left - right),
-    gateAuthorizationStatusId: authorization.id ?? null,
+    ...evidence,
     files: touchedPaths(files),
   };
+}
+
+function verifyAlignmentPrefix({ commits, main, facts, publicKeys, policy, repository }) {
+  const [topic, merge] = commits;
+  const base = merge?.parents?.[0]?.sha;
+  const production = facts.alignmentMain;
+  const tree = production?.tree?.sha;
+  const at = { index: 1, commit: merge?.sha };
+  if (!sha(topic?.sha) || topic.sha === main || topic.parents?.length !== 1 || topic.parents[0]?.sha !== main ||
+      merge?.parents?.length !== 2 || merge.parents[1]?.sha !== topic.sha ||
+      !sha(base) || base === main || base === topic.sha ||
+      commits.slice(2).some((commit) => commit?.parents?.length > 1) ||
+      production?.sha !== main || !sha(tree) || topic.commit?.tree?.sha !== tree || merge.commit?.tree?.sha !== tree) {
+    fail("CHAIN_ALIGNMENT_UNVERIFIED", "Develop merge topology is not a single unchanged alignment prefix rooted at the production merge base.", at);
+  }
+  try {
+    return verifyCommit({ commit: merge, index: 1, parentSha: base, facts, publicKeys, policy, repository, alignment: { main, topic } });
+  } catch (error) {
+    fail("CHAIN_ALIGNMENT_UNVERIFIED", error.message, error.failure || at);
+  }
+}
+
+function verifyRangeParents(commits, topology, mergeBaseSha, developSha, hasMerge) {
+  const seen = new Set([mergeBaseSha]);
+  let parentSha = hasMerge ? commits[1]?.sha : mergeBaseSha;
+  for (const [index, commit] of commits.entries()) {
+    const exact = topology?.[commit?.sha];
+    const parents = commit?.parents?.map((parent) => parent?.sha);
+    const at = { index, commit: commit?.sha };
+    const reason = hasMerge || exact?.parents?.length > 1 ? "CHAIN_ALIGNMENT_UNVERIFIED" : "CHAIN_NOT_LINEAR";
+    if (!sha(commit?.sha) || seen.has(commit.sha) || !parents?.length || parents.some((parent) => !sha(parent)) ||
+        exact?.sha !== commit.sha || !Array.isArray(exact.parents) || canonicalJson(exact.parents) !== canonicalJson(parents)) {
+      fail(reason, `The exact parent list for develop commit ${index + 1} could not be verified.`, at);
+    }
+    seen.add(commit.sha);
+    if (hasMerge && index < 2) {
+      if (!sha(exact.tree) || exact.tree !== commit.commit?.tree?.sha ||
+          (index === 1 && (typeof exact.message !== "string" || exact.message !== commit.commit?.message))) {
+        fail(reason, "The alignment tree or merge receipt differs from the exact Git commit.", at);
+      }
+      continue;
+    }
+    if (parents.length !== 1 || parents[0] !== parentSha) {
+      fail(reason, `Develop commit ${index + 1} does not descend from the preceding commit ${parentSha}.`, at);
+    }
+    parentSha = commit.sha;
+  }
+  if (parentSha !== developSha) fail("CHAIN_NOT_LINEAR", `The verified chain ends at ${parentSha}, not at develop ${developSha}.`);
 }
 
 function verifyPromotionContent({ facts, policy, mainSha, promotionHeadSha, mergeBaseSha }) {
@@ -693,8 +939,16 @@ function verifyLimits(entries, policy) {
   }
 }
 
-export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY } = {}) {
+export function verifyPromotionChain(options = {}) {
+  return verifyChain(options, false);
+}
+
+// History-only admission has no production candidate. It requires every
+// signed constituent but does not decide whether a batch may ship.
+function verifyChain({ facts, publicKeys, policy = BATCH_POLICY }, admission) {
   const entries = [];
+  let alignment = null;
+  let topologyVerified = false;
   let integrationMergedPaths = [];
   const identity = {
     repository: typeof facts?.repository === "string" ? facts.repository : null,
@@ -723,24 +977,40 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
     // 1. Range.
     const range = facts.range;
     const aheadBy = range?.ahead_by;
-    if (!range || !Number.isSafeInteger(aheadBy) || aheadBy < 0) {
-      fail("CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop comparison was not loaded.");
+    const behindBy = range?.behind_by;
+    const commits = range?.commits;
+    if (!Array.isArray(commits) || !Number.isSafeInteger(aheadBy) || aheadBy < 0 ||
+        !Number.isSafeInteger(behindBy) || behindBy < 0) {
+      fail("CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop comparison is unavailable or malformed.");
     }
-    if (aheadBy === 0) fail("NOTHING_TO_RELEASE", "Develop has no commits that main lacks.");
     identity.S0 = sha(range.merge_base_commit?.sha) ? range.merge_base_commit.sha : null;
-    if (!identity.S0) fail("CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop merge base is malformed.");
-    const commits = Array.isArray(range.commits) ? range.commits : [];
-    if (aheadBy > policy.maxChainCommits || commits.length !== aheadBy) {
-      fail("CHAIN_TOO_LARGE", `Develop is ${aheadBy} commits ahead; the chain proof covers at most ${policy.maxChainCommits} listed commits.`);
+    const status = aheadBy ? (behindBy ? "diverged" : "ahead") : (behindBy ? "behind" : "identical");
+    if (!identity.S0 || range.base_commit_sha !== identity.M || range.total_commits !== aheadBy || range.status !== status ||
+        (identity.S0 === identity.D) !== (aheadBy === 0) || (identity.S0 === identity.M) !== (behindBy === 0)) {
+      fail("CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop comparison does not bind its exact range and merge base.");
     }
-    // 2. Each commit.
-    let parentSha = identity.S0;
-    for (const [index, commit] of commits.entries()) {
-      entries.push(verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, repository: identity.repository }));
-      parentSha = commit.sha;
+    if (aheadBy > MAX_ANCESTRY_COMMITS || commits.length !== aheadBy) {
+      fail("CHAIN_TOO_LARGE", `Ancestry requires all ${aheadBy} commits in a complete comparison (limit ${MAX_ANCESTRY_COMMITS}).`);
     }
-    // 3. The range ends at the develop head.
-    if (parentSha !== identity.D) fail("CHAIN_NOT_LINEAR", `The verified chain ends at ${parentSha}, not at develop ${identity.D}.`);
+    // 2. Establish the entire ancestry before processing ordinary squash attestations. A failure on
+    // an earlier PR must not mask a gap or an unverified alignment farther along the range.
+    const hasMerge = commits.some((commit) => commit?.parents?.length > 1);
+    verifyRangeParents(commits, facts.topology, identity.S0, identity.D, hasMerge);
+    if (hasMerge) {
+      alignment = verifyAlignmentPrefix({ commits, main: identity.S0, facts, publicKeys, policy, repository: identity.repository });
+    }
+    topologyVerified = true;
+    if (!commits.length) fail("NOTHING_TO_RELEASE", "Develop has no commits that main lacks.");
+    const prefix = alignment ? 2 : 0;
+    if (aheadBy - prefix > policy.maxChainCommits) {
+      fail("CHAIN_TOO_LARGE", `Verified ancestry exceeds the batch limit of ${policy.maxChainCommits} content commits. Full review required.`);
+    }
+    // 3. Verify each ordinary squash.
+    for (let index = prefix; index < commits.length; index += 1) {
+      const commit = commits[index];
+      entries.push(verifyCommit({ commit, index, parentSha: commit.parents[0].sha, facts, publicKeys, policy, repository: identity.repository }));
+    }
+    if (!entries.length) fail("NOTHING_TO_RELEASE", "Develop contains the verified production alignment and no unreleased PRs.");
     // 4. Promotion content.
     if (identity.P) {
       integrationMergedPaths = verifyPromotionContent({
@@ -751,11 +1021,12 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
         mergeBaseSha: identity.S0,
       });
     }
-    // 5. Batch limits.
-    verifyLimits(entries, policy);
+    // 5. Batch limits. A promotion always uses the production policy.
+    if (identity.P || !admission) verifyLimits(entries, policy);
     outcome = { ok: true, reasonCode: "CHAIN_VERIFIED", summary: `${entries.length} controller merges verified.`, failure: null };
   } catch (error) {
     const known = error instanceof ChainFailure;
+    if (known && error.reasonCode === "CHAIN_ALIGNMENT_UNVERIFIED") topologyVerified = false;
     outcome = {
       ok: false,
       reasonCode: known ? error.reasonCode : "CHAIN_EVIDENCE_UNAVAILABLE",
@@ -774,6 +1045,8 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
     D: identity.D,
     S0: identity.S0,
     P: identity.P,
+    topologyVerified,
+    ...(alignment && { alignment }),
     entries,
     counts: { commits: Number.isSafeInteger(facts?.range?.ahead_by) ? facts.range.ahead_by : null, ...countEntries(entries) },
     domain: entries.length ? batchDomain(entries) : null,
@@ -785,6 +1058,20 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
   };
   result.digest = digest(result);
   return result;
+}
+
+// A contradictory parent list, malformed response or permission denial remains a hard stop.
+export function temporaryReadError(error) {
+  return [408, 500, 502, 503, 504].includes(error?.status) ||
+    (!error?.status && ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]
+      .includes(error?.cause?.code));
+}
+
+// Throttling permits a later scheduled evaluation only. Never include it
+// in the publisher's immediate read-after-write retry loop.
+function deferPromotionRead(error) {
+  return temporaryReadError(error) || error?.status === 429 ||
+    (error?.status === 403 && error.rateLimited === true);
 }
 
 // A not-ok chain for evidence that could not be loaded at all.
@@ -800,6 +1087,7 @@ export function unavailablePromotionChain({
     schema: PROMOTION_CHAIN_SCHEMA,
     ok: false,
     reasonCode: "CHAIN_EVIDENCE_UNAVAILABLE",
+    ...(deferPromotionRead(error) && { readInterrupted: true }),
     summary: `Promotion chain evidence could not be loaded: ${`${error?.message || error || "unknown error"}`.slice(0, 300)}`,
     failure: null,
     repository: REPOSITORY.test(repository || "") ? repository : null,
@@ -807,6 +1095,7 @@ export function unavailablePromotionChain({
     D: sha(developSha) ? developSha : null,
     S0: null,
     P: sha(promotionHeadSha) ? promotionHeadSha : null,
+    topologyVerified: false,
     entries: [],
     counts: { commits: null, ...countEntries([]) },
     domain: null,
@@ -866,6 +1155,7 @@ export function summarizePromotionChain(chain) {
       ok: false,
       reasonCode: "CHAIN_EVIDENCE_UNAVAILABLE",
       summary: "No promotion chain was loaded for this promotion.",
+      topologyVerified: false,
       digest: null,
     };
   }
@@ -880,6 +1170,8 @@ export function summarizePromotionChain(chain) {
     develop: chain.D,
     mergeBase: chain.S0,
     promotion: chain.P,
+    topologyVerified: chain.topologyVerified === true,
+    ...(chain.alignment && { alignment: chain.alignment }),
     domain: chain.domain,
     counts: chain.counts,
     prs: (chain.entries || []).map((entry) => ({
@@ -944,7 +1236,11 @@ function pickCompare(comparison, { commits = false } = {}) {
     ahead_by: Number.isSafeInteger(comparison?.ahead_by) ? comparison.ahead_by : null,
     behind_by: Number.isSafeInteger(comparison?.behind_by) ? comparison.behind_by : null,
     merge_base_commit: { sha: comparison?.merge_base_commit?.sha ?? null },
-    ...(commits ? { commits: Array.isArray(comparison?.commits) ? comparison.commits.map(pickCommit) : [] } : {}),
+    ...(commits ? {
+      base_commit_sha: comparison?.base_commit?.sha ?? null,
+      total_commits: comparison?.total_commits ?? null,
+      commits: Array.isArray(comparison?.commits) ? comparison.commits.map(pickCommit) : null,
+    } : {}),
     files: pickFiles(comparison?.files),
   };
 }
@@ -972,7 +1268,7 @@ function pickPr(pr) {
   };
 }
 
-async function loadCommitFacts(api, root, prNumber, expectedParent) {
+async function loadCommitFacts(api, root, prNumber, expectedParent, message) {
   const pr = pickPr(await api.request(`${root}/pulls/${prNumber}`));
   const loaded = { pr, headCommit: null, headCompare: null, comments: [], statuses: [], timeline: [] };
   if (!sha(pr.head.sha)) return loaded;
@@ -997,13 +1293,26 @@ async function loadCommitFacts(api, root, prNumber, expectedParent) {
       created_at: event.created_at ?? null,
       ...(event.label ? { label: { name: event.label?.name ?? null } } : {}),
     }));
+  const receipt = alignmentReceipt(message);
+  if (receipt) {
+    const path = `${root}/actions/runs/${receipt.run}/attempts/${receipt.attempt}`;
+    const [check, run, jobs] = await Promise.all([
+      api.request(`${root}/check-runs/${receipt.check}`), api.request(path), api.request(`${path}/jobs`),
+    ]);
+    loaded.handoff = { check, run, jobs };
+    loaded.mergeEvents = timeline.filter(event => event.event === "merged").map(event => ({
+      id: event.id, commit_id: event.commit_id, created_at: event.created_at,
+      actor: { id: event.actor?.id, login: event.actor?.login },
+    }));
+  }
   loaded.statuses = (Array.isArray(statuses) ? statuses : [])
-    .filter((status) => status?.context === ENFORCEMENT_CONTEXT)
+    .filter(isAuthorizationStatus)
     .map((status) => ({
       id: status.id,
       state: status.state,
       context: status.context,
       description: status.description,
+      target_url: status.target_url,
       created_at: status.created_at,
       creator: { id: status.creator?.id ?? null, login: status.creator?.login ?? null },
     }));
@@ -1020,6 +1329,7 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
     promotionHeadSha,
     promotionCommit: null,
     range: null,
+    topology: {},
     commits: {},
     promotion: null,
   };
@@ -1037,24 +1347,56 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
   facts.range = pickCompare(await api.request(`${root}/compare/${mainSha}...${facts.developSha}`), { commits: true });
   const aheadBy = facts.range.ahead_by;
   const mergeBase = facts.range.merge_base_commit.sha;
-  if (!Number.isSafeInteger(aheadBy) || aheadBy <= 0 || aheadBy > maxChainCommits ||
-    facts.range.commits.length !== aheadBy || !sha(mergeBase)) {
+  if (!Number.isSafeInteger(aheadBy) || aheadBy <= 0 || aheadBy > MAX_ANCESTRY_COMMITS ||
+    facts.range.commits?.length !== aheadBy || !sha(mergeBase)) {
     return facts;
   }
-  // Sequential per commit: bounded bursts keep the workflow token clear of secondary rate limits.
-  // Each PR's diff is compared from the commit's own parent; the verifier checks that this parent is
-  // the chain's. A failed read is recorded as a fact so the verifier reports the first failing step.
+  // Independently read each immutable commit so an omitted merge parent in the comparison cannot
+  // make a nonlinear range look like a linear succession of feature squashes.
   for (const commit of facts.range.commits) {
+    if (!sha(commit.sha)) return facts;
+    try {
+      const exact = await api.request(`${root}/git/commits/${commit.sha}`);
+      facts.topology[commit.sha] = {
+        sha: exact?.sha, parents: exact?.parents?.map((parent) => parent?.sha),
+        tree: exact?.tree?.sha, message: exact?.message, committedAt: exact?.committer?.date,
+      };
+    } catch (error) {
+      if (deferPromotionRead(error)) throw error;
+      return facts;
+    }
+  }
+  // Sequential per commit: bounded bursts keep the workflow token clear of secondary rate limits.
+  // Each PR's diff is compared from the commit's first parent. A failed read is recorded as a
+  // fact so the verifier reports the first failing step.
+  const hasMerge = facts.range.commits.some((commit) => commit.parents.length > 1);
+  if (hasMerge) {
+    try {
+      const production = await api.request(`${root}/git/commits/${mergeBase}`);
+      facts.alignmentMain = { sha: production?.sha, tree: { sha: production?.tree?.sha } };
+    } catch (error) {
+      if (deferPromotionRead(error)) throw error;
+      // Missing production-tree evidence fails verification of the alignment prefix.
+    }
+  }
+  // Even outside the batch budget the alignment receipt is mandatory.
+  // Only the ordinary content PRs can fall back to full promotion review.
+  const prefix = hasMerge ? 2 : 0;
+  const fullOnly = aheadBy - prefix > maxChainCommits;
+  const reviews = fullOnly ? facts.range.commits.slice(0, prefix) : facts.range.commits;
+  for (const commit of reviews) {
     const match = CONTROLLER_MERGE_TITLE.exec(firstLine(commit.commit.message));
     const parents = commit.parents.map((parent) => parent.sha);
-    if (!match || !sha(commit.sha) || parents.length !== 1 || !sha(parents[0])) continue;
+    if (!match || !sha(commit.sha) || ![1, 2].includes(parents.length) || !sha(parents[0])) continue;
     try {
-      facts.commits[commit.sha] = await loadCommitFacts(api, root, Number(match[1]), parents[0]);
+      facts.commits[commit.sha] = await loadCommitFacts(api, root, Number(match[1]), parents[0],
+        parents.length === 2 ? commit.commit.message : undefined);
     } catch (error) {
+      if (parents.length === 2 && deferPromotionRead(error)) throw error;
       facts.commits[commit.sha] = { error: `${error?.message || error}`.slice(0, 300) };
     }
   }
-  if (promotionHeadSha) {
+  if (promotionHeadSha && !fullOnly) {
     try {
       const [promotionCompare, mainDriftCompare] = await Promise.all([
         api.request(`${root}/compare/${mainSha}...${promotionHeadSha}`),
@@ -1098,27 +1440,53 @@ export function loadPromotionChainFacts(api, {
 }
 
 // Loads and verifies; a loading error becomes a not-ok chain (CHAIN_EVIDENCE_UNAVAILABLE) instead of
-// an exception, so callers that only report the chain never fail because of it. Results are
-// memoized with the facts, so repeated gate loads within one process see one consistent chain.
-export async function loadPromotionChain({ api, repository, mainSha, developSha = null, promotionHeadSha = null, publicKeys, policy = BATCH_POLICY }) {
-  const key = canonicalJson([repository, mainSha, developSha, promotionHeadSha, digest(publicKeys || {}), policy]);
-  if (!chainCache.has(key)) {
-    chainCache.set(key, (async () => {
-      try {
-        const facts = await loadPromotionChainFacts(api, {
-          repository,
-          mainSha,
-          developSha,
-          promotionHeadSha,
-          maxChainCommits: policy?.maxChainCommits ?? BATCH_POLICY.maxChainCommits,
-        });
-        return verifyPromotionChain({ facts, publicKeys, policy });
-      } catch (error) {
-        return unavailablePromotionChain({ repository, mainSha, developSha, promotionHeadSha, policy, error });
+// an exception. Never reuse a mutable alignment receipt from an earlier successful read. A
+// failed proof remains blocked for the run, including throttled reads.
+export async function loadPromotionChain(options) {
+  return loadChain(options, false);
+}
+
+export function loadDevelopHistory({ api, repository, mainSha, developSha, publicKeys }) {
+  return loadChain({
+    api, repository, mainSha, developSha, publicKeys,
+    policy: { ...BATCH_POLICY, maxChainCommits: MAX_ANCESTRY_COMMITS },
+  }, true);
+}
+
+async function loadChain({ api, repository, mainSha, developSha = null, promotionHeadSha = null, publicKeys, policy = BATCH_POLICY }, admission) {
+  const key = canonicalJson([repository, mainSha, developSha, promotionHeadSha, digest(publicKeys || {}), policy, admission]);
+  const previous = chainCache.get(key);
+  const snapshot = (async () => {
+    try {
+      const prior = await previous;
+      // Feature admission also depends on ordinary signed squashes if they
+      // cancel each other out. Promotions retain their own full batch review.
+      if (admission && prior && !prior.ok && prior.reasonCode !== "NOTHING_TO_RELEASE") return prior;
+      const recheckEntries = admission && prior?.ok;
+      if (prior && (!prior.topologyVerified || !(prior.alignment || recheckEntries))) return prior;
+      const facts = await loadPromotionChainFacts(api, {
+        repository, mainSha, developSha, promotionHeadSha,
+        maxChainCommits: policy?.maxChainCommits ?? BATCH_POLICY.maxChainCommits,
+      });
+      if (!prior) return verifyChain({ facts, publicKeys, policy }, admission);
+      const commits = { ...facts.commits };
+      if (prior.alignment) {
+        const { merge, pr, base } = prior.alignment;
+        const message = facts.range.commits.find(row => row.sha === merge)?.commit.message;
+        commits[merge] = await loadCommitFacts(api, `/repos/${repository}`, pr, base, message);
       }
-    })());
-  }
-  return chainCache.get(key);
+      if (recheckEntries) {
+        for (const { squash, pr, base } of prior.entries) {
+          commits[squash] = await loadCommitFacts(api, `/repos/${repository}`, pr, base);
+        }
+      }
+      return verifyChain({ facts: { ...facts, commits }, publicKeys, policy }, admission);
+    } catch (error) {
+      return unavailablePromotionChain({ repository, mainSha, developSha, promotionHeadSha, policy, error });
+    }
+  })();
+  chainCache.set(key, snapshot);
+  return snapshot;
 }
 
 // -- CLI ------------------------------------------------------------------------------------------

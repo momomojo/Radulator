@@ -1,0 +1,42 @@
+name: Check authorization inputs without publishing
+on:
+  workflow_call:
+    inputs:
+      publications:
+        type: string
+        required: true
+      pr_number:
+        type: number
+        required: true
+      pr_head_sha:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+  deployments: read
+
+jobs:
+  probe:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PUBLISHED_RECEIPTS: ${{ inputs.publications }}
+      PR_NUMBER: ${{ inputs.pr_number }}
+      PR_HEAD_SHA: ${{ inputs.pr_head_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify the exact handoff and active Pages job
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/independent-review-gate-rehearsal.mjs
+      - name: Exercise gate and protected merge decisions offline
+        run: |
+          node scripts/independent-review-gate.test.mjs
+          node scripts/auto-merge.test.mjs

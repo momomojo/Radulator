@@ -7,7 +7,7 @@ trusted controller merges it. The controller then explicitly dispatches the
 deployment workflow. Feature work never touches main directly (AGENTS.md
 branch model).
 
-Ripeness rule: develop ahead of main by >=1 commit. Approved work enters the
+Ripeness rule: at least one new commit and a changed integrated tree. Approved work enters the
 protected production gate immediately instead of waiting in a passive batch
 window. Production promotions use a temporary release branch whose merge
 commit has the current main and exact develop heads as parents. When develop
@@ -84,6 +84,22 @@ def rev_parse(ref):
 
 def promotion_branch(main_sha, develop_sha):
     return f"{RELEASE_BRANCH_PREFIX}-{main_sha[:12]}-{develop_sha[:12]}"
+
+
+def promotion_tree(main_sha, develop_sha):
+    """Return the exact clean merge tree, or None when main already has the result."""
+    if not all(SHA_PATTERN.fullmatch(sha) for sha in (main_sha, develop_sha)):
+        raise RuntimeError("could not verify promotion heads")
+    merged = run(["git", "merge-tree", "--write-tree", main_sha, develop_sha], check=False)
+    if merged.returncode == 1:
+        raise RuntimeError("promotion merge conflict requires remediation")
+    tree = merged.stdout.strip()
+    if merged.returncode or not SHA_PATTERN.fullmatch(tree):
+        raise RuntimeError("could not verify promotion merge tree")
+    production = rev_parse(main_sha + "^{tree}")
+    if not SHA_PATTERN.fullmatch(production) or rev_parse(tree + "^{tree}") != tree:
+        raise RuntimeError("could not verify promotion tree objects")
+    return None if tree == production else tree
 
 
 def open_promotions():
@@ -217,8 +233,13 @@ def exact_promotion_attempt_exists(branch):
     return bool(json.loads(attempts))
 
 
-def ensure_promotion_branch(main_sha, develop_sha):
-    """Return a remote branch whose tip directly joins exact main/develop."""
+def ensure_promotion_branch(main_sha, develop_sha, expected_tree):
+    """Only publish or reuse the exact integration checked by promotion_tree."""
+    def verify_tip(tip):
+        facts = run(["git", "show", "-s", "--format=%T %P", tip]).stdout.split()
+        if facts != [expected_tree, main_sha, develop_sha]:
+            raise RuntimeError("promotion commit does not bind the expected tree and exact heads")
+
     branch = promotion_branch(main_sha, develop_sha)
     remote_ref = f"refs/remotes/origin/{branch}"
     remote = run(["git", "ls-remote", "--heads", "origin",
@@ -226,9 +247,7 @@ def ensure_promotion_branch(main_sha, develop_sha):
     if remote:
         run(["git", "fetch", "-q", "origin", branch])
         tip = rev_parse(remote_ref)
-        parents = run(["git", "show", "-s", "--format=%P", tip]).stdout.split()
-        if parents[:2] != [main_sha, develop_sha]:
-            raise RuntimeError(f"existing {branch} does not bind the current exact heads")
+        verify_tip(tip)
         return branch
 
     with tempfile.TemporaryDirectory(prefix="radulator-promotion-") as worktree:
@@ -238,10 +257,7 @@ def ensure_promotion_branch(main_sha, develop_sha):
                  "-c", "user.email=actions@users.noreply.github.com",
                  "merge", "--no-ff", "--no-edit", develop_sha], cwd=worktree)
             tip = run(["git", "rev-parse", "HEAD"], cwd=worktree).stdout.strip()
-            parents = run(["git", "show", "-s", "--format=%P", tip],
-                          cwd=worktree).stdout.split()
-            if parents[:2] != [main_sha, develop_sha]:
-                raise RuntimeError("promotion commit does not bind exact main/develop heads")
+            verify_tip(tip)
             run(["git", "push", "-q", "origin",
                  f"HEAD:refs/heads/{branch}"], cwd=worktree)
         finally:
@@ -257,9 +273,12 @@ def main():
     develop_sha = rev_parse("origin/develop")
 
     ahead_raw = run(["git", "rev-list", "--format=%ct %h %s", "--no-merges",
-                     "origin/main..origin/develop"]).stdout
+                     f"{main_sha}..{develop_sha}"]).stdout
     commits = [l for l in ahead_raw.splitlines() if not l.startswith("commit ")]
     if not commits:
+        return
+    expected_tree = promotion_tree(main_sha, develop_sha)
+    if expected_tree is None:
         return
 
     oldest_ts = min(int(l.split()[0]) for l in commits)
@@ -282,7 +301,7 @@ def main():
     if exact_promotion_attempt_exists(release_branch):
         return
 
-    bound_branch = ensure_promotion_branch(main_sha, develop_sha)
+    bound_branch = ensure_promotion_branch(main_sha, develop_sha, expected_tree)
     if bound_branch != release_branch:
         raise RuntimeError("promotion branch does not match desired exact heads")
 

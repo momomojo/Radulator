@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -18,6 +19,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
     def setUp(self):
         self.main_sha = "a" * 40
         self.develop_sha = "b" * 40
+        self.expected_tree = "d" * 40
         self.desired_branch = (
             "release/promote-" + self.main_sha[:12] + "-" + self.develop_sha[:12]
         )
@@ -37,6 +39,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         return mock.patch.multiple(
             promoter,
             fetch_refs=mock.DEFAULT,
+            promotion_tree=mock.DEFAULT,
             rev_parse=mock.DEFAULT,
             open_promotions=mock.DEFAULT,
             ensure_promotion_branch=mock.DEFAULT,
@@ -46,11 +49,141 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
 
     def configure(self, patched, open_prs):
         patched["fetch_refs"].return_value = None
+        patched["promotion_tree"].return_value = self.expected_tree
         patched["rev_parse"].side_effect = [self.main_sha, self.develop_sha]
         patched["open_promotions"].return_value = open_prs
         patched["ensure_promotion_branch"].return_value = self.desired_branch
         patched["exact_promotion_attempt_exists"].return_value = False
         patched["open_promotion_for_branch"].return_value = self.replacement
+
+    def git_fixture(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        run = promoter.run
+
+        def local(args, cwd=root, **kwargs):
+            self.assertEqual(args[0], "git")
+            return run(args, cwd=cwd, **kwargs)
+
+        patch = mock.patch.object(promoter, "run", local)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+        def git(*args):
+            return local(["git", *args]).stdout.strip()
+
+        git("init", "-q", "--object-format=sha1")
+        git("config", "user.name", "Release fixture")
+        git("config", "user.email", "release@example.invalid")
+        git("config", "commit.gpgsign", "false")
+        git("commit", "--allow-empty", "-qm", "base")
+        return root, git, git("rev-parse", "HEAD")
+
+    def test_independent_equivalent_fix_with_main_only_change_opens_nothing(self):
+        root, git, base = self.git_fixture()
+        (root / "fix").write_text("deployed result\n")
+        (root / "main-only").write_text("another hotfix\n")
+        git("add", ".")
+        git("commit", "-qm", "production fixes")
+        main = git("rev-parse", "HEAD")
+        git("switch", "--detach", "-q", base)
+        (root / "fix").write_text("deployed result\n")
+        git("add", "fix")
+        git("commit", "-qm", "same change on develop")
+        develop = git("rev-parse", "HEAD")
+        self.assertEqual(git("diff", "--name-only", main, develop), "main-only")
+        self.assertEqual(git("diff", "--name-only", main + "..." + develop), "fix")
+        self.assertIsNone(promoter.promotion_tree(main, develop))
+        git("update-ref", "refs/remotes/origin/main", main)
+        git("update-ref", "refs/remotes/origin/develop", develop)
+        with mock.patch.object(promoter, "fetch_refs"), \
+             mock.patch.object(promoter, "open_promotions", return_value=[self.stale]) as opened, \
+             mock.patch.object(promoter, "ensure_promotion_branch") as ensure:
+            promoter.main()
+        opened.assert_not_called()
+        ensure.assert_not_called()
+
+        (root / "new-feature").write_text("new result\n")
+        git("add", "new-feature")
+        git("commit", "-qm", "new feature")
+        feature = git("rev-parse", "HEAD")
+        tree = promoter.promotion_tree(main, feature)
+        git("switch", "--detach", "-q", main)
+        git("merge", "--no-ff", "-qm", "integration", feature)
+        self.assertEqual(tree, git("rev-parse", "HEAD^{tree}"))
+        self.assertEqual(git("diff", "--name-only", main, "HEAD"), "new-feature")
+
+        # A local remote exposes both exact and contradictory promotion tips.
+        git("remote", "add", "origin", ".")
+        branch = promoter.promotion_branch(main, feature)
+        git("branch", branch, "HEAD")
+        self.assertEqual(promoter.ensure_promotion_branch(main, feature, tree), branch)
+        for wrong in [
+            git("commit-tree", main + "^{tree}", "-p", main, "-p", feature, "-m", "wrong tree"),
+            git("commit-tree", tree, "-p", main, "-p", feature, "-p", base, "-m", "third parent"),
+        ]:
+            git("branch", "-f", branch, wrong)
+            with self.assertRaisesRegex(RuntimeError, "expected tree and exact heads"):
+                promoter.ensure_promotion_branch(main, feature, tree)
+
+    def test_real_merge_conflict_is_not_a_promotion(self):
+        root, git, base = self.git_fixture()
+        versions = []
+        for text in ["main", "develop"]:
+            git("switch", "--detach", "-q", base)
+            (root / "fix").write_text(text)
+            git("add", "fix")
+            git("commit", "-qm", text)
+            versions.append(git("rev-parse", "HEAD"))
+        with self.assertRaisesRegex(RuntimeError, "conflict"):
+            promoter.promotion_tree(*versions)
+
+    def test_missing_or_ambiguous_merge_tree_fails_closed(self):
+        tree = self.expected_tree
+        for code, output, resolved in [
+            (128, tree, [self.main_sha, tree]),
+            (0, "", [self.main_sha, ""]),
+            (0, "invalid", [self.main_sha, "invalid"]),
+            (0, tree + "\nextra", [self.main_sha, tree]),
+            (0, tree, ["invalid", tree]),
+            (0, tree, [self.main_sha, "e" * 40]),
+        ]:
+            with self.subTest(code=code, output=output, resolved=resolved), \
+                 mock.patch.object(promoter, "run", return_value=completed(["git"], code, output)), \
+                 mock.patch.object(promoter, "rev_parse", side_effect=resolved), \
+                 self.assertRaisesRegex(RuntimeError, "verify"):
+                promoter.promotion_tree(self.main_sha, self.develop_sha)
+
+    def test_next_documentation_change_promotes_after_alignment_merge(self):
+        root, git, base = self.git_fixture()
+        (root / "calculator").write_text("deployed result\n")
+        git("add", "calculator")
+        git("commit", "-qm", "already deployed fix")
+        main = git("rev-parse", "HEAD")
+        git("commit", "--allow-empty", "-qm", "alignment topic")
+        topic = git("rev-parse", "HEAD")
+        git("switch", "--detach", "-q", base)
+        git("merge", "--no-ff", "-qm", "approved alignment", topic)
+        aligned = git("rev-parse", "HEAD")
+        self.assertEqual(git("show", "-s", "--format=%P", aligned).split(), [base, topic])
+        self.assertEqual(git("rev-parse", aligned + "^{tree}"), git("rev-parse", main + "^{tree}"))
+        self.assertEqual(git("merge-base", main, aligned), main)
+        self.assertIsNone(promoter.promotion_tree(main, aligned))
+        (root / "verification.md").write_text("Verified the deployed calculator.\n")
+        git("add", "verification.md")
+        git("commit", "-qm", "record the release outcome")
+        feature = git("rev-parse", "HEAD")
+        self.assertEqual(promoter.promotion_tree(main, feature), git("rev-parse", "HEAD^{tree}"))
+        git("revert", "--no-edit", feature)
+        self.assertIsNone(promoter.promotion_tree(main, git("rev-parse", "HEAD")))
+        git("revert", "--no-edit", "HEAD")
+        feature = git("rev-parse", "HEAD")
+        self.assertEqual(promoter.promotion_tree(main, feature), git("rev-parse", "HEAD^{tree}"))
+        git("switch", "--detach", "-q", main)
+        git("merge", "--no-ff", "-qm", "next promotion", feature)
+        self.assertEqual(git("show", "-s", "--format=%P").split(), [main, feature])
+        self.assertEqual(git("diff", "--name-only", main, "HEAD"), "verification.md")
 
     def cleanup_runner(
         self,
@@ -127,7 +260,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             promoter.main()
 
         patched["ensure_promotion_branch"].assert_called_once_with(
-            self.main_sha, self.develop_sha
+            self.main_sha, self.develop_sha, self.expected_tree
         )
         create_index = next(i for i, c in enumerate(calls) if c[:3] == ["gh", "pr", "create"])
         close_index = next(i for i, c in enumerate(calls) if c[:3] == ["gh", "pr", "close"])

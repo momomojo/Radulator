@@ -1,26 +1,37 @@
 name: Clinical Release Exact-Head Gate
 
 on:
-  # This workflow executes only trusted base-branch code. It never checks out
-  # or executes the pull request's scripts.
-  pull_request_target:
-    branches: [develop, main]
-    types: [opened, reopened, closed, synchronize, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
+  # Always proof-only, even after the normal writers have been activated.
+  workflow_dispatch:
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
-    workflows: [E2E Tests]
+    workflows: [E2E Tests, Radulator PR Lifecycle Signal]
     types: [completed]
   push:
-    branches: [develop, main]
+    # Develop pushes are reconciled by their E2E workflow_run on main.
+    branches: [main]
 
 concurrency:
-  group: radulator-clinical-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_sha || github.ref_name }}
+  # A lifecycle run can lack its PR number. A push can cover many PRs, and
+  # multiple PRs can share a commit. All writers must acquire the same queue.
+  group: radulator-clinical-authorization-publication
+  queue: max
   cancel-in-progress: false
 
 jobs:
   evaluate:
-    if: vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' && (github.event_name != 'issue_comment' || github.event.issue.pull_request)
+    if: >-
+      github.ref == 'refs/heads/main' && vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' || vars.RADULATOR_CUTOVER_357 == 'drained-and-proven') &&
+      (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.repository.id == github.event.repository.id &&
+          ((github.event.workflow_run.path == '.github/workflows/pr-lifecycle-signal.yml' && github.event.workflow_run.event == 'pull_request') ||
+           (github.event.workflow_run.path == '.github/workflows/e2e-tests.yml' && github.event.workflow_run.workflow_id == fromJSON(vars.RADULATOR_E2E_WORKFLOW_ID || '0')))))
+    outputs: &gate-outputs
+      proven_sha: ${{ steps.guard.outputs.proven_sha }}
+      publications: ${{ steps.gate.outputs.publications || steps.guard.outputs.publications }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -30,26 +41,50 @@ jobs:
       checks: write
       statuses: write
       actions: read
+      deployments: read
     env:
-      GITHUB_TOKEN: ${{ github.token }}
+      RADULATOR_WRITE_GROUP: radulator-clinical-authorization-publication
+      GITHUB_TOKEN: ${{ github.event_name != 'workflow_dispatch' && github.token || '' }}
       RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
       RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
       RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
-      PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || 0 }}
-      BASE_REF: ${{ github.event_name == 'push' && github.ref_name || '' }}
-      CHECK_SUITE_HEAD_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
-    steps:
+      BASE_REF: ${{ github.event_name == 'push' && github.ref_name || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop' && 'develop') || '' }}
+      CHECK_SUITE_HEAD_SHA: ${{ github.event.workflow_run.path == '.github/workflows/e2e-tests.yml' && github.event.workflow_run.head_sha || '' }}
+    steps: &gate-steps
       - name: Checkout trusted gate implementation
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && 2 || 1 }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+      - name: Resolve the lifecycle signal using GitHub's PR association
+        id: signal
+        if: github.event.workflow_run.path == '.github/workflows/pr-lifecycle-signal.yml'
+        env:
+          SIGNAL_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node scripts/independent-review-gate-pr-signal.mjs
+
+      - name: Verify the evaluate guard without release writes
+        if: github.event_name == 'workflow_dispatch'
+        id: guard
+        run: node scripts/independent-review-gate-writer-proof.mjs evaluate
 
       - name: Evaluate exact-head risk and judge quorum
+        id: gate
+        if: ${{ github.event_name != 'workflow_dispatch' && (github.event.workflow_run.path != '.github/workflows/pr-lifecycle-signal.yml' || steps.signal.outputs.pr_number > 0) }}
+        env:
+          PR_NUMBER: ${{ steps.signal.outputs.pr_number || github.event.issue.number || 0 }}
         run: node scripts/independent-review-gate.mjs
 
   reconcile-merge:
     needs: evaluate
-    if: needs.evaluate.result == 'success'
+    # A skipped or interrupted publisher cannot authorize a merge, even if
+    # the public check and status both turned green before readback.
+    if: >-
+      needs.evaluate.result == 'success' &&
+      needs.evaluate.outputs.publications != '' &&
+      (github.event_name != 'workflow_dispatch' || needs.evaluate.outputs.proven_sha == github.sha)
     permissions:
       contents: write
       pull-requests: write
@@ -57,8 +92,36 @@ jobs:
       checks: read
       statuses: read
       actions: read
+      deployments: read
     uses: ./.github/workflows/auto-merge.yml
     with:
-      pr_number: ${{ github.event.pull_request.number || github.event.issue.number || 0 }}
-      base_ref: ${{ github.event_name == 'push' && github.ref_name || '' }}
-      check_suite_head_sha: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
+      guard_only: ${{ github.event_name == 'workflow_dispatch' }}
+      publications: ${{ needs.evaluate.outputs.publications }}
+
+  # Same steps and same reusable merger. GitHub limits both staging jobs
+  # to read access even when actions request the implicit job token.
+  stage-evaluate:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.actor == 'momomojo' &&
+      github.ref == 'refs/heads/codex/clinical-gate-publication-readback' && !vars.RADULATOR_CUTOVER_357
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      RADULATOR_WRITE_GROUP: radulator-clinical-authorization-publication
+    outputs: *gate-outputs
+    steps: *gate-steps
+
+  stage-reconcile-merge:
+    needs: stage-evaluate
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      needs.stage-evaluate.result == 'success' &&
+      needs.stage-evaluate.outputs.publications != '' && needs.stage-evaluate.outputs.proven_sha == github.sha
+    permissions:
+      contents: read
+    uses: ./.github/workflows/auto-merge.yml
+    with:
+      guard_only: true
+      publications: ${{ needs.stage-evaluate.outputs.publications }}

@@ -1,7 +1,19 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { appendFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
+import { alignmentMatches, isDevelopAlignment, loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
 
 import {
+  alignmentBinding,
+  checkBindsPull,
+  currentAuthorizationStatus,
+  gateReceiptId,
+  passOutputMatches,
+  RECORD_SCHEMA,
+  ENFORCEMENT_CONTEXT,
+  isAuthorizationStatus,
   isPromotionPr,
   LABEL_FULL_REVIEW,
   LABEL_URGENT,
@@ -9,6 +21,8 @@ import {
   PROMOTION_BATCH_REVIEW,
   promotionExactStateReview,
   summarizePromotionChain,
+  temporaryReadError,
+  unavailablePromotionChain,
 } from "./promotion-chain.mjs";
 import {
   classifyRisk,
@@ -19,9 +33,8 @@ import {
 } from "./release-policy.mjs";
 
 export const REQUIRED_CONTEXT = "Radulator Clinical Release Gate (exact head)";
-export const ENFORCEMENT_CONTEXT = "Radulator Clinical Release Authorization";
+export { checkBindsPull, ENFORCEMENT_CONTEXT, gateReceiptId, passOutputMatches, RECORD_SCHEMA };
 export const MAX_PR_FILES = 3000;
-export const RECORD_SCHEMA = "radulator-clinical-gate-result/v1";
 export const ATTESTATION_MARKER = "<!-- radulator-clinical-attestation/v1 -->";
 // Promotions to main carry the promotion chain proof (scripts/promotion-chain.mjs) in the gate
 // result and check output. "report" publishes it without changing any verdict (the live test plan
@@ -137,6 +150,7 @@ export function requiredCiForBase(baseRef) {
 }
 
 export function requiredCiForPullRequest(pr, files) {
+  if (isDevelopAlignment(pr)) return [...requiredCiForBase("main"), "Hermes Release Control Tests", "Clinical Source Audits (exact head)"];
   const required = requiredCiForBase(pr?.baseRef);
   if (pr?.baseRef !== "develop") return required;
   if (!Array.isArray(files) || files.length === 0) return required;
@@ -145,7 +159,7 @@ export function requiredCiForPullRequest(pr, files) {
     : required;
 }
 
-export function validateCiPolicy({ pr, files, requiredCi, ci }) {
+export function validateCiPolicy({ pr, files, requiredCi, ci, alignment }) {
   let risk;
   let policyRequiredCi;
   try {
@@ -160,7 +174,13 @@ export function validateCiPolicy({ pr, files, requiredCi, ci }) {
       requiredCi: [],
     };
   }
-  if (
+  if (isDevelopAlignment(pr)) {
+    if (!alignmentMatches(pr, alignment)) return {
+      ok: false, reasonCode: "PRODUCTION_ALIGNMENT_UNVERIFIED", risk, requiredCi: policyRequiredCi,
+      summary: "Develop alignment requires an unchanged tree from the exact live main and a strictly contained develop base.",
+    };
+    risk = { ...risk, tier: "high", alignment };
+  } else if (
     risk.reasonCodes.includes("RELEASE_CONTROL_CHANGE") &&
     risk.reasonCodes.some((code) => code.startsWith("CLINICAL_"))
   ) {
@@ -452,7 +472,7 @@ function newestRequiredRecords(records, roles, state, publicKeys) {
   return selected;
 }
 
-export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain }) {
+export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain, alignment }) {
   return digest({
     pr: {
       repositoryId: pr.repositoryId,
@@ -472,6 +492,7 @@ export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain })
       labelsDigest: pr.labelsDigest,
     },
     promotionChain: promotionChain?.digest ?? null,
+    ...(alignment && { alignment }),
     ci,
     files: (files || []).map((file) => ({
       filename: file.filename,
@@ -527,7 +548,7 @@ export function evaluateGate(state, {
   return isPromotionPr(state?.pr) ? withPromotionChain(result, state.promotionChain, promotionChainEnforcement) : result;
 }
 
-function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain }, promotionChainEnforcement, promotionBatchReview) {
+function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain, alignment }, promotionChainEnforcement, promotionBatchReview) {
   if (!pr || !positiveInteger(pr.repositoryId) || !positiveInteger(pr.number) || !sha(pr.headSha) || !sha(pr.baseSha)) {
     return failure(pr?.headSha || "", pr?.baseSha || "", "Malformed PR/repository identity or head/base SHA; refusing PASS.", "MALFORMED_PR");
   }
@@ -552,12 +573,25 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
 
   if (!labels.has("ready-for-gate")) return waiting(pr.headSha, pr.baseSha, "ready-for-gate is absent.", "READY_LABEL_MISSING");
 
-  const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci });
+  const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci, alignment });
   if (!ciPolicy.ok) {
     const blocked = ciPolicy.pending === true ? waiting : failure;
     return blocked(pr.headSha, pr.baseSha, ciPolicy.summary, ciPolicy.reasonCode, ciPolicy.risk ? { risk: ciPolicy.risk } : {});
   }
   const risk = ciPolicy.risk;
+  // Even in report mode, full review requires proof of the exact ancestry
+  // and a signed production receipt for any alignment found there.
+  if (isPromotionPr(pr) && (promotionChain?.topologyVerified !== true ||
+      promotionChain.reasonCode === "CHAIN_ALIGNMENT_UNVERIFIED" || promotionChain.repository !== pr.repositoryFullName ||
+      promotionChain.M !== pr.baseSha || promotionChain.P !== pr.headSha)) {
+    if (promotionChain?.readInterrupted && promotionChain.reasonCode === "CHAIN_EVIDENCE_UNAVAILABLE" &&
+        promotionChain.repository === pr.repositoryFullName && promotionChain.M === pr.baseSha && promotionChain.P === pr.headSha) {
+      return waiting(pr.headSha, pr.baseSha, "A GitHub read interrupted ancestry verification. Fresh evidence is required.",
+        "PROMOTION_READ_UNAVAILABLE", { risk });
+    }
+    return failure(pr.headSha, pr.baseSha, "The exact develop ancestry and any required alignment receipt could not be verified.",
+      "CHAIN_ALIGNMENT_UNVERIFIED", { risk });
+  }
   if (
     promotionChainEnforced(promotionChainEnforcement) && isPromotionPr(pr) &&
     promotionChain?.ok !== true && !labels.has(LABEL_FULL_REVIEW)
@@ -614,8 +648,18 @@ export async function githubRequest(token, path, options = {}) {
     },
   });
   if (!response.ok) {
-    const error = new Error(`${options.method || "GET"} ${path} failed: ${response.status} ${await response.text()}`);
+    const body = await response.text();
+    const error = new Error(`${options.method || "GET"} ${path} failed: ${response.status} ${body}`);
     error.status = response.status;
+    if (response.status === 403) {
+      // Only explicit GitHub throttling signals qualify. A plain forbidden
+      // response or an ordinary reset timestamp is not a rate-limit receipt.
+      let message;
+      try { message = JSON.parse(body)?.message; } catch { /* no structured reason */ }
+      error.rateLimited = response.headers?.get("x-ratelimit-remaining") === "0" ||
+        /^\d+$/.test(response.headers?.get("retry-after") || "") ||
+        /^(?:API rate limit exceeded\b|You have exceeded (?:a |the )?(?:secondary )?rate limit\b)/i.test(message || "");
+    }
     throw error;
   }
   return response.status === 204 ? null : response.json();
@@ -657,6 +701,21 @@ export async function countedPaged(token, path, key, request = githubRequest) {
 export function checkRunsPath(owner, repo, headSha) {
   if (!owner || !repo || !sha(headSha)) throw new Error("Check-run query identity is malformed.");
   return `/repos/${owner}/${repo}/commits/${headSha}/check-runs?filter=all`;
+}
+
+// Require the latest check in the merge controller, even when
+// a newer writer failed before it could replace an old green status.
+export function currentGateCheck(checks, head) {
+  const exact = (checks || []).filter(check => check.name === REQUIRED_CONTEXT && check.head_sha === head);
+  if (exact.some(check => !positiveInteger(check.id)) || new Set(exact.map(check => check.id)).size !== exact.length) return null;
+  const latest = exact.sort((a, b) => b.id - a.id)[0];
+  if (exact.some(check => Date.parse(check.completed_at) > Date.parse(latest.completed_at))) return null;
+  return latest;
+}
+
+export function listGateChecks(token, owner, repo, head) {
+  const path = checkRunsPath(owner, repo, head) + "&check_name=" + encodeURIComponent(REQUIRED_CONTEXT);
+  return countedPaged(token, path, "check_runs");
 }
 
 export function attemptJobsPath(owner, repo, runId, runAttempt) {
@@ -718,16 +777,58 @@ function normalizeFile(file) {
   };
 }
 
+// A signed remediation can supersede a ready promotion without changing
+// that PR, even when no replacement is needed. Never cache the live ref.
+export async function loadCurrentPromotionChain(options) {
+  const readDevelop = async () => {
+    const ref = await options.api.request(`/repos/${options.repository}/git/ref/heads/develop`);
+    if (ref?.ref !== "refs/heads/develop" || ref.object?.type !== "commit" || !sha(ref.object.sha)) {
+      throw new Error("Invalid protected develop ref.");
+    }
+    return ref.object.sha;
+  };
+  try {
+    const developSha = await readDevelop();
+    const chain = await loadPromotionChain({ ...options, developSha });
+    if (chain.topologyVerified && await readDevelop() !== developSha) {
+      throw new Error("Protected develop moved during promotion verification.");
+    }
+    return chain;
+  } catch (error) {
+    return unavailablePromotionChain({ ...options, error });
+  }
+}
+
 export async function loadGateState(token, owner, repo, prNumber, config) {
-  const prData = await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`);
-  const basePr = normalizePr(prData);
-  const [comments, timeline, workflowRuns, checkRuns, files] = await Promise.all([
+  const readPr = async () => normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
+  const basePr = await readPr();
+  // Read deployment and historical receipts before current signatures.
+  // A judge can withdraw a comment without changing the PR or either tip.
+  let alignment, promotionChain;
+  if (isDevelopAlignment(basePr)) {
+    alignment = await loadDevelopAlignment(productionLaneApi(owner, repo,
+      (path) => githubRequest(token, path), (path, key) => paged(token, path, key)), basePr);
+  } else if (isPromotionPr(basePr)) {
+    promotionChain = await loadCurrentPromotionChain({
+      api: {
+        request: (path) => githubRequest(token, path),
+        paged: (path, key = null) => paged(token, path, key),
+      },
+      repository: `${owner}/${repo}`,
+      mainSha: basePr.baseSha,
+      promotionHeadSha: basePr.headSha,
+      publicKeys: config.publicKeys,
+    });
+  }
+  const [comments, timeline, workflowRuns, checkRuns, files, refreshed] = await Promise.all([
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/comments`),
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/timeline`),
     paged(token, `/repos/${owner}/${repo}/actions/workflows/${E2E_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${basePr.headSha}`, "workflow_runs"),
     paged(token, checkRunsPath(owner, repo, basePr.headSha), "check_runs"),
     paged(token, `/repos/${owner}/${repo}/pulls/${prNumber}/files`),
+    isDevelopAlignment(basePr) || isPromotionPr(basePr) ? readPr() : basePr,
   ]);
+  if (digest(refreshed) !== digest(basePr)) throw new Error("PR changed during release verification.");
   const stateEpoch = deriveStateEpoch(timeline, basePr.createdAt);
   const pr = { ...basePr, stateEpoch };
   const normalizedFiles = files.map(normalizeFile);
@@ -762,20 +863,8 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
     reviews: comments.map(normalizeComment),
     publicKeys: config.publicKeys,
   };
-  if (isPromotionPr(pr)) {
-    // Memoized per process: the before/after/post loads of one run see the same chain. A loading
-    // error becomes a not-ok chain (CHAIN_EVIDENCE_UNAVAILABLE), never an evaluation error.
-    state.promotionChain = await loadPromotionChain({
-      api: {
-        request: (path) => githubRequest(token, path),
-        paged: (path, key = null) => paged(token, path, key),
-      },
-      repository: `${owner}/${repo}`,
-      mainSha: pr.baseSha,
-      promotionHeadSha: pr.headSha,
-      publicKeys: config.publicKeys,
-    });
-  }
+  if (isDevelopAlignment(pr)) state.alignment = alignment;
+  if (isPromotionPr(pr)) state.promotionChain = promotionChain;
   return state;
 }
 
@@ -787,38 +876,65 @@ export function configuredPublicKeys(env = process.env) {
   return parsed;
 }
 
-async function createPendingCheck(token, owner, repo, headSha, prNumber) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs`, {
-    method: "POST",
-    body: JSON.stringify({
-      name: REQUIRED_CONTEXT,
-      head_sha: headSha,
-      status: "in_progress",
-      external_id: `radulator-clinical-gate/v1/pending/${process.env.GITHUB_RUN_ID || "manual"}/${prNumber}`,
-      output: {
-        title: "Clinical release evaluation in progress",
-        summary: "A fresh exact-state risk and judge evaluation is running.",
-      },
-    }),
-  });
+export function pendingCheckPayload(repository, prNumber, headSha, runId, previous) {
+  const details = `https://github.com/${repository}/pull/${prNumber}`;
+  return {
+    name: REQUIRED_CONTEXT,
+    head_sha: headSha,
+    details_url: details,
+    status: "in_progress",
+    external_id: `radulator-clinical-gate/v2/pending/${runId}/${prNumber}`,
+    output: {
+      title: "Clinical release evaluation in progress",
+      summary: "A fresh exact-state risk and judge evaluation is running.",
+      text: JSON.stringify({ pull_request_url: details, head_sha: headSha, run: String(runId), previous_status: previous }),
+    },
+  };
 }
 
-export function checkCompletionPayload(result) {
+// Verify what the scanner can actually read, before issuing the shared
+// pending status. Never repeat the POST to repair a failed GET.
+export async function createAndVerifyPendingCheck(token, repository, payload, api = {}) {
+  const request = api.request ?? githubRequest;
+  const path = `/repos/${repository}/check-runs`;
+  const created = await request(token, path, { method: "POST", body: JSON.stringify(payload) });
+  const message = "Pending gate check failed exact publication verification.";
+  const url = `https://github.com/${repository}/runs/${created?.id}`;
+  const matches = check => positiveInteger(check?.id) && check.id === created.id && check.html_url === url &&
+    check.app?.id === PUBLISHER_APP_ID && check.app.slug === "github-actions" &&
+    check.name === REQUIRED_CONTEXT && check.head_sha === payload.head_sha &&
+    (check.details_url === url || check.details_url === payload.details_url) &&
+    check.status === "in_progress" && check.conclusion === null && check.external_id === payload.external_id &&
+    check.output?.title === payload.output.title && check.output.summary === payload.output.summary &&
+    check.output.text === payload.output.text;
+  if (!matches(created)) throw new Error(message);
+  return readAfterPublication(async () => {
+    const row = await request(token, `${path}/${created.id}`);
+    if (!matches(row)) throw new Error(message);
+    return row;
+  }, message, api.wait);
+}
+
+export function checkCompletionPayload(result, prNumber, repository) {
   return {
     name: REQUIRED_CONTEXT,
     status: "completed",
     conclusion: result.conclusion,
-    external_id: `radulator-clinical-gate/v1/${result.fingerprint}`,
+    external_id: result.revocation
+      ? `${gateReceiptId(prNumber, result.revocation.fingerprint)}/revoked/${result.revocation.run}`
+      : gateReceiptId(prNumber, result.fingerprint),
     output: {
       title: result.eligible
         ? "Clinical release gate passed"
         : result.conclusion === "neutral" ? "Clinical release gate waiting" : "Clinical release gate blocked",
-      summary: result.promotionChain?.enforcement === "report"
+      summary: result.promotionChain?.enforcement === "report" &&
+        !["CHAIN_ALIGNMENT_UNVERIFIED", "PROMOTION_READ_UNAVAILABLE"].includes(result.reasonCode)
         ? `${result.summary}\n\n${promotionChainLine(result.promotionChain)} Report only: it does not change this verdict.`
         : result.summary,
       text: JSON.stringify({
         schema: RECORD_SCHEMA,
         policy_mode: "active",
+        pull_request_url: `https://github.com/${repository}/pull/${prNumber}`,
         reason_code: result.reasonCode,
         eligible: result.eligible,
         head_sha: result.headSha,
@@ -826,6 +942,8 @@ export function checkCompletionPayload(result) {
         risk_tier: result.risk?.tier || null,
         judge_roles: result.judgeRoles || [],
         evaluation_fingerprint: result.fingerprint,
+        ...(result.revokedPass ? { revoked_pass: result.revokedPass } : {}),
+        ...(result.interruption ? { interruption: result.interruption } : {}),
         ...(result.promotionChain ? { promotion_chain: result.promotionChain } : {}),
       }),
     },
@@ -841,13 +959,31 @@ export function authorizationStatusPayload(result, check) {
   };
 }
 
-export function pendingAuthorizationStatusPayload(targetUrl, prNumber, runId) {
+export function pendingAuthorizationStatusPayload(targetUrl, prNumber, runId, checkId) {
+  if (!positiveInteger(checkId)) throw new Error("Missing exact publication check ID.");
   return {
     state: "pending",
     context: ENFORCEMENT_CONTEXT,
-    description: `Evaluating exact state for PR #${prNumber} in run ${runId}`,
+    description: `Evaluating exact state for PR #${prNumber} in run ${runId} check ${checkId}`,
     target_url: targetUrl,
   };
+}
+
+class SupersededPublication extends Error {}
+
+// GitHub can return an older view immediately after a successful write. Retry only the read.
+async function readAfterPublication(read, failureMessage, wait = sleep) {
+  for (const delayMs of [0, 500, 1500, 3000]) {
+    if (delayMs) await wait(delayMs);
+    try {
+      const record = await read();
+      if (record) return record;
+    } catch (error) {
+      // Do not retry contradictory evidence, permission denials or throttling.
+      if (error.status !== 404 && !temporaryReadError(error)) throw error;
+    }
+  }
+  throw new Error(failureMessage);
 }
 
 export async function publishAuthorizationStatus(token, owner, repo, headSha, payload, api = null) {
@@ -871,18 +1007,42 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
     body: JSON.stringify(payload),
   });
   if (!positiveInteger(created?.id)) throw new Error("Authorization status creation returned a malformed identity.");
-  const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
-  const readback = statuses.find((status) => status.id === created.id);
-  if (
-    !readback ||
-    readback.state !== payload.state ||
-    readback.context !== payload.context ||
-    readback.description !== payload.description ||
-    readback.target_url !== payload.target_url ||
-    readback.creator?.id !== PUBLISHER_USER_ID ||
-    readback.creator?.login !== "github-actions[bot]"
-  ) throw new Error(`Published authorization status ${created.id} failed exact readback verification.`);
-  return readback;
+  const failureMessage = `Published authorization status ${created.id} failed exact readback verification.`;
+  return readAfterPublication(async () => {
+    const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
+    if (currentAuthorizationStatus(statuses)?.id > created.id) {
+      throw new SupersededPublication(failureMessage + " A newer publication superseded this status.");
+    }
+    const readback = statuses.find((status) => status.id === created.id);
+    if (!readback) return null;
+    if (
+      readback.url !== `https://api.github.com/repos/${owner}/${repo}/statuses/${headSha}` ||
+      readback.state !== payload.state ||
+      readback.context !== payload.context ||
+      readback.description !== payload.description ||
+      readback.target_url !== payload.target_url ||
+      readback.creator?.id !== PUBLISHER_USER_ID ||
+      readback.creator?.login !== "github-actions[bot]"
+    ) throw new Error(failureMessage);
+    return readback;
+  }, failureMessage, client.wait);
+}
+
+// These failed receipts can wake a fresh signed evaluation. They cannot
+// authorize a merge or stand in for a clinical decision.
+export const recoverableFailures = Object.freeze([
+  "PRODUCTION_ALIGNMENT_UNVERIFIED", "CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE",
+]);
+
+export class InsufficientStatusCapacity extends Error {}
+
+// GitHub limits statuses per commit and case-insensitive context. Reserve
+// pending, terminal and a possible revocation before creating either receipt.
+export function requirePublicationCapacity(history, head) {
+  const used = history.filter(isAuthorizationStatus).length;
+  if (used + 3 > 1000) {
+    throw new InsufficientStatusCapacity(`Insufficient authorization status capacity on ${head} (${used}/1000). Push a fresh head and obtain fresh CI and signed approvals.`);
+  }
 }
 
 export async function runGateForPullRequest({
@@ -905,26 +1065,84 @@ export async function runGateForPullRequest({
     headSha: initial.headSha,
     baseSha: initial.baseSha,
     check: null,
+    pending: null,
+    publication: null,
+    denial: null,
+    verifiedBlock: false,
+    pass: null,
   };
 
   async function beginPublication(headSha, baseSha) {
     active.headSha = headSha;
     active.baseSha = baseSha;
     active.check = null;
-    await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
-    active.check = await api.createCheck(headSha);
-    if (!active.check || active.check.head_sha !== headSha || !positiveInteger(active.check.id)) {
+    active.denial = null;
+    active.verifiedBlock = false;
+    active.pass = null;
+    const history = await api.listStatuses(headSha);
+    requirePublicationCapacity(history, headSha);
+    const previous = currentAuthorizationStatus(history);
+    active.pending = null;
+    const check = await api.createCheck(headSha, previous?.id ?? null);
+    if (!check || check.head_sha !== headSha || !positiveInteger(check.id)) {
       throw new Error("Pending gate check creation returned the wrong head or identity.");
     }
+    active.check = check;
+    // A cancelled job may leave only this status and a completed denial.
+    // Bind the immutable check ID before evaluating or publishing anything.
+    active.publication = { run: String(runId), previous_status: previous?.id ?? null, pending_status: null };
+    active.pending = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId, check.id));
+    active.publication.pending_status = active.pending?.id ?? null;
   }
 
   async function completePublication(result) {
     if (!active.check || result.headSha !== active.headSha || result.baseSha !== active.baseSha) {
       throw new Error("Terminal gate publication does not match the active head/base.");
     }
+    // The replacement check may arrive while both failure statuses are
+    // lost. Bind it to the PASS it replaced without changing its own ID.
+    if (active.pass && result.reasonCode === "POST_PUBLISH_STATE_CHANGE") {
+      result = { ...result, revokedPass: { fingerprint: active.pass, run: String(runId) } };
+    }
+    // Capture the original terminal denial before either network write.
+    // A lost PATCH and a delivered PATCH with unreadable GETs are
+    // indistinguishable. Only the same denial may repair either case.
+    active.denial = !active.pass && result.conclusion === "failure" && !recoverableFailures.includes(result.reasonCode)
+      ? result : null;
+    active.verifiedBlock = false;
+    if (result.conclusion === "success") active.pass = result.fingerprint;
     const verifiedCheck = await api.completeAndVerify(active.check, result);
-    await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
-    return verifiedCheck;
+    active.verifiedBlock = result.conclusion !== "success";
+    const status = await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
+    return { pr: prNumber, check: verifiedCheck.id, status: status?.id };
+  }
+
+  // A readback timeout says nothing about delivery. Under the shared queue,
+  // only revoke our own start or PASS. Never replace another writer's status
+  // or turn a delivered policy/clinical decision into a retry.
+  async function recoverStatus(error) {
+    if (error instanceof SupersededPublication) return;
+    const statuses = await api.listStatuses(active.headSha);
+    const current = currentAuthorizationStatus(statuses);
+    if (current?.context !== ENFORCEMENT_CONTEXT || !positiveInteger(current.id) ||
+        !positiveInteger(active.pending?.id) || current.creator?.id !== PUBLISHER_USER_ID ||
+        current.creator.login !== "github-actions[bot]") return;
+    const ourStart = current.id === active.pending.id && current.target_url === runUrl &&
+      current.state === "pending" && current.description === active.pending.description;
+    const ourPass = active.pass && current.id > active.pending.id && current.state === "success" &&
+      current.description === `PASS ${active.pass}` &&
+      typeof active.check.html_url === "string" && current.target_url === active.check.html_url;
+    if (!ourStart && !ourPass) return;
+    if (!active.denial) {
+      // Keep this failed, run-linked receipt recognizable even if its own
+      // readback times out. Only a fresh exact-state evaluation can clear it.
+      await api.publishStatus(active.headSha, {
+        state: "failure", context: ENFORCEMENT_CONTEXT, target_url: runUrl,
+        description: `Publication interrupted for PR #${prNumber} in run ${runId} check ${active.check.id} pending ${active.pending.id}`,
+      });
+    } else {
+      await api.publishStatus(active.headSha, authorizationStatusPayload(active.denial, active.check));
+    }
   }
 
   try {
@@ -949,7 +1167,7 @@ export async function runGateForPullRequest({
     }
 
     if (!dryRun) {
-      await completePublication(result);
+      const publication = await completePublication(result);
       const post = await api.loadState();
       if (fingerprintImpl(post) !== afterFingerprint) {
         const nextResult = failure(
@@ -970,47 +1188,74 @@ export async function runGateForPullRequest({
         }
         await completePublication(nextResult);
         result = nextResult;
+      } else if (result.eligible && result.conclusion === "success" && result.reasonCode === "PASS") {
+        // The public check and status are already visible while readback is
+        // pending. Only this completed, stable evaluation can hand them off.
+        return { result, error: null, publication };
       }
     }
 
     return { result, error: null };
   } catch (error) {
-    const result = failure(
+    const result = active.denial ?? failure(
       active.headSha,
       active.baseSha,
       `Gate evaluation error: ${error.message}`,
       "EVALUATION_ERROR",
+      {
+        interruption: active.publication,
+        ...(active.pass && { revocation: { fingerprint: active.pass, run: runId } }),
+      },
     );
     let publicationError = null;
     if (!dryRun && active.check) {
-      try {
-        await completePublication(result);
-      } catch (publishError) {
-        publicationError = publishError;
-      }
+      // Our check is private to this evaluation. Its revocation must never
+      // depend on reading or replacing the shared commit status (or vice versa).
+      const repairs = await Promise.allSettled([
+        recoverStatus(error),
+        ...(active.verifiedBlock ? [] : [api.completeAndVerify(active.check, result)]),
+      ]);
+      const failures = repairs.filter(repair => repair.status === "rejected").map(repair => repair.reason);
+      publicationError = failures.length > 1
+        ? new AggregateError(failures, failures.map(e => e.message).join(" / "))
+        : failures[0] || null;
     }
     return { result, error, publicationError };
   }
 }
 
-async function completeCheck(token, owner, repo, checkId, result) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`, {
+export async function completeAndVerifyCheck(token, owner, repo, checkId, result, prNumber, { request = githubRequest, wait } = {}) {
+  const path = `/repos/${owner}/${repo}/check-runs/${checkId}`;
+  const repository = `${owner}/${repo}`;
+  const payload = checkCompletionPayload(result, prNumber, repository);
+  await request(token, path, {
     method: "PATCH",
-    body: JSON.stringify(checkCompletionPayload(result)),
+    body: JSON.stringify(payload),
   });
-}
-
-async function verifyCheck(token, owner, repo, checkId, result) {
-  const check = await githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`);
-  if (
-    check.name !== REQUIRED_CONTEXT ||
-    check.head_sha !== result.headSha ||
-    check.app?.id !== PUBLISHER_APP_ID ||
-    check.status !== "completed" ||
-    check.conclusion !== result.conclusion ||
-    check.external_id !== `radulator-clinical-gate/v1/${result.fingerprint}`
-  ) throw new Error(`Published check ${checkId} failed exact readback verification.`);
-  return check;
+  const failureMessage = `Published check ${checkId} failed exact readback verification.`;
+  return readAfterPublication(async () => {
+    const check = await request(token, path);
+    if (
+      check?.id !== checkId ||
+      check.html_url !== `https://github.com/${owner}/${repo}/runs/${checkId}` ||
+      (check.details_url !== check.html_url && check.details_url !== `https://github.com/${repository}/pull/${prNumber}`) ||
+      check.name !== REQUIRED_CONTEXT ||
+      check.head_sha !== result.headSha ||
+      check.app?.id !== PUBLISHER_APP_ID || check.app.slug !== "github-actions"
+    ) throw new Error(failureMessage);
+    if (
+      check.status === payload.status &&
+      check.conclusion === payload.conclusion &&
+      check.external_id === payload.external_id &&
+      checkBindsPull(check, repository, prNumber) &&
+      check.output?.title === payload.output.title &&
+      check.output?.summary === payload.output.summary &&
+      check.output?.text === payload.output.text
+    ) return check;
+    // A conflicting terminal result cannot be polled past to authorize a release.
+    if (result.conclusion === "success" && check.status === "completed" && check.conclusion) throw new Error(failureMessage);
+    return null;
+  }, failureMessage, wait);
 }
 
 export async function findPullNumbers(token, owner, repo, env = process.env) {
@@ -1027,7 +1272,68 @@ export async function findPullNumbers(token, owner, repo, env = process.env) {
   return [...new Set(pulls.filter((pr) => pr.state === "open" && ALLOWED_BASE_REFS.has(pr.base.ref)).map((pr) => pr.number))];
 }
 
+// A queued workflow from before rollout can check out a newer main. Do not
+// let an old definition run the new writer outside its concurrency groups.
+// Local reusable workflows share the protected caller's immutable revision.
+export function assertWriterRevision(job, env) {
+  assertJobRevision(job, env, "refs/heads/main");
+}
+
+// A staging dispatch can exercise the same guards on the candidate but
+// cannot enter either writer. No write client calls this proof-only check.
+export function assertStagedRevision(job, env) {
+  if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_TOKEN || env.GITHUB_ACTOR !== "momomojo") {
+    throw new Error("Expected a token-free owner rehearsal.");
+  }
+  assertJobRevision(job, env, "refs/heads/codex/clinical-gate-publication-readback",
+    job === "evaluate" ? "stage-evaluate" : "merge");
+}
+
+function assertJobRevision(job, env, ref, expectedJob = job) {
+  const group = job === "evaluate" ? "radulator-clinical-authorization-publication" : "pages";
+  const expectedRef = `${env.GITHUB_REPOSITORY}/.github/workflows/independent-review-gate.yml@${ref}`;
+  if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_JOB !== expectedJob || env.RADULATOR_WRITE_GROUP !== group ||
+      env.GITHUB_REF !== ref || env.GITHUB_WORKFLOW_REF !== expectedRef ||
+      !sha(env.GITHUB_WORKFLOW_SHA) || env.GITHUB_SHA !== env.GITHUB_WORKFLOW_SHA) {
+    throw new Error("Refusing a release write outside the protected workflow queues.");
+  }
+  const checkout = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: new URL("../", import.meta.url), encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME },
+  }).trim();
+  if (checkout !== env.GITHUB_WORKFLOW_SHA) {
+    throw new Error("Refusing a release write from a different workflow revision.");
+  }
+}
+
+// This is a protected job output, never a PR input or an artifact. A retry
+// of just the merge job must not reuse an earlier publisher attempt.
+export function readPublications(env) {
+  let data;
+  try {
+    data = JSON.parse(env.PUBLISHED_RECEIPTS);
+  } catch {
+    throw new Error("Missing or malformed publication handoff.");
+  }
+  if (!/^[1-9]\d*$/.test(env.GITHUB_RUN_ID) || !/^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT) ||
+      data?.run !== env.GITHUB_RUN_ID || data.attempt !== env.GITHUB_RUN_ATTEMPT ||
+      (data.binding !== undefined && !/^[a-f0-9]{64}$/.test(data.binding)) ||
+      !Array.isArray(data.receipts) || !data.receipts.every(row =>
+        positiveInteger(row?.pr) && positiveInteger(row.check) && positiveInteger(row.status)) ||
+      ["pr", "check", "status"].some(key => new Set(data.receipts.map(row => row[key])).size !== data.receipts.length)) {
+    throw new Error("Invalid publication receipts or publisher attempt.");
+  }
+  return data.receipts;
+}
+
+export function publicationOutput(env, receipts, binding) {
+  const value = JSON.stringify({ run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, receipts, binding });
+  readPublications({ ...env, PUBLISHED_RECEIPTS: value });
+  return `publications=${value}\n`;
+}
+
 async function run() {
+  const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
+  if (!dryRun) assertWriterRevision("evaluate", process.env);
   const token = process.env.GITHUB_TOKEN;
   const repository = process.env.GITHUB_REPOSITORY || "";
   if (!token || !repository.includes("/")) throw new Error("GITHUB_TOKEN and GITHUB_REPOSITORY are required.");
@@ -1036,12 +1342,14 @@ async function run() {
     expectedCiAppId: Number(process.env.RADULATOR_CI_APP_ID || 0),
     publicKeys: configuredPublicKeys(process.env),
   };
-  const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
   const [owner, repo] = repository.split("/");
   const prNumbers = await findPullNumbers(token, owner, repo, process.env);
   const runId = process.env.GITHUB_RUN_ID || "manual";
   const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
 
+  const receipts = [];
+  let binding;
+  let alignmentReceipt;
   for (const prNumber of prNumbers) {
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
     const outcome = await runGateForPullRequest({
@@ -1053,11 +1361,10 @@ async function run() {
       api: {
         loadState: () => loadGateState(token, owner, repo, prNumber, config),
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
-        createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
-        completeAndVerify: async (check, result) => {
-          await completeCheck(token, owner, repo, check.id, result);
-          return verifyCheck(token, owner, repo, check.id, result);
-        },
+        listStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
+        createCheck: (headSha, previous) => createAndVerifyPendingCheck(token, repository,
+          pendingCheckPayload(repository, prNumber, headSha, runId, previous)),
+        completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result, prNumber),
       },
     });
     const { result } = outcome;
@@ -1079,8 +1386,23 @@ async function run() {
       }));
       process.exitCode = 1;
     } else {
+      if (outcome.publication) {
+        if (result.risk?.alignment) {
+          if (binding) throw new Error("Only one alignment may enter the merge queue.");
+          alignmentReceipt = outcome.publication;
+          binding = alignmentBinding(result.risk.alignment, result.fingerprint, outcome.publication,
+            runId, process.env.GITHUB_RUN_ATTEMPT);
+        } else {
+          receipts.push(outcome.publication);
+        }
+      }
       console.log(JSON.stringify(output));
     }
+  }
+  if (!dryRun && !process.exitCode) {
+    // No unrelated merge can fail this job after it records an alignment.
+    if (alignmentReceipt) receipts.push(alignmentReceipt);
+    await appendFile(process.env.GITHUB_OUTPUT, publicationOutput(process.env, receipts, binding));
   }
 }
 

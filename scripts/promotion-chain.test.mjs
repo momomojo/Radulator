@@ -1,18 +1,28 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import * as gate from "./independent-review-gate.mjs";
+import { runAutoMerge } from "./auto-merge.mjs";
+import {
+  evaluateProductionSingleFlight, loadProductionSingleFlightEvidence, probeMainDeployment, productionLaneApi,
+} from "./auto-merge-production-lane.mjs";
 import {
   ATTESTATION_MARKER,
   BATCH_POLICY,
   CHAIN_REASON_CODES,
+  alignmentBinding,
   clearPromotionChainCache,
   decodeAttestedLabels,
   ENFORCEMENT_CONTEXT,
   GATE_CHECK_CONTEXT,
   gatePassFingerprint,
   isPromotionPr,
+  loadDevelopHistory,
   loadPromotionChain,
   loadPromotionChainFacts,
   PROMOTION_CHAIN_SCHEMA,
@@ -161,24 +171,27 @@ function world({
     file("docs/verification/calculator-inventory.json", "inventory-merged"),
   ],
   promotion = true,
+  mainSha = hex("main"),
+  mergeBaseSha = hex("merge-base"),
+  promotionSha = hex("promotion"),
 } = {}) {
-  const M = hex("main");
-  const S0 = hex("merge-base");
+  const M = mainSha;
+  const S0 = mergeBaseSha;
   const responses = {};
   const rangeCommits = [];
   const heads = {};
   let parent = S0;
   for (const spec of entries) {
-    const squash = hex(`squash-${spec.pr}`);
-    const head = hex(`head-${spec.pr}`);
-    const tree = hex(`tree-${spec.pr}`);
+    const squash = spec.squash || hex(`squash-${spec.pr}`);
+    const head = spec.head || hex(`head-${spec.pr}`);
+    const tree = spec.tree || hex(`tree-${spec.pr}`);
     heads[spec.pr] = { squash, head, tree, base: parent };
     const epochAt = spec.start;
     const ciAt = minutes(spec.start, 1);
-    const risk = classifyRisk(spec.files, { title: spec.title, body: spec.body });
-    const ciNames = risk.tier === "high"
+    const risk = spec.risk || classifyRisk(spec.files, { title: spec.title, body: spec.body });
+    const ciNames = spec.ciNames || (risk.tier === "high"
       ? ["Smoke Tests", "Targeted Calculator Tests", "Full Test Suite"]
-      : ["Smoke Tests", "Targeted Calculator Tests"];
+      : ["Smoke Tests", "Targeted Calculator Tests"]);
     const ci = ciNames.map((name, index) => ({
       name,
       app_id: 15368,
@@ -210,12 +223,16 @@ function world({
       parents: [{ sha: parent }],
       committer: { login: "web-flow" },
       commit: {
-        message: `PR #${spec.pr}: exact-head clinical gate passed\n\n* ${spec.title}`,
+        message: spec.message || `PR #${spec.pr}: exact-head clinical gate passed\n\n* ${spec.title}`,
         tree: { sha: tree },
         committer: { date: committedAt },
         verification: { verified: true, reason: "valid" },
       },
     });
+    responses[`${ROOT}/git/commits/${squash}`] = {
+      sha: squash, parents: [{ sha: parent }], tree: { sha: tree }, message: rangeCommits.at(-1).commit.message,
+      committer: { date: committedAt },
+    };
     responses[`${ROOT}/pulls/${spec.pr}`] = {
       number: spec.pr,
       created_at: minutes(spec.start, -60),
@@ -255,7 +272,7 @@ function world({
     ];
     responses[`${ROOT}/commits/${head}/statuses`] = [
       {
-        id: spec.pr * 10 + 3,
+        id: spec.pr * 10 + 4, // leave room for a competing pre-merge status
         state: "failure",
         context: ENFORCEMENT_CONTEXT,
         description: `PR_NOT_OPEN_READY ${hex64(`after-${spec.pr}`)}`,
@@ -278,7 +295,7 @@ function world({
         created_at: minutes(spec.start, 3),
         creator: { id: 41898282, login: "github-actions[bot]" },
       },
-      { id: spec.pr * 10 + 4, state: "success", context: "ci/other", description: "unrelated", created_at: epochAt, creator: { id: 1, login: "x" } },
+      { id: spec.pr * 10, state: "success", context: "ci/other", description: "unrelated", created_at: epochAt, creator: { id: 1, login: "x" } },
     ];
     parent = squash;
   }
@@ -287,11 +304,13 @@ function world({
     status: "diverged",
     ahead_by: rangeCommits.length,
     behind_by: 7,
+    total_commits: rangeCommits.length,
+    base_commit: { sha: M },
     merge_base_commit: { sha: S0 },
     commits: rangeCommits,
     files: withoutPatch(developFiles),
   };
-  const P = hex("promotion");
+  const P = promotionSha;
   if (promotion) {
     responses[`${ROOT}/git/commits/${P}`] = { sha: P, parents: [{ sha: M }, { sha: D }] };
     responses[`${ROOT}/compare/${M}...${P}`] = {
@@ -593,12 +612,15 @@ await expectReason("NOTHING_TO_RELEASE", {
   promotion: false,
   fixture: world({ promotion: false }),
   mutate(responses, fixture) {
-    Object.assign(responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`], { ahead_by: 0, commits: [], status: "behind" });
+    Object.assign(responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`], {
+      ahead_by: 0, total_commits: 0, commits: [], status: "behind", merge_base_commit: { sha: fixture.D },
+    });
   },
 }, "develop already released");
 await expectReason("CHAIN_TOO_LARGE", {
   mutate(responses, fixture) {
-    responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`].ahead_by = BATCH_POLICY.maxChainCommits + 1;
+    const range = responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`];
+    range.ahead_by = range.total_commits = BATCH_POLICY.maxChainCommits + 1;
   },
 }, "a range beyond the loader bound");
 await expectReason("CHAIN_TOO_LARGE", {
@@ -616,12 +638,12 @@ await expectReason("CHAIN_NOT_LINEAR", {
   mutate(responses, fixture) {
     const range = responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`];
     range.commits = range.commits.slice(0, 1);
-    range.ahead_by = 1;
+    range.ahead_by = range.total_commits = 1;
   },
 }, "a verified chain that stops short of the develop head");
 
 // ---- Step 2a-e: each commit -------------------------------------------------------------------------
-await expectReason("CHAIN_NOT_LINEAR", {
+await expectReason("CHAIN_ALIGNMENT_UNVERIFIED", {
   mutate(responses, fixture) {
     responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`].commits[1].parents.push({ sha: hex("main-back-merge") });
   },
@@ -812,10 +834,33 @@ await expectReason("CHAIN_LABELS_UNDECODABLE", {
 }, "an attested label set that could never pass the gate");
 
 // ---- Step 2f and 2i: gate authorization ---------------------------------------------------------------------
+// A valid PASS at 10:04 is followed by a failure at 10:06, after the 10:05 merge.
+// Unknown times must not disappear when taking a snapshot as of the merge.
+const invalidAuthorizationTimes = [
+  ["winning PASS with an invalid timestamp", rows => { rows.find(row => row.state === "success").created_at = "unknown"; }],
+  ["winning PASS with a non-UTC suffix", rows => {
+    rows.find(row => row.state === "success").created_at = "2026-09-27T10:04:00+00:00";
+  }],
+  ["newer competing failure with unknown time", rows => {
+    const failure = rows.find(row => row.state === "failure");
+    failure.context = ENFORCEMENT_CONTEXT.toLowerCase();
+    delete failure.created_at;
+  }],
+  ["impossible calendar date on a newer failure", rows => {
+    rows.find(row => row.state === "failure").created_at = "2026-09-31T10:06:00Z";
+  }],
+  ["older pending row dated after the merge", rows => {
+    rows.find(row => row.state === "pending").created_at = "2026-09-27T10:05:30Z";
+  }],
+];
 for (const [label, mutateStatuses] of [
+  ...invalidAuthorizationTimes,
   ["no authorization status", (statuses) => statuses.splice(0)],
+  ["a newer case variant of the authorization context", (statuses) => statuses.push({
+    ...statuses.find(row => row.state === "success"), id: 1013, context: ENFORCEMENT_CONTEXT.toLowerCase(),
+  })],
   ["a revoked authorization before the merge", (statuses) => statuses.push({
-    id: 1099,
+    id: 1013,
     state: "failure",
     context: ENFORCEMENT_CONTEXT,
     description: `POST_PUBLISH_STATE_CHANGE ${hex64("revoked")}`,
@@ -1013,6 +1058,931 @@ for (const [label, fingerprint] of [
     },
   });
   assert.equal(noise.ok, true, `an irrelevant malformed event is ignored: ${noise.summary}`);
+}
+
+// ---- A signed develop alignment is ancestry, followed by an ordinary feature promotion ------------
+function alignmentController({ risk, start, pr }) {
+  const { alignment } = risk;
+  const { head: headSha, base: baseSha, main } = alignment;
+  const run = 8101;
+  const attempt = 2;
+  const publication = { pr, check: 8102, status: pr * 10 + 2 };
+  const fingerprint = gatePassFingerprint({ headSha, baseSha, risk });
+  const binding = alignmentBinding(alignment, fingerprint, publication, String(run), String(attempt));
+  const issued = Date.parse(minutes(start, 5)) / 1000 - 14;
+  const message = `PR #${pr}: exact-head clinical gate passed\n\n` +
+    `Radulator-Alignment-v1: ${run} ${attempt} ${publication.check} ${publication.status} ${issued} ${binding}`;
+  const target = `https://github.com/${REPO}/runs/${publication.check}`;
+  const checkPath = `${ROOT}/check-runs/${publication.check}`;
+  const runPath = `${ROOT}/actions/runs/${run}/attempts/${attempt}`;
+  const jobsPath = `${runPath}/jobs`;
+  const statusPath = `${ROOT}/commits/${headSha}/statuses`;
+  const repo = { id: REPO_ID, full_name: REPO };
+  const check = {
+    ...gate.checkCompletionPayload({
+      headSha, baseSha, risk, fingerprint, eligible: true, reasonCode: "PASS", conclusion: "success",
+      judgeRoles: ["primary", "verification"], summary: "high risk: exact CI and primary + verification judge attestation passed.",
+    }, pr, REPO),
+    id: publication.check, head_sha: headSha, app: { id: 15368, slug: "github-actions" },
+    html_url: target, details_url: target, completed_at: minutes(start, 4),
+  };
+  const workflow = {
+    id: run, run_attempt: attempt, repository: repo, head_repository: { ...repo }, workflow_id: 325360961,
+    path: ".github/workflows/independent-review-gate.yml", event: "issue_comment", head_branch: "main", head_sha: main,
+    status: "completed", conclusion: "success",
+    referenced_workflows: [{ path: `${REPO}/.github/workflows/auto-merge.yml@${main}`, ref: "refs/heads/main", sha: main }],
+  };
+  const job = { run_id: run, run_attempt: attempt, head_sha: main, status: "completed" };
+  // The public PASS lands at minute 4 and GitHub records the merge at minute 5.
+  const interval = (from, to) => ({ started_at: minutes(start, from), completed_at: minutes(start, to) });
+  const step = (number, name, from, to) => ({
+    number, name, ...interval(from, to), status: "completed", conclusion: "success",
+  });
+  const jobs = [
+    { ...job, id: 8201, name: "evaluate", ...interval(3.5, 4.25), conclusion: "success",
+      steps: [step(1, "Evaluate exact-head risk and judge quorum", 3.75, 4.1)] },
+    { ...job, id: 8202, name: "reconcile-merge / merge", ...interval(4.3, 5.5), conclusion: "success",
+      steps: [
+        step(1, `Verify alignment handoff ${binding}`, 4.5, 4.75),
+        step(2, `Re-evaluate and merge exact authorized head ${binding}`, 4.75, 5.25),
+      ] },
+    { ...job, id: 8203, name: "stage-evaluate", conclusion: "skipped" },
+    { ...job, id: 8204, name: "stage-reconcile-merge", conclusion: "skipped" },
+  ];
+  return {
+    message, issued, checkPath, runPath, jobsPath, statusPath,
+    attach(responses) {
+      responses[statusPath].find(row => row.id === publication.status).target_url = target;
+      responses[checkPath] = check;
+      responses[runPath] = workflow;
+      responses[jobsPath] = { total_count: jobs.length, jobs };
+    },
+  };
+}
+
+function alignmentWorld({ hotfix = false, reverted = false, edits = 0 } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "radulator-promotion-"));
+  try {
+    const date = "2026-09-27T00:00:00Z";
+    const git = (args, input) => execFileSync("git", args, {
+      cwd: directory, input, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+    }).trim();
+    git(["init", "--quiet", "--object-format=sha1"]);
+    git(["config", "user.name", "Release fixture"]);
+    git(["config", "user.email", "release@example.invalid"]);
+    const put = (name) => file(name, name, { status: "added", sha: git(["hash-object", "-w", "--stdin"], name) });
+    const tree = (...files) => git(["mktree"], files.map((item) => `100644 blob ${item.sha}\t${item.filename}\n`).join(""));
+    const commit = (message, commitTree, ...parents) => git([
+      "-c", "commit.gpgsign=false", "commit-tree", commitTree, ...parents.flatMap((sha) => ["-p", sha]), "-m", message,
+    ]);
+    const deployedFile = put("already-deployed.md");
+    const featureFile = put("README.md");
+    const hotfixFiles = hotfix ? [put("hotfix.md")] : [];
+    const older = commit("Older develop", tree());
+    const productionTree = tree(deployedFile);
+    const production = commit("Live production", productionTree, older);
+    const empty = commit("Alignment topic", productionTree, production);
+    const alignment = {
+      repository: REPO, pr: 901, base: older, head: empty, main: production, tree: productionTree,
+      deploymentRun: 700, deploymentAttempt: 2, deploymentId: 900,
+    };
+    const headRef = `release/align-develop-${production}`;
+    const alignmentSpec = entrySpec(alignment.pr, {
+      files: [deployedFile],
+      head: empty,
+      tree: productionTree,
+      risk: { ...classifyRisk([deployedFile]), tier: "high", alignment },
+      ciNames: gate.requiredCiForPullRequest({ baseRef: "develop", headRef }, [deployedFile]),
+    });
+    const controller = alignmentController(alignmentSpec);
+    const aligned = commit(controller.message, productionTree, older, empty);
+    alignmentSpec.squash = aligned;
+    alignmentSpec.message = controller.message;
+    const featureTree = tree(deployedFile, featureFile);
+    const featureHead = commit("Feature PR head", featureTree, aligned);
+    const featureSquash = commit("Feature controller squash", featureTree, aligned);
+    const main = hotfix ? commit("Later main hotfix", tree(deployedFile, ...hotfixFiles), production) : production;
+    let parent = featureSquash;
+    let latestFile = featureFile;
+    const fixes = Array.from({ length: edits }, (_, i) => {
+      latestFile = { ...featureFile, status: "modified", sha: git(["hash-object", "-w", "--stdin"], `fix-${i}`) };
+      const updatedTree = tree(deployedFile, latestFile);
+      const spec = entrySpec(1000 + i, {
+        start: minutes("2026-09-29T10:00:00Z", (i + 1) * 10),
+        labels: ["ready-for-gate", "release-remediation"], files: [latestFile],
+        head: commit("Fix PR head", updatedTree, parent),
+        squash: commit("Fix controller squash", updatedTree, parent), tree: updatedTree,
+      });
+      parent = spec.squash;
+      return spec;
+    });
+    const tip = reverted ? commit("Controller squash of revert", productionTree, parent) : parent;
+    const promotion = commit("Next promotion", reverted ? git(["rev-parse", main + "^{tree}"]) :
+      tree(deployedFile, featureFile, ...hotfixFiles), main, tip);
+    const gitParents = (sha) => git(["show", "-s", "--format=%P", sha]).split(" ").map((parent) => ({ sha: parent }));
+    const featureSpec = entrySpec(902, {
+      start: "2026-09-29T10:00:00Z",
+      files: [featureFile],
+      head: featureHead,
+      squash: featureSquash,
+      tree: featureTree,
+    });
+    const fixture = world({
+      mainSha: main,
+      mergeBaseSha: older,
+      promotionSha: promotion,
+      entries: [alignmentSpec, featureSpec, ...fixes, ...(reverted ? [entrySpec(904, {
+        start: minutes("2026-09-29T10:20:00Z", edits * 10),
+        labels: ["ready-for-gate", "release-remediation"],
+        files: [{ ...latestFile, status: "removed", additions: 0, deletions: 1 }],
+        head: commit("Revert PR head", productionTree, parent), squash: tip, tree: productionTree,
+      })] : [])],
+      developFiles: reverted ? [] : [featureFile],
+      mainDriftFiles: hotfixFiles,
+      promotionFiles: reverted ? [] : [featureFile],
+    });
+    const { responses } = fixture;
+    controller.attach(responses);
+    const range = responses[`${ROOT}/compare/${main}...${tip}`];
+    const [alignmentCommit] = range.commits;
+    alignmentCommit.parents = gitParents(aligned);
+    responses[`${ROOT}/git/commits/${aligned}`].parents = gitParents(aligned);
+    range.commits.unshift({ sha: empty, parents: gitParents(empty), commit: { tree: { sha: productionTree } } });
+    range.ahead_by = range.total_commits = Number(git(["rev-list", "--count", `${main}..${tip}`]));
+    range.behind_by = Number(hotfix);
+    range.status = hotfix ? "diverged" : "ahead";
+    range.merge_base_commit.sha = git(["merge-base", main, tip]);
+    responses[`${ROOT}/pulls/${alignment.pr}`].head.ref = headRef;
+    responses[`${ROOT}/git/commits/${empty}`].parents = gitParents(empty);
+    responses[`${ROOT}/git/commits/${empty}`].message = "Alignment topic";
+    responses[`${ROOT}/git/commits/${production}`] = { sha: production, tree: { sha: productionTree } };
+    responses[`${ROOT}/compare/${production}...${main}`] = { merge_base_commit: { sha: production }, files: hotfixFiles };
+    responses[`${ROOT}/compare/${main}...${aligned}`] = {
+      ...range, commits: range.commits.slice(0, 2), ahead_by: 2, total_commits: 2, files: [],
+    };
+    assert.equal(git(["diff", "--name-only", production, aligned]), "");
+    assert.equal(git(["diff", "--name-only", main, promotion]), reverted ? "" : featureFile.filename);
+    return { ...fixture, S0: production, alignment, controller, files: [featureFile] };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function alignmentPromotionState(fixture, promotionChain, labels = ["ready-for-gate"], reviewers = [PRIMARY, VERIFICATION]) {
+  const pr = {
+    repositoryId: REPO_ID,
+    repositoryFullName: REPO,
+    number: 903,
+    state: "open",
+    draft: false,
+    baseRef: "main",
+    baseSha: fixture.M,
+    headRef: `release/promote-${fixture.M.slice(0, 12)}-${fixture.D.slice(0, 12)}`,
+    headRepoFullName: REPO,
+    headSha: fixture.P,
+    changedFiles: fixture.files.length,
+    labels,
+    labelsDigest: gate.relevantLabelsDigest(labels).sha256,
+    stateEpoch: { eventId: 9030, eventCreatedAt: "2026-09-30T10:00:00Z" },
+  };
+  const requiredCi = gate.requiredCiForPullRequest(pr, fixture.files);
+  const evidence = requiredCi.map((name) => ({
+    name, head_sha: pr.headSha, conclusion: "success", completed_at: "2026-09-30T10:01:00Z",
+  }));
+  const reviews = reviewers.map((key, index) => carrier(signedRecord(key, {
+    repositoryId: REPO_ID, pr: pr.number, baseSha: pr.baseSha, headSha: pr.headSha,
+    stateEpoch: { event_id: pr.stateEpoch.eventId, event_created_at: pr.stateEpoch.eventCreatedAt },
+    labelsSha256: pr.labelsDigest, risk: classifyRisk(fixture.files, pr), ci: evidence, reviewedAt: "2026-09-30T10:02:00Z",
+  }, { base_ref: "main", review: promotionReviewBinding(promotionChain, labels) }), 9031 + index));
+  return {
+    pr, requiredCi, ci: { ok: true, evidence }, files: fixture.files,
+    reviews, publicKeys: PUBLIC_KEYS, promotionChain,
+  };
+}
+
+function evaluateAlignmentPromotion(...args) {
+  return gate.evaluateGate(alignmentPromotionState(...args));
+}
+
+const authorizationId = 6001;
+
+function mergeEnvironment(pr, check) {
+  return {
+    RADULATOR_AUTO_MERGE_ENABLED: "true",
+    GITHUB_RUN_ID: "123",
+    GITHUB_RUN_ATTEMPT: "1",
+    PUBLISHED_RECEIPTS: JSON.stringify({
+      run: "123", attempt: "1", receipts: [{ pr, check: check.id, status: authorizationId }],
+    }),
+  };
+}
+
+function passingReceipts(pass, check) {
+  return {
+    listCheckRuns: async () => [check],
+    listCommitStatuses: async () => [{ ...gate.authorizationStatusPayload(pass, check), id: authorizationId,
+      created_at: "2026-09-30T10:04:00Z", creator: { id: 41898282, login: "github-actions[bot]" } }],
+    getBranchRules: async () => [{ type: "required_status_checks", parameters: {
+      strict_required_status_checks_policy: true,
+      required_status_checks: [{ context: gate.ENFORCEMENT_CONTEXT, integration_id: 15368 }],
+    } }],
+  };
+}
+
+// One mutable alignment receipt is required both for admitting the next
+// feature and for promoting it. The Git objects never change in these runs.
+for (const [hotfix, lostReview, edits = 0] of [
+  [false, 901], [true, 901], [false, 902], [true, 904],
+  [true, 1015, BATCH_POLICY.maxChainCommits - 1], // first over budget with feature and revert
+]) {
+  clearPromotionChainCache();
+  const reverted = lostReview !== 901;
+  const fixture = alignmentWorld({ hotfix, reverted, edits });
+  const { M, S0, heads, responses, alignment } = fixture;
+  if (edits) {
+    assert.equal((await run(fixture)).chain.reasonCode, "CHAIN_TOO_LARGE", "no production policy change");
+    clearPromotionChainCache();
+  }
+  const D = heads[reverted ? 904 : 901].squash;
+  const creator = { id: 41898282, login: "github-actions[bot]" };
+  const deployed = { id: 50, workflow_id: 10, path: ".github/workflows/deploy.yml", event: "push", run_attempt: 2,
+    head_branch: "main", head_sha: M, status: "completed", conclusion: "success" };
+  const pages = {
+    deployment: { id: 93, environment: "github-pages", creator, task: "deploy", sha: M, ref: "main" },
+    status: { creator, environment: "github-pages", state: "success", environment_url: "https://radulator.com/",
+      deployment_url: `https://api.github.com/repos/${REPO}/deployments/93`,
+      log_url: `https://github.com/${REPO}/actions/runs/50/job/75` },
+  };
+  const source = fakeApi(responses);
+  const api = {
+    ...productionLaneApi("momomojo", "Radulator", source.request, source.paged, fetch, PUBLIC_KEYS),
+    getRef: async name => ({ object: { sha: name === "main" ? M : D } }),
+    getCommit: async sha => { assert.ok([S0, D].includes(sha)); return { sha, tree: { sha: alignment.tree } }; },
+    compare: async () => ({ status: hotfix ? "diverged" : "behind", ahead_by: Number(hotfix), behind_by: reverted ? 4 + edits : 2,
+      base_commit: { sha: D, commit: { tree: { sha: alignment.tree } } }, total_commits: Number(hotfix),
+      commits: hotfix ? [{ sha: M }] : [], merge_base_commit: { sha: S0, commit: { tree: { sha: alignment.tree } } } }),
+    getDeployWorkflow: async () => ({ id: 10, path: ".github/workflows/deploy.yml", state: "active" }),
+    listDeployRuns: async () => [deployed], getLatestDeployment: async () => deployed,
+    noActiveDeployments: async () => true, getPagesWrite: async () => pages,
+    getRunJobs: async (run, attempt) => [{
+      name: "deploy", id: 75, status: "completed", conclusion: "success", html_url: pages.status.log_url,
+      run_id: run, run_attempt: attempt, head_sha: M,
+      steps: ["Authorize immutable deployment source", "Deploy to GitHub Pages", "Verify deployed site"]
+        .map(name => ({ name, conclusion: "success" })),
+    }],
+    getReleaseMarker: async () => ({ ok: true, status: 200, data: { schema: "radulator-release/v1", sha: M } }),
+  };
+  const feature = { baseSha: D, baseRef: "develop", repositoryFullName: REPO };
+  const read = async () => evaluateProductionSingleFlight(await loadProductionSingleFlightEvidence(api, feature));
+  assert.equal((await read()).reasonCode, "PRODUCTION_LANE_OPEN");
+  if (!hotfix && !reverted) {
+    // The hosted rehearsal has no judge keys. The same Pages receipt must
+    // survive both signed alignment and the next, still unpromoted squash.
+    const probe = client => probeMainDeployment({
+      ...client, getDevelopHistory: () => assert.fail("Pages verification must not read signed develop history"),
+    }, REPO);
+    const receipt = await probe(api);
+    assert.deepEqual(receipt, { ok: true, mainSha: M, deployRunId: 50, deploymentId: 93, attempt: 2, logUrl: pages.status.log_url });
+    const { squash, tree } = heads[902];
+    const unreleased = {
+      ...api,
+      getRef: async name => ({ object: { sha: name === "main" ? M : squash } }),
+      getCommit: async sha => sha === squash ? { sha, tree: { sha: tree } } : api.getCommit(sha),
+      compare: async () => ({ ...await api.compare(), behind_by: 3,
+        base_commit: { sha: squash, commit: { tree: { sha: tree } } } }),
+    };
+    const admission = await loadProductionSingleFlightEvidence(unreleased, { ...feature, baseSha: squash });
+    assert.equal(evaluateProductionSingleFlight(admission).reasonCode, "UNRELEASED_DEVELOP_HEAD");
+    assert.deepEqual(await probe(unreleased), receipt);
+    assert.equal((await probe({ ...api, getPagesWrite: async () => null })).reasonCode, "PAGES_WRITE_UNVERIFIED");
+    assert.equal((await probe({ ...api, noActiveDeployments: async () => false })).reasonCode, "MAIN_DEPLOYMENT_SUPERSEDED");
+    assert.equal((await probe({ ...api, getReleaseMarker: async () => null })).reasonCode, "CURRENT_MAIN_MARKER_MISMATCH");
+  }
+  feature.labels = ["release-remediation"];
+  assert.equal((await read()).reasonCode, "PRODUCTION_LANE_OPEN");
+  if (edits) {
+    for (const pr of Object.keys(heads)) {
+      assert.equal(source.calls.filter(path => path === `${ROOT}/issues/${pr}/comments`).length, 2);
+    }
+    responses[`${ROOT}/issues/${lostReview}/comments`].pop();
+  }
+  for (const failure of edits ? [] : [null, "missing pages", "superseded pages", "active deploy", "new receipt", "historical review"]) {
+    // Keep the feature's head, base, both receipts and branch policy green.
+    // Lose only a historical signature while reloading the final PR state.
+    const pr = { ...feature, labels: hotfix ? feature.labels : [], number: 905, state: "open", headSha: hex("next-feature") };
+    const pass = { eligible: true, reasonCode: "PASS", conclusion: "success", fingerprint: "a".repeat(64),
+      headSha: pr.headSha, baseSha: pr.baseSha };
+    const check = { ...gate.checkCompletionPayload(pass, pr.number, REPO),
+      id: 75, head_sha: pr.headSha, app: { id: 15368, slug: "github-actions" },
+      html_url: `https://github.com/${REPO}/runs/75`, details_url: `https://github.com/${REPO}/runs/75` };
+    let snapshots = 0;
+    const [decision] = await runAutoMerge({
+      env: mergeEnvironment(pr.number, check),
+      evaluateGateImpl: () => pass, fingerprintImpl: () => pass.fingerprint,
+      api: {
+        ...passingReceipts(pass, check),
+        getMergeability: async () => ({ head: { sha: pr.headSha }, mergeable_state: "clean" }),
+        loadProductionSingleFlightEvidence: current => loadProductionSingleFlightEvidence({
+          ...api,
+          getPagesWrite: async () => {
+            if (failure === "missing pages") return null;
+            if (failure === "new receipt" && snapshots === 3) {
+              return { deployment: { ...pages.deployment, id: 94 },
+                status: { ...pages.status, deployment_url: pages.status.deployment_url.replace("/93", "/94") } };
+            }
+            if (failure === "superseded pages" && snapshots === 3) {
+              return { ...pages, status: { ...pages.status, log_url: pages.status.log_url.replace("/75", "/76") } };
+            }
+            return pages;
+          },
+          noActiveDeployments: async () => failure !== "active deploy" || snapshots < 3,
+        }, current),
+        loadGateState: async () => {
+          if (++snapshots === 3 && failure === "historical review") responses[`${ROOT}/issues/${lostReview}/comments`].pop();
+          return { pr };
+        },
+        merge: async (_, payload) => {
+          assert.equal(failure, null, "no merge without current Pages and signed history");
+          assert.equal(payload.sha, pr.headSha);
+          return { merged: true, sha: hex("next-merge") };
+        },
+        getPr: async () => ({ state: "closed", merged: true, merge_commit_sha: hex("next-merge") }),
+      },
+    });
+    assert.equal(snapshots, failure === "missing pages" ? 2 : failure ? 3 : 4);
+    if (failure === "historical review") assert.equal(decision.reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
+    else if (failure === "active deploy" || failure === "new receipt") assert.equal(decision.reasonCode, "MAIN_DEPLOYMENT_SUPERSEDED");
+    else if (failure) assert.equal(decision.reasonCode, "PAGES_WRITE_UNVERIFIED");
+    else assert.equal(decision.merged, true);
+  }
+  assert.equal((await read()).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
+  feature.labels = [];
+  assert.equal((await read()).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
+}
+
+// Model a withdrawal on the last historical alignment read. Only the
+// current promotion's verification comment disappears. The published
+// receipts, both tips, the deployment and all CI evidence stay unchanged.
+{
+  clearPromotionChainCache();
+  const fixture = alignmentWorld();
+  const { M, P, D, responses } = fixture;
+  const chain = await loadPromotionChain({
+    api: fakeApi(responses), repository: REPO, mainSha: M, promotionHeadSha: P, developSha: D, publicKeys: PUBLIC_KEYS,
+  });
+  const state = alignmentPromotionState(fixture, chain);
+  const { number, headRef, labels } = state.pr;
+  const pass = gate.evaluateGate(state);
+  assert.equal(pass.reasonCode, "PASS");
+  const url = `https://github.com/${REPO}/runs/71`;
+  const check = { ...gate.checkCompletionPayload(pass, number, REPO),
+    id: 71, head_sha: P, app: { id: 15368, slug: "github-actions" }, html_url: url, details_url: url };
+  const repo = { id: REPO_ID, full_name: REPO };
+  const comments = state.reviews.slice();
+  responses[`${ROOT}/git/ref/heads/develop`] = { ref: "refs/heads/develop", object: { type: "commit", sha: D } };
+  responses[`${ROOT}/pulls/${number}`] = {
+    number, state: "open", draft: false, labels: labels.map(name => ({ name })), user: { login: "promoter" },
+    changed_files: fixture.files.length, created_at: "2026-09-30T09:00:00Z",
+    head: { ref: headRef, sha: P, repo }, base: { ref: "main", sha: M, repo },
+  };
+  responses[`${ROOT}/issues/${number}/comments`] = comments;
+  responses[`${ROOT}/issues/${number}/timeline`] = [];
+  responses[`${ROOT}/pulls/${number}/files`] = fixture.files;
+  let final = false;
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = async url => {
+      const path = new URL(url).pathname;
+      if (final && path === `${ROOT}/issues/901/comments`) comments.pop();
+      if (path.endsWith("/runs")) return Response.json({ workflow_runs: [] });
+      if (path.endsWith("/check-runs")) return Response.json({ check_runs: [] });
+      assert.ok(Object.hasOwn(responses, path), path);
+      return Response.json(responses[path]);
+    };
+    const [result] = await runAutoMerge({
+      env: mergeEnvironment(number, check),
+      api: {
+        ...passingReceipts(pass, check),
+        loadGateState: async () => {
+          const { reviews, promotionChain } = await gate.loadGateState("test", ...REPO.split("/"), number,
+            { publicKeys: PUBLIC_KEYS });
+          return { ...state, reviews, promotionChain };
+        },
+        getMergeability: async () => {
+          final = true;
+          return { head: { sha: P }, mergeable_state: "clean" };
+        },
+        merge: async () => assert.fail("cannot merge after withdrawal during ancestry verification"),
+      },
+    });
+    assert.equal(comments.length, 1);
+    assert.equal(result.reasonCode, "CONCURRENT_GATE_STATE_CHANGE");
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+for (const stage of ["publication", "merge"]) {
+  clearPromotionChainCache();
+  const fixture = alignmentWorld();
+  const { responses, M, P, alignment } = fixture;
+  const source = fakeApi(responses);
+  const load = () => loadPromotionChain({ api: source, repository: REPO, mainSha: M, promotionHeadSha: P, publicKeys: PUBLIC_KEYS });
+  const state = alignmentPromotionState(fixture, await load());
+  const pass = gate.evaluateGate(state);
+  assert.equal(pass.reasonCode, "PASS");
+  let reads = 0;
+  const snapshot = async () => {
+    if (++reads === (stage === "publication" ? 2 : 3)) {
+      if (stage === "publication") responses[`${ROOT}/issues/901/comments`].pop();
+      else responses[`${ROOT}/commits/${alignment.head}/statuses`] = [];
+    }
+    return { ...state, promotionChain: await load() };
+  };
+  const check = { ...gate.checkCompletionPayload(pass, state.pr.number, REPO),
+    id: 71, head_sha: P, app: { id: 15368, slug: "github-actions" },
+    html_url: `https://github.com/${REPO}/runs/71`, details_url: `https://github.com/${REPO}/runs/71` };
+  if (stage === "publication") {
+    const log = [];
+    const result = await gate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 70, runUrl: "https://github.com/momomojo/Radulator/actions/runs/70",
+      dryRun: false, api: {
+        listStatuses: async () => [], loadState: snapshot, createCheck: async () => check,
+        publishStatus: async (_, row) => log.push(row.state),
+        completeAndVerify: async (_, row) => { log.push(row.conclusion); return check; },
+      },
+    });
+    assert.equal(result.result.reasonCode, "CONCURRENT_STATE_CHANGE");
+    assert.equal(log.includes("success"), false);
+  } else {
+    const [result] = await runAutoMerge({
+      env: mergeEnvironment(state.pr.number, check),
+      api: {
+        loadGateState: snapshot,
+        getMergeability: async () => ({ head: { sha: P }, mergeable_state: "clean" }),
+        ...passingReceipts(pass, check),
+        merge: async () => assert.fail("lost signed alignment evidence must stop the write"),
+      },
+    });
+    assert.equal(result.reasonCode, "CONCURRENT_GATE_STATE_CHANGE");
+  }
+  assert.equal(source.calls.filter(path => path === `${ROOT}/git/commits/${P}`).length, 1, "reuse immutable parents");
+  assert.equal((await load()).topologyVerified, false);
+}
+
+// A ready promotion is unchanged, but a signed remediation removes the
+// feature from develop. No replacement PR or close event is necessary.
+{
+  clearPromotionChainCache();
+  const feature = alignmentWorld();
+  const reverted = alignmentWorld({ reverted: true });
+  assert.equal(feature.D, reverted.heads[904].base);
+  const { M, P, D, responses } = feature;
+  const ref = `${ROOT}/git/ref/heads/develop`;
+  responses[ref] = { ref: "refs/heads/develop", object: { type: "commit", sha: D } };
+  const source = fakeApi(responses);
+  const load = () => gate.loadCurrentPromotionChain({
+    api: source, repository: REPO, mainSha: M, promotionHeadSha: P, publicKeys: PUBLIC_KEYS,
+  });
+  const chain = await load();
+  const state = alignmentPromotionState(feature, chain, ["ready-for-gate", "promotion-full-review"]);
+  const pass = gate.evaluateGate(state);
+  assert.equal(pass.reasonCode, "PASS");
+  const later = await loadPromotionChain({
+    api: fakeApi(reverted.responses), repository: REPO, mainSha: M, developSha: reverted.D, publicKeys: PUBLIC_KEYS,
+  });
+  assert.equal(later.ok, true);
+  assert.ok(later.entries.at(-1).remediation);
+  assert.equal(later.entries.at(-1).tree, later.alignment.tree);
+  const check = { ...gate.checkCompletionPayload(pass, state.pr.number, REPO),
+    id: 81, head_sha: P, app: { id: 15368, slug: "github-actions" },
+    html_url: `https://github.com/${REPO}/runs/81`, details_url: `https://github.com/${REPO}/runs/81` };
+  const [decision] = await runAutoMerge({
+    env: mergeEnvironment(state.pr.number, check),
+    api: {
+      ...passingReceipts(pass, check),
+      loadGateState: async () => ({ ...state, promotionChain: await load() }),
+      getMergeability: async () => {
+        responses[ref].object.sha = reverted.D;
+        return { head: { sha: P }, mergeable_state: "clean" };
+      },
+      merge: async () => assert.fail("a superseded promotion must be ineligible"),
+    },
+  });
+  assert.equal(decision.reasonCode, "CONCURRENT_GATE_STATE_CHANGE");
+  const superseded = await load();
+  assert.equal(superseded.reasonCode, "PROMOTION_HEAD_NOT_EXACT_MERGE");
+  assert.equal(gate.evaluateGate({ ...state, promotionChain: superseded }).eligible, false);
+  responses[ref].ref = "refs/heads/other";
+  assert.equal((await load()).topologyVerified, false);
+}
+
+// A complete linear history beyond the batch budget still admits fresh full
+// review. Omitted parents must still fail, including with the escape label.
+{
+  const entries = Array.from({ length: BATCH_POLICY.maxChainCommits + 1 }, (_, i) => entrySpec(600 + i));
+  const files = entries.at(-1).files;
+  const fixture = { ...world({ entries, developFiles: files, promotionFiles: files, mainDriftFiles: [] }), files };
+  const { chain, api } = await run(fixture);
+  assert.equal(chain.reasonCode, "CHAIN_TOO_LARGE");
+  assert.equal(chain.topologyVerified, true, chain.summary);
+  assert.equal(promotionReviewMode(chain, [], { batchReview: "on" }), "full");
+  assert.equal(api.calls.some(path => path.includes("/pulls/")), false, "do not hydrate an oversized batch");
+  const broken = await run(fixture, { mutate(responses) {
+    delete responses[`${ROOT}/git/commits/${fixture.heads[600].squash}`];
+  } });
+  for (const labels of [["ready-for-gate"], ["ready-for-gate", "promotion-full-review"]]) {
+    const result = evaluateAlignmentPromotion(fixture, chain, labels);
+    assert.equal(result.promotionChain.enforcement, "report");
+    assert.equal(result.reasonCode, "PASS", result.summary);
+    assert.equal(evaluateAlignmentPromotion(fixture, chain, labels, [PRIMARY]).eligible, false);
+    assert.equal(evaluateAlignmentPromotion(fixture, broken.chain, labels).reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED");
+  }
+}
+
+for (const hotfix of [false, true]) {
+  const fixture = alignmentWorld({ hotfix });
+  // One real feature sits exactly at the budget. The alignment consumes no slots.
+  const { chain } = await run(fixture, { policy: { ...BATCH_POLICY, maxChainCommits: 1 } });
+  assert.equal(chain.reasonCode, "CHAIN_VERIFIED", chain.summary);
+  assert.equal(chain.topologyVerified, true);
+  assert.equal(evaluateAlignmentPromotion(fixture, chain, ["ready-for-gate", "promotion-full-review"]).reasonCode, "PASS");
+  assert.deepEqual(chain.entries.map((entry) => entry.pr), [902], "only the feature counts toward batch limits");
+  assert.equal(chain.counts.commits, 3);
+  assert.equal(chain.S0, fixture.alignment.main);
+  assert.equal(chain.alignment.merge, fixture.heads[901].squash);
+  assert.equal(chain.alignment.deploymentId, fixture.alignment.deploymentId);
+  assert.deepEqual(chain.alignment.roles.map((role) => role.role), ["primary", "verification"]);
+  const result = evaluateAlignmentPromotion(fixture, chain);
+  assert.equal(result.reasonCode, "PASS", result.summary);
+  assert.equal(result.promotionChain.enforcement, "report");
+  assert.deepEqual(result.promotionChain.prs.map((entry) => entry.pr), [902]);
+  await expectReason("PROMOTION_CONTENT_MISMATCH", {
+    fixture,
+    mutate(responses) { responses[`${ROOT}/compare/${fixture.M}...${fixture.P}`].files = []; },
+  }, "a promotion that drops the signed feature after alignment");
+  await expectReason("PROMOTION_UNATTESTED_PATH", {
+    fixture,
+    mutate(responses) {
+      responses[`${ROOT}/compare/${fixture.M}...${fixture.P}`].files.push(file("already-deployed.md", "changed-in-promotion"));
+    },
+  }, "the alignment cannot authorize altering previously deployed content during the promotion");
+  await expectReason("NOTHING_TO_RELEASE", { fixture: { ...fixture, D: chain.alignment.merge }, promotion: false },
+    "the verified alignment alone is ancestry");
+}
+
+// A green public status and a bot-authored merge can both survive an
+// interrupted publisher. Neither proves that the protected merger ran.
+{
+  const fixture = alignmentWorld();
+  const { M, D, P, controller, heads } = fixture;
+  const { checkPath, runPath, jobsPath, statusPath } = controller;
+  const aligned = heads[901].squash;
+  function readers(responses) {
+    clearPromotionChainCache();
+    const api = fakeApi(responses);
+    const read = api.request;
+    const writes = [];
+    api.request = (path, options) => {
+      if ((options?.method ?? "GET") !== "GET") writes.push([path, options.method]);
+      return read(path);
+    };
+    const common = { api, repository: REPO, publicKeys: PUBLIC_KEYS, mainSha: M };
+    return {
+      writes,
+      admit: () => loadDevelopHistory({ ...common, developSha: aligned }),
+      promote: () => loadPromotionChain({ ...common, promotionHeadSha: P }),
+    };
+  }
+  async function expectBlocked({ admit, promote, writes }, label, cause) {
+    const promotion = await promote();
+    for (const chain of [await admit(), promotion]) {
+      assert.equal(chain.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", `${label}: ${chain.summary}`);
+      assert.equal(chain.topologyVerified, false, label);
+      if (cause) assert.match(chain.summary, cause, label);
+    }
+    assert.deepEqual(writes, [], label);
+    for (const labels of [["ready-for-gate"], ["ready-for-gate", "promotion-full-review"]]) {
+      const result = evaluateAlignmentPromotion(fixture, promotion, labels);
+      assert.equal(result.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", label);
+      assert.equal(result.eligible, false, label);
+    }
+  }
+  for (const [label, alter] of invalidAuthorizationTimes) {
+    const responses = structuredClone(fixture.responses);
+    alter(responses[statusPath]);
+    await expectBlocked(readers(responses), label, /Invalid authorization history/);
+  }
+  // Change just one channel. SHA, parents, quorum and public PASS stay fixed.
+  for (const source of ["compare", "git"]) {
+    for (const [index, field] of [[0, "tree"], [1, "tree"], [1, "message"]]) {
+      const responses = structuredClone(fixture.responses);
+      const row = responses[`${ROOT}/compare/${M}...${D}`].commits[index];
+      const commit = source === "compare" ? row.commit : responses[`${ROOT}/git/commits/${row.sha}`];
+      if (field === "tree") commit.tree.sha = hex("different tree");
+      else commit.message = commit.message.replace(/[a-f0-9]{64}$/, hex64("different receipt"));
+      const label = `${source} contradicts the ${index === 0 ? "topic" : "merge"} ${field}`;
+      await expectBlocked(readers(responses), label, /exact Git commit/);
+    }
+  }
+  function landed(conclusion) {
+    const responses = structuredClone(fixture.responses);
+    const jobs = responses[jobsPath];
+    const [evaluate, merge] = jobs.jobs;
+    const [verify, write] = merge.steps;
+    const workflow = responses[runPath];
+    workflow.conclusion = merge.conclusion = write.conclusion = conclusion;
+    const commit = responses[`${ROOT}/compare/${M}...${D}`].commits[1].commit;
+    const exact = responses[`${ROOT}/git/commits/${aligned}`];
+    const pr = responses[`${ROOT}/pulls/901`];
+    const timeline = responses[`${ROOT}/issues/901/timeline`];
+    const status = responses[statusPath].find(row => row.context === ENFORCEMENT_CONTEXT && row.state === "success");
+    return { responses, jobs, evaluate, merge, verify, write, workflow, commit, exact, pr, timeline, status, check: responses[checkPath] };
+  }
+  // GitHub may have landed the signed commit before the writer lost its
+  // response. Reconstruct that result from history without issuing a new PUT.
+  async function expectLanded({ responses }, outcome) {
+    const current = readers(responses);
+    const admission = await current.admit();
+    assert.equal(admission.reasonCode, "NOTHING_TO_RELEASE", admission.summary);
+    const promotion = await current.promote();
+    assert.equal(promotion.reasonCode, "CHAIN_VERIFIED", promotion.summary);
+    for (const chain of [admission, promotion]) {
+      assert.equal(chain.alignment.merge, aligned);
+      assert.equal(chain.alignment.handoff.issued, controller.issued);
+      assert.equal(chain.alignment.handoff.reconciled ?? false, outcome !== "success");
+    }
+    assert.equal(evaluateAlignmentPromotion(fixture, promotion).reasonCode, "PASS");
+    assert.deepEqual(current.writes, [], "a landed merge must only be read back");
+    responses[statusPath] = [];
+    await expectBlocked(current, `${outcome}: lost authorization on the next read`);
+  }
+  for (const outcome of ["success", "failure", "cancelled"]) {
+    await expectLanded(landed(outcome), outcome);
+    for (const [label, alter] of [
+      ["missing verification", ({ merge }) => { merge.steps.shift(); }],
+      ["failed verification", ({ verify }) => { verify.conclusion = "failure"; }],
+      ["failed evaluation", ({ evaluate }) => { evaluate.conclusion = "failure"; }],
+      ["uncompleted write", ({ write }) => { write.status = "in_progress"; }],
+      ["failed publisher step", ({ evaluate }) => { evaluate.steps[0].conclusion = "failure"; }],
+      ["lost verification signature", ({ responses }) => { responses[`${ROOT}/issues/901/comments`].pop(); }],
+      ["different landed tree", ({ exact }) => { exact.tree.sha = hex("other"); }],
+      ["different landed receipt", ({ exact }) => { exact.message = exact.message.split("\n")[0]; }],
+      ["inconsistent run outcome", ({ workflow }) => { workflow.conclusion = outcome === "failure" ? "cancelled" : "failure"; }],
+      ["inconsistent job outcome", ({ merge }) => { merge.conclusion = outcome === "success" ? "failure" : "success"; }],
+      ["inconsistent step outcome", ({ write }) => { write.conclusion = outcome === "success" ? "failure" : "success"; }],
+    ]) {
+      const proof = landed(outcome);
+      alter(proof);
+      await expectBlocked(readers(proof.responses), `${outcome}: ${label}`);
+    }
+  }
+  function cleanupInterrupted(outcome) {
+    const proof = landed(outcome);
+    const { write, merge } = proof;
+    write.conclusion = "success";
+    const cleanup = {
+      name: "Post Checkout trusted merge controller", number: write.number + 1, status: "completed", conclusion: outcome,
+      started_at: write.completed_at, completed_at: merge.completed_at,
+    };
+    merge.steps.push(cleanup);
+    return { ...proof, cleanup };
+  }
+  const at = seconds => new Date((controller.issued + seconds) * 1000).toISOString().replace(".000Z", "Z");
+  function lateLanding(outcome) {
+    const proof = landed(outcome);
+    const { write, timeline, pr } = proof;
+    write.completed_at = at(1);
+    // GitHub reported 14 seconds between issuance and settlement. Even
+    // the end of that second is inside the original request window.
+    const event = { id: 901 * 7 + 52, event: "merged", created_at: pr.merged_at, commit_id: aligned,
+      actor: { id: 41898282, login: "github-actions[bot]" } };
+    timeline.push(event);
+    return { ...proof, event };
+  }
+  for (const outcome of ["failure", "cancelled"]) {
+    await expectLanded(cleanupInterrupted(outcome), outcome);
+    const delayed = lateLanding(outcome);
+    delayed.merge.completed_at = at(15);
+    await expectLanded(delayed, outcome);
+    const tied = lateLanding(outcome);
+    tied.write.completed_at = tied.pr.merged_at;
+    await expectLanded(tied, outcome);
+    for (const proof of [landed(outcome), lateLanding(outcome)]) {
+      // Move issuance to the first second of the step, leaving both Git
+      // records, the merge timestamp and the job lock untouched.
+      proof.exact.message = proof.commit.message = proof.commit.message.replace(
+        String(controller.issued), String(controller.issued - 1));
+      await expectBlocked(readers(proof.responses), "ambiguous 15-second elapsed time");
+    }
+    for (const [label, alter] of [
+      ["unrelated failure", ({ cleanup }) => { cleanup.name = "Other cleanup"; }],
+      ["unfinished cleanup", ({ cleanup }) => { cleanup.status = "in_progress"; }],
+      ["cleanup outcome mismatch", ({ cleanup }) => { cleanup.conclusion = "success"; }],
+      ["cleanup before write", ({ cleanup, write }) => { cleanup.number = write.number - 1; }],
+      ["repeated cleanup", ({ cleanup, merge }) => { merge.steps.push({ ...cleanup, number: cleanup.number + 1 }); }],
+      ["overlapping cleanup", ({ cleanup, write }) => { cleanup.started_at = write.started_at; }],
+      ["cleanup outside job", ({ cleanup, merge }) => { cleanup.completed_at = minutes(merge.completed_at, 1); }],
+      ["unverified write", ({ verify }) => { verify.conclusion = "failure"; }],
+    ]) {
+      const proof = cleanupInterrupted(outcome);
+      alter(proof);
+      await expectBlocked(readers(proof.responses), `${outcome}: ${label}`);
+    }
+    for (const [label, alter] of [
+      ["no event at step cutoff", ({ write, pr, timeline }) => { write.completed_at = pr.merged_at; timeline.pop(); }],
+      ["merged after Pages lock release", ({ merge }) => { merge.completed_at = at(13); }],
+      ["subsecond Pages lock release", ({ merge }) => { merge.completed_at = at(14.9); }],
+      ["indistinguishable Pages lock release", ({ merge }) => { merge.completed_at = at(14); }],
+      ["interruption and release in merge second", ({ merge, write }) => {
+        merge.completed_at = write.completed_at = at(14);
+      }],
+      ["landing at 16 seconds", ({ pr, event }) => { pr.merged_at = event.created_at = at(16); }],
+      ["issued after interruption", ({ commit, exact }) => {
+        exact.message = commit.message = commit.message.replace(String(controller.issued), String(controller.issued + 2));
+      }],
+      ["commit before request", ({ exact, commit }) => { exact.committer.date = commit.committer.date = at(-1); }],
+      ["commit after merge", ({ exact, commit }) => { exact.committer.date = commit.committer.date = at(16); }],
+      ["different exact commit time", ({ exact }) => { exact.committer.date = at(13); }],
+      ["different compare time", ({ commit }) => { commit.committer.date = at(13); }],
+      ["no merge event", ({ timeline }) => { timeline.pop(); }],
+      ["ambiguous merge events", ({ timeline, event }) => { timeline.push({ ...event, id: event.id + 1 }); }],
+      ["invalid event identity", ({ event }) => { event.id = 0; }],
+      ["wrong event time", ({ event }) => { event.created_at = at(13); }],
+      ["wrong event commit", ({ event }) => { event.commit_id = D; }],
+      ["wrong actor ID", ({ event }) => { event.actor.id++; }],
+      ["wrong actor login", ({ event }) => { event.actor.login = "other[bot]"; }],
+      ["failed original evaluation", ({ evaluate }) => { evaluate.conclusion = "failure"; }],
+    ]) {
+      const proof = lateLanding(outcome);
+      alter(proof);
+      await expectBlocked(readers(proof.responses), `${outcome}: ${label}`);
+    }
+  }
+  await expectBlocked(readers(lateLanding("success").responses), "a successful step cannot predate the merge");
+  await expectBlocked(readers(landed("skipped").responses), "the write never started");
+  for (const [label, alter] of [
+    ["public PASS without a controller receipt", ({ commit }) => { commit.message = commit.message.split("\n")[0]; }],
+    ["matching receipt and step for a different authorization", ({ commit, merge }) => {
+      commit.message = commit.message.replace(/[a-f0-9]{64}$/, hex64("other"));
+      for (const step of merge.steps) step.name = step.name.replace(/[a-f0-9]{64}$/, hex64("other"));
+    }],
+    ["duplicate receipt", ({ commit }) => { commit.message += "\n" + commit.message.split("\n").at(-1); }],
+    ["missing request time", ({ commit }) => { commit.message = commit.message.replace(` ${controller.issued} `, " "); }],
+    ["request before write", ({ commit }) => {
+      commit.message = commit.message.replace(String(controller.issued), String(controller.issued - 2));
+    }],
+    ["request after merge", ({ commit }) => {
+      commit.message = commit.message.replace(String(controller.issued), String(controller.issued + 16));
+    }],
+    ["another status ID", ({ status }) => { status.id++; }],
+    ["status pointing to another check", ({ status }) => { status.target_url = `https://github.com/${REPO}/runs/999`; }],
+    ["another check ID", ({ check }) => { check.id++; }],
+    ["check bound to another PR", ({ check }) => {
+      const output = JSON.parse(check.output.text);
+      check.output.text = JSON.stringify({ ...output, pull_request_url: `https://github.com/${REPO}/pull/902` });
+    }],
+    ["check bound to another head", ({ check }) => { check.head_sha = D; }],
+    ["failed check", ({ check }) => { check.conclusion = "failure"; }],
+    ["another check publisher", ({ check }) => { check.app.id++; }],
+    ["another workflow ID", ({ workflow }) => { workflow.workflow_id++; }],
+    ["another run ID", ({ workflow }) => { workflow.id++; }],
+    ["another attempt", ({ workflow }) => { workflow.run_attempt++; }],
+    ["proof-only dispatch", ({ workflow }) => { workflow.event = "workflow_dispatch"; }],
+    ["fork run", ({ workflow }) => { workflow.head_repository.id++; }],
+    ["another protected revision", ({ workflow }) => { workflow.head_sha = D; }],
+    ["different reusable merger", ({ workflow }) => { workflow.referenced_workflows[0].sha = D; }],
+    ["incomplete jobs", ({ jobs }) => { jobs.total_count++; }],
+    ["duplicate job identity", ({ merge, evaluate }) => { merge.id = evaluate.id; }],
+    ["another job attempt", ({ merge }) => { merge.run_attempt++; }],
+    ["skipped evaluation", ({ evaluate }) => { evaluate.conclusion = "skipped"; }],
+    ["unbound merge step", ({ write }) => { write.name = "Re-evaluate and merge exact authorized head"; }],
+    ["unbound verification", ({ verify }) => { verify.name = "Verify alignment handoff"; }],
+    ["non-positive step numbers", ({ verify, write }) => { verify.number = 0; write.number = 1; }],
+    ["intervening step", ({ merge, verify, write }) => {
+      write.number++;
+      merge.steps.splice(1, 0, { ...verify, number: 2, name: "Other step", started_at: verify.completed_at });
+    }],
+    ["PASS outside evaluation", ({ evaluate }) => { evaluate.steps[0].completed_at = evaluate.started_at; }],
+    ["evaluation still running at verification", ({ evaluate, verify }) => { evaluate.completed_at = verify.completed_at; }],
+    ["verification before merge job", ({ verify, evaluate }) => { verify.started_at = evaluate.completed_at; }],
+    ["verification overlaps write", ({ verify, write }) => { verify.completed_at = write.completed_at; }],
+    ["merge outside its step", ({ write }) => { write.started_at = write.completed_at; }],
+    ["write ends after its job", ({ merge, write }) => { write.completed_at = minutes(merge.completed_at, 1); }],
+    ["merge outside its job", ({ merge }) => { merge.started_at = merge.completed_at; }],
+  ]) {
+    const proof = landed("success");
+    alter(proof);
+    proof.exact.message = proof.commit.message;
+    await expectBlocked(readers(proof.responses), label);
+  }
+  const current = readers(fixture.responses);
+  assert.equal((await current.admit()).reasonCode, "NOTHING_TO_RELEASE");
+  assert.equal((await current.promote()).reasonCode, "CHAIN_VERIFIED");
+  fixture.responses[jobsPath].jobs[1].conclusion = "failure";
+  await expectBlocked(current, "a previous success must not conceal a changed merge job");
+}
+
+{
+  const fixture = alignmentWorld();
+  const { alignment } = fixture;
+  const prPath = `${ROOT}/pulls/${alignment.pr}`;
+  const commentsPath = `${ROOT}/issues/${alignment.pr}/comments`;
+  const rangePath = `${ROOT}/compare/${fixture.M}...${fixture.D}`;
+  // Even when feature hydration is skipped on size, the signed alignment
+  // must still be loaded and verified before a full review can clear it.
+  for (const signed of [true, false]) {
+    const { chain } = await run(fixture, {
+      policy: { ...BATCH_POLICY, maxChainCommits: 1 },
+      mutate(responses) {
+        const range = responses[rangePath];
+        const previous = range.commits[2];
+        const extra = { sha: hex("extra"), parents: previous.parents };
+        previous.parents = [{ sha: extra.sha }];
+        responses[`${ROOT}/git/commits/${extra.sha}`] = extra;
+        responses[`${ROOT}/git/commits/${previous.sha}`].parents = previous.parents;
+        range.commits.splice(2, 0, extra);
+        range.total_commits = range.ahead_by = range.commits.length;
+        if (!signed) responses[commentsPath].pop();
+      },
+    });
+    assert.equal(chain.reasonCode, signed ? "CHAIN_TOO_LARGE" : "CHAIN_ALIGNMENT_UNVERIFIED");
+    assert.equal(chain.topologyVerified, signed);
+    const result = evaluateAlignmentPromotion(fixture, chain, ["ready-for-gate", "promotion-full-review"]);
+    assert.equal(result.eligible, signed, result.summary);
+  }
+  function resignAlignment(responses, update) {
+    for (const [index, key] of [[0, PRIMARY], [1, VERIFICATION]]) {
+      resignComment(responses, alignment.pr, index, key, update(attestedRecord(responses, alignment.pr, index)));
+    }
+    repass(responses, alignment.pr);
+  }
+  for (const [label, mutate] of [
+    ["missing alignment verification signature", (responses) => { responses[commentsPath].pop(); }],
+    ["untrusted GitHub signature", (responses) => { responses[rangePath].commits[1].commit.verification.verified = false; }],
+    ["untrusted merger", (responses) => { responses[prPath].merged_by.id += 1; }],
+    ["wrong alignment source ref", (responses) => { responses[prPath].head.ref = "feature/fake-alignment"; }],
+    ["missing exact gate authorization", (responses) => { responses[`${ROOT}/commits/${alignment.head}/statuses`] = []; }],
+    ["non-empty alignment topic", (responses) => { responses[rangePath].commits[0].commit.tree.sha = hex("new-tree"); }],
+    ["unapproved second merge", (responses) => { responses[rangePath].commits[2].parents.push({ sha: alignment.main }); }],
+    ["tampered signed deployment identity", (responses) => {
+      const comment = responses[commentsPath][2];
+      comment.body = comment.body.replace('"deploymentId": 900', '"deploymentId": 999');
+    }],
+    ["signed proof lacking a deployment ID", (responses) => {
+      resignAlignment(responses, ({ risk }) => ({ risk: { ...risk, alignment: { ...alignment, deploymentId: 0 } } }));
+    }],
+    ["signed CI missing the source audits job", (responses) => {
+      resignAlignment(responses, ({ ci }) => ({ ci: ci.slice(0, -1), ci_sha256: digest(ci.slice(0, -1)) }));
+    }],
+  ]) {
+    const chain = await expectReason("CHAIN_ALIGNMENT_UNVERIFIED", { fixture, mutate }, label);
+    assert.equal(chain.topologyVerified, false, label);
+    for (const labels of [["ready-for-gate"], ["ready-for-gate", "promotion-full-review"]]) {
+      const result = evaluateAlignmentPromotion(fixture, chain, labels);
+      assert.equal(result.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", `${label}: ${result.summary}`);
+      assert.equal(result.eligible, false, label);
+    }
+  }
+}
+
+{
+  const fixture = alignmentWorld();
+  const rangePath = `${ROOT}/compare/${fixture.M}...${fixture.D}`;
+  const alignmentCommit = fixture.heads[901].squash;
+  for (const [label, mutate] of [
+    ["unavailable comparison", (responses) => { delete responses[rangePath]; }],
+    ["malformed commit list", (responses) => { responses[rangePath].commits = null; }],
+    ["comparison rooted at another main", (responses) => { responses[rangePath].base_commit.sha = hex("previous-main"); }],
+    ["contradictory comparison totals", (responses) => { responses[rangePath].total_commits = 0; }],
+    ["partial list with no visible merge", (responses) => { responses[rangePath].commits.splice(0, 2); }],
+    ["omitted prefix with self-consistent counts", (responses) => {
+      const range = responses[rangePath];
+      range.commits.splice(0, 2);
+      range.ahead_by = range.total_commits = range.commits.length;
+    }],
+    ["omitted parent makes the range look linear", (responses) => {
+      responses[rangePath].commits[1].parents.shift();
+    }],
+    ["immutable alignment commit unavailable", (responses) => { delete responses[`${ROOT}/git/commits/${alignmentCommit}`]; }],
+    ["immutable commit response names another SHA", (responses) => {
+      responses[`${ROOT}/git/commits/${alignmentCommit}`].sha = hex("other-alignment");
+    }],
+  ]) {
+    const { chain } = await run(fixture, { mutate });
+    assert.equal(chain.topologyVerified, false, label);
+    for (const labels of [["ready-for-gate"], ["ready-for-gate", "promotion-full-review"]]) {
+      const result = evaluateAlignmentPromotion(fixture, chain, labels);
+      assert.equal(result.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", `${label}: ${result.summary}`);
+      assert.equal(result.eligible, false, label);
+    }
+  }
+  const { chain } = await run(fixture, {
+    mutate(responses) { responses[`${ROOT}/issues/902/comments`] = []; },
+  });
+  assert.equal(chain.topologyVerified, true, "the signed prefix establishes topology independently of later feature evidence");
+  assert.equal(chain.reasonCode, "CHAIN_ATTESTATION_MISSING");
+  assert.equal(evaluateAlignmentPromotion(fixture, chain).reasonCode, "PASS", "report mode preserves full feature review");
 }
 
 // ---- Step 4: promotion content -----------------------------------------------------------------------

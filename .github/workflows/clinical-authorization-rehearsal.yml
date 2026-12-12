@@ -1,0 +1,73 @@
+name: Rehearse clinical authorization handoffs
+on:
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - '.github/workflows/clinical-authorization-*.yml'
+      - '.github/workflows/independent-review-gate.yml'
+      - '.github/workflows/auto-merge.yml'
+      - '.github/workflows/pr-lifecycle-signal.yml'
+      - 'scripts/independent-review-gate*.mjs'
+      - 'scripts/auto-merge*.mjs'
+
+# Exercise the PR signal and the exact head handoff on hosted runners.
+# This workflow can neither publish checks nor change a branch.
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+  deployments: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pr_number: ${{ steps.signal.outputs.pr_number }}
+      publications: ${{ steps.sample.outputs.publications }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Resolve this head's completed lifecycle signal
+        id: signal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for i in {1..24}; do
+            SIGNAL_RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-lifecycle-signal.yml/runs?event=pull_request&head_sha=$HEAD&status=success" --jq '.workflow_runs[0].id // empty')
+            if [[ -n "$SIGNAL_RUN_ID" ]]; then
+              echo "Resolving lifecycle run $SIGNAL_RUN_ID"
+              export SIGNAL_RUN_ID
+              node scripts/independent-review-gate-pr-signal.mjs
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+      - name: Confirm that the signal identified this PR
+        env:
+          PR: ${{ steps.signal.outputs.pr_number }}
+          EXPECTED: ${{ github.event.pull_request.number }}
+        run: test "$PR" = "$EXPECTED"
+
+      - name: Prepare one synthetic receipt without publishing
+        id: sample
+        env:
+          PR: ${{ steps.signal.outputs.pr_number }}
+        run: |
+          node --input-type=module >> "$GITHUB_OUTPUT" <<'JS'
+          import { publicationOutput } from "./scripts/independent-review-gate.mjs";
+          process.stdout.write(publicationOutput(process.env, [{ pr: Number(process.env.PR), check: 1, status: 2 }]));
+          JS
+
+  reconcile:
+    needs: discover
+    uses: ./.github/workflows/clinical-authorization-probe.yml
+    with:
+      publications: ${{ needs.discover.outputs.publications }}
+      pr_number: ${{ fromJSON(needs.discover.outputs.pr_number) }}
+      pr_head_sha: ${{ github.event.pull_request.head.sha }}

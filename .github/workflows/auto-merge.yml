@@ -2,42 +2,19 @@ name: Approval-Bound Automatic Merge
 
 on:
   workflow_call:
+    outputs:
+      proven_sha:
+        value: ${{ jobs.merge.outputs.proven_sha }}
     inputs:
-      pr_number:
-        required: false
-        default: 0
-        type: number
-      base_ref:
-        required: false
-        default: ''
+      guard_only:
+        type: boolean
+        default: false
+      publications:
         type: string
-      check_suite_head_sha:
-        required: false
-        default: ''
-        type: string
-  # Trusted workflow only. PR-controlled code is never checked out or run.
-  pull_request_target:
-    branches: [develop, main]
-    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review, converted_to_draft]
-  check_run:
-    types: [completed]
-  workflow_dispatch:
-    inputs:
-      base_ref:
-        description: Open PR base to reconcile
         required: true
-        default: develop
-        type: choice
-        options: [develop, main]
 
-permissions:
-  contents: write
-  pull-requests: write
-  issues: read
-  checks: read
-  statuses: read
-  actions: read
-
+# Inherit the explicit permissions of the protected caller. For the
+# staging caller only contents: read is available, including to actions.
 concurrency:
   # One repository-wide merge lane prevents two independently authorized PRs
   # from racing the same protected base between final readback and merge.
@@ -47,23 +24,47 @@ concurrency:
 
 jobs:
   merge:
-    if: github.event_name != 'check_run' || github.event.check_run.name == 'Radulator Clinical Release Gate (exact head)'
+    outputs:
+      proven_sha: ${{ steps.guard.outputs.proven_sha }}
+    # Serialize with every Pages write, including rollback deployments.
+    # Acquire before the checkout and retain through the protected merge.
+    concurrency:
+      group: pages
+      queue: max
+      cancel-in-progress: false
+    if: >-
+      (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'momomojo' &&
+        github.ref == 'refs/heads/codex/clinical-gate-publication-readback' && !vars.RADULATOR_CUTOVER_357)) &&
+      inputs.publications != '' &&
+      ((inputs.guard_only && github.event_name == 'workflow_dispatch') ||
+       (!inputs.guard_only && github.event_name != 'workflow_dispatch' && vars.RADULATOR_CUTOVER_357 == 'drained-and-proven'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      GITHUB_TOKEN: ${{ github.token }}
+      RADULATOR_WRITE_GROUP: pages
+      GITHUB_TOKEN: ${{ !inputs.guard_only && github.token || '' }}
       RADULATOR_AUTO_MERGE_ENABLED: ${{ vars.RADULATOR_AUTO_MERGE_ENABLED }}
       RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
       RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
       RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
-      PR_NUMBER: ${{ inputs.pr_number || github.event.pull_request.number || 0 }}
-      BASE_REF: ${{ inputs.base_ref || '' }}
-      CHECK_SUITE_HEAD_SHA: ${{ inputs.check_suite_head_sha || (github.event_name == 'check_run' && github.event.check_run.head_sha) || '' }}
+      PUBLISHED_RECEIPTS: ${{ inputs.publications }}
     steps:
       - name: Checkout trusted merge controller
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          persist-credentials: false
+          fetch-depth: ${{ inputs.guard_only && 2 || 1 }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || format('refs/heads/{0}', github.event.repository.default_branch) }}
 
-      - name: Re-evaluate and merge exact authorized head
+      - name: Verify the merge guard without release writes
+        if: inputs.guard_only
+        id: guard
+        run: node scripts/independent-review-gate-writer-proof.mjs merge
+
+      - name: Verify alignment handoff ${{ fromJSON(inputs.publications).binding }}
+        if: ${{ !inputs.guard_only && fromJSON(inputs.publications).binding != '' }}
+        run: node scripts/auto-merge.mjs --verify-alignment
+
+      - name: Re-evaluate and merge exact authorized head${{ fromJSON(inputs.publications).binding && format(' {0}', fromJSON(inputs.publications).binding) || '' }}
+        if: ${{ !inputs.guard_only }}
         run: node scripts/auto-merge.mjs

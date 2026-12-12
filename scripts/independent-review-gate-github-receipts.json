@@ -1,0 +1,112 @@
+{
+  "source": "https://github.com/momomojo/Radulator/actions/runs/48920640441/job/150458697023",
+  "opened": {
+    "id": 150458712577,
+    "name": "Isolated receipt test 357 (non-enforcing)",
+    "head_sha": "0338875e20ea1de925b34cb069a529936b7063c9",
+    "html_url": "https://github.com/momomojo/Radulator/runs/150458712577",
+    "details_url": "https://github.com/momomojo/Radulator/runs/150458712577",
+    "status": "in_progress",
+    "conclusion": null,
+    "external_id": "isolated-probe/48920640441",
+    "app": {
+      "id": 15368,
+      "slug": "github-actions"
+    },
+    "output": {
+      "title": null,
+      "summary": null,
+      "text": null
+    }
+  },
+  "success": {
+    "check": {
+      "id": 150458712577,
+      "name": "Isolated receipt test 357 (non-enforcing)",
+      "head_sha": "0338875e20ea1de925b34cb069a529936b7063c9",
+      "html_url": "https://github.com/momomojo/Radulator/runs/150458712577",
+      "details_url": "https://github.com/momomojo/Radulator/runs/150458712577",
+      "status": "completed",
+      "conclusion": "success",
+      "external_id": "radulator-clinical-gate/v2/357/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "app": {
+        "id": 15368,
+        "slug": "github-actions"
+      },
+      "output": {
+        "title": "Clinical release gate passed",
+        "summary": "Synthetic receipt only. No release authority.",
+        "text": "{\"schema\":\"radulator-clinical-gate-result/v1\",\"policy_mode\":\"active\",\"pull_request_url\":\"https://github.com/momomojo/Radulator/pull/357\",\"reason_code\":\"PASS\",\"eligible\":true,\"head_sha\":\"0338875e20ea1de925b34cb069a529936b7063c9\",\"base_sha\":\"af98a0f16f1d3e78c2751552d26e7a985e87e0d9\",\"risk_tier\":null,\"judge_roles\":[],\"evaluation_fingerprint\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}"
+      }
+    },
+    "status": {
+      "id": 61384988421,
+      "created_at": "2026-12-12T02:40:59Z",
+      "state": "success",
+      "context": "Isolated status test 357 (non-enforcing)",
+      "description": "PASS ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "url": "https://api.github.com/repos/momomojo/Radulator/statuses/0338875e20ea1de925b34cb069a529936b7063c9",
+      "target_url": "https://github.com/momomojo/Radulator/runs/150458712577",
+      "creator": {
+        "id": 41898282,
+        "login": "github-actions[bot]"
+      }
+    }
+  },
+  "revoked": {
+    "check": {
+      "id": 150458712577,
+      "name": "Isolated receipt test 357 (non-enforcing)",
+      "head_sha": "0338875e20ea1de925b34cb069a529936b7063c9",
+      "html_url": "https://github.com/momomojo/Radulator/runs/150458712577",
+      "details_url": "https://github.com/momomojo/Radulator/runs/150458712577",
+      "status": "completed",
+      "conclusion": "failure",
+      "external_id": "radulator-clinical-gate/v2/357/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff/revoked/48920640441",
+      "app": {
+        "id": 15368,
+        "slug": "github-actions"
+      },
+      "output": {
+        "title": "Clinical release gate blocked",
+        "summary": "Synthetic receipt only. No release authority.",
+        "text": "{\"schema\":\"radulator-clinical-gate-result/v1\",\"policy_mode\":\"active\",\"pull_request_url\":\"https://github.com/momomojo/Radulator/pull/357\",\"reason_code\":\"EVALUATION_ERROR\",\"eligible\":false,\"head_sha\":\"0338875e20ea1de925b34cb069a529936b7063c9\",\"base_sha\":\"af98a0f16f1d3e78c2751552d26e7a985e87e0d9\",\"risk_tier\":null,\"judge_roles\":[],\"evaluation_fingerprint\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"}"
+      }
+    },
+    "status": {
+      "id": 61384989309,
+      "created_at": "2026-12-12T02:41:01Z",
+      "state": "failure",
+      "context": "Isolated status test 357 (non-enforcing)",
+      "description": "Publication interrupted for PR #357 in run 48920640441",
+      "url": "https://api.github.com/repos/momomojo/Radulator/statuses/0338875e20ea1de925b34cb069a529936b7063c9",
+      "target_url": "https://github.com/momomojo/Radulator/actions/runs/48920640441",
+      "creator": {
+        "id": 41898282,
+        "login": "github-actions[bot]"
+      }
+    }
+  },
+  "pending": {
+    "source": "https://github.com/momomojo/Radulator/actions/runs/48979536099/job/150648821931",
+    "created_and_read": {
+      "id": 150648836592,
+      "name": "Isolated receipt test 357 (non-enforcing)",
+      "head_sha": "5e2d1c07c28d378f7fa3ca79964f8de0f8b2c659",
+      "html_url": "https://github.com/momomojo/Radulator/runs/150648836592",
+      "details_url": "https://github.com/momomojo/Radulator/runs/150648836592",
+      "status": "in_progress",
+      "conclusion": null,
+      "external_id": "radulator-clinical-gate/v2/pending/48979536099/357",
+      "app": {
+        "id": 15368,
+        "slug": "github-actions"
+      },
+      "output": {
+        "title": "Clinical release evaluation in progress",
+        "summary": "A fresh exact-state risk and judge evaluation is running.",
+        "text": "{\"pull_request_url\":\"https://github.com/momomojo/Radulator/pull/357\",\"head_sha\":\"5e2d1c07c28d378f7fa3ca79964f8de0f8b2c659\",\"run\":\"48979536099\",\"previous_status\":1234}"
+      }
+    }
+  }
+}
