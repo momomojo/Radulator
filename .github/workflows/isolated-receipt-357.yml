@@ -56,7 +56,7 @@ jobs:
               external = "radulator-clinical-gate/v2/357/"+success+("" if passing else "/revoked/"+run)
               output = {"title":"Clinical release gate passed" if passing else "Clinical release gate blocked",
                   "summary":"Synthetic receipt only. No release authority.",
-                  "text":json.dumps({"schema":"radulator-clinical-gate-result/v1","policy_mode":"active",
+                  "text":json.dumps({"schema":"radulator-clinical-gate-result/v1","policy_mode":"active","pull_request_url":url+"/pull/357",
                     "reason_code":reason,"eligible":passing,"head_sha":sha,
                     "base_sha":"af98a0f16f1d3e78c2751552d26e7a985e87e0d9","risk_tier":None,
                     "judge_roles":[],"evaluation_fingerprint":fp},separators=(",",":"))}
