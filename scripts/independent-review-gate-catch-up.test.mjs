@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 
+import { evaluateAutoMerge } from "./auto-merge.mjs";
 import { discoverCatchUp, stalePass } from "./independent-review-gate-catch-up.mjs";
 import {
-  catchUpEligible, ENFORCEMENT_CONTEXT, publishAuthorizationStatus, REQUIRED_CONTEXT, runGateForPullRequest,
+  catchUpEligible, completeAndVerifyCheck, ENFORCEMENT_CONTEXT, publishAuthorizationStatus, REQUIRED_CONTEXT, runGateForPullRequest,
 } from "./independent-review-gate.mjs";
 
 const head = "a".repeat(40);
@@ -136,8 +137,10 @@ for (const next of [fingerprint, "c".repeat(64)]) {
 
 // Exhaust reads of both the PASS and its fail-closed receipt. No PR edit,
 // new signature or successful workflow is available to wake another run.
-for (const failAt of ["check", "status"]) {
+for (const failAt of ["check", "status", "replacement rejected", "ownership unavailable"]) {
   const history = [];
+  let storedCheck;
+  const confirmed = [];
   const pr = { headSha: head, baseSha: "c".repeat(40) };
   let reads = 0;
   const attempt = (runId, verdict) => runGateForPullRequest({
@@ -147,14 +150,30 @@ for (const failAt of ["check", "status"]) {
       conclusion: verdict === "PASS" ? "success" : "failure" }),
     api: {
       loadState: async () => ({ pr }),
-      createCheck: async () => receipt,
+      createCheck: async () => ({ ...receipt }),
       async completeAndVerify(check, result) {
-        if (runId === 70 && failAt === "check" && result.eligible) throw new Error("check readback exhausted");
-        return check;
+        return completeAndVerifyCheck("test", "momomojo", "Radulator", check.id, result, 347, {
+          async request(_token, _path, options = {}) {
+            if (options.method === "PATCH") {
+              storedCheck = { ...check, ...JSON.parse(options.body) };
+            } else {
+              if (runId === 70 && failAt === "check" && result.eligible) throw new Error("check readback exhausted");
+              confirmed.push(storedCheck.conclusion);
+            }
+            return storedCheck;
+          },
+          wait: async () => {},
+        });
       },
-      listStatuses: async () => history,
+      listStatuses: async () => {
+        if (failAt === "ownership unavailable") throw new Error("cannot load ownership");
+        return history;
+      },
       publishStatus: (sha, payload) => publishAuthorizationStatus("test", "momomojo", "Radulator", sha, payload, {
         async request() {
+          if (runId === 70 && payload.state === "failure" && failAt === "replacement rejected") {
+            throw new Error("rejected before delivery");
+          }
           const row = { ...payload, url: `https://api.github.com/repos/${repository}/statuses/${sha}`,
             id: history.length + 1, creator: bot };
           history.unshift(row);
@@ -169,16 +188,36 @@ for (const failAt of ["check", "status"]) {
     },
   });
   const failed = await attempt(70, "PASS");
-  assert.equal(reads, failAt === "check" ? 4 : 8);
-  assert.match(failed.publicationError.message, /failed exact readback/);
+  assert.equal(reads, failAt === "status" ? 8 : 4);
+  assert.match(failed.publicationError.message, /failed exact readback|rejected before delivery|cannot load ownership/);
   assert.equal(catchUpEligible(failed, head, false), false);
-  assert.equal(history[0].state, "failure");
-  const scan = () => fixture({ open, summary: [history[0]], history, run: { conclusion: "failure" } });
+  const stranded = ["replacement rejected", "ownership unavailable"].includes(failAt);
+  assert.equal(history[0].state, stranded ? "success" : "failure");
+  assert.equal(storedCheck.conclusion, "failure");
+  assert.deepEqual(confirmed, failAt === "check" ? ["failure"] : ["success", "failure"]);
+  const decision = evaluateAutoMerge({
+    pr: { ...pr, number: 347, repositoryFullName: repository, baseRef: "main", state: "open" },
+    gateResult: { ...pr, reasonCode: "PASS", conclusion: "success", eligible: true, fingerprint },
+    branchRules: [{ type: "required_status_checks", parameters: {
+      strict_required_status_checks_policy: true,
+      required_status_checks: [{ context: ENFORCEMENT_CONTEXT, integration_id: 15368 }],
+    } }],
+    expectedGateAppId: 15368, checkRuns: [storedCheck], commitStatuses: history,
+  });
+  assert.equal(decision.reasonCode, "GATE_CHECK_NOT_SUCCESS");
+  const scan = (overrides = {}) => fixture({ open, summary: [history[0]], history, check: storedCheck,
+    run: { conclusion: "failure" }, ...overrides });
+  if (stranded) {
+    assert.equal(await stalePass(scan({ run: { status: "in_progress" } }), 347), null);
+    assert.equal(await stalePass(scan({ history: [history[0]] }), 347), null);
+    assert.equal(await stalePass(scan({ check: { ...storedCheck, external_id: "other" } }), 347), null);
+    assert.equal(await stalePass(scan(), 348), null);
+  }
   assert.deepEqual((await discoverCatchUp(scan(), now)).targets, target);
   assert.equal(await stalePass(scan(), 347, head), head);
   assert.equal(await stalePass(scan(), 347, "d".repeat(40)), null);
   const fresh = await attempt(71, failAt === "status" ? "NEEDS_FIX" : "PASS");
-  assert.equal(catchUpEligible(fresh, head, false), failAt === "check");
+  assert.equal(catchUpEligible(fresh, head, false), failAt !== "status");
   if (!fresh.result.eligible) assert.equal(await stalePass(scan(), 347, head), null, "never retry a clinical denial");
 }
 

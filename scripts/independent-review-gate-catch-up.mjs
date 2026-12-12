@@ -26,6 +26,13 @@ function interruptedOwner(row, repoUrl) {
     ? { number: Number(match[1]), run: Number(match[2]) } : null;
 }
 
+async function completedWriter(api, runId, url) {
+  const run = await api.get(`/actions/runs/${runId}`);
+  return run.id === runId && run.repository?.id === api.repositoryId && run.html_url === url &&
+    [`.github/workflows/${FILE}`, ".github/workflows/independent-review-gate.yml"].includes(run.path) &&
+    run.status === "completed";
+}
+
 export async function stalePass(api, prNumber, expectedHead = null) {
   const pr = await api.get(`/pulls/${prNumber}`);
   if (pr.number !== prNumber || pr.base?.repo?.id !== api.repositoryId ||
@@ -52,10 +59,7 @@ export async function stalePass(api, prNumber, expectedHead = null) {
   if (current.state !== "success") {
     const owner = interruptedOwner(current, repoUrl);
     if (!actionsStatus(current) || owner?.number !== prNumber) return null;
-    const run = await api.get(`/actions/runs/${owner.run}`);
-    if (run.id !== owner.run || run.repository?.id !== api.repositoryId || run.html_url !== current.target_url ||
-        ![`.github/workflows/${FILE}`, ".github/workflows/independent-review-gate.yml"].includes(run.path) ||
-        run.status !== "completed") return null;
+    if (!await completedWriter(api, owner.run, current.target_url)) return null;
   } else {
     const fingerprint = await passFingerprint(api, current, history, repoUrl, prNumber, head);
     if (!fingerprint) return null;
@@ -82,9 +86,22 @@ async function passFingerprint(api, current, history, repoUrl, prNumber, head) {
   const check = await api.get(`/check-runs/${checkId}`);
   if (String(check.id) !== checkId || check.html_url !== current.target_url ||
       check.app?.id !== 15368 || check.app.slug !== "github-actions" || check.name !== REQUIRED_CONTEXT ||
-      check.head_sha !== head || check.status !== "completed" || check.conclusion !== "success") {
+      check.head_sha !== head || check.status !== "completed") {
     throw new Error(`Invalid PASS check on ${head}.`);
   }
+  // If replacing the status failed before delivery, the revoked check and
+  // preceding start identify the interrupted run. This only schedules work.
+  if (check.conclusion === "failure") {
+    const start = history.filter(row => row.context === ENFORCEMENT_CONTEXT && row.id < current.id)
+      .sort((a, b) => b.id - a.id)[0];
+    const owner = start && interruptedOwner(start, repoUrl);
+    if (!owner || owner.number !== prNumber || !actionsStatus(start) || start.state !== "pending" ||
+        check.details_url !== `${repoUrl}/pull/${prNumber}` ||
+        check.external_id !== `${gateReceiptId(prNumber, fingerprint)}/revoked/${owner.run}` ||
+        !await completedWriter(api, owner.run, start.target_url)) return null;
+    return fingerprint;
+  }
+  if (check.conclusion !== "success") throw new Error(`Invalid PASS check on ${head}.`);
   // Only receipts published before PR binding may use unambiguous historical
   // attribution. A damaged v2 link must never fall back to a sibling PR.
   if (check.external_id === `radulator-clinical-gate/v1/${fingerprint}`) {

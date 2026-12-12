@@ -92,7 +92,7 @@ const REPOSITORY = "momomojo/Radulator";
       api: {
         loadState: async () => ({ pr }),
         createCheck: async () => ({ id: runId, head_sha: HEAD, html_url: `https://github.com/${REPOSITORY}/runs/${runId}` }),
-        completeAndVerify: async check => { if (onCheck) await onCheck(); return check; },
+        completeAndVerify: async (check, result) => { if (onCheck && result.eligible) await onCheck(); return check; },
         listStatuses: async () => history,
         async publishStatus(head, payload) {
           assert.equal(head, HEAD);

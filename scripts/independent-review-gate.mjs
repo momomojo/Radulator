@@ -837,7 +837,9 @@ export function checkCompletionPayload(result, prNumber) {
     name: REQUIRED_CONTEXT,
     status: "completed",
     conclusion: result.conclusion,
-    external_id: gateReceiptId(prNumber, result.fingerprint),
+    external_id: result.revocation
+      ? `${gateReceiptId(prNumber, result.revocation.fingerprint)}/revoked/${result.revocation.run}`
+      : gateReceiptId(prNumber, result.fingerprint),
     output: {
       title: result.eligible
         ? "Clinical release gate passed"
@@ -959,17 +961,20 @@ export async function runGateForPullRequest({
     check: null,
     pending: null,
     publishing: null,
+    pass: null,
   };
 
   async function beginPublication(headSha, baseSha) {
     active.headSha = headSha;
     active.baseSha = baseSha;
     active.check = null;
+    active.pass = null;
     active.pending = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
-    active.check = await api.createCheck(headSha);
-    if (!active.check || active.check.head_sha !== headSha || !positiveInteger(active.check.id)) {
+    const check = await api.createCheck(headSha);
+    if (!check || check.head_sha !== headSha || !positiveInteger(check.id)) {
       throw new Error("Pending gate check creation returned the wrong head or identity.");
     }
+    active.check = check;
   }
 
   async function completePublication(result) {
@@ -977,6 +982,7 @@ export async function runGateForPullRequest({
       throw new Error("Terminal gate publication does not match the active head/base.");
     }
     active.publishing = result;
+    if (result.conclusion === "success") active.pass = result.fingerprint;
     const verifiedCheck = await api.completeAndVerify(active.check, result);
     await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
     active.publishing = null;
@@ -986,11 +992,8 @@ export async function runGateForPullRequest({
   // A readback timeout says nothing about delivery. Under the shared queue,
   // only revoke our own start or PASS. Never replace another writer's status
   // or turn a delivered policy/clinical decision into a retry.
-  async function recoverPublication(error, result) {
-    if (error instanceof SupersededPublication) {
-      await api.completeAndVerify(active.check, result);
-      return;
-    }
+  async function recoverStatus(error, result) {
+    if (error instanceof SupersededPublication) return;
     const statuses = await api.listStatuses(active.headSha);
     const current = statuses.filter(s => s.context === ENFORCEMENT_CONTEXT).sort((a, b) => b.id - a.id)[0];
     if (!positiveInteger(active.pending?.id) || current?.creator?.id !== PUBLISHER_USER_ID ||
@@ -999,16 +1002,15 @@ export async function runGateForPullRequest({
     const ourPass = current.id > active.pending.id && current.state === "success" &&
       typeof active.check.html_url === "string" && current.target_url === active.check.html_url;
     if (!ourStart && !ourPass) return;
-    if (active.publishing?.conclusion !== "failure") {
+    if (active.pass || active.publishing?.conclusion !== "failure") {
       // Keep this failed, run-linked receipt recognizable even if its own
       // readback times out. Only a fresh exact-state evaluation can clear it.
       await api.publishStatus(active.headSha, {
         state: "failure", context: ENFORCEMENT_CONTEXT, target_url: runUrl,
         description: `Publication interrupted for PR #${prNumber} in run ${runId}`,
       });
-      await api.completeAndVerify(active.check, result);
     } else {
-      await completePublication(result);
+      await api.publishStatus(active.headSha, authorizationStatusPayload(result, active.check));
     }
   }
 
@@ -1065,14 +1067,20 @@ export async function runGateForPullRequest({
       active.baseSha,
       `Gate evaluation error: ${error.message}`,
       "EVALUATION_ERROR",
+      active.pass ? { revocation: { fingerprint: active.pass, run: runId } } : {},
     );
     let publicationError = null;
     if (!dryRun && active.check) {
-      try {
-        await recoverPublication(error, result);
-      } catch (publishError) {
-        publicationError = publishError;
-      }
+      // Our check is private to this evaluation. Its revocation must never
+      // depend on reading or replacing the shared commit status (or vice versa).
+      const repairs = await Promise.allSettled([
+        recoverStatus(error, result),
+        api.completeAndVerify(active.check, result),
+      ]);
+      const failures = repairs.filter(repair => repair.status === "rejected").map(repair => repair.reason);
+      publicationError = failures.length > 1
+        ? new AggregateError(failures, failures.map(e => e.message).join(" / "))
+        : failures[0] || null;
     }
     return { result, error, publicationError };
   }
