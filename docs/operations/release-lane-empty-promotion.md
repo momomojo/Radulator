@@ -44,6 +44,10 @@ Leave the repository variable `RADULATOR_CUTOVER_357` absent through the deploym
 
 A public green status can appear while GitHub readback is still in progress. Only a successful protected evaluation can pass the verified PR, check and status IDs to its nested merge job. That job requires the same run and attempt. It compares both IDs during preflight and again against the latest receipts before merge. A failed publisher blocks the whole handoff. Rerunning just the merger cannot reuse the previous attempt. In proof mode the two jobs pass a verified empty list and skip both release commands.
 
+### A rollback request failed before deployment
+
+A rejected rollback can leave the prior production build untouched. The gate skips that run only for a trusted rollback dispatch on the same main when **every** attempt failed the authorization step and the build, deploy and rollback-request jobs were skipped without steps. It examines at most ten recent runs and ten rejected attempts. Incomplete or conflicting evidence, a rollback that actually ran, an active deployment or exhaustion of this bound keeps the lane closed. No recovery deploy is needed for a proven rejection. The active Pages receipt, prior authorization, live smoke and uncached marker must still match the trusted deployment of current main.
+
 ### Recover after an older deployment runs again
 
 A rerun keeps the original run’s creation time. If an older run deploys after a newer run for the same main SHA, the controller intentionally returns `PAGES_WRITE_UNVERIFIED`. Matching code and a green smoke check alone cannot resolve conflicting deployment identities.

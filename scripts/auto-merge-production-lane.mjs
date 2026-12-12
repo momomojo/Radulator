@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   DEPLOY_WORKFLOW_PATH,
+  ROLLBACK_DEPLOY_EVENT,
   deploymentSourceRef,
   isTrustedDeploymentRun,
 } from "./deployment-run-identity.mjs";
@@ -148,7 +149,7 @@ export async function probeMainDeployment(api, repository) {
   }
   const attempt = await loadDeploymentAttempt(api, mainSha, deployWorkflow);
   return evaluateMainDeployment(repository, mainSha, {
-    deployWorkflow, ...attempt, ...await loadDeploymentActivity(api),
+    deployWorkflow, ...attempt, ...await loadDeploymentActivity(api, mainSha, deployWorkflow),
   });
 }
 
@@ -172,7 +173,7 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
   ]);
   return {
     pr, mainRef, developRef, comparison,
-    deployWorkflow, ...attempt, ...await loadDeploymentActivity(api),
+    deployWorkflow, ...attempt, ...await loadDeploymentActivity(api, mainSha, deployWorkflow),
   };
 }
 
@@ -190,11 +191,24 @@ async function loadDeploymentAttempt(api, mainSha, deployWorkflow) {
   return { deployRun, deployJobs, marker };
 }
 
-async function loadDeploymentActivity(api) {
+// Only a proven rejection at authorization can be ignored. A failed run
+// may have deployed before its smoke failed. Inspect every original attempt.
+function deniedBeforeWrite(jobs, run, attempt) {
+  if (jobs.length !== 4 || new Set(jobs.map(j => j.id)).size !== 4 ||
+      jobs.some(j => !Number.isSafeInteger(j.id) || j.id <= 0 || j.run_id !== run.id ||
+        j.run_attempt !== attempt || j.head_sha !== run.head_sha || j.status !== "completed" || !Array.isArray(j.steps))) return false;
+  const auth = jobs.find(j => j.name === "authorize");
+  const steps = auth?.steps.filter(s => s.name === "Authorize immutable deployment source");
+  return auth?.conclusion === "failure" && steps.length === 1 && steps[0].conclusion === "failure" &&
+    ["build", "deploy", "request-rollback"].every(name =>
+      jobs.some(j => j.name === name && j.conclusion === "skipped" && j.steps.length === 0));
+}
+
+async function loadDeploymentActivity(api, mainSha, workflow) {
   // A rerun keeps its original creation date and can be active behind the
   // newest-created run. Read both views after collecting the attempt's jobs.
   const [latestDeploy, deploymentIdle, pages] = await Promise.all([
-    api.getLatestDeployment(), api.noActiveDeployments(), api.getPagesWrite(),
+    api.getLatestDeployment(mainSha, workflow?.id), api.noActiveDeployments(), api.getPagesWrite(),
   ]);
   return { latestDeploy, deploymentIdle, pages };
 }
@@ -204,7 +218,28 @@ export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch
     getRef: (branch) => request(`/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`),
     compare: (baseSha, headSha) => request(`/repos/${owner}/${repo}/compare/${baseSha}...${headSha}`),
     getDeployWorkflow: () => request(`/repos/${owner}/${repo}/actions/workflows/deploy.yml`),
-    getLatestDeployment: async () => (await request(`/repos/${owner}/${repo}/actions/workflows/deploy.yml/runs?per_page=1`)).workflow_runs?.[0],
+    getLatestDeployment: async (mainSha, workflowId) => {
+      const list = await request(`/repos/${owner}/${repo}/actions/workflows/deploy.yml/runs?per_page=10`);
+      const runs = list.workflow_runs;
+      if (!Array.isArray(runs) || !Number.isSafeInteger(list.total_count) ||
+          runs.length !== Math.min(10, list.total_count) || new Set(runs.map(r => r.id)).size !== runs.length) return null;
+      let budget = 10;
+      for (const run of runs) {
+        const prefix = `Deploy ${ROLLBACK_DEPLOY_EVENT}:`;
+        if (!isTrustedDeploymentRun(run, workflowId) || run.head_sha !== mainSha ||
+            run.event !== "repository_dispatch" || run.head_branch !== "main" ||
+            !run.display_title?.startsWith(prefix) || !SHA_PATTERN.test(run.display_title.slice(prefix.length)) ||
+            run.status !== "completed" || run.conclusion !== "failure") return run;
+        if (!Number.isSafeInteger(run.id) || run.id <= 0 || !Number.isSafeInteger(run.run_attempt) ||
+            run.run_attempt < 1 || run.run_attempt > budget) return null;
+        budget -= run.run_attempt;
+        for (let attempt = 1; attempt <= run.run_attempt; attempt++) {
+          const jobs = await paged(`/repos/${owner}/${repo}/actions/runs/${run.id}/attempts/${attempt}/jobs`, "jobs");
+          if (!deniedBeforeWrite(jobs, run, attempt)) return null;
+        }
+      }
+      return null;
+    },
     getPagesWrite: async () => {
       const path = `/repos/${owner}/${repo}/deployments`;
       // Do not filter by SHA or success. Inactive, failed or ambiguous

@@ -254,7 +254,7 @@ function productionLaneStub() {
     if (path === `${root}/actions/workflows/deploy.yml`) return fixture.deployWorkflow;
     if (path === `${root}/deployments?environment=github-pages&per_page=1`) return [fixture.pages.deployment];
     if (path === `${root}/deployments/90/statuses?per_page=1`) return [fixture.pages.status];
-    if (path === `${root}/actions/workflows/deploy.yml/runs?per_page=1`) return { workflow_runs: [fixture.latestDeploy] };
+    if (path === `${root}/actions/workflows/deploy.yml/runs?per_page=10`) return { total_count: 1, workflow_runs: [fixture.latestDeploy] };
     const url = new URL(path, "https://api.github.com");
     assert.equal(url.pathname, `${root}/actions/workflows/deploy.yml/runs`);
     assert.equal(url.searchParams.get("per_page"), "1");
@@ -293,6 +293,57 @@ function productionLaneStub() {
   ]) {
     assert.equal((await probeMainDeployment({ ...api, ...change }, repo)).reasonCode, reason);
   }
+}
+
+{
+  // A rejected rollback has no Pages effect only when every attempt is
+  // accounted for. Both the probe and the protected lane read the same jobs.
+  const f = productionLaneFixture();
+  const denied = { ...f.deployRun, id: 8002, event: "repository_dispatch", conclusion: "failure",
+    display_title: `Deploy radulator-verified-rollback-deploy:${BASE}` };
+  const jobs = (attempt) => ["authorize", "build", "deploy", "request-rollback"].map((name, i) => ({
+    id: 100 * attempt + i, name, run_id: denied.id, head_sha: MAIN, run_attempt: attempt, status: "completed",
+    conclusion: i ? "skipped" : "failure",
+    steps: i ? [] : [{ name: "Authorize immutable deployment source", conclusion: "failure" }],
+  }));
+  async function accepted(change = {}) {
+    const latest = { ...denied, ...change.latest };
+    const list = [latest, f.deployRun];
+    const api = productionLaneApi("momomojo", "Radulator", async path => {
+      assert.ok(path.endsWith("/actions/workflows/deploy.yml/runs?per_page=10"));
+      return { total_count: list.length, workflow_runs: list };
+    }, async (path, key) => {
+      assert.equal(key, "jobs");
+      const [, attempt] = path.match(/runs\/8002\/attempts\/(\d+)\/jobs$/);
+      const rows = jobs(Number(attempt));
+      change.edit?.(rows, Number(attempt));
+      return rows;
+    });
+    Object.assign(api, {
+      getRef: async branch => branch === "main" ? f.mainRef : f.developRef,
+      compare: async () => f.comparison, getDeployWorkflow: async () => f.deployWorkflow,
+      listDeployRuns: async () => list, getReleaseMarker: async () => f.marker,
+      getRunJobs: async id => { assert.equal(id, f.deployRun.id); return f.deployJobs; },
+      noActiveDeployments: async () => !change.active, getPagesWrite: async () => change.pages || f.pages,
+    });
+    const probe = await probeMainDeployment(api, f.pr.repositoryFullName);
+    const lane = evaluateProductionSingleFlight(await loadProductionSingleFlightEvidence(api, f.pr));
+    assert.equal(lane.ok, probe.ok);
+    return probe.ok;
+  }
+  assert.equal(await accepted(), true);
+  assert.equal(await accepted({ latest: { run_attempt: 2 } }), true);
+  for (const change of [
+    { active: true }, { pages: pages(denied.id) }, { latest: { head_sha: BASE } },
+    { latest: { workflow_id: 7 } }, { latest: { conclusion: "success" } },
+    { latest: { status: "in_progress" } }, { latest: { run_attempt: 2 },
+      edit: (rows, attempt) => { if (attempt === 1) rows[2].conclusion = "success"; } },
+    { edit: rows => rows.pop() }, { edit: rows => { rows[2].status = "in_progress"; } },
+    { edit: rows => { rows[0].steps[0].conclusion = "success"; } },
+    { edit: rows => { rows[2].steps = [{ name: "Deploy to GitHub Pages", conclusion: "success" }]; } },
+    { edit: rows => { rows[2].run_id = 1; } }, { edit: rows => { rows[2].run_attempt++; } },
+    { edit: rows => { rows[2].head_sha = BASE; } }, { edit: rows => { rows[2].name = "build"; } },
+  ]) assert.equal(await accepted(change), false);
 }
 
 {
