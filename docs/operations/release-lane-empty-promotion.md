@@ -40,6 +40,10 @@ git push -u origin HEAD
 
 Open the topic PR against develop with `<!-- radulator-risk: high -->` and the production deployment evidence. The trusted controller verifies both protected refs, the topic's sole parent and entire Git tree, the authorized deployment, live smoke and public release marker. Both reviewers sign that proof and all five exact CI results. Add `ready-for-gate` after green smoke. A changed head, protected base, or deployment invalidates the corresponding evidence.
 
+The merger retains the repository-wide merge queue and also holds the same non-cancelling `pages` concurrency group as the production deployment workflow. That workflow owns every Pages write, including rollback. The merge job acquires both groups before checkout and holds them through the merge and receipt checks. A dispatch only enqueues a future deployment. No workflow waits for that deployment while holding the merge lock.
+
+Alignment requires the protected merge job running the workflow revision signed as current main. It checks both refs, latest deployment and attempt, deployment activity and the uncached marker again immediately before the write. A stale workflow or changed observation blocks the request. Any future production writer must join the same queue before it can be enabled. GitHub's PR head condition alone cannot protect the production branch.
+
 The existing Actions controller makes a merge commit, verifies its parents and tree, and leaves production at the approved main revision. When a later feature lands, the normal promoter opens its full-suite production PR. Jev remains advisory.
 
 For first rollout, admit the control-only repair on main through the ordinary production gate. Update the scheduled judges' trusted collector and signer checkout to that reviewed revision and the promoter's installed script to the corresponding reviewed file. Keep both judge identities, signing keys and schedules. GitHub's existing E2E completion and PR-comment events load the gate from protected default main while develop is catching up.

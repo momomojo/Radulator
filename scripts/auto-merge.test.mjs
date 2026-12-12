@@ -413,8 +413,11 @@ console.log("approval-bound automatic merge tests passed");
   const deployRun = { ...productionLaneFixture().deployRun, run_attempt: 1 };
   const receipt = { sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }] };
   const alignment = { main: MAIN, tree, deploymentRun: deployRun.id, deploymentAttempt: 1 };
-  const runAlignment = (overrides = {}) => runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, fingerprintImpl,
+  const runAlignment = (overrides = {}, environment = {}) => runAutoMerge({
+    env: {
+      RADULATOR_AUTO_MERGE_ENABLED: "true", RADULATOR_WRITE_GROUP: "pages",
+      GITHUB_ACTIONS: "true", GITHUB_JOB: "merge", GITHUB_WORKFLOW_SHA: MAIN, ...environment,
+    }, fingerprintImpl,
     evaluateGateImpl: () => gateFixture({ risk: { alignment } }),
     api: {
       ...api, loadGateState: async () => ({ ...state, pr: alignedPr }),
@@ -422,6 +425,10 @@ console.log("approval-bound automatic merge tests passed");
         deployJobs: productionLaneFixture().deployJobs.map(job => ({ ...job, run_id: deployRun.id, run_attempt: 1, head_sha: MAIN })),
       }),
       getMergeability: async () => ({ mergeable_state: "clean", head: { sha: HEAD }, base: { sha: BASE } }),
+      getRef: async name => ({ object: { sha: name === "main" ? MAIN : BASE } }),
+      getLatestDeployment: async () => deployRun,
+      noActiveDeployments: async () => true,
+      getReleaseMarker: async () => productionLaneFixture().marker,
       getCommit: async () => receipt, ...overrides,
     },
   });
@@ -431,6 +438,22 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(calls.at(-1).payload.merge_method, "merge");
   assert.equal((await runAlignment({ getMergeability: async () => ({ mergeable_state: "behind", head: { sha: HEAD } }) }))[0].reasonCode, "ALIGNMENT_BASE_DRIFT");
   assert.equal((await runAlignment({ getMergeability: async () => ({ mergeable_state: "clean", head: { sha: HEAD }, base: { sha: MAIN } }) }))[0].reasonCode, "ALIGNMENT_BASE_DRIFT");
+  // The snapshots above stay green. Drift only becomes visible at the write boundary.
+  const writes = calls.length;
+  for (const [overrides, env] of [
+    [{ getRef: async () => ({ object: { sha: HEAD } }) }],
+    [{ getLatestDeployment: async () => ({ ...deployRun, id: deployRun.id + 1 }) }],
+    [{ getLatestDeployment: async () => ({ ...deployRun, run_attempt: 2 }) }],
+    [{ noActiveDeployments: async () => false }],
+    [{ getReleaseMarker: async () => ({ ok: false, status: 404 }) }],
+    [{}, { GITHUB_WORKFLOW_SHA: BASE }],
+    [{}, { RADULATOR_WRITE_GROUP: undefined }],
+    [{}, { GITHUB_ACTIONS: undefined }],
+  ]) {
+    const [result] = await runAlignment(overrides, env);
+    assert.equal(result.reasonCode, "ALIGNMENT_WRITE_PRECONDITION_FAILED");
+    assert.equal(calls.length, writes, "production drift must prevent the merge request");
+  }
   await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, parents: [{ sha: BASE }] }) }), /exact parents/);
   await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, tree: { sha: BASE } }) }), /deployed tree/);
 }

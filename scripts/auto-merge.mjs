@@ -164,6 +164,24 @@ function defaultApi(env) {
   return api;
 }
 
+// The Actions job holds both the repository merge queue and the Pages
+// deployment queue through the PUT. Neither the reads nor the PR head
+// precondition alone can serialize a concurrent main or rollback write.
+async function alignmentWriteReady(client, env, alignment, evidence) {
+  if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_JOB !== "merge" ||
+      env.RADULATOR_WRITE_GROUP !== "pages" || env.GITHUB_WORKFLOW_SHA !== alignment.main) return false;
+
+  const [mainRef, developRef, latestDeploy, deploymentIdle, marker] = await Promise.all([
+    client.getRef("main"), client.getRef("develop"), client.getLatestDeployment(),
+    client.noActiveDeployments(), client.getReleaseMarker(alignment.main),
+  ]);
+  const lane = evaluateProductionSingleFlight({
+    ...evidence, mainRef, developRef, latestDeploy, deploymentIdle, marker,
+  });
+  return lane.ok && lane.mainSha === alignment.main &&
+    latestDeploy?.id === alignment.deploymentRun && latestDeploy.run_attempt === alignment.deploymentAttempt;
+}
+
 export async function runAutoMerge({
   env = process.env,
   api = null,
@@ -263,6 +281,10 @@ export async function runAutoMerge({
       if (alignment && (lane.mainSha !== alignment.main || lane.deployRunId !== alignment.deploymentRun ||
           evidence.deployRun.run_attempt !== alignment.deploymentAttempt || mergeability.base?.sha !== finalState.pr.baseSha)) {
         results.push(blocked("ALIGNMENT_BASE_DRIFT", "Protected branch evidence changed before alignment."));
+        continue;
+      }
+      if (alignment && !await alignmentWriteReady(client, env, alignment, evidence)) {
+        results.push(blocked("ALIGNMENT_WRITE_PRECONDITION_FAILED", "The coordinated write requires the signed production revision and live deployment."));
         continue;
       }
     }

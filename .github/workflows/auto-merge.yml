@@ -43,10 +43,17 @@ concurrency:
 
 jobs:
   merge:
+    # Serialize with every Pages write, including rollback deployments.
+    # Acquire before the checkout and retain through the protected merge.
+    concurrency:
+      group: pages
+      queue: max
+      cancel-in-progress: false
     if: github.event_name != 'check_run' || github.event.check_run.name == 'Radulator Clinical Release Gate (exact head)'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
+      RADULATOR_WRITE_GROUP: pages
       GITHUB_TOKEN: ${{ github.token }}
       RADULATOR_AUTO_MERGE_ENABLED: ${{ vars.RADULATOR_AUTO_MERGE_ENABLED }}
       RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}

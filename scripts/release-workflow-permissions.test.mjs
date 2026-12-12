@@ -48,6 +48,14 @@ assert.equal(
 );
 assert.equal(e2e.permissions.contents, "read", "PR-controlled full-suite code keeps a read-only token");
 
+// All authorized production writers share the same non-cancelling queue.
+assert.deepEqual(deploy.concurrency, { group: "pages", queue: "max", "cancel-in-progress": false });
+assert.deepEqual(merge.jobs.merge.concurrency, deploy.concurrency);
+assert.equal(merge.jobs.merge.env.RADULATOR_WRITE_GROUP, deploy.concurrency.group);
+assert.equal(merge.concurrency.group, "radulator-auto-merge");
+assert.equal(merge.concurrency["cancel-in-progress"], false);
+assert.equal(deploy.on.repository_dispatch.types.includes("radulator-verified-rollback-deploy"), true);
+
 assert.equal(gate.jobs.evaluate.permissions.statuses, "write");
 assert.equal(
   gate.jobs["reconcile-merge"].permissions.statuses,
