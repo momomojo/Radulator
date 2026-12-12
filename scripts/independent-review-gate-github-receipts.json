@@ -84,5 +84,27 @@
         "login": "github-actions[bot]"
       }
     }
+  },
+  "pending": {
+    "source": "https://github.com/momomojo/Radulator/actions/runs/48979536099/job/150648821931",
+    "created_and_read": {
+      "id": 150648836592,
+      "name": "Isolated receipt test 357 (non-enforcing)",
+      "head_sha": "5e2d1c07c28d378f7fa3ca79964f8de0f8b2c659",
+      "html_url": "https://github.com/momomojo/Radulator/runs/150648836592",
+      "details_url": "https://github.com/momomojo/Radulator/runs/150648836592",
+      "status": "in_progress",
+      "conclusion": null,
+      "external_id": "radulator-clinical-gate/v2/pending/48979536099/357",
+      "app": {
+        "id": 15368,
+        "slug": "github-actions"
+      },
+      "output": {
+        "title": "Clinical release evaluation in progress",
+        "summary": "A fresh exact-state risk and judge evaluation is running.",
+        "text": "{\"pull_request_url\":\"https://github.com/momomojo/Radulator/pull/357\",\"head_sha\":\"5e2d1c07c28d378f7fa3ca79964f8de0f8b2c659\",\"run\":\"48979536099\",\"previous_status\":1234}"
+      }
+    }
   }
 }

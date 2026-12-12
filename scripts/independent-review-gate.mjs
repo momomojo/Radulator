@@ -885,6 +885,29 @@ export function pendingCheckPayload(repository, prNumber, headSha, runId, previo
   };
 }
 
+// Verify what the scanner can actually read, before issuing the shared
+// pending status. Never repeat the POST to repair a failed GET.
+export async function createAndVerifyPendingCheck(token, repository, payload, api = {}) {
+  const request = api.request ?? githubRequest;
+  const path = `/repos/${repository}/check-runs`;
+  const created = await request(token, path, { method: "POST", body: JSON.stringify(payload) });
+  const message = "Pending gate check failed exact publication verification.";
+  const url = `https://github.com/${repository}/runs/${created?.id}`;
+  const matches = check => positiveInteger(check?.id) && check.id === created.id && check.html_url === url &&
+    check.app?.id === PUBLISHER_APP_ID && check.app.slug === "github-actions" &&
+    check.name === REQUIRED_CONTEXT && check.head_sha === payload.head_sha &&
+    (check.details_url === url || check.details_url === payload.details_url) &&
+    check.status === "in_progress" && check.conclusion === null && check.external_id === payload.external_id &&
+    check.output?.title === payload.output.title && check.output.summary === payload.output.summary &&
+    check.output.text === payload.output.text;
+  if (!matches(created)) throw new Error(message);
+  return readAfterPublication(async () => {
+    const row = await request(token, `${path}/${created.id}`);
+    if (!matches(row)) throw new Error(message);
+    return row;
+  }, message, api.wait);
+}
+
 export function gateReceiptId(prNumber, fingerprint) {
   if (!positiveInteger(prNumber)) throw new Error("Expected a valid PR number for the gate receipt.");
   return `radulator-clinical-gate/v2/${prNumber}/${fingerprint}`;
@@ -1330,9 +1353,8 @@ async function run() {
         },
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
         listStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
-        createCheck: (headSha, previous) => githubRequest(token, `/repos/${repository}/check-runs`, {
-          method: "POST", body: JSON.stringify(pendingCheckPayload(repository, prNumber, headSha, runId, previous)),
-        }),
+        createCheck: (headSha, previous) => createAndVerifyPendingCheck(token, repository,
+          pendingCheckPayload(repository, prNumber, headSha, runId, previous)),
         completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result, prNumber),
       },
     });

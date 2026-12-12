@@ -754,6 +754,54 @@ function expectWaiting(reasonCode, options = {}) {
   // below were read from GitHub, not constructed by the payload helpers.
   const receipts = JSON.parse(await readFile(new URL("./independent-review-gate-github-receipts.json", import.meta.url)));
   const { opened, success, revoked } = receipts;
+  // The non-enforcing probe closed neutral. The create and GET responses
+  // were identical. Map only the isolated check name to the real context.
+  const captured = receipts.pending.created_and_read;
+  assert.equal(captured.name, "Isolated receipt test 357 (non-enforcing)");
+  const pending = { ...captured, name: REQUIRED_CONTEXT };
+  const payload = independentGate.pendingCheckPayload(REPOSITORY, 357, pending.head_sha, "48979536099", 1234);
+  const probe = async (created, read, delayed = false) => {
+    const methods = [];
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: 357, initial: { headSha: pending.head_sha, baseSha: BASE }, runId: 48979536099, dryRun: false,
+      runUrl: `https://github.com/${REPOSITORY}/actions/runs/48979536099`,
+      api: {
+        listStatuses: async () => [{ id: 1234, context: independentGate.ENFORCEMENT_CONTEXT }],
+        createCheck: (head, previous) => independentGate.createAndVerifyPendingCheck("test", REPOSITORY,
+          independentGate.pendingCheckPayload(REPOSITORY, 357, head, 48979536099, previous), {
+            wait: async () => {},
+            request: async (_auth, path, options) => {
+              methods.push(options?.method ?? "GET");
+              if (options) {
+                assert.equal(path, `/repos/${REPOSITORY}/check-runs`);
+                assert.deepEqual(JSON.parse(options.body), payload);
+                return created;
+              }
+              assert.equal(path, `/repos/${REPOSITORY}/check-runs/${pending.id}`);
+              if (delayed && methods.length === 2) throw Object.assign(new Error("not visible"), { status: 404 });
+              return read;
+            },
+          }),
+        publishStatus: async (_, row) => { methods.push(row.state); return { id: 1235 }; },
+        loadState: async () => { throw new Error("stop after pending"); },
+        completeAndVerify: async () => {},
+      },
+    });
+    assert.equal(independentGate.catchUpEligible(outcome, pending.head_sha, false), false);
+    return methods;
+  };
+  assert.deepEqual(await probe(pending, pending, true), ["POST", "GET", "GET", "pending"]);
+  const binding = JSON.parse(pending.output.text);
+  for (const change of [{ id: 0 }, { head_sha: HEAD }, { app: null }, { name: "unrelated" }, { status: "completed" },
+    { conclusion: "failure" }, { details_url: "unknown" }, { html_url: "other" }, { external_id: "unbound" }, { output: null },
+    ...[{ run: "1" }, { previous_status: null }, { head_sha: HEAD }, { pull_request_url: "other" }].map(part => ({
+      output: { ...pending.output, text: JSON.stringify({ ...binding, ...part }) },
+    }))]) {
+    const malformed = { ...pending, ...change };
+    assert.deepEqual(await probe(malformed, pending), ["POST"]);
+    assert.deepEqual(await probe(pending, malformed), ["POST", "GET"]);
+  }
+  console.log("GitHub pending create and GET verified", receipts.pending.source);
   const run = "48920640441";
   const headSha = "0338875e20ea1de925b34cb069a529936b7063c9";
   const summary = "Synthetic receipt only. No release authority.";
