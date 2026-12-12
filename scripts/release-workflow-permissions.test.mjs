@@ -76,6 +76,7 @@ assert.deepEqual(signal.permissions, {});
 assert.deepEqual(signal.jobs, { signal: { "runs-on": "ubuntu-latest", steps: [{ run: "true" }] } });
 assert.deepEqual(gate.on, {
   workflow_dispatch: null,
+  schedule: [{ cron: "17,47 * * * *" }],
   issue_comment: { types: ["created", "edited", "deleted"] },
   workflow_run: { workflows: [e2e.name, signal.name], types: ["completed"] },
   push: { branches: ["main"] },
@@ -131,7 +132,7 @@ assert.equal(gateJob.env.CHECK_SUITE_HEAD_SHA, "${{ github.event.workflow_run.pa
 assert.equal(gateJob.outputs.publications, "${{ steps.gate.outputs.publications || steps.guard.outputs.publications }}");
 assert.equal(handoff.needs, "evaluate");
 assert.equal(handoff.if.replace(/\s+/g, " "),
-  "needs.evaluate.result == 'success' && needs.evaluate.outputs.publications != '' && " +
+  "github.event_name != 'schedule' && needs.evaluate.result == 'success' && needs.evaluate.outputs.publications != '' && " +
   "(github.event_name != 'workflow_dispatch' || needs.evaluate.outputs.proven_sha == github.sha)");
 assert.deepEqual(handoff.with, {
   guard_only: "${{ github.event_name == 'workflow_dispatch' }}",
@@ -233,6 +234,8 @@ try {
       GITHUB_SHA: sha, GITHUB_WORKFLOW_SHA: sha, GITHUB_REF: "refs/heads/main",
     };
     if (job === "merge") {
+      assert.throws(() => assertWriterRevision("merge", { ...guardEnv, GITHUB_EVENT_NAME: "schedule" }),
+        /Scheduled revocation cannot merge/);
       guardEnv.PUBLISHED_RECEIPTS = publications;
       const retry = spawnSync(process.execPath, args, { cwd: temp, env: {
         ...guardEnv, GITHUB_RUN_ATTEMPT: "2",

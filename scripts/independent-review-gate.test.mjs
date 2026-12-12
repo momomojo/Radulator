@@ -381,6 +381,100 @@ function gateFixture(options = {}) {
 
 const TARGET = { html_url: "https://github.com/momomojo/Radulator/runs/5001" };
 
+// GitHub can suppress the PR signal on a conflicting head. A later scan may
+// invalidate only that PR's previous authorization. It never authorizes a merge.
+{
+  const passing = evaluateGate(gateFixture());
+  const runId = "45001";
+  const runUrl = `https://github.com/${REPOSITORY}/actions/runs/${runId}`;
+  function conflict({ labels = [], pull = {}, receiptPr = 99, status = {}, check = {}, onRecheck = {}, superseded = false } = {}) {
+    const original = {
+      ...checkCompletionPayload(passing, receiptPr, REPOSITORY), id: 5001, head_sha: HEAD,
+      ...TARGET, details_url: TARGET.html_url, app: { id: CI_APP_ID, slug: "github-actions" }, ...check,
+    };
+    const checks = [original];
+    const bot = { id: 41898282, login: "github-actions[bot]" };
+    const history = [{
+      ...independentGate.authorizationStatusPayload(passing, original), id: 7001, creator: bot,
+      created_at: STATUS_TIME, url: `https://api.github.com/repos/${REPOSITORY}/statuses/${HEAD}`, ...status,
+    }];
+    const raw = { number: 99, state: "open", mergeable: false, head: { sha: HEAD },
+      base: { sha: BASE, ref: "develop", repo: { full_name: REPOSITORY } },
+      labels: labels.map(name => ({ name })), ...pull };
+    let reads = 0;
+    const api = {
+      async getPull(number) {
+        assert.equal(number, raw.number);
+        return ++reads === 1 ? raw : { ...raw, ...onRecheck };
+      },
+      async listStatuses(head) {
+        assert.equal(head, HEAD);
+        return superseded && reads ? [{ ...history[0], id: 7002, state: "pending" }, ...history] : history;
+      },
+      async getCheck(id) { return checks.find(row => row.id === id); },
+      async createCheck(head, previous) {
+        assert.equal(head, HEAD);
+        assert.equal(previous, 7001);
+        const next = { id: 5002, head_sha: head, html_url: `https://github.com/${REPOSITORY}/runs/5002` };
+        checks.push(next);
+        return next;
+      },
+      async completeAndVerify(row, result) {
+        assert.equal(row.id, 5002);
+        assert.equal(result.reasonCode, "MERGE_CONFLICT");
+        return Object.assign(row, checkCompletionPayload(result, raw.number, REPOSITORY));
+      },
+      async publishStatus(head, payload) {
+        assert.equal(head, HEAD);
+        assert.notEqual(payload.state, "success");
+        const next = { ...payload, id: history[0].id + 1, creator: bot, created_at: STATUS_TIME };
+        history.unshift(next);
+        return next;
+      },
+    };
+    const scan = () => independentGate.revokeConflictedPass({ repository: REPOSITORY,
+      prNumber: raw.number, head: HEAD, runId, runUrl, api });
+    return { scan, checks, history };
+  }
+  for (const labels of [[], ["ready-for-gate", "hold"]]) {
+    const { scan, checks, history } = conflict({ labels });
+    const revoked = await scan();
+    assert.equal(revoked.error, null);
+    assert.equal(revoked.result.reasonCode, "MERGE_CONFLICT");
+    assert.equal(revoked.result.eligible, false);
+    assert.ok(!revoked.publication);
+    assert.equal(checks[1].conclusion, "failure");
+    assert.equal(history[0].target_url, checks[1].html_url);
+    assert.equal(await scan(), null);
+    assert.equal(checks.length, 2);
+    assert.deepEqual(history.map(row => row.state), ["failure", "pending", "success"]);
+  }
+  for (const options of [
+    { receiptPr: 100 }, { pull: { mergeable: true } }, { pull: { mergeable: null } },
+    { pull: { state: "closed" } }, { pull: { head: { sha: BASE } } },
+    { status: { state: "pending" } }, { status: { target_url: `https://github.com/other/project/runs/5001` } },
+    { status: { creator: { id: 11, login: "github-actions[bot]" } } },
+    { status: { creator: { id: 41898282, login: "another-user" } } },
+    { status: { description: `PASS ${"0".repeat(64)}` } }, { check: { app: { id: 11, slug: "github-actions" } } },
+    { check: { head_sha: BASE } }, { check: { external_id: `radulator-clinical-gate/v1/${passing.fingerprint}` } },
+  ]) {
+    const { scan, checks, history } = conflict(options);
+    assert.equal(await scan(), null, JSON.stringify(options));
+    assert.equal(checks.length, 1);
+    assert.equal(history.length, 1);
+  }
+  for (const change of [
+    { onRecheck: { head: { sha: BASE } } }, { onRecheck: { mergeable: true } }, { superseded: true },
+  ]) {
+    const { scan, checks, history } = conflict(change);
+    const interrupted = await scan();
+    assert.match(interrupted.error.message, /changed before revocation/);
+    assert.ok(!interrupted.publication);
+    assert.equal(checks.length, 1);
+    assert.equal(history.length, 1);
+  }
+}
+
 // A high-risk publication requires both signed roles before it can authorize a merge.
 for (const authorized of [true, false]) {
   const state = gateFixture({ files: HIGH_FILES });

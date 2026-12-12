@@ -472,6 +472,7 @@ export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain })
       body: pr.body || "",
       state: pr.state,
       draft: pr.draft,
+      conflict: pr.mergeable === false,
       headSha: pr.headSha,
       baseSha: pr.baseSha,
       baseRef: pr.baseRef,
@@ -547,6 +548,7 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
   const labels = new Set((pr.labels || []).map((label) => `${label}`.toLowerCase()));
   const hold = [...labels].find((label) => HOLD_LABELS.has(label));
   if (hold) return failure(pr.headSha, pr.baseSha, `A hold label is present (${hold}); refusing PASS.`, "HOLD_PRESENT");
+  if (pr.mergeable === false) return conflictDenial(pr);
   if (pr.draft) return waiting(pr.headSha, pr.baseSha, "PR is a draft (parked); refusing PASS until it is ready for review.", "PR_NOT_OPEN_READY");
   if (!completeFileList(pr, files)) {
     return failure(
@@ -703,6 +705,7 @@ function normalizePr(data, stateEpoch = null) {
     url: data.html_url,
     state: data.state,
     draft: data.draft,
+    mergeable: data.mergeable,
     createdAt: data.created_at,
     headSha: data.head.sha,
     baseSha: data.base.sha,
@@ -1212,6 +1215,7 @@ export async function findPullNumbers(token, owner, repo, env = process.env) {
 // let an old definition run the new writer outside its concurrency groups.
 // Local reusable workflows share the protected caller's immutable revision.
 export function assertWriterRevision(job, env) {
+  if (job === "merge" && env.GITHUB_EVENT_NAME === "schedule") throw new Error("Scheduled revocation cannot merge.");
   assertJobRevision(job, env, "refs/heads/main");
 }
 
@@ -1267,6 +1271,56 @@ export function publicationOutput(env, receipts) {
   return `publications=${value}\n`;
 }
 
+function conflictDenial(pr) {
+  return failure(pr.headSha, pr.baseSha, "Resolve the merge conflict and obtain a fresh evaluation.", "MERGE_CONFLICT");
+}
+
+// GitHub suppresses pull_request events for conflicts. This fallback only
+// revokes the current PR-bound PASS. It cannot issue a PASS or a handoff.
+export async function revokeConflictedPass({ repository, prNumber, head, runId, runUrl, api }) {
+  if (!positiveInteger(prNumber) || !sha(head)) throw new Error("Malformed open PR identity.");
+  const current = currentAuthorizationStatus(await api.listStatuses(head));
+  if (current?.context !== ENFORCEMENT_CONTEXT || current.state !== "success" ||
+      current.creator?.id !== PUBLISHER_USER_ID || current.creator.login !== "github-actions[bot]") return null;
+  const fingerprint = /^PASS ([a-f0-9]{64})$/.exec(current.description)?.[1];
+  const id = Number(current.target_url?.split("/").at(-1));
+  if (!fingerprint || !positiveInteger(id) || current.target_url !== `https://github.com/${repository}/runs/${id}`) return null;
+  const check = await api.getCheck(id);
+  if (check?.id !== id || check.app?.id !== PUBLISHER_APP_ID || check.app.slug !== "github-actions" ||
+      check.name !== REQUIRED_CONTEXT || check.status !== "completed" || check.conclusion !== "success" ||
+      !checkBindsPull(check, repository, prNumber) || !passOutputMatches(check, repository, prNumber, {
+        eligible: true, reasonCode: "PASS", conclusion: "success", headSha: head,
+        baseSha: JSON.parse(check.output.text).base_sha, fingerprint,
+      })) return null;
+  async function conflict() {
+    const pull = await api.getPull(prNumber);
+    if (pull.number !== prNumber || pull.state !== "open" || pull.base?.repo?.full_name !== repository ||
+        pull.head?.sha !== head || !sha(pull.base.sha) || pull.mergeable !== false) return null;
+    return { number: prNumber, headSha: head, baseSha: pull.base.sha };
+  }
+  const initial = await conflict();
+  if (!initial) return null;
+  return runGateForPullRequest({
+    prNumber, initial, runId, runUrl, dryRun: false,
+    api: {
+      ...api,
+      async createCheck(sha, previous) {
+        if (sha !== head || previous !== current.id || (await conflict())?.baseSha !== initial.baseSha) {
+          throw new Error("Conflict or receipt changed before revocation.");
+        }
+        return api.createCheck(sha, previous);
+      },
+      async loadState() {
+        const pr = await conflict();
+        if (pr?.baseSha !== initial.baseSha) throw new Error("Conflict changed during revocation.");
+        return { pr };
+      },
+    },
+    fingerprintImpl: state => digest(state.pr),
+    evaluateGateImpl: state => conflictDenial(state.pr),
+  });
+}
+
 async function run() {
   const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
   if (!dryRun) assertWriterRevision("evaluate", process.env);
@@ -1279,28 +1333,41 @@ async function run() {
     publicKeys: configuredPublicKeys(process.env),
   };
   const [owner, repo] = repository.split("/");
-  const prNumbers = await findPullNumbers(token, owner, repo, process.env);
+  const scheduled = process.env.GITHUB_EVENT_NAME === "schedule";
+  const root = `/repos/${repository}`;
+  const targets = scheduled
+    ? (await paged(token, `${root}/pulls?state=open`)).map(pr => ({ number: pr.number, head: pr.head?.sha }))
+    : (await findPullNumbers(token, owner, repo, process.env)).map(number => ({ number }));
   const runId = process.env.GITHUB_RUN_ID || "manual";
   const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
 
   const receipts = [];
-  for (const prNumber of prNumbers) {
-    const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
-    const outcome = await runGateForPullRequest({
-      prNumber,
-      initial,
-      runId,
-      runUrl,
-      dryRun,
-      api: {
-        loadState: () => loadGateState(token, owner, repo, prNumber, config),
-        publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
-        listStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
-        createCheck: (headSha, previous) => createAndVerifyPendingCheck(token, repository,
-          pendingCheckPayload(repository, prNumber, headSha, runId, previous)),
-        completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result, prNumber),
-      },
-    });
+  for (const { number: prNumber, head } of targets) {
+    const api = {
+      getPull: number => githubRequest(token, `${root}/pulls/${number}`),
+      getCheck: id => githubRequest(token, `${root}/check-runs/${id}`),
+      loadState: () => loadGateState(token, owner, repo, prNumber, config),
+      publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
+      listStatuses: headSha => paged(token, `${root}/commits/${headSha}/statuses`),
+      createCheck: (headSha, previous) => createAndVerifyPendingCheck(token, repository,
+        pendingCheckPayload(repository, prNumber, headSha, runId, previous)),
+      completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result, prNumber),
+    };
+    if (scheduled && dryRun) throw new Error("A scheduled revocation cannot run in dry-run mode.");
+    const options = { prNumber, runId, runUrl, api };
+    let outcome;
+    if (scheduled) {
+      try {
+        outcome = await revokeConflictedPass({ ...options, head, repository });
+      } catch (error) {
+        console.error(`Cannot reconcile PR #${prNumber}: ${error.message}`);
+        process.exitCode = 1;
+        continue;
+      }
+      if (!outcome) continue;
+    } else {
+      outcome = await runGateForPullRequest({ ...options, dryRun, initial: normalizePr(await api.getPull(prNumber)) });
+    }
     const { result } = outcome;
     const output = {
       pr: prNumber,
@@ -1324,7 +1391,7 @@ async function run() {
       console.log(JSON.stringify(output));
     }
   }
-  if (!dryRun && !process.exitCode) {
+  if (!scheduled && !dryRun && !process.exitCode) {
     await appendFile(process.env.GITHUB_OUTPUT, publicationOutput(process.env, receipts));
   }
 }

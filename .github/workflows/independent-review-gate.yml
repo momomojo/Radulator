@@ -3,6 +3,10 @@ name: Clinical Release Exact-Head Gate
 on:
   # Always proof-only, even after the normal writers have been activated.
   workflow_dispatch:
+  # PR workflows may be suppressed for merge conflicts. Revoke stale
+  # successes only, with no handoff to the merge controller.
+  schedule:
+    - cron: '17,47 * * * *'
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
@@ -82,7 +86,7 @@ jobs:
     # A skipped or interrupted publisher cannot authorize a merge, even if
     # the public check and status both turned green before readback.
     if: >-
-      needs.evaluate.result == 'success' &&
+      github.event_name != 'schedule' && needs.evaluate.result == 'success' &&
       needs.evaluate.outputs.publications != '' &&
       (github.event_name != 'workflow_dispatch' || needs.evaluate.outputs.proven_sha == github.sha)
     permissions:

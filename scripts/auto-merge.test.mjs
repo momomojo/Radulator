@@ -9,6 +9,7 @@ import {
 } from "./auto-merge.mjs";
 import { checkCompletionPayload, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
 import { probeMainDeployment, productionLaneApi } from "./auto-merge-production-lane.mjs";
+import { AUTO_DEPLOY_EVENT, deploymentSourceRef, ROLLBACK_DEPLOY_EVENT } from "./deployment-run-identity.mjs";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -329,8 +330,28 @@ function productionLaneStub() {
     const probe = await probeMainDeployment(api, f.pr.repositoryFullName);
     const lane = evaluateProductionSingleFlight(await loadProductionSingleFlightEvidence(api, f.pr));
     assert.equal(lane.ok, probe.ok);
+    if (probe.ok) assert.deepEqual([probe.deployRunId, lane.deployRunId], [f.deployRun.id, f.deployRun.id]);
     return probe.ok;
   }
+
+  // Both dispatches can name the same SHA. Only the automatic deployment
+  // title can supply the trusted run, even when the rollback is newer.
+  const sameMain = { ...denied, display_title: `Deploy ${ROLLBACK_DEPLOY_EVENT}:${MAIN}` };
+  assert.equal(deploymentSourceRef(sameMain), null);
+  assert.equal(deploymentSourceRef({ ...sameMain, display_title: `Deploy ${AUTO_DEPLOY_EVENT}:${MAIN}` }), MAIN);
+  assert.equal(await accepted({ latest: sameMain }), true);
+  assert.equal(await accepted({ latest: sameMain, pages: pages(sameMain.id, 91, 102) }), false);
+  assert.equal(await accepted({ latest: sameMain, edit: ([authorize, build, deploy]) => {
+    authorize.conclusion = "success";
+    authorize.steps[0].conclusion = "success";
+    build.conclusion = "success";
+    deploy.conclusion = "failure";
+    deploy.steps = [
+      { name: "Deploy to GitHub Pages", conclusion: "success" },
+      { name: "Verify deployed site", conclusion: "failure" },
+    ];
+  } }), false, "a rollback that wrote before its smoke failed cannot be ignored");
+
   assert.equal(await accepted(), true);
   assert.equal(await accepted({ latest: { run_attempt: 2 } }), true);
   for (const change of [
