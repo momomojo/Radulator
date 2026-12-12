@@ -75,10 +75,22 @@ async function interruptedReceipt(api, row, repoUrl, target, head, history) {
   return { owner: prNumber, retryOnly: true };
 }
 
-async function completedWriter(api, runId, url) {
+async function completedWriter(api, runId, url, legacyWait = null) {
   const run = await api.get(`/actions/runs/${runId}`);
-  return run.id === runId && run.repository?.id === api.repositoryId && run.html_url === url &&
-    run.status === "completed" && run.head_branch === "main" &&
+  if (run.id !== runId || run.repository?.id !== api.repositoryId || run.html_url !== url ||
+      run.status !== "completed") return false;
+  if (legacyWait && (run.event === "pull_request_target" || (run.event === "push" && run.head_branch === "develop"))) {
+    // Historical v1 neutral receipts only. The run's immutable SHA is
+    // authoritative, while GitHub may update the PR association's head.
+    if (run.workflow_id !== 325360961 || run.path !== ".github/workflows/independent-review-gate.yml" ||
+        run.conclusion !== "success" || run.head_repository?.id !== api.repositoryId) return false;
+    if (run.event === "push") return run.head_sha === legacyWait.base;
+    const pull = run.pull_requests?.[0];
+    return run.head_sha === legacyWait.head && run.pull_requests?.length === 1 && pull?.number === legacyWait.prNumber &&
+      pull.head?.repo?.id === api.repositoryId && pull.base?.repo?.id === api.repositoryId &&
+      Boolean(run.head_branch) && run.head_branch === pull.head.ref && ["main", "develop"].includes(pull.base.ref);
+  }
+  return run.head_branch === "main" &&
     ((run.path === `.github/workflows/${FILE}` && run.event === "schedule") ||
       (run.path === ".github/workflows/independent-review-gate.yml" && ["issue_comment", "workflow_run", "push"].includes(run.event)));
 }
@@ -162,7 +174,8 @@ async function deferralOwner(api, row, head, reason, history, prNumber) {
     const start = history.filter(s => s.context === ENFORCEMENT_CONTEXT && s.id < row.id).sort((a, b) => b.id - a.id)[0];
     const owner = start && interruptedOwner(start, repoUrl);
     if (owners.size !== 1 || !owners.has(prNumber) || owner?.number !== prNumber ||
-        start.state !== "pending" || !actionsStatus(start) || !await completedWriter(api, owner.run, start.target_url)) return false;
+        start.state !== "pending" || !actionsStatus(start) ||
+        !await completedWriter(api, owner.run, start.target_url, { prNumber, head, base: result.base_sha })) return false;
     return prNumber;
   }
   const number = linkedPull(check);

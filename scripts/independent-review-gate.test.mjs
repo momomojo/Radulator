@@ -754,6 +754,42 @@ function expectWaiting(reasonCode, options = {}) {
   // below were read from GitHub, not constructed by the payload helpers.
   const receipts = JSON.parse(await readFile(new URL("./independent-review-gate-github-receipts.json", import.meta.url)));
   const { opened, success, revoked } = receipts;
+  // Replay only the original two status rows at the time the old gate
+  // finished. The current GitHub PR association no longer has that SHA.
+  const { run: legacy, check: wait, history } = receipts.legacy_wait;
+  const id = legacy.repository.id;
+  const number = legacy.pull_requests[0].number;
+  const head = legacy.head_sha;
+  const base = JSON.parse(wait.output.text).base_sha;
+  const ready = { number, state: "open", draft: false, labels: [{ name: "ready-for-gate" }],
+    head: { sha: head, repo: { id } }, base: { sha: base, ref: "develop", repo: { id } } };
+  async function replay(run, rows = history, pass = true) {
+    return reconcileScheduled({
+      repository: REPOSITORY, repositoryId: id,
+      list: async path => path.endsWith("/status") ? rows.slice(0, 1) : rows,
+      get: async path => {
+        if (path === `/pulls/${number}`) return ready;
+        if (path === `/check-runs/${wait.id}`) return wait;
+        assert.equal(path, `/actions/runs/${legacy.id}`);
+        return run;
+      },
+      loadState: async () => ({ pr: { number, repositoryId: id, headSha: head, baseSha: base, baseRef: "develop" } }),
+      evaluate: () => ({ eligible: pass, reasonCode: pass ? "PASS" : "NEEDS_FIX",
+        conclusion: pass ? "success" : "failure", headSha: head, baseSha: base }),
+    }, number, head, () => "request fresh publication");
+  }
+  assert.equal(await replay(legacy), "request fresh publication");
+  assert.equal(await replay(legacy, history, false), null);
+  const oldPush = { ...legacy, event: "push", head_branch: "develop", head_sha: base, pull_requests: [] };
+  assert.equal(await replay(oldPush), "request fresh publication");
+  assert.equal(await replay({ ...oldPush, head_sha: HEAD }), null);
+  for (const change of [{ repository: { id: 9 } }, { head_repository: { id: 9 } }, { path: "unknown" },
+    { head_sha: HEAD }, { workflow_id: 1 }, { head_branch: "other" }, { pull_requests: [] },
+    { pull_requests: [...legacy.pull_requests, ...legacy.pull_requests] }, { conclusion: "startup_failure" },
+    { status: "in_progress" }]) assert.equal(await replay({ ...legacy, ...change }), null);
+  const another = { ...history[1], id: 1, description: history[1].description.replace("#352", "#353") };
+  assert.equal(await replay(legacy, [...history, another]), null);
+  console.log("Legacy wait migration verified", legacy.html_url);
   // The non-enforcing probe closed neutral. The create and GET responses
   // were identical. Map only the isolated check name to the real context.
   const captured = receipts.pending.created_and_read;
@@ -1884,6 +1920,11 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     history.unshift(delivered);
   }
   if (scenario === "legacy wait") {
+    writer = { event: "pull_request_target", head_branch: "previous-topic", head_sha: HEAD,
+      head_repository: { id: pr.repositoryId }, workflow_id: 325360961, conclusion: "success",
+      pull_requests: [{ number: pr.number, head: { ref: "previous-topic", repo: { id: pr.repositoryId } },
+        base: { ref: pr.baseRef, repo: { id: pr.repositoryId } } }] };
+    history[1].description = history[1].description.replace(/ check [0-9]+$/, "");
     const text = JSON.parse(check.output.text);
     delete text.pull_request_url;
     check.external_id = `radulator-clinical-gate/v1/${text.evaluation_fingerprint}`;

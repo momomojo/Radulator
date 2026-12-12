@@ -106,5 +106,82 @@
         "text": "{\"pull_request_url\":\"https://github.com/momomojo/Radulator/pull/357\",\"head_sha\":\"5e2d1c07c28d378f7fa3ca79964f8de0f8b2c659\",\"run\":\"48979536099\",\"previous_status\":1234}"
       }
     }
+  },
+  "legacy_wait": {
+    "run": {
+      "id": 46559953989,
+      "workflow_id": 325360961,
+      "html_url": "https://github.com/momomojo/Radulator/actions/runs/46559953989",
+      "head_sha": "db56269756988ea769b35417ef084d9661d00e0b",
+      "head_branch": "codex/release-recovery-guard",
+      "event": "pull_request_target",
+      "path": ".github/workflows/independent-review-gate.yml",
+      "status": "completed",
+      "conclusion": "success",
+      "repository": {
+        "id": 1027532341
+      },
+      "head_repository": {
+        "id": 1027532341
+      },
+      "pull_requests": [
+        {
+          "number": 352,
+          "head": {
+            "ref": "codex/release-recovery-guard",
+            "repo": {
+              "id": 1027532341
+            }
+          },
+          "base": {
+            "ref": "develop",
+            "repo": {
+              "id": 1027532341
+            }
+          }
+        }
+      ]
+    },
+    "check": {
+      "id": 142344624034,
+      "name": "Radulator Clinical Release Gate (exact head)",
+      "head_sha": "db56269756988ea769b35417ef084d9661d00e0b",
+      "html_url": "https://github.com/momomojo/Radulator/runs/142344624034",
+      "details_url": "https://github.com/momomojo/Radulator/runs/142344624034",
+      "status": "completed",
+      "conclusion": "neutral",
+      "external_id": "radulator-clinical-gate/v1/9123e0704370a840c51d67738116f228ff9c95470b828a35d8ea26d37f4be0df",
+      "app": {
+        "id": 15368,
+        "slug": "github-actions"
+      },
+      "output": {
+        "text": "{\"schema\":\"radulator-clinical-gate-result/v1\",\"policy_mode\":\"active\",\"reason_code\":\"PR_NOT_OPEN_READY\",\"eligible\":false,\"head_sha\":\"db56269756988ea769b35417ef084d9661d00e0b\",\"base_sha\":\"82d65322baf7f1cca848ef790601823e9c516a32\",\"risk_tier\":null,\"judge_roles\":[],\"evaluation_fingerprint\":\"9123e0704370a840c51d67738116f228ff9c95470b828a35d8ea26d37f4be0df\"}"
+      }
+    },
+    "history": [
+      {
+        "id": 60279068039,
+        "context": "Radulator Clinical Release Authorization",
+        "state": "pending",
+        "description": "PR_NOT_OPEN_READY 9123e0704370a840c51d67738116f228ff9c95470b828a35d8ea26d37f4be0df",
+        "target_url": "https://github.com/momomojo/Radulator/runs/142344624034",
+        "creator": {
+          "id": 41898282,
+          "login": "github-actions[bot]"
+        }
+      },
+      {
+        "id": 60279064551,
+        "context": "Radulator Clinical Release Authorization",
+        "state": "pending",
+        "description": "Evaluating exact state for PR #352 in run 46559953989",
+        "target_url": "https://github.com/momomojo/Radulator/actions/runs/46559953989",
+        "creator": {
+          "id": 41898282,
+          "login": "github-actions[bot]"
+        }
+      }
+    ]
   }
 }
