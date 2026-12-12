@@ -548,6 +548,8 @@ for (const authorized of [true, false]) {
   for (const reason of ["CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE"]) {
     await recoverySequence(reason, { ...base, alignment: null, reviews }, { ...base, reviews }, reason);
   }
+  await recoverySequence("lost revocation", { ...base, alignment: null, reviews }, { ...base, reviews },
+    "POST_PUBLISH_STATE_CHANGE", { ...base, reviews: [reviews[0], blocked] });
   const retried = { ...deployments[0], run_attempt: 2 };
   const retriedDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [retried],
     getLatestDeployment: async () => retried, getPagesWrite: async () => pages(54, 84, 92),
@@ -1604,7 +1606,7 @@ function verifiedChain(overrides = {}) {
   return chain;
 }
 
-async function recoverySequence(scenario, current, restored, initialReason) {
+async function recoverySequence(scenario, current, restored, initialReason, denied) {
   const { pr } = current;
   const history = [];
   const actor = { id: 41898282, login: "github-actions[bot]" };
@@ -1612,7 +1614,8 @@ async function recoverySequence(scenario, current, restored, initialReason) {
   let run = 70;
   // Lose evidence before the second snapshot or after publication. Keep
   // the head, base, CI and signed records unchanged as the proof returns.
-  let greenReads = scenario === "CONCURRENT_STATE_CHANGE" ? 1 : scenario === "POST_PUBLISH_STATE_CHANGE" ? 2 : 0;
+  let greenReads = initialReason === "CONCURRENT_STATE_CHANGE" ? 1 : initialReason === "POST_PUBLISH_STATE_CHANGE" ? 2 : 0;
+  let dropped = 0;
   const read = async () => greenReads-- > 0 ? restored : current;
   const scheduled = {
     repository: REPOSITORY, repositoryId: pr.repositoryId, evaluate: evaluateGate, loadState: read,
@@ -1647,6 +1650,10 @@ async function recoverySequence(scenario, current, restored, initialReason) {
       },
       publishStatus: async (sha, payload) => {
         assert.equal(sha, HEAD);
+        if (scenario === "lost revocation" && run === 70 && payload.state === "failure") {
+          dropped++;
+          throw new Error("failure status was not delivered");
+        }
         const terminal = run === 70 && payload.target_url === check?.html_url;
         if (terminal && scenario === "lost denial") throw new Error("status was not delivered");
         const row = { ...payload, id: history.length + 1, creator: actor };
@@ -1689,6 +1696,27 @@ async function recoverySequence(scenario, current, restored, initialReason) {
     assert.equal(await retry(), null, "a terminal denial is not a legacy wait");
     history[0] = pending;
   }
+  if (scenario === "lost revocation") {
+    assert.ok(first.error && first.publicationError);
+    assert.equal(dropped, 2);
+    assert.equal(check.conclusion, "failure");
+    assert.equal(history[0].state, "success");
+    assert.equal(history[0].target_url, check.html_url);
+    current = denied;
+    assert.equal(evaluateGate(current).reasonCode, "NEEDS_FIX");
+    assert.equal(await retry(), null);
+    current = restored;
+    const original = check.output.text;
+    const receipt = JSON.parse(original);
+    for (const invalid of [{ revoked_pass: null }, { revoked_pass: { ...receipt.revoked_pass, run: "71" } },
+      { revoked_pass: { ...receipt.revoked_pass, fingerprint: "0".repeat(64) } }, { reason_code: "NEEDS_FIX" },
+      { eligible: true }, { head_sha: BASE }, { evaluation_fingerprint: "0".repeat(64) }]) {
+      check.output.text = JSON.stringify({ ...receipt, ...invalid });
+      assert.equal(await retry(), null);
+    }
+    check.output.text = original;
+    assert.equal(history.length, count);
+  }
   if (scenario.endsWith("_STATE_CHANGE")) {
     const original = check;
     for (const invalid of [{ head_sha: BASE }, { external_id: check.external_id.replace(`/${pr.number}/`, "/101/") },
@@ -1703,6 +1731,7 @@ async function recoverySequence(scenario, current, restored, initialReason) {
     assert.equal(history.length, count);
   }
   const recovered = await retry();
+  if (scenario === "lost revocation") assert.equal(check.id, 71, "must publish a new verified check before handoff");
   assert.equal(independentGate.catchUpEligible(recovered, HEAD, false), true);
   assert.equal(independentGate.passOutputMatches(check, REPOSITORY, pr.number, recovered.result), true);
   assert.equal(history[0].target_url, check.html_url);

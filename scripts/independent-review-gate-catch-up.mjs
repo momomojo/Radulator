@@ -167,8 +167,8 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   const owner = deferred ? await deferralOwner(api, current, head, deferred, history, prNumber) : receipt?.owner;
   if (owner && owner !== prNumber) {
     if (!await recoverSibling(api, pr, owner, head)) return null;
-  } else if (deferred) {
-    if (owner !== prNumber) return null;
+  } else if (deferred || receipt?.retryOnly) {
+    if (owner !== prNumber || !ready(pr)) return null;
     const state = await api.loadState(prNumber);
     if (state.pr.number !== prNumber || state.pr.repositoryId !== api.repositoryId ||
         state.pr.headSha !== head || state.pr.baseSha !== pr.base.sha || state.pr.baseRef !== pr.base.ref) return null;
@@ -224,11 +224,21 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
     const start = history.filter(row => row.context === ENFORCEMENT_CONTEXT && row.id < current.id)
       .sort((a, b) => b.id - a.id)[0];
     const owner = start && interruptedOwner(start, repoUrl);
-    if (!owner || owner.number !== prNumber || !actionsStatus(start) || start.state !== "pending" ||
-        !checkBindsPull(check, api.repository, prNumber) ||
-        check.external_id !== `${gateReceiptId(prNumber, fingerprint)}/revoked/${owner.run}` ||
+    if (!owner || !actionsStatus(start) || start.state !== "pending" ||
+        !checkBindsPull(check, api.repository, owner.number) ||
         !await completedWriter(api, owner.run, start.target_url)) return null;
-    return { fingerprint };
+    if (check.external_id === `${gateReceiptId(owner.number, fingerprint)}/revoked/${owner.run}`) {
+      return owner.number === prNumber ? { fingerprint } : null;
+    }
+    // A verified drift check keeps its own failure ID in case the failure
+    // status was delivered. The old green status can only request a retry.
+    const result = JSON.parse(check.output.text);
+    if (result.schema !== RECORD_SCHEMA || result.policy_mode !== "active" || result.eligible !== false ||
+        result.reason_code !== "POST_PUBLISH_STATE_CHANGE" || result.head_sha !== head ||
+        !/^[a-f0-9]{40}$/.test(result.base_sha) || !/^[a-f0-9]{64}$/.test(result.evaluation_fingerprint) ||
+        check.external_id !== gateReceiptId(owner.number, result.evaluation_fingerprint) ||
+        result.revoked_pass?.fingerprint !== fingerprint || result.revoked_pass.run !== String(owner.run)) return null;
+    return { owner: owner.number, retryOnly: true };
   }
   if (check.conclusion !== "success") throw new Error(`Invalid PASS check on ${head}.`);
   // Only receipts published before PR binding may use unambiguous historical

@@ -923,6 +923,7 @@ export function checkCompletionPayload(result, prNumber, repository) {
         risk_tier: result.risk?.tier || null,
         judge_roles: result.judgeRoles || [],
         evaluation_fingerprint: result.fingerprint,
+        ...(result.revokedPass ? { revoked_pass: result.revokedPass } : {}),
         ...(result.promotionChain ? { promotion_chain: result.promotionChain } : {}),
       }),
     },
@@ -1068,6 +1069,11 @@ export async function runGateForPullRequest({
   async function completePublication(result) {
     if (!active.check || result.headSha !== active.headSha || result.baseSha !== active.baseSha) {
       throw new Error("Terminal gate publication does not match the active head/base.");
+    }
+    // The replacement check may arrive while both failure statuses are
+    // lost. Bind it to the PASS it replaced without changing its own ID.
+    if (active.pass && result.reasonCode === "POST_PUBLISH_STATE_CHANGE") {
+      result = { ...result, revokedPass: { fingerprint: active.pass, run: String(runId) } };
     }
     active.publishing = result;
     active.verifiedWait = false;
