@@ -6,8 +6,6 @@ import { readFile } from "node:fs/promises";
 import * as independentGate from "./independent-review-gate.mjs";
 import { evaluateAutoMerge, runAutoMerge } from "./auto-merge.mjs";
 import { resolveSignalPull } from "./independent-review-gate-pr-signal.mjs";
-import { loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
-import { collectCandidates } from "../ops/hermes/radulator/judge-candidates.mjs";
 
 import {
   ATTESTATION_MARKER,
@@ -30,8 +28,6 @@ import {
 import {
   GATE_CHECK_CONTEXT,
   gatePassFingerprint,
-  clearPromotionChainCache,
-  loadPromotionChain,
   PROMOTION_CHAIN_SCHEMA,
   STATE_EPOCH_EVENTS,
   STATE_EPOCH_LABELS,
@@ -413,108 +409,15 @@ for (const authorized of [true, false]) {
   assert.deepEqual(outcome.publication ?? null, authorized ? { pr: state.pr.number, check: 5001, status: 3 } : null);
 }
 
+// Test interrupted publication against a real dual-approval policy. The
+// invalid CI snapshot forces a concurrent-state refusal without a new head.
 {
-  const main = "c".repeat(40);
-  const tree = "d".repeat(40);
-  const pr = prFixture({ headRef: `release/align-develop-${main}`, headRepoFullName: REPOSITORY, changedFiles: 2 });
-  const files = [...HIGH_FILES, { filename: ".github/workflows/e2e-tests.yml", status: "modified", patch: "@@ -1 +1 @@\n-old\n+new" }]
-    .map(file => ({ ...file, additions: 1, deletions: 1, changes: 2 }));
-  const ancestor = { status: "ahead", ahead_by: 162, total_commits: 162, behind_by: 0, commits: [{ sha: main }],
-    base_commit: { sha: BASE }, merge_base_commit: { sha: BASE } };
-  const workflow = { id: 42, path: ".github/workflows/deploy.yml", state: "active" };
-  const deployments = [{ id: 54, workflow_id: workflow.id, run_attempt: 1, path: workflow.path, event: "push", head_branch: "main",
-    head_sha: main, status: "completed", conclusion: "success" }];
-  const bot = { id: 41898282, login: "github-actions[bot]" };
-  const jobUrl = (run, job) => `https://github.com/${REPOSITORY}/actions/runs/${run}/job/${job}`;
-  const pages = (run = 54, job = 82, id = 90) => ({
-    deployment: { id, creator: bot, environment: "github-pages", sha: main, ref: "main", task: "deploy" },
-    status: { state: "success", creator: bot, log_url: jobUrl(run, job), environment: "github-pages",
-      deployment_url: `https://api.github.com/repos/${REPOSITORY}/deployments/${id}`, environment_url: "https://radulator.com/" },
-  });
-  const jobs = [{ run_id: 54, run_attempt: 1, head_sha: main, id: 82, name: "deploy",
-    status: "completed", conclusion: "success", html_url: jobUrl(54, 82),
-    steps: ["Authorize immutable deployment source", "Deploy to GitHub Pages", "Verify deployed site"]
-    .map(name => ({ name, conclusion: "success" })) }];
-  const commits = { [main]: { sha: main, tree: { sha: tree } }, [HEAD]: { sha: HEAD, parents: [{ sha: main }], tree: { sha: tree } } };
-  const api = { getRef: async name => ({ object: { sha: name === "main" ? main : BASE } }), getLatestDeployment: async () => deployments[0],
-    noActiveDeployments: async () => true, getPagesWrite: async () => pages(),
-    compare: async () => ancestor, getDeployWorkflow: async () => workflow, listDeployRuns: async () => deployments,
-    getRunJobs: async (id, attempt) => { assert.equal(id, 54); assert.equal(attempt, 1); return jobs; }, getCommit: async sha => commits[sha],
-    getReleaseMarker: async () => ({ ok: true, status: 200, data: { schema: "radulator-release/v1", sha: main } }) };
-  const proof = await loadDevelopAlignment(api, pr);
-  assert.equal(proof?.main, main);
-  assert.equal(proof.deploymentId, 90);
-  const pagesApi = productionLaneApi("momomojo", "Radulator", async route => {
-    if (route === `/repos/${REPOSITORY}/deployments?environment=github-pages&per_page=1`) return [pages().deployment];
-    assert.equal(route, `/repos/${REPOSITORY}/deployments/90/statuses?per_page=1`);
-    return [pages().status];
-  });
-  assert.deepEqual(await pagesApi.getPagesWrite(), pages());
-  const base = { ...gateFixture({ pr, files }), alignment: proof, reviews: [] };
-  const policy = independentGate.validateCiPolicy(base);
-  assert.equal(policy.ok, true);
-  assert.equal(policy.risk.tier, "high");
-  assert.equal(policy.requiredCi.length, 5);
-  const exact = { ...exactState(pr, base.ci, files), risk: policy.risk };
-  const reviews = [carrier(signedRecord(PRIMARY, exact)), carrier(signedRecord(VERIFICATION, exact), 813)];
-  const auditName = "Clinical Source Audits (exact head)";
-  const requiredAudit = base.ci.evidence.find(row => row.name === auditName);
-  assert.ok(requiredAudit);
-  // A stale same-name supplemental row must never be offered to the reviewer.
-  const staleAudit = { ...requiredAudit, check_run_id: 10, workflow_run_id: 20, run_attempt: 2, head_sha: BASE };
-  const forReview = { ...base, ci: { ...base.ci, supplementalEvidence: [staleAudit] } };
-  const collectAlignment = (role, state) => collectCandidates({
-    repository: REPOSITORY, role, publicKeys: PUBLIC_KEYS,
-    api: { listOpenPrs: async () => [pr], loadGateState: async () => state },
-  });
-  const [clean] = await collectAlignment("primary", base);
-  assert.deepEqual(clean.ci.supplementalEvidence, [requiredAudit], "both reviewer lookups must work even when there are no extra jobs");
-  for (const role of ["primary", "verification"]) {
-    const [candidate] = await collectAlignment(role, { ...forReview, reviews: role === "verification" ? reviews.slice(0, 1) : [] });
-    assert.ok(candidate);
-    assert.deepEqual(candidate.ci.supplementalEvidence, [requiredAudit]);
-    assert.deepEqual(candidate.exactState.ci, base.ci.evidence);
-    assert.equal(candidate.exactState.ciSha256, digest(base.ci.evidence));
-  }
-  assert.deepEqual(forReview.ci.supplementalEvidence, [staleAudit], "the compatibility view must leave gate state untouched");
-  const missingAudit = { ...forReview.ci, evidence: forReview.ci.evidence.filter(row => row.name !== auditName) };
-  assert.deepEqual(await collectAlignment("primary", { ...forReview, ci: missingAudit }), []);
-  assert.equal(evaluateGate({ ...base, reviews: reviews.slice(0, 1) }).reasonCode, "MISSING_JUDGE_ROLE");
-  assert.equal(evaluateGate({ ...base, reviews }).reasonCode, "PASS");
-  assert.equal(evaluateGate({ ...base, reviews, ci: { ...base.ci, evidence: base.ci.evidence.slice(0, 4) } }).reasonCode, "CI_POLICY_MISMATCH");
-  assert.equal(evaluateGate({ ...base, reviews, alignment: structuredClone(proof) }).reasonCode, "PRODUCTION_ALIGNMENT_UNVERIFIED");
-  for (const alteredPr of [{ headRef: "main" }, { headRepoFullName: "fork/Radulator" }, { headSha: main }, { baseSha: main }]) {
-    assert.equal(await loadDevelopAlignment(api, { ...pr, ...alteredPr }), null);
-  }
-  for (const alteredApi of [
-    { getRef: async () => ({ object: { sha: HEAD } }) },
-    { compare: async () => ({ ...ancestor, behind_by: 1 }) },
-    { listDeployRuns: async () => [] }, { getRunJobs: async () => [] }, { getReleaseMarker: async () => null },
-    // Same main SHA and newest-created workflow. An older run completed a
-    // rerun later, so its Pages receipt supersedes the job under review.
-    { getPagesWrite: async () => pages(40, 99, 91) },
-    { getPagesWrite: async () => pages(54, 83, 91) },
-    { getPagesWrite: async () => null },
-    ...[{ state: "inactive" }, { creator: { id: 7 } }, { deployment_url: "other" }, { environment_url: "other" }]
-      .map(patch => ({ getPagesWrite: async () => ({ ...pages(), status: { ...pages().status, ...patch } }) })),
-    { getRunJobs: async () => [{ ...jobs[0], run_id: 53 }] },
-    { getRunJobs: async () => [{ ...jobs[0], run_attempt: 2 }] },
-    { getRunJobs: async () => [{ ...jobs[0], head_sha: BASE }] },
-    { getLatestDeployment: async () => ({ ...deployments[0], id: 55, display_title: "Deploy radulator-verified-rollback-deploy:older", event: "repository_dispatch" }) },
-    { getCommit: async sha => sha === HEAD ? { ...commits[HEAD], tree: { sha: BASE } } : commits[sha] },
-    { getCommit: async sha => sha === HEAD ? { ...commits[HEAD], parents: [{ sha: main }, { sha: BASE }] } : commits[sha] },
-  ]) assert.equal(await loadDevelopAlignment({ ...api, ...alteredApi }, pr), null);
-  const fresh = { ...deployments[0], id: 55 };
-  const freshDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [fresh],
-    getLatestDeployment: async () => fresh, getPagesWrite: async () => pages(fresh.id, 83, 91),
-    getRunJobs: async () => [{ ...jobs[0], id: 83, html_url: jobUrl(fresh.id, 83), run_id: fresh.id }] }, pr);
-  assert.ok(freshDeployment);
-  assert.equal(evaluateGate({ ...base, alignment: freshDeployment, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
-  const changedReceipt = await loadDevelopAlignment({ ...api, getPagesWrite: async () => pages(54, 82, 93) }, pr);
-  assert.equal(evaluateGate({ ...base, alignment: changedReceipt, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
+  const base = gateFixture({ pr: { baseRef: "main", headRef: "hotfix/example" }, files: HIGH_FILES });
+  const exact = exactState(base.pr, base.ci, base.files);
+  const reviews = [base.reviews[0], carrier(signedRecord(VERIFICATION, exact,
+    { reviewed_at: "2026-08-23T20:01:30Z" }), 813)];
   const passing = { ...base, reviews };
-  const unverified = { ...passing, alignment: null };
-  assert.equal(evaluateGate(unverified).reasonCode, "PRODUCTION_ALIGNMENT_UNVERIFIED");
+  const unverified = { ...passing, ci: { ok: false, summary: "evidence missing", evidence: [] } };
   const blocked = carrier(signedRecord(VERIFICATION, exact, { verdict: "NEEDS_FIX",
     clinical_analysis: "A clinical correction is required.", reviewed_at: "2026-08-23T20:02:00Z" }), 814);
   const denied = { ...base, reviews: [reviews[0], blocked] };
@@ -526,7 +429,7 @@ for (const authorized of [true, false]) {
     await publicationSequence(scenario, denied, passing, "EVALUATION_ERROR");
   }
   for (const scenario of ["lost denial", "denial readback"]) {
-    await publicationSequence(scenario, unverified, passing, "PRODUCTION_ALIGNMENT_UNVERIFIED");
+    await publicationSequence(scenario, unverified, passing, "CONCURRENT_STATE_CHANGE");
   }
   for (const reason of ["CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE"]) {
     await publicationSequence(reason, unverified, passing, reason);
@@ -536,45 +439,6 @@ for (const authorized of [true, false]) {
   for (const fault of ["lost start", "unreadable start", "abandoned start", "abandoned before denial"]) {
     await publicationSequence(fault, passing, passing, "PASS", denied);
   }
-  const retried = { ...deployments[0], run_attempt: 2 };
-  const retriedDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [retried],
-    getLatestDeployment: async () => retried, getPagesWrite: async () => pages(54, 84, 92),
-    getRunJobs: async () => [{ ...jobs[0], id: 84, html_url: jobUrl(54, 84), run_attempt: 2 }] }, pr);
-  assert.ok(retriedDeployment);
-  assert.equal(evaluateGate({ ...base, alignment: retriedDeployment, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
-  let latest = deployments[0];
-  const racing = { ...api, getLatestDeployment: async () => latest, getRunJobs: async (id, attempt) => {
-    assert.equal(attempt, 1); latest = { ...retried, status: "in_progress" }; return jobs;
-  } };
-  assert.equal(await loadDevelopAlignment(racing, pr), null, "an attempt started during the jobs read supersedes the old proof");
-  const activeStatuses = new Set();
-  const olderRetry = productionLaneApi("owner", "repo", async path => {
-    const url = new URL(path, "https://api.github.com");
-    assert.equal(url.pathname, "/repos/owner/repo/actions/workflows/deploy.yml/runs");
-    assert.equal(url.searchParams.get("per_page"), "1");
-    const status = url.searchParams.get("status");
-    activeStatuses.add(status);
-    return status === "in_progress" ? { total_count: 1, workflow_runs: [{ id: 40, run_attempt: 2 }] }
-      : { total_count: 0, workflow_runs: [] };
-  });
-  assert.equal(await loadDevelopAlignment({ ...api, noActiveDeployments: olderRetry.noActiveDeployments }, pr), null);
-  assert.deepEqual([...activeStatuses].sort(), ["in_progress", "pending", "queued", "requested", "waiting"]);
-  assert.equal(await productionLaneApi("owner", "repo", async () => ({})).noActiveDeployments(), false);
-  await productionLaneApi("owner", "repo", null, (path, key) => {
-    assert.equal(path, "/repos/owner/repo/actions/runs/54/attempts/1/jobs"); assert.equal(key, "jobs");
-  }).getRunJobs(54, 1);
-  const marker = (fetchImpl) => productionLaneApi("owner", "repo", null, null, fetchImpl).getReleaseMarker(main);
-  await marker(async (url, options) => {
-    assert.equal(url.origin, "https://radulator.com");
-    assert.equal(url.pathname, `/releases/${main}.json`);
-    assert.ok(url.searchParams.get("check"));
-    assert.equal(options.redirect, "error");
-    assert.equal(options.cache, "no-store");
-    assert.ok(options.signal instanceof AbortSignal);
-    return new Response(JSON.stringify({ schema: "radulator-release/v1", sha: main }));
-  }).then(result => assert.equal(result.data.sha, main));
-  assert.equal((await marker(async () => { throw new Error("redirect or timeout"); })).ok, false);
-  assert.equal((await marker(async () => new Response("invalid"))).data, null);
 }
 
 function expectBlocked(reasonCode, options = {}) {
@@ -944,9 +808,11 @@ function expectWaiting(reasonCode, options = {}) {
   await assert.rejects(publishWith(() => { throw Object.assign(new Error("unavailable"), { status: 503 }); }, exhausted),
     /failed exact readback verification/);
   assert.deepEqual(exhausted, ["PATCH", "GET", "GET", "GET", "GET"]);
-  const denied = [];
-  await assert.rejects(publishWith(() => { throw Object.assign(new Error("forbidden"), { status: 403 }); }, denied), /forbidden/);
-  assert.deepEqual(denied, ["PATCH", "GET"]);
+  for (const status of [403, 429]) {
+    const denied = [];
+    await assert.rejects(publishWith(() => { throw Object.assign(new Error("refused"), { status }); }, denied), /refused/);
+    assert.deepEqual(denied, ["PATCH", "GET"]);
+  }
 }
 
 {
@@ -1682,7 +1548,6 @@ function verifiedChain(overrides = {}) {
     D: "d".repeat(40),
     S0: "e".repeat(40),
     P: HEAD,
-    topologyVerified: true,
     entries: [
       { pr: 274, squash: "1".repeat(40), head: "2".repeat(40), tier: "high", domain: "clinical", remediation: false, urgent: false, roles: [{ role: "primary" }, { role: "verification" }] },
       { pr: 295, squash: "3".repeat(40), head: "4".repeat(40), tier: "high", domain: "clinical", remediation: true, urgent: false, roles: [{ role: "primary" }, { role: "verification" }] },
@@ -1969,65 +1834,6 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
 }
 
 {
-  const develop = "d".repeat(40);
-  const commit = { sha: develop, parents: [{ sha: BASE }] };
-  const load = async mode => {
-    clearPromotionChainCache(); // separate workflow run
-    let reads = 0;
-    const query = {
-      repository: REPOSITORY, mainSha: BASE, promotionHeadSha: HEAD, publicKeys: PUBLIC_KEYS,
-      api: {
-        paged: async () => [],
-        request: async path => {
-          if (path.endsWith(`/git/commits/${HEAD}`)) return { sha: HEAD, parents: [{ sha: BASE }, { sha: develop }] };
-          if (path.endsWith(`/git/commits/${develop}`)) {
-            reads++;
-            if (mode instanceof Response) {
-              const original = globalThis.fetch;
-              try {
-                globalThis.fetch = async () => mode.clone();
-                return await independentGate.githubRequest("test", path);
-              } finally {
-                globalThis.fetch = original;
-              }
-            }
-            return mode === "invalid" ? { ...commit, parents: [{ sha: HEAD }] } : commit;
-          }
-          return { status: "ahead", ahead_by: 1, behind_by: 0, total_commits: 1, commits: [commit],
-            base_commit: { sha: BASE }, merge_base_commit: { sha: BASE }, files: [] };
-        },
-      },
-    };
-    const result = await loadPromotionChain(query);
-    assert.equal(await loadPromotionChain(query), result);
-    assert.equal(reads, 1, "no immediate retry in a throttled or failed run");
-    return result;
-  };
-  const restored = promotionFixture({ promotionChain: await load("restored") });
-  assert.equal(restored.promotionChain.topologyVerified, true);
-  assert.equal(evaluateGate(restored).reasonCode, "PASS");
-  for (const response of [
-    new Response(null, { status: 503 }),
-    new Response(null, { status: 429 }),
-    new Response(null, { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
-    new Response(null, { status: 403, headers: { "retry-after": "60" } }),
-    new Response(JSON.stringify({ message: "You have exceeded a secondary rate limit." }), { status: 403 }),
-  ]) {
-    const state = { ...restored, promotionChain: await load(response) };
-    await publicationSequence("interrupted ancestry", state, restored, "PROMOTION_READ_UNAVAILABLE");
-  }
-  for (const denial of ["invalid",
-    new Response(JSON.stringify({ message: "Resource not accessible by integration" }),
-      { status: 403, headers: { "x-ratelimit-remaining": "10", "x-ratelimit-reset": "1797053000" } }),
-  ]) {
-    const state = { ...restored, promotionChain: await load(denial) };
-    await publicationSequence("invalid history", state, restored, "CHAIN_ALIGNMENT_UNVERIFIED");
-    if (denial === "invalid") await publicationSequence("CONCURRENT_STATE_CHANGE", state, restored, "CONCURRENT_STATE_CHANGE");
-  }
-  clearPromotionChainCache();
-}
-
-{
   const state = promotionFixture();
   const result = evaluateGate(state);
   assert.equal(result.reasonCode, "PASS");
@@ -2054,13 +1860,13 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
 
   const unverified = verifiedChain({ ok: false, reasonCode: "CHAIN_ATTESTATION_MISSING", summary: "PR #274 has no valid signed quorum." });
   const reported = evaluateGate(promotionFixture({ promotionChain: unverified }));
-  assert.equal(reported.reasonCode, "PASS", "report mode preserves full review once ancestry is verified");
+  assert.equal(reported.reasonCode, "PASS", "report mode never changes the verdict");
   assert.equal(reported.promotionChain.reasonCode, "CHAIN_ATTESTATION_MISSING");
   assert.match(checkCompletionPayload(reported, 99, REPOSITORY).output.summary, /Promotion chain \(report\): CHAIN_ATTESTATION_MISSING\./);
   assert.equal(
     reported.fingerprint,
     result.fingerprint,
-    "after ancestry is verified, report mode keeps ordinary chain results outside the full-review fingerprint",
+    "in report mode a different chain view (for example a transient load error in one process) cannot change the published fingerprint of full-review approvals",
   );
 
   const withoutChain = (() => {
@@ -2069,18 +1875,8 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     return state;
   })();
   const missing = evaluateGate(withoutChain);
-  assert.equal(missing.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED");
+  assert.equal(missing.reasonCode, "PASS");
   assert.equal(missing.promotionChain.reasonCode, "CHAIN_EVIDENCE_UNAVAILABLE", "a promotion without a loaded chain reports it as unavailable");
-  assert.equal(missing.promotionChain.topologyVerified, false);
-  for (const promotionChain of [
-    verifiedChain({ topologyVerified: false }),
-    verifiedChain({ P: "f".repeat(40) }),
-  ]) {
-    const result = evaluateGate(promotionFixture({
-      promotionChain, labels: ["ready-for-gate", "promotion", "promotion-full-review"],
-    }));
-    assert.equal(result.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", "full review needs proof for the exact promotion");
-  }
 
   const blocked = evaluateGate(promotionFixture({ promotionChain: unverified }), { promotionChainEnforcement: "enforce" });
   assert.equal(blocked.reasonCode, "PROMOTION_CHAIN_UNVERIFIED", "enforce mode refuses an unverified chain");
@@ -2089,7 +1885,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   assert.match(blocked.summary, /CHAIN_ATTESTATION_MISSING/);
   assert.equal(
     evaluateGate(withoutChain, { promotionChainEnforcement: "enforce" }).reasonCode,
-    "CHAIN_ALIGNMENT_UNVERIFIED",
+    "PROMOTION_CHAIN_UNVERIFIED",
   );
   assert.equal(
     evaluateGate(promotionFixture({ promotionChain: unverified }), { promotionChainEnforcement: "unexpected" }).reasonCode,
@@ -2220,6 +2016,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   for (const [label, promotionChain] of [
     ["the chain stops verifying", verifiedChain({ ok: false, reasonCode: "CHAIN_ATTESTATION_MISSING" })],
     ["the chain changes", verifiedChain({ integrationMergedPaths: [] })],
+    ["the chain cannot be loaded", unavailablePromotionChain({ repository: REPOSITORY, mainSha: BASE, promotionHeadSha: HEAD, error: "rate limited" })],
   ]) {
     const result = evaluateGate({ ...bound(), promotionChain }, on);
     assert.equal(result.reasonCode, "MISSING_JUDGE_ROLE", `report mode: a batch approval no longer counts when ${label}`);
@@ -2228,10 +2025,8 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   }
   const withoutChain = bound();
   delete withoutChain.promotionChain;
-  assert.equal(evaluateGate(withoutChain, on).reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", "a batch approval needs proven ancestry");
-  const unavailable = unavailablePromotionChain({ repository: REPOSITORY, mainSha: BASE, promotionHeadSha: HEAD, error: "rate limited" });
-  assert.equal(evaluateGate({ ...bound(), promotionChain: unavailable }, on).reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED");
-  // Once ancestry is proven, full review can accept an ordinary chain failure.
+  assert.equal(evaluateGate(withoutChain, on).reasonCode, "MISSING_JUDGE_ROLE", "a batch approval needs a loaded chain");
+  // A full review never relied on the chain.
   const unverified = verifiedChain({ ok: false, reasonCode: "CHAIN_TREE_MISMATCH" });
   const fullReview = bound({ review: { mode: "full", promotion_chain_sha256: unverified.digest }, promotionChain: unverified });
   assert.equal(evaluateGate(fullReview, on).reasonCode, "PASS", "a full-review approval counts whatever the chain");
@@ -2270,7 +2065,6 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   });
   const routes = new Map([
     [`/repos/${REPOSITORY}/pulls/310`, pullBody(310, "main", PROMOTION_HEAD_REF, promotionHead, mainHead)],
-    [`/repos/${REPOSITORY}/git/ref/heads/develop`, { ref: "refs/heads/develop", object: { type: "commit", sha: developHead } }],
     [`/repos/${REPOSITORY}/pulls/311`, pullBody(311, "develop", "feature/x", developHead, mainHead)],
   ]);
   const originalFetch = globalThis.fetch;
@@ -2293,7 +2087,6 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     assert.equal(first.promotionChain.reasonCode, "CHAIN_EVIDENCE_UNAVAILABLE", "an unreadable promotion head is reported, not thrown");
     assert.equal(first.promotionChain.P, promotionHead);
     assert.equal(second.promotionChain, first.promotionChain, "the chain is memoized for the process");
-    assert.equal(calls.filter(path => path.endsWith("/git/ref/heads/develop")).length, 2, "reread the protected ref");
     assert.equal(calls.filter((path) => path === `/repos/${REPOSITORY}/git/commits/${promotionHead}`).length, 1);
     assert.equal(gateStateFingerprint(first), gateStateFingerprint(second), "memoization keeps before/after fingerprints equal");
     const develop = await independentGate.loadGateState("token", "momomojo", "Radulator", 311, config);

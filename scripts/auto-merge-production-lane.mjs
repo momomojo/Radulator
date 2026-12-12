@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { loadDevelopHistory } from "./promotion-chain.mjs";
 import {
   DEPLOY_WORKFLOW_PATH,
   deploymentSourceRef,
@@ -13,12 +12,7 @@ import {
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const RELEASE_MARKER_SCHEMA = "radulator-release/v1";
 const PRODUCTION_BASE_URL = "https://radulator.com";
-const alignmentProofs = new WeakSet();
 const ACTIVE_WORKFLOW_STATUSES = ["requested", "waiting", "pending", "queued", "in_progress"];
-
-export function isDevelopAlignment(pr) {
-  return pr?.baseRef === "develop" && /^release\/align-develop-[0-9a-f]{40}$/.test(pr.headRef || "");
-}
 
 function blocked(reasonCode, summary) {
   return { ok: false, reasonCode, summary };
@@ -49,7 +43,7 @@ function matchesPagesWrite(repository, pages, run, jobs, mainSha) {
 }
 
 export function evaluateProductionSingleFlight(evidence) {
-  const { pr, mainRef, developRef, comparison, developCommit, commonCommit, history } = evidence;
+  const { pr, mainRef, developRef, comparison } = evidence;
   const mainSha = mainRef?.object?.sha;
   const developSha = developRef?.object?.sha;
   if (!SHA_PATTERN.test(mainSha || "") || !SHA_PATTERN.test(developSha || "")) {
@@ -69,30 +63,7 @@ export function evaluateProductionSingleFlight(evidence) {
       (ahead > 0 && comparison.commits?.at(-1)?.sha !== mainSha)) {
     return blocked("DEVELOP_COMPARISON_UNVERIFIED", "Develop comparison does not bind the current protected refs.");
   }
-  const containedByHistory = behind === 0;
-  const commonTree = common.commit?.tree?.sha;
-  if (!containedByHistory && (
-      developCommit?.sha !== developSha || !SHA_PATTERN.test(developCommit.tree?.sha || "") ||
-      comparison.base_commit.commit?.tree?.sha !== developCommit.tree.sha ||
-      commonCommit?.sha !== common.sha || !SHA_PATTERN.test(commonTree || "") || commonCommit.tree?.sha !== commonTree)) {
-    return blocked("DEVELOP_COMPARISON_UNVERIFIED", "Both develop and the common ancestor require matching Git trees.");
-  }
-  const treeOnly = !containedByHistory && developCommit.tree.sha === commonTree;
-  if (treeOnly) {
-    const aligned = history?.reasonCode === "NOTHING_TO_RELEASE" && history.counts?.commits === 2 &&
-      history.alignment?.merge === developSha;
-    // The promoter suppresses empty diffs, including a signed feature followed
-    // by its signed revert. Require proof of *every* intervening squash.
-    const netZero = history?.ok === true && history.reasonCode === "CHAIN_VERIFIED" &&
-      history.entries?.at(-1)?.squash === developSha && history.entries.at(-1).tree === commonTree;
-    if (!(aligned || netZero) || !history.topologyVerified || history.repository !== pr.repositoryFullName ||
-        history.M !== mainSha || history.D !== developSha || history.S0 !== comparison.merge_base_commit.sha ||
-        history.counts.commits !== comparison.behind_by ||
-        (history.alignment && (history.alignment.main !== history.S0 || history.alignment.tree !== commonTree))) {
-      return blocked("DEVELOP_ALIGNMENT_UNVERIFIED", "An unchanged develop tree requires verified signed history.");
-    }
-  }
-  const developReleased = containedByHistory || treeOnly;
+  const developReleased = behind === 0;
   const releaseRemediation = (pr.labels || []).includes("release-remediation");
   if (!developReleased && !releaseRemediation) {
     return blocked(
@@ -195,15 +166,12 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
       comparison: null, deployRun: null, deployJobs: [], marker: null,
     };
   }
-  const [{ comparison, developCommit, commonCommit }, attempt] = await Promise.all([
-    loadDevelopComparison(api, developSha, mainSha),
+  const [comparison, attempt] = await Promise.all([
+    api.compare(developSha, mainSha),
     loadDeploymentAttempt(api, mainSha, deployWorkflow),
   ]);
-  const history = developCommit?.sha === developSha && SHA_PATTERN.test(developCommit.tree?.sha || "") &&
-    developCommit.tree.sha === comparison?.merge_base_commit?.commit?.tree?.sha
-    ? await api.getDevelopHistory(mainSha, developSha) : null;
   return {
-    pr, mainRef, developRef, comparison, developCommit, commonCommit, history,
+    pr, mainRef, developRef, comparison,
     deployWorkflow, ...attempt, ...await loadDeploymentActivity(api),
   };
 }
@@ -222,17 +190,6 @@ async function loadDeploymentAttempt(api, mainSha, deployWorkflow) {
   return { deployRun, deployJobs, marker };
 }
 
-async function loadDevelopComparison(api, developSha, mainSha) {
-  const comparison = await api.compare(developSha, mainSha);
-  const needsTrees = ["behind", "diverged"].includes(comparison?.status);
-  const common = comparison?.merge_base_commit?.sha;
-  const [developCommit, commonCommit] = await Promise.all([
-    needsTrees ? api.getCommit(developSha) : null,
-    needsTrees && SHA_PATTERN.test(common || "") ? api.getCommit(common) : null,
-  ]);
-  return { comparison, developCommit, commonCommit };
-}
-
 async function loadDeploymentActivity(api) {
   // A rerun keeps its original creation date and can be active behind the
   // newest-created run. Read both views after collecting the attempt's jobs.
@@ -242,41 +199,8 @@ async function loadDeploymentActivity(api) {
   return { latestDeploy, deploymentIdle, pages };
 }
 
-export async function loadDevelopAlignment(api, pr) {
-  if (!isDevelopAlignment(pr) || !pr.repositoryFullName || pr.repositoryFullName !== pr.headRepoFullName) return null;
-  const evidence = await loadProductionSingleFlightEvidence(api, pr);
-  const lane = evaluateProductionSingleFlight(evidence);
-  const { comparison } = evidence;
-  if (!lane.ok || evidence.deployRun?.conclusion !== "success" || !Number.isSafeInteger(lane.deployRunId) || lane.deployRunId <= 0 ||
-      comparison?.status !== "ahead" || comparison.behind_by !== 0 || !Number.isSafeInteger(comparison.ahead_by) ||
-      comparison.ahead_by < 1 || comparison.merge_base_commit?.sha !== pr.baseSha ||
-      pr.headRef !== `release/align-develop-${lane.mainSha}` || pr.headSha === lane.mainSha) return null;
-  const [topic, production] = await Promise.all([api.getCommit(pr.headSha), api.getCommit(lane.mainSha)]);
-  if (topic?.sha !== pr.headSha || topic.parents?.length !== 1 || topic.parents[0]?.sha !== lane.mainSha ||
-      production?.sha !== lane.mainSha || !SHA_PATTERN.test(production.tree?.sha || "") ||
-      topic.tree?.sha !== production.tree.sha) return null;
-  const proof = Object.freeze({
-    repository: pr.repositoryFullName, pr: pr.number, head: pr.headSha, base: pr.baseSha,
-    main: lane.mainSha, tree: production.tree.sha, deploymentId: evidence.pages.deployment.id,
-    deploymentRun: lane.deployRunId, deploymentAttempt: evidence.deployRun.run_attempt,
-  });
-  alignmentProofs.add(proof);
-  return proof;
-}
-
-export function alignmentMatches(pr, proof) {
-  return alignmentProofs.has(proof) && isDevelopAlignment(pr) &&
-    proof.repository === pr.repositoryFullName && proof.repository === pr.headRepoFullName &&
-    proof.pr === pr.number && proof.base === pr.baseSha && proof.head === pr.headSha &&
-    pr.headRef === `release/align-develop-${proof.main}`;
-}
-
-export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch, publicKeys = {}) {
+export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch) {
   return {
-    getDevelopHistory: (mainSha, developSha) => loadDevelopHistory({
-      api: { request, paged }, repository: `${owner}/${repo}`, mainSha, developSha, publicKeys,
-    }),
-    getCommit: (sha) => request(`/repos/${owner}/${repo}/git/commits/${sha}`),
     getRef: (branch) => request(`/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`),
     compare: (baseSha, headSha) => request(`/repos/${owner}/${repo}/compare/${baseSha}...${headSha}`),
     getDeployWorkflow: () => request(`/repos/${owner}/${repo}/actions/workflows/deploy.yml`),
@@ -300,7 +224,7 @@ export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch
       "workflow_runs",
     ),
     getRunJobs: (runId, attempt) => paged(
-      `/repos/${owner}/${repo}/actions/runs/${runId}${attempt === undefined ? "" : `/attempts/${attempt}`}/jobs`, "jobs"),
+      `/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs`, "jobs"),
     getReleaseMarker: async (sha) => {
       try {
         const url = new URL(`/releases/${sha}.json`, PRODUCTION_BASE_URL);

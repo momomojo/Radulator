@@ -3,10 +3,8 @@ import { execFileSync } from "node:child_process";
 import { appendFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
-import { alignmentMatches, isDevelopAlignment, loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
 
 import {
-  alignmentBinding,
   checkBindsPull,
   currentAuthorizationStatus,
   gateReceiptId,
@@ -22,7 +20,6 @@ import {
   promotionExactStateReview,
   summarizePromotionChain,
   temporaryReadError,
-  unavailablePromotionChain,
 } from "./promotion-chain.mjs";
 import {
   classifyRisk,
@@ -150,7 +147,6 @@ export function requiredCiForBase(baseRef) {
 }
 
 export function requiredCiForPullRequest(pr, files) {
-  if (isDevelopAlignment(pr)) return [...requiredCiForBase("main"), "Hermes Release Control Tests", "Clinical Source Audits (exact head)"];
   const required = requiredCiForBase(pr?.baseRef);
   if (pr?.baseRef !== "develop") return required;
   if (!Array.isArray(files) || files.length === 0) return required;
@@ -159,7 +155,7 @@ export function requiredCiForPullRequest(pr, files) {
     : required;
 }
 
-export function validateCiPolicy({ pr, files, requiredCi, ci, alignment }) {
+export function validateCiPolicy({ pr, files, requiredCi, ci }) {
   let risk;
   let policyRequiredCi;
   try {
@@ -174,13 +170,7 @@ export function validateCiPolicy({ pr, files, requiredCi, ci, alignment }) {
       requiredCi: [],
     };
   }
-  if (isDevelopAlignment(pr)) {
-    if (!alignmentMatches(pr, alignment)) return {
-      ok: false, reasonCode: "PRODUCTION_ALIGNMENT_UNVERIFIED", risk, requiredCi: policyRequiredCi,
-      summary: "Develop alignment requires an unchanged tree from the exact live main and a strictly contained develop base.",
-    };
-    risk = { ...risk, tier: "high", alignment };
-  } else if (
+  if (
     risk.reasonCodes.includes("RELEASE_CONTROL_CHANGE") &&
     risk.reasonCodes.some((code) => code.startsWith("CLINICAL_"))
   ) {
@@ -472,7 +462,7 @@ function newestRequiredRecords(records, roles, state, publicKeys) {
   return selected;
 }
 
-export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain, alignment }) {
+export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain }) {
   return digest({
     pr: {
       repositoryId: pr.repositoryId,
@@ -492,7 +482,6 @@ export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain, a
       labelsDigest: pr.labelsDigest,
     },
     promotionChain: promotionChain?.digest ?? null,
-    ...(alignment && { alignment }),
     ci,
     files: (files || []).map((file) => ({
       filename: file.filename,
@@ -548,7 +537,7 @@ export function evaluateGate(state, {
   return isPromotionPr(state?.pr) ? withPromotionChain(result, state.promotionChain, promotionChainEnforcement) : result;
 }
 
-function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain, alignment }, promotionChainEnforcement, promotionBatchReview) {
+function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain }, promotionChainEnforcement, promotionBatchReview) {
   if (!pr || !positiveInteger(pr.repositoryId) || !positiveInteger(pr.number) || !sha(pr.headSha) || !sha(pr.baseSha)) {
     return failure(pr?.headSha || "", pr?.baseSha || "", "Malformed PR/repository identity or head/base SHA; refusing PASS.", "MALFORMED_PR");
   }
@@ -573,25 +562,12 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
 
   if (!labels.has("ready-for-gate")) return waiting(pr.headSha, pr.baseSha, "ready-for-gate is absent.", "READY_LABEL_MISSING");
 
-  const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci, alignment });
+  const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci });
   if (!ciPolicy.ok) {
     const blocked = ciPolicy.pending === true ? waiting : failure;
     return blocked(pr.headSha, pr.baseSha, ciPolicy.summary, ciPolicy.reasonCode, ciPolicy.risk ? { risk: ciPolicy.risk } : {});
   }
   const risk = ciPolicy.risk;
-  // Even in report mode, full review requires proof of the exact ancestry
-  // and a signed production receipt for any alignment found there.
-  if (isPromotionPr(pr) && (promotionChain?.topologyVerified !== true ||
-      promotionChain.reasonCode === "CHAIN_ALIGNMENT_UNVERIFIED" || promotionChain.repository !== pr.repositoryFullName ||
-      promotionChain.M !== pr.baseSha || promotionChain.P !== pr.headSha)) {
-    if (promotionChain?.readInterrupted && promotionChain.reasonCode === "CHAIN_EVIDENCE_UNAVAILABLE" &&
-        promotionChain.repository === pr.repositoryFullName && promotionChain.M === pr.baseSha && promotionChain.P === pr.headSha) {
-      return waiting(pr.headSha, pr.baseSha, "A GitHub read interrupted ancestry verification. Fresh evidence is required.",
-        "PROMOTION_READ_UNAVAILABLE", { risk });
-    }
-    return failure(pr.headSha, pr.baseSha, "The exact develop ancestry and any required alignment receipt could not be verified.",
-      "CHAIN_ALIGNMENT_UNVERIFIED", { risk });
-  }
   if (
     promotionChainEnforced(promotionChainEnforcement) && isPromotionPr(pr) &&
     promotionChain?.ok !== true && !labels.has(LABEL_FULL_REVIEW)
@@ -648,18 +624,8 @@ export async function githubRequest(token, path, options = {}) {
     },
   });
   if (!response.ok) {
-    const body = await response.text();
-    const error = new Error(`${options.method || "GET"} ${path} failed: ${response.status} ${body}`);
+    const error = new Error(`${options.method || "GET"} ${path} failed: ${response.status} ${await response.text()}`);
     error.status = response.status;
-    if (response.status === 403) {
-      // Only explicit GitHub throttling signals qualify. A plain forbidden
-      // response or an ordinary reset timestamp is not a rate-limit receipt.
-      let message;
-      try { message = JSON.parse(body)?.message; } catch { /* no structured reason */ }
-      error.rateLimited = response.headers?.get("x-ratelimit-remaining") === "0" ||
-        /^\d+$/.test(response.headers?.get("retry-after") || "") ||
-        /^(?:API rate limit exceeded\b|You have exceeded (?:a |the )?(?:secondary )?rate limit\b)/i.test(message || "");
-    }
     throw error;
   }
   return response.status === 204 ? null : response.json();
@@ -777,58 +743,16 @@ function normalizeFile(file) {
   };
 }
 
-// A signed remediation can supersede a ready promotion without changing
-// that PR, even when no replacement is needed. Never cache the live ref.
-export async function loadCurrentPromotionChain(options) {
-  const readDevelop = async () => {
-    const ref = await options.api.request(`/repos/${options.repository}/git/ref/heads/develop`);
-    if (ref?.ref !== "refs/heads/develop" || ref.object?.type !== "commit" || !sha(ref.object.sha)) {
-      throw new Error("Invalid protected develop ref.");
-    }
-    return ref.object.sha;
-  };
-  try {
-    const developSha = await readDevelop();
-    const chain = await loadPromotionChain({ ...options, developSha });
-    if (chain.topologyVerified && await readDevelop() !== developSha) {
-      throw new Error("Protected develop moved during promotion verification.");
-    }
-    return chain;
-  } catch (error) {
-    return unavailablePromotionChain({ ...options, error });
-  }
-}
-
 export async function loadGateState(token, owner, repo, prNumber, config) {
-  const readPr = async () => normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
-  const basePr = await readPr();
-  // Read deployment and historical receipts before current signatures.
-  // A judge can withdraw a comment without changing the PR or either tip.
-  let alignment, promotionChain;
-  if (isDevelopAlignment(basePr)) {
-    alignment = await loadDevelopAlignment(productionLaneApi(owner, repo,
-      (path) => githubRequest(token, path), (path, key) => paged(token, path, key)), basePr);
-  } else if (isPromotionPr(basePr)) {
-    promotionChain = await loadCurrentPromotionChain({
-      api: {
-        request: (path) => githubRequest(token, path),
-        paged: (path, key = null) => paged(token, path, key),
-      },
-      repository: `${owner}/${repo}`,
-      mainSha: basePr.baseSha,
-      promotionHeadSha: basePr.headSha,
-      publicKeys: config.publicKeys,
-    });
-  }
-  const [comments, timeline, workflowRuns, checkRuns, files, refreshed] = await Promise.all([
+  const prData = await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`);
+  const basePr = normalizePr(prData);
+  const [comments, timeline, workflowRuns, checkRuns, files] = await Promise.all([
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/comments`),
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/timeline`),
     paged(token, `/repos/${owner}/${repo}/actions/workflows/${E2E_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${basePr.headSha}`, "workflow_runs"),
     paged(token, checkRunsPath(owner, repo, basePr.headSha), "check_runs"),
     paged(token, `/repos/${owner}/${repo}/pulls/${prNumber}/files`),
-    isDevelopAlignment(basePr) || isPromotionPr(basePr) ? readPr() : basePr,
   ]);
-  if (digest(refreshed) !== digest(basePr)) throw new Error("PR changed during release verification.");
   const stateEpoch = deriveStateEpoch(timeline, basePr.createdAt);
   const pr = { ...basePr, stateEpoch };
   const normalizedFiles = files.map(normalizeFile);
@@ -863,8 +787,20 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
     reviews: comments.map(normalizeComment),
     publicKeys: config.publicKeys,
   };
-  if (isDevelopAlignment(pr)) state.alignment = alignment;
-  if (isPromotionPr(pr)) state.promotionChain = promotionChain;
+  if (isPromotionPr(pr)) {
+    // Memoized per process: the before/after/post loads of one run see the same chain. A loading
+    // error becomes a not-ok chain (CHAIN_EVIDENCE_UNAVAILABLE), never an evaluation error.
+    state.promotionChain = await loadPromotionChain({
+      api: {
+        request: (path) => githubRequest(token, path),
+        paged: (path, key = null) => paged(token, path, key),
+      },
+      repository: `${owner}/${repo}`,
+      mainSha: pr.baseSha,
+      promotionHeadSha: pr.headSha,
+      publicKeys: config.publicKeys,
+    });
+  }
   return state;
 }
 
@@ -927,8 +863,7 @@ export function checkCompletionPayload(result, prNumber, repository) {
       title: result.eligible
         ? "Clinical release gate passed"
         : result.conclusion === "neutral" ? "Clinical release gate waiting" : "Clinical release gate blocked",
-      summary: result.promotionChain?.enforcement === "report" &&
-        !["CHAIN_ALIGNMENT_UNVERIFIED", "PROMOTION_READ_UNAVAILABLE"].includes(result.reasonCode)
+      summary: result.promotionChain?.enforcement === "report"
         ? `${result.summary}\n\n${promotionChainLine(result.promotionChain)} Report only: it does not change this verdict.`
         : result.summary,
       text: JSON.stringify({
@@ -1030,8 +965,8 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
 
 // These failed receipts can wake a fresh signed evaluation. They cannot
 // authorize a merge or stand in for a clinical decision.
-export const recoverableFailures = Object.freeze([
-  "PRODUCTION_ALIGNMENT_UNVERIFIED", "CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE",
+const recoverableFailures = Object.freeze([
+  "CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE",
 ]);
 
 export class InsufficientStatusCapacity extends Error {}
@@ -1316,7 +1251,7 @@ export function readPublications(env) {
   }
   if (!/^[1-9]\d*$/.test(env.GITHUB_RUN_ID) || !/^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT) ||
       data?.run !== env.GITHUB_RUN_ID || data.attempt !== env.GITHUB_RUN_ATTEMPT ||
-      (data.binding !== undefined && !/^[a-f0-9]{64}$/.test(data.binding)) ||
+      Object.keys(data).length !== 3 ||
       !Array.isArray(data.receipts) || !data.receipts.every(row =>
         positiveInteger(row?.pr) && positiveInteger(row.check) && positiveInteger(row.status)) ||
       ["pr", "check", "status"].some(key => new Set(data.receipts.map(row => row[key])).size !== data.receipts.length)) {
@@ -1325,8 +1260,8 @@ export function readPublications(env) {
   return data.receipts;
 }
 
-export function publicationOutput(env, receipts, binding) {
-  const value = JSON.stringify({ run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, receipts, binding });
+export function publicationOutput(env, receipts) {
+  const value = JSON.stringify({ run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, receipts });
   readPublications({ ...env, PUBLISHED_RECEIPTS: value });
   return `publications=${value}\n`;
 }
@@ -1348,8 +1283,6 @@ async function run() {
   const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
 
   const receipts = [];
-  let binding;
-  let alignmentReceipt;
   for (const prNumber of prNumbers) {
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
     const outcome = await runGateForPullRequest({
@@ -1386,23 +1319,12 @@ async function run() {
       }));
       process.exitCode = 1;
     } else {
-      if (outcome.publication) {
-        if (result.risk?.alignment) {
-          if (binding) throw new Error("Only one alignment may enter the merge queue.");
-          alignmentReceipt = outcome.publication;
-          binding = alignmentBinding(result.risk.alignment, result.fingerprint, outcome.publication,
-            runId, process.env.GITHUB_RUN_ATTEMPT);
-        } else {
-          receipts.push(outcome.publication);
-        }
-      }
+      if (outcome.publication) receipts.push(outcome.publication);
       console.log(JSON.stringify(output));
     }
   }
   if (!dryRun && !process.exitCode) {
-    // No unrelated merge can fail this job after it records an alignment.
-    if (alignmentReceipt) receipts.push(alignmentReceipt);
-    await appendFile(process.env.GITHUB_OUTPUT, publicationOutput(process.env, receipts, binding));
+    await appendFile(process.env.GITHUB_OUTPUT, publicationOutput(process.env, receipts));
   }
 }
 

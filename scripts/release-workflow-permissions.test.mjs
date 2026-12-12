@@ -142,11 +142,7 @@ assert.deepEqual(merge.on.workflow_call.inputs, {
   publications: { type: "string", required: true },
 });
 assert.equal(merge.jobs.merge.env.PUBLISHED_RECEIPTS, "${{ inputs.publications }}");
-assert.deepEqual(merge.jobs.merge.steps.at(-2), {
-  name: "Verify alignment handoff ${{ fromJSON(inputs.publications).binding }}",
-  if: "${{ !inputs.guard_only && fromJSON(inputs.publications).binding != '' }}",
-  run: "node scripts/auto-merge.mjs --verify-alignment",
-});
+assert.equal(merge.jobs.merge.steps.at(-1).name, "Re-evaluate and merge exact authorized head");
 for (const selector of ["PR_NUMBER", "BASE_REF", "CHECK_SUITE_HEAD_SHA"]) {
   assert.equal(merge.jobs.merge.env[selector], undefined, "only the gate resolves PRs");
 }
@@ -260,10 +256,7 @@ try {
     assert.equal(stagedProof.refused, older);
     if (job === "evaluate") {
       stagedPublications = (await readFile(staged.GITHUB_OUTPUT, "utf8")).trim().split("publications=")[1];
-      assert.deepEqual(JSON.parse(stagedPublications), { ...envelope, binding: "a".repeat(64) });
-    } else {
-      assert.equal(writer.steps.at(-1).name, "Re-evaluate and merge exact authorized head" +
-        "${{ fromJSON(inputs.publications).binding && format(' {0}', fromJSON(inputs.publications).binding) || '' }}");
+      assert.deepEqual(JSON.parse(stagedPublications), envelope);
     }
     const proof = execFileSync(process.execPath, args, { cwd: temp, encoding: "utf8", env: guardEnv });
     assert.equal(JSON.parse(proof).refused, older);
