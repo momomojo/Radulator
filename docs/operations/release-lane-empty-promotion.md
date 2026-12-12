@@ -44,6 +44,14 @@ Leave the repository variable `RADULATOR_CUTOVER_357` absent through the deploym
 
 A public green status can appear while GitHub readback is still in progress. Only a successful protected evaluation can pass the verified PR, check and status IDs to its nested merge job. That job requires the same run and attempt. It compares both IDs during preflight and again against the latest receipts before merge. A failed publisher blocks the whole handoff. Rerunning just the merger cannot reuse the previous attempt. In proof mode the two jobs pass a verified empty list and skip both release commands.
 
+### Recover after an older deployment runs again
+
+A rerun keeps the original run’s creation time. If an older run deploys after a newer run for the same main SHA, the controller intentionally returns `PAGES_WRITE_UNVERIFIED`. Matching code and a green smoke check alone cannot resolve conflicting deployment identities.
+
+1. Compare the current main ref, the latest-created `deploy.yml` run and its attempt-specific jobs with the active Pages deployment and status log URL. Confirm both runs were trusted deployments of the **same** current main, the original signed PR is merged, both authorized and passed smoke, Pages is idle, and the protected ref and [live marker](https://radulator.com/) agree. Check the marker at `/releases/<main-sha>.json` without caching. Stop for rollback, a different SHA, an unknown writer, any active run or missing evidence.
+2. An authorized operator may [rerun the entire latest-created deployment](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) once with `gh run rerun RUN_ID`. Use the verified automatic merge dispatch that rechecks current main and its merged PR. Never rerun just one job or the older writer. If unavailable or outside the rerun window, retain the hold for a new reviewed release.
+3. Require successful authorization, deployment and smoke in the new attempt, the new job URL in the active Pages status, the original main still current and the matching uncached marker. Confirm the Pages queue is idle and recheck the PR below. The rehearsal probe and admission check enforce the same evidence. A stale job URL, unauthorized writer or failed recovery leaves admission closed.
+
 ### Recheck a single interrupted PR
 
 This version is event-driven. It has no scheduled repair. After cutover and after a controller merge to develop, check open PRs against their new base and inspect any recent closures with a retained PASS. Multiple PRs can share one commit. Verify the PR in the check identifier and output. Stop on ambiguous ownership. Never replay a closed PR over an open sibling. [GitHub can suppress events caused by the workflow token](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). A stale status can remain visible after a missed event. The merge controller checks live state again and refuses it.

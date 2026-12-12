@@ -105,11 +105,11 @@ function decisionFixture(overrides = {}) {
 }
 
 const creator = { id: ACTIONS_BOT_ID, login: "github-actions[bot]" };
-const pages = (run = 8001, id = 90) => ({
+const pages = (run = 8001, id = 90, job = 71) => ({
   deployment: { id, environment: "github-pages", creator, task: "deploy", sha: MAIN, ref: "main" },
   status: { creator, environment: "github-pages", state: "success", environment_url: "https://radulator.com/",
     deployment_url: `https://api.github.com/repos/${prFixture().repositoryFullName}/deployments/${id}`,
-    log_url: `https://github.com/${prFixture().repositoryFullName}/actions/runs/${run}/job/71` },
+    log_url: `https://github.com/${prFixture().repositoryFullName}/actions/runs/${run}/job/${job}` },
 });
 
 function productionLaneFixture(overrides = {}) {
@@ -293,6 +293,56 @@ function productionLaneStub() {
   ]) {
     assert.equal((await probeMainDeployment({ ...api, ...change }, repo)).reasonCode, reason);
   }
+}
+
+{
+  // The most recently created workflow and the active Pages job must
+  // agree. Replaying an older run never changes its original creation date.
+  const f = productionLaneFixture();
+  const dispatch = { ...f.deployRun, event: "repository_dispatch", display_title: `Deploy radulator-auto-merge-deploy:${MAIN}` };
+  const older = { ...dispatch, id: 7999, run_attempt: 2, created_at: "2026-08-23T19:00:00Z",
+    run_started_at: "2026-08-23T21:00:00Z" };
+  const newest = { ...dispatch, created_at: "2026-08-23T20:00:00Z", run_started_at: "2026-08-23T20:00:00Z" };
+  const retry = { ...newest, run_attempt: 2, run_started_at: "2026-08-23T22:00:00Z" };
+  const olderPages = pages(older.id, 91, 72);
+  const restored = pages(retry.id, 92, 73);
+  async function verify(run, active, idle = true) {
+    const api = {
+      getRef: async branch => branch === "main" ? f.mainRef : f.developRef,
+      compare: async () => f.comparison,
+      getDeployWorkflow: async () => f.deployWorkflow,
+      listDeployRuns: async () => [older, run],
+      getLatestDeployment: async () => run,
+      getPagesWrite: async () => active,
+      noActiveDeployments: async () => idle,
+      getReleaseMarker: async () => f.marker,
+      async getRunJobs(id, attempt) {
+        assert.deepEqual([id, attempt], [newest.id, run.run_attempt]);
+        const job = { ...f.deployJobs[0], run_attempt: attempt };
+        return [
+          { ...job, id: attempt === 1 ? 60 : 61, name: "authorize", steps: job.steps.slice(0, 1) },
+          { ...job, id: attempt === 1 ? 71 : 73, steps: job.steps.slice(1),
+            html_url: attempt === 1 ? f.pages.status.log_url : restored.status.log_url },
+        ];
+      },
+    };
+    const probe = await probeMainDeployment(api, f.pr.repositoryFullName);
+    const result = evaluateProductionSingleFlight(await loadProductionSingleFlightEvidence(api, f.pr));
+    assert.equal(result.ok, probe.ok);
+    if (!result.ok) assert.equal(result.reasonCode, probe.reasonCode);
+    return probe;
+  }
+  assert.equal((await verify(newest, f.pages)).ok, true);
+  assert.equal((await verify(newest, olderPages)).reasonCode, "PAGES_WRITE_UNVERIFIED");
+  assert.equal((await verify(retry, restored, false)).reasonCode, "MAIN_DEPLOYMENT_SUPERSEDED");
+  for (const stale of [olderPages, f.pages, pages(9000, 92, 73),
+    { ...restored, deployment: { ...restored.deployment, sha: BASE } },
+    { ...restored, status: { ...restored.status, creator: { ...creator, id: 1 } } }]) {
+    assert.equal((await verify(retry, stale)).reasonCode, "PAGES_WRITE_UNVERIFIED");
+  }
+  assert.deepEqual(await verify(retry, restored), {
+    ok: true, mainSha: MAIN, deployRunId: newest.id, deploymentId: 92, attempt: 2, logUrl: restored.status.log_url,
+  });
 }
 
 {
