@@ -28,6 +28,26 @@ function deploymentRunSort(left, right) {
   return time || (right.id || 0) - (left.id || 0);
 }
 
+// Workflow lists are sorted by creation, so a completed rerun of an older
+// workflow can be invisible there. The active Pages environment receipt
+// names the exact job that deployed, including its unique attempt-specific ID.
+function matchesPagesWrite(pr, pages, run, jobs, mainSha) {
+  const { deployment, status } = pages || {};
+  const bot = (row) => row?.creator?.id === 41898282 && row.creator.login === "github-actions[bot]";
+  const repository = pr.repositoryFullName;
+  const writers = jobs.filter(job => job.name === "deploy");
+  const job = writers[0];
+  if (!repository || writers.length !== 1 || !Number.isSafeInteger(job.id) || job.id < 1 ||
+      job.status !== "completed" || job.conclusion !== "success" || !liveSmokePassed(writers)) return false;
+  const url = `https://github.com/${repository}/actions/runs/${run.id}/job/${job.id}`;
+  return job.html_url === url && bot(deployment) && bot(status) &&
+    Number.isSafeInteger(deployment.id) && deployment.id > 0 && deployment.environment === "github-pages" &&
+    deployment.task === "deploy" && deployment.sha === mainSha && deployment.ref === "main" &&
+    status.deployment_url === `https://api.github.com/repos/${repository}/deployments/${deployment.id}` &&
+    status.environment === "github-pages" && status.state === "success" && status.log_url === url &&
+    status.environment_url === `${PRODUCTION_BASE_URL}/`;
+}
+
 export function evaluateProductionSingleFlight({
   pr,
   mainRef,
@@ -37,6 +57,7 @@ export function evaluateProductionSingleFlight({
   deployWorkflow,
   deployRun,
   latestDeploy,
+  pages,
   deploymentIdle,
   deployJobs,
   marker,
@@ -96,6 +117,9 @@ export function evaluateProductionSingleFlight({
       deployJobs.some(job => job.run_id !== deployRun.id || job.run_attempt !== deployRun.run_attempt || job.head_sha !== mainSha))) {
     return blocked("DEPLOYMENT_ATTEMPT_MISMATCH", "Deployment jobs must bind the reviewed main, run and attempt.");
   }
+  if (isDevelopAlignment(pr) && !matchesPagesWrite(pr, pages, deployRun, deployJobs, mainSha)) {
+    return blocked("PAGES_WRITE_UNVERIFIED", "The active Pages deployment does not match this exact deploy job and attempt.");
+  }
   if (!deploymentAuthorizationSucceeded(deployJobs)) {
     return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_AUTHORIZED", "The newest exact-main deployment lacks successful authorization.");
   }
@@ -150,9 +174,9 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
   ]);
   // A rerun keeps its original creation date and can be active behind the
   // newest-created run. Read both views after collecting the attempt's jobs.
-  const [latestDeploy, deploymentIdle] = alignment ? await Promise.all([
-    api.getLatestDeployment(), api.noActiveDeployments(),
-  ]) : [null, null];
+  const [latestDeploy, deploymentIdle, pages] = alignment ? await Promise.all([
+    api.getLatestDeployment(), api.noActiveDeployments(), api.getPagesWrite(),
+  ]) : [null, null, null];
   return {
     pr,
     mainRef,
@@ -162,6 +186,7 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     deployWorkflow,
     deployRun,
     latestDeploy,
+    pages,
     deploymentIdle,
     deployJobs,
     marker,
@@ -183,7 +208,8 @@ export async function loadDevelopAlignment(api, pr) {
       topic.tree?.sha !== production.tree.sha) return null;
   const proof = Object.freeze({
     repository: pr.repositoryFullName, pr: pr.number, head: pr.headSha, base: pr.baseSha,
-    main: lane.mainSha, tree: production.tree.sha, deploymentRun: lane.deployRunId, deploymentAttempt: evidence.deployRun.run_attempt,
+    main: lane.mainSha, tree: production.tree.sha, deploymentId: evidence.pages.deployment.id,
+    deploymentRun: lane.deployRunId, deploymentAttempt: evidence.deployRun.run_attempt,
   });
   alignmentProofs.add(proof);
   return proof;
@@ -203,6 +229,15 @@ export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch
     compare: (baseSha, headSha) => request(`/repos/${owner}/${repo}/compare/${baseSha}...${headSha}`),
     getDeployWorkflow: () => request(`/repos/${owner}/${repo}/actions/workflows/deploy.yml`),
     getLatestDeployment: async () => (await request(`/repos/${owner}/${repo}/actions/workflows/deploy.yml/runs?per_page=1`)).workflow_runs?.[0],
+    getPagesWrite: async () => {
+      const path = `/repos/${owner}/${repo}/deployments`;
+      // Do not filter by SHA or success. Inactive, failed or ambiguous
+      // deployments must block alignment even if an earlier one matches.
+      const [deployment] = await request(`${path}?environment=github-pages&per_page=1`);
+      if (!Number.isSafeInteger(deployment?.id) || deployment.id < 1) return null;
+      const [status] = await request(`${path}/${deployment.id}/statuses?per_page=1`);
+      return { deployment, status };
+    },
     noActiveDeployments: async () => {
       const lists = await Promise.all(ACTIVE_WORKFLOW_STATUSES.map(status =>
         request(`/repos/${owner}/${repo}/actions/workflows/deploy.yml/runs?status=${status}&per_page=1`)));

@@ -416,10 +416,18 @@ console.log("approval-bound automatic merge tests passed");
 
   const tree = "f".repeat(40);
   const mergeSha = "e".repeat(40);
-  const alignedPr = { ...state.pr, headRef: `release/align-develop-${MAIN}` };
+  const repositoryFullName = "momomojo/Radulator";
+  const alignedPr = { ...state.pr, repositoryFullName, headRef: `release/align-develop-${MAIN}` };
   const deployRun = { ...productionLaneFixture().deployRun, run_attempt: 1 };
   const receipt = { sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }] };
-  const alignment = { main: MAIN, tree, deploymentRun: deployRun.id, deploymentAttempt: 1 };
+  const alignment = { main: MAIN, tree, deploymentRun: deployRun.id, deploymentAttempt: 1, deploymentId: 90 };
+  const creator = { id: ACTIONS_BOT_ID, login: "github-actions[bot]" };
+  const pages = (run = deployRun.id, id = 90) => ({
+    deployment: { id, environment: "github-pages", creator, task: "deploy", sha: MAIN, ref: "main" },
+    status: { creator, environment: "github-pages", state: "success", environment_url: "https://radulator.com/",
+      deployment_url: `https://api.github.com/repos/${repositoryFullName}/deployments/${id}`,
+      log_url: `https://github.com/${repositoryFullName}/actions/runs/${run}/job/71` },
+  });
   const runAlignment = (overrides = {}, environment = {}) => runAutoMerge({
     env: {
       RADULATOR_AUTO_MERGE_ENABLED: "true", RADULATOR_WRITE_GROUP: "pages",
@@ -429,11 +437,14 @@ console.log("approval-bound automatic merge tests passed");
     api: {
       ...api, loadGateState: async () => ({ ...state, pr: alignedPr }),
       loadProductionSingleFlightEvidence: async () => productionLaneFixture({ pr: alignedPr, deployRun, latestDeploy: deployRun, deploymentIdle: true,
-        deployJobs: productionLaneFixture().deployJobs.map(job => ({ ...job, run_id: deployRun.id, run_attempt: 1, head_sha: MAIN })),
+        pages: pages(),
+        deployJobs: productionLaneFixture().deployJobs.map(job => ({ ...job, run_id: deployRun.id, run_attempt: 1, head_sha: MAIN,
+          id: 71, name: "deploy", html_url: pages().status.log_url, status: "completed", conclusion: "success" })),
       }),
       getMergeability: async () => ({ mergeable_state: "clean", head: { sha: HEAD }, base: { sha: BASE } }),
       getRef: async name => ({ object: { sha: name === "main" ? MAIN : BASE } }),
       getLatestDeployment: async () => deployRun,
+      getPagesWrite: async () => pages(),
       noActiveDeployments: async () => true,
       getReleaseMarker: async () => productionLaneFixture().marker,
       getCommit: async () => receipt, ...overrides,
@@ -452,6 +463,11 @@ console.log("approval-bound automatic merge tests passed");
     [{ getLatestDeployment: async () => ({ ...deployRun, id: deployRun.id + 1 }) }],
     [{ getLatestDeployment: async () => ({ ...deployRun, run_attempt: 2 }) }],
     [{ noActiveDeployments: async () => false }],
+    // Only the active Pages job changed. The latest-created run and marker
+    // still match even after this completed rerun of an older workflow.
+    [{ getPagesWrite: async () => pages(deployRun.id - 1, 91) }],
+    [{ getPagesWrite: async () => pages(deployRun.id, 91) }],
+    [{ getPagesWrite: async () => null }],
     [{ getReleaseMarker: async () => ({ ok: false, status: 404 }) }],
     [{}, { GITHUB_WORKFLOW_SHA: BASE }],
     [{}, { RADULATOR_WRITE_GROUP: undefined }],

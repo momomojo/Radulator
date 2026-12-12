@@ -48,6 +48,7 @@ jobs:
       checks: write
       statuses: write
       actions: read
+      deployments: read
     env:
       GITHUB_TOKEN: ${{ github.token }}
       RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
@@ -90,6 +91,7 @@ jobs:
       checks: read
       statuses: read
       actions: read
+      deployments: read
     uses: ./.github/workflows/auto-merge.yml
     with:
       pr_number: ${{ fromJSON(needs.evaluate.outputs.pr_number) }}

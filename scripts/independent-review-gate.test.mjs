@@ -413,17 +413,32 @@ for (const authorized of [true, false]) {
   const workflow = { id: 42, path: ".github/workflows/deploy.yml", state: "active" };
   const deployments = [{ id: 54, workflow_id: workflow.id, run_attempt: 1, path: workflow.path, event: "push", head_branch: "main",
     head_sha: main, status: "completed", conclusion: "success" }];
-  const jobs = [{ run_id: 54, run_attempt: 1, head_sha: main,
+  const bot = { id: 41898282, login: "github-actions[bot]" };
+  const jobUrl = (run, job) => `https://github.com/${REPOSITORY}/actions/runs/${run}/job/${job}`;
+  const pages = (run = 54, job = 82, id = 90) => ({
+    deployment: { id, creator: bot, environment: "github-pages", sha: main, ref: "main", task: "deploy" },
+    status: { state: "success", creator: bot, log_url: jobUrl(run, job), environment: "github-pages",
+      deployment_url: `https://api.github.com/repos/${REPOSITORY}/deployments/${id}`, environment_url: "https://radulator.com/" },
+  });
+  const jobs = [{ run_id: 54, run_attempt: 1, head_sha: main, id: 82, name: "deploy",
+    status: "completed", conclusion: "success", html_url: jobUrl(54, 82),
     steps: ["Authorize immutable deployment source", "Deploy to GitHub Pages", "Verify deployed site"]
     .map(name => ({ name, conclusion: "success" })) }];
   const commits = { [main]: { sha: main, tree: { sha: tree } }, [HEAD]: { sha: HEAD, parents: [{ sha: main }], tree: { sha: tree } } };
   const api = { getRef: async name => ({ object: { sha: name === "main" ? main : BASE } }), getLatestDeployment: async () => deployments[0],
-    noActiveDeployments: async () => true,
+    noActiveDeployments: async () => true, getPagesWrite: async () => pages(),
     compare: async () => ancestor, getDeployWorkflow: async () => workflow, listDeployRuns: async () => deployments,
     getRunJobs: async (id, attempt) => { assert.equal(id, 54); assert.equal(attempt, 1); return jobs; }, getCommit: async sha => commits[sha],
     getReleaseMarker: async () => ({ ok: true, status: 200, data: { schema: "radulator-release/v1", sha: main } }) };
   const proof = await loadDevelopAlignment(api, pr);
   assert.equal(proof?.main, main);
+  assert.equal(proof.deploymentId, 90);
+  const pagesApi = productionLaneApi("momomojo", "Radulator", async route => {
+    if (route === `/repos/${REPOSITORY}/deployments?environment=github-pages&per_page=1`) return [pages().deployment];
+    assert.equal(route, `/repos/${REPOSITORY}/deployments/90/statuses?per_page=1`);
+    return [pages().status];
+  });
+  assert.deepEqual(await pagesApi.getPagesWrite(), pages());
   const base = { ...gateFixture({ pr, files }), alignment: proof, reviews: [] };
   const policy = independentGate.validateCiPolicy(base);
   assert.equal(policy.ok, true);
@@ -464,6 +479,13 @@ for (const authorized of [true, false]) {
     { getRef: async () => ({ object: { sha: HEAD } }) },
     { compare: async () => ({ ...ancestor, behind_by: 1 }) },
     { listDeployRuns: async () => [] }, { getRunJobs: async () => [] }, { getReleaseMarker: async () => null },
+    // Same main SHA and newest-created workflow. An older run completed a
+    // rerun later, so its Pages receipt supersedes the job under review.
+    { getPagesWrite: async () => pages(40, 99, 91) },
+    { getPagesWrite: async () => pages(54, 83, 91) },
+    { getPagesWrite: async () => null },
+    ...[{ state: "inactive" }, { creator: { id: 7 } }, { deployment_url: "other" }, { environment_url: "other" }]
+      .map(patch => ({ getPagesWrite: async () => ({ ...pages(), status: { ...pages().status, ...patch } }) })),
     { getRunJobs: async () => [{ ...jobs[0], run_id: 53 }] },
     { getRunJobs: async () => [{ ...jobs[0], run_attempt: 2 }] },
     { getRunJobs: async () => [{ ...jobs[0], head_sha: BASE }] },
@@ -473,12 +495,16 @@ for (const authorized of [true, false]) {
   ]) assert.equal(await loadDevelopAlignment({ ...api, ...alteredApi }, pr), null);
   const fresh = { ...deployments[0], id: 55 };
   const freshDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [fresh],
-    getLatestDeployment: async () => fresh, getRunJobs: async () => [{ ...jobs[0], run_id: fresh.id }] }, pr);
+    getLatestDeployment: async () => fresh, getPagesWrite: async () => pages(fresh.id, 83, 91),
+    getRunJobs: async () => [{ ...jobs[0], id: 83, html_url: jobUrl(fresh.id, 83), run_id: fresh.id }] }, pr);
   assert.ok(freshDeployment);
   assert.equal(evaluateGate({ ...base, alignment: freshDeployment, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
+  const changedReceipt = await loadDevelopAlignment({ ...api, getPagesWrite: async () => pages(54, 82, 93) }, pr);
+  assert.equal(evaluateGate({ ...base, alignment: changedReceipt, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
   const retried = { ...deployments[0], run_attempt: 2 };
   const retriedDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [retried],
-    getLatestDeployment: async () => retried, getRunJobs: async () => [{ ...jobs[0], run_attempt: 2 }] }, pr);
+    getLatestDeployment: async () => retried, getPagesWrite: async () => pages(54, 84, 92),
+    getRunJobs: async () => [{ ...jobs[0], id: 84, html_url: jobUrl(54, 84), run_attempt: 2 }] }, pr);
   assert.ok(retriedDeployment);
   assert.equal(evaluateGate({ ...base, alignment: retriedDeployment, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
   let latest = deployments[0];

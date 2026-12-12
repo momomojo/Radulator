@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import * as gate from "./independent-review-gate.mjs";
 import {
@@ -161,24 +165,27 @@ function world({
     file("docs/verification/calculator-inventory.json", "inventory-merged"),
   ],
   promotion = true,
+  mainSha = hex("main"),
+  mergeBaseSha = hex("merge-base"),
+  promotionSha = hex("promotion"),
 } = {}) {
-  const M = hex("main");
-  const S0 = hex("merge-base");
+  const M = mainSha;
+  const S0 = mergeBaseSha;
   const responses = {};
   const rangeCommits = [];
   const heads = {};
   let parent = S0;
   for (const spec of entries) {
-    const squash = hex(`squash-${spec.pr}`);
-    const head = hex(`head-${spec.pr}`);
-    const tree = hex(`tree-${spec.pr}`);
+    const squash = spec.squash || hex(`squash-${spec.pr}`);
+    const head = spec.head || hex(`head-${spec.pr}`);
+    const tree = spec.tree || hex(`tree-${spec.pr}`);
     heads[spec.pr] = { squash, head, tree, base: parent };
     const epochAt = spec.start;
     const ciAt = minutes(spec.start, 1);
-    const risk = classifyRisk(spec.files, { title: spec.title, body: spec.body });
-    const ciNames = risk.tier === "high"
+    const risk = spec.risk || classifyRisk(spec.files, { title: spec.title, body: spec.body });
+    const ciNames = spec.ciNames || (risk.tier === "high"
       ? ["Smoke Tests", "Targeted Calculator Tests", "Full Test Suite"]
-      : ["Smoke Tests", "Targeted Calculator Tests"];
+      : ["Smoke Tests", "Targeted Calculator Tests"]);
     const ci = ciNames.map((name, index) => ({
       name,
       app_id: 15368,
@@ -291,7 +298,7 @@ function world({
     commits: rangeCommits,
     files: withoutPatch(developFiles),
   };
-  const P = hex("promotion");
+  const P = promotionSha;
   if (promotion) {
     responses[`${ROOT}/git/commits/${P}`] = { sha: P, parents: [{ sha: M }, { sha: D }] };
     responses[`${ROOT}/compare/${M}...${P}`] = {
@@ -621,7 +628,7 @@ await expectReason("CHAIN_NOT_LINEAR", {
 }, "a verified chain that stops short of the develop head");
 
 // ---- Step 2a-e: each commit -------------------------------------------------------------------------
-await expectReason("CHAIN_NOT_LINEAR", {
+await expectReason("CHAIN_ALIGNMENT_UNVERIFIED", {
   mutate(responses, fixture) {
     responses[`${ROOT}/compare/${fixture.M}...${fixture.D}`].commits[1].parents.push({ sha: hex("main-back-merge") });
   },
@@ -1013,6 +1020,184 @@ for (const [label, fingerprint] of [
     },
   });
   assert.equal(noise.ok, true, `an irrelevant malformed event is ignored: ${noise.summary}`);
+}
+
+// ---- A signed develop alignment is ancestry, followed by an ordinary feature promotion ------------
+function alignmentWorld({ hotfix = false } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "radulator-promotion-"));
+  try {
+    const git = (args, input) => execFileSync("git", args, { cwd: directory, input, encoding: "utf8" }).trim();
+    git(["init", "--quiet", "--object-format=sha1"]);
+    git(["config", "user.name", "Release fixture"]);
+    git(["config", "user.email", "release@example.invalid"]);
+    const put = (name) => file(name, name, { status: "added", sha: git(["hash-object", "-w", "--stdin"], name) });
+    const tree = (...files) => git(["mktree"], files.map((item) => `100644 blob ${item.sha}\t${item.filename}\n`).join(""));
+    const commit = (message, commitTree, ...parents) => git([
+      "-c", "commit.gpgsign=false", "commit-tree", commitTree, ...parents.flatMap((sha) => ["-p", sha]), "-m", message,
+    ]);
+    const deployedFile = put("already-deployed.md");
+    const featureFile = put("README.md");
+    const hotfixFiles = hotfix ? [put("hotfix.md")] : [];
+    const older = commit("Older develop", tree());
+    const productionTree = tree(deployedFile);
+    const production = commit("Live production", productionTree, older);
+    const empty = commit("Alignment topic", productionTree, production);
+    const aligned = commit("Signed develop alignment", productionTree, older, empty);
+    const featureTree = tree(deployedFile, featureFile);
+    const featureHead = commit("Feature PR head", featureTree, aligned);
+    const featureSquash = commit("Feature controller squash", featureTree, aligned);
+    const main = hotfix ? commit("Later main hotfix", tree(deployedFile, ...hotfixFiles), production) : production;
+    const promotion = commit("Next promotion", tree(deployedFile, featureFile, ...hotfixFiles), main, featureSquash);
+    const gitParents = (sha) => git(["show", "-s", "--format=%P", sha]).split(" ").map((parent) => ({ sha: parent }));
+    const alignment = {
+      repository: REPO, pr: 901, base: older, head: empty, main: production, tree: productionTree,
+      deploymentRun: 700, deploymentAttempt: 2, deploymentId: 900,
+    };
+    const headRef = `release/align-develop-${production}`;
+    const alignmentSpec = entrySpec(alignment.pr, {
+      files: [deployedFile],
+      head: empty,
+      squash: aligned,
+      tree: productionTree,
+      risk: { ...classifyRisk([deployedFile]), tier: "high", alignment },
+      ciNames: gate.requiredCiForPullRequest({ baseRef: "develop", headRef }, [deployedFile]),
+    });
+    const featureSpec = entrySpec(902, {
+      start: "2026-09-29T10:00:00Z",
+      files: [featureFile],
+      head: featureHead,
+      squash: featureSquash,
+      tree: featureTree,
+    });
+    const fixture = world({
+      mainSha: main,
+      mergeBaseSha: older,
+      promotionSha: promotion,
+      entries: [alignmentSpec, featureSpec],
+      developFiles: [featureFile],
+      mainDriftFiles: hotfixFiles,
+      promotionFiles: [featureFile],
+    });
+    const { responses } = fixture;
+    const range = responses[`${ROOT}/compare/${main}...${featureSquash}`];
+    const [alignmentCommit] = range.commits;
+    alignmentCommit.parents = gitParents(aligned);
+    range.commits.unshift({ sha: empty, parents: gitParents(empty), commit: { tree: { sha: productionTree } } });
+    range.ahead_by = Number(git(["rev-list", "--count", `${main}..${featureSquash}`]));
+    range.behind_by = Number(hotfix);
+    range.status = hotfix ? "diverged" : "ahead";
+    range.merge_base_commit.sha = git(["merge-base", main, featureSquash]);
+    responses[`${ROOT}/pulls/${alignment.pr}`].head.ref = headRef;
+    responses[`${ROOT}/git/commits/${empty}`].parents = gitParents(empty);
+    responses[`${ROOT}/git/commits/${production}`] = { sha: production, tree: { sha: productionTree } };
+    responses[`${ROOT}/compare/${production}...${main}`] = { merge_base_commit: { sha: production }, files: hotfixFiles };
+    responses[`${ROOT}/compare/${main}...${aligned}`] = { ...range, commits: range.commits.slice(0, 2), ahead_by: 2, files: [] };
+    assert.equal(git(["diff", "--name-only", production, aligned]), "");
+    assert.equal(git(["diff", "--name-only", main, promotion]), featureFile.filename);
+    return { ...fixture, S0: production, alignment, files: [featureFile] };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function evaluateAlignmentPromotion(fixture, promotionChain, labels = ["ready-for-gate"]) {
+  const pr = {
+    repositoryId: REPO_ID,
+    repositoryFullName: REPO,
+    number: 903,
+    state: "open",
+    draft: false,
+    baseRef: "main",
+    baseSha: fixture.M,
+    headRef: `release/promote-${fixture.M.slice(0, 12)}-${fixture.D.slice(0, 12)}`,
+    headRepoFullName: REPO,
+    headSha: fixture.P,
+    changedFiles: fixture.files.length,
+    labels,
+    labelsDigest: gate.relevantLabelsDigest(labels).sha256,
+    stateEpoch: { eventId: 9030, eventCreatedAt: "2026-09-30T10:00:00Z" },
+  };
+  const requiredCi = gate.requiredCiForPullRequest(pr, fixture.files);
+  const evidence = requiredCi.map((name) => ({
+    name, head_sha: pr.headSha, conclusion: "success", completed_at: "2026-09-30T10:01:00Z",
+  }));
+  const record = signedRecord(PRIMARY, {
+    repositoryId: REPO_ID, pr: pr.number, baseSha: pr.baseSha, headSha: pr.headSha,
+    stateEpoch: { event_id: pr.stateEpoch.eventId, event_created_at: pr.stateEpoch.eventCreatedAt },
+    labelsSha256: pr.labelsDigest, risk: classifyRisk(fixture.files, pr), ci: evidence, reviewedAt: "2026-09-30T10:02:00Z",
+  }, { base_ref: "main", review: promotionReviewBinding(promotionChain, labels) });
+  return gate.evaluateGate({
+    pr, requiredCi, ci: { ok: true, evidence }, files: fixture.files,
+    reviews: [carrier(record, 9031)], publicKeys: PUBLIC_KEYS, promotionChain,
+  });
+}
+
+for (const hotfix of [false, true]) {
+  const fixture = alignmentWorld({ hotfix });
+  const { chain } = await run(fixture);
+  assert.equal(chain.reasonCode, "CHAIN_VERIFIED", chain.summary);
+  assert.deepEqual(chain.entries.map((entry) => entry.pr), [902], "only the feature counts toward batch limits");
+  assert.equal(chain.counts.commits, 3);
+  assert.equal(chain.S0, fixture.alignment.main);
+  assert.equal(chain.alignment.merge, fixture.heads[901].squash);
+  assert.equal(chain.alignment.deploymentId, fixture.alignment.deploymentId);
+  assert.deepEqual(chain.alignment.roles.map((role) => role.role), ["primary", "verification"]);
+  const result = evaluateAlignmentPromotion(fixture, chain);
+  assert.equal(result.reasonCode, "PASS", result.summary);
+  assert.equal(result.promotionChain.enforcement, "report");
+  assert.deepEqual(result.promotionChain.prs.map((entry) => entry.pr), [902]);
+  await expectReason("PROMOTION_CONTENT_MISMATCH", {
+    fixture,
+    mutate(responses) { responses[`${ROOT}/compare/${fixture.M}...${fixture.P}`].files = []; },
+  }, "a promotion that drops the signed feature after alignment");
+  await expectReason("PROMOTION_UNATTESTED_PATH", {
+    fixture,
+    mutate(responses) {
+      responses[`${ROOT}/compare/${fixture.M}...${fixture.P}`].files.push(file("already-deployed.md", "changed-in-promotion"));
+    },
+  }, "the alignment cannot authorize altering previously deployed content during the promotion");
+  await expectReason("NOTHING_TO_RELEASE", { fixture: { ...fixture, D: chain.alignment.merge }, promotion: false },
+    "the verified alignment alone is ancestry");
+}
+
+{
+  const fixture = alignmentWorld();
+  const { alignment } = fixture;
+  const prPath = `${ROOT}/pulls/${alignment.pr}`;
+  const commentsPath = `${ROOT}/issues/${alignment.pr}/comments`;
+  const rangePath = `${ROOT}/compare/${fixture.M}...${fixture.D}`;
+  function resignAlignment(responses, update) {
+    for (const [index, key] of [[0, PRIMARY], [1, VERIFICATION]]) {
+      resignComment(responses, alignment.pr, index, key, update(attestedRecord(responses, alignment.pr, index)));
+    }
+    repass(responses, alignment.pr);
+  }
+  for (const [label, mutate] of [
+    ["missing alignment verification signature", (responses) => { responses[commentsPath].pop(); }],
+    ["untrusted GitHub signature", (responses) => { responses[rangePath].commits[1].commit.verification.verified = false; }],
+    ["untrusted merger", (responses) => { responses[prPath].merged_by.id += 1; }],
+    ["wrong alignment source ref", (responses) => { responses[prPath].head.ref = "feature/fake-alignment"; }],
+    ["missing exact gate authorization", (responses) => { responses[`${ROOT}/commits/${alignment.head}/statuses`] = []; }],
+    ["non-empty alignment topic", (responses) => { responses[rangePath].commits[0].commit.tree.sha = hex("new-tree"); }],
+    ["unapproved second merge", (responses) => { responses[rangePath].commits[2].parents.push({ sha: alignment.main }); }],
+    ["tampered signed deployment identity", (responses) => {
+      const comment = responses[commentsPath][2];
+      comment.body = comment.body.replace('"deploymentId": 900', '"deploymentId": 999');
+    }],
+    ["signed proof lacking a deployment ID", (responses) => {
+      resignAlignment(responses, ({ risk }) => ({ risk: { ...risk, alignment: { ...alignment, deploymentId: 0 } } }));
+    }],
+    ["signed CI missing the source audits job", (responses) => {
+      resignAlignment(responses, ({ ci }) => ({ ci: ci.slice(0, -1), ci_sha256: digest(ci.slice(0, -1)) }));
+    }],
+  ]) {
+    const chain = await expectReason("CHAIN_ALIGNMENT_UNVERIFIED", { fixture, mutate }, label);
+    for (const labels of [["ready-for-gate"], ["ready-for-gate", "promotion-full-review"]]) {
+      const result = evaluateAlignmentPromotion(fixture, chain, labels);
+      assert.equal(result.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", `${label}: ${result.summary}`);
+      assert.equal(result.eligible, false, label);
+    }
+  }
 }
 
 // ---- Step 4: promotion content -----------------------------------------------------------------------

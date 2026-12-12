@@ -37,6 +37,7 @@ permissions:
   checks: read
   statuses: read
   actions: read
+  deployments: read
 
 concurrency:
   # One repository-wide merge lane prevents two independently authorized PRs

@@ -102,6 +102,10 @@ assert.deepEqual(gate.on.workflow_call.inputs, {
 assert.deepEqual(gate.concurrency, {
   group: "radulator-clinical-authorization-publication", queue: "max", "cancel-in-progress": false,
 }, "comments, empty-association lifecycle signals, CI, pushes and catch-up share one writer");
+for (const scope of [gate.jobs.evaluate.permissions, gate.jobs["reconcile-merge"].permissions,
+  merge.permissions, catchUp.permissions, catchUp.jobs.reconcile.permissions]) {
+  assert.equal(scope.deployments, "read", "the Pages receipt must be readable throughout the trusted chain");
+}
 const gateJob = gate.jobs.evaluate;
 const handoff = gate.jobs["reconcile-merge"];
 assert.equal(gateJob.permissions.contents, "read");

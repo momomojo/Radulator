@@ -171,14 +171,14 @@ async function alignmentWriteReady(client, env, alignment, evidence) {
   if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_JOB !== "merge" ||
       env.RADULATOR_WRITE_GROUP !== "pages" || env.GITHUB_WORKFLOW_SHA !== alignment.main) return false;
 
-  const [mainRef, developRef, latestDeploy, deploymentIdle, marker] = await Promise.all([
+  const [mainRef, developRef, latestDeploy, deploymentIdle, marker, pages] = await Promise.all([
     client.getRef("main"), client.getRef("develop"), client.getLatestDeployment(),
-    client.noActiveDeployments(), client.getReleaseMarker(alignment.main),
+    client.noActiveDeployments(), client.getReleaseMarker(alignment.main), client.getPagesWrite(),
   ]);
   const lane = evaluateProductionSingleFlight({
-    ...evidence, mainRef, developRef, latestDeploy, deploymentIdle, marker,
+    ...evidence, mainRef, developRef, latestDeploy, deploymentIdle, marker, pages,
   });
-  return lane.ok && lane.mainSha === alignment.main &&
+  return lane.ok && lane.mainSha === alignment.main && pages.deployment.id === alignment.deploymentId &&
     latestDeploy?.id === alignment.deploymentRun && latestDeploy.run_attempt === alignment.deploymentAttempt;
 }
 
@@ -283,7 +283,8 @@ export async function runAutoMerge({
       }
       const alignment = finalGate.risk?.alignment;
       if (alignment && (lane.mainSha !== alignment.main || lane.deployRunId !== alignment.deploymentRun ||
-          evidence.deployRun.run_attempt !== alignment.deploymentAttempt || mergeability.base?.sha !== finalState.pr.baseSha)) {
+          evidence.deployRun.run_attempt !== alignment.deploymentAttempt || evidence.pages?.deployment?.id !== alignment.deploymentId ||
+          mergeability.base?.sha !== finalState.pr.baseSha)) {
         results.push(blocked("ALIGNMENT_BASE_DRIFT", "Protected branch evidence changed before alignment."));
         continue;
       }

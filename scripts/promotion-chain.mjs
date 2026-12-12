@@ -2,9 +2,10 @@
 // Release control: the promotion chain proof.
 //
 // A promotion to main merges an exact develop commit D. This module proves that every develop
-// commit between main (M) and D is a trusted-controller squash merge of a PR whose exact head was
-// judged (signed attestation quorum), CI-green, and gate-authorized before it merged, that each
-// squash landed exactly the attested diff, and, for a promotion head P, that P's content is
+// content commit between main (M) and D is a trusted-controller squash merge of a PR whose exact head was
+// judged (signed attestation quorum), CI-green, and gate-authorized before it merged. One verified
+// develop-alignment pair may precede those squashes and must leave the common production tree intact.
+// The proof also checks that each squash landed exactly the attested diff and that a promotion head P is
 // develop's attested content (plus three-way merges with main drift, which judges review fully).
 //
 // verifyPromotionChain() is a pure function of loaded facts. loadPromotionChainFacts() reads only
@@ -62,6 +63,7 @@ export const CHAIN_REASON_CODES = Object.freeze([
   "CHAIN_EVIDENCE_UNAVAILABLE",
   "CHAIN_TOO_LARGE",
   "CHAIN_NOT_LINEAR",
+  "CHAIN_ALIGNMENT_UNVERIFIED",
   "CHAIN_COMMIT_NOT_CONTROLLER_MERGE",
   "CHAIN_PR_MISMATCH",
   "CHAIN_TREE_MISMATCH",
@@ -94,9 +96,12 @@ const CONTROLLER_MERGER_ID = 41898282;
 const CONTROLLER_MERGER_LOGIN = "github-actions[bot]";
 const GATE_STATUS_CREATOR_ID = 41898282;
 const GATE_STATUS_CREATOR_LOGIN = "github-actions[bot]";
+const GITHUB_ACTIONS_APP_ID = 15368;
 const GATE_PASS_DESCRIPTION = /^PASS [0-9a-f]{64}$/;
 const REQUIRED_DEVELOP_CI = ["Smoke Tests", "Targeted Calculator Tests"];
 const FULL_SUITE_CI = "Full Test Suite";
+const ALIGNMENT_CI = [...REQUIRED_DEVELOP_CI, FULL_SUITE_CI, "Hermes Release Control Tests", "Clinical Source Audits (exact head)"];
+const ALIGNMENT_REF = /^release\/align-develop-[0-9a-f]{40}$/;
 const DECODABLE_OPTIONAL_LABELS = [LABEL_REMEDIATION, LABEL_URGENT, LABEL_FULL_REVIEW];
 const SUMMARY_LIST_LIMIT = 20;
 
@@ -302,11 +307,20 @@ function evaluateGroup(group, { publicKeys, deadline }) {
   };
 }
 
-function ciIsExact(record, headSha) {
+function ciIsExact(record, headSha, alignment) {
   const ci = record.ci;
   if (!Array.isArray(ci) || !ci.length) return false;
   if (ci.some((item) => item?.head_sha !== headSha || item?.conclusion !== "success")) return false;
   const names = new Set(ci.map((item) => item.name));
+  if (alignment) {
+    const [first] = ci;
+    return record.risk?.tier === "high" && ci.length === ALIGNMENT_CI.length &&
+      ALIGNMENT_CI.every((name) => names.has(name)) &&
+      new Set(ci.map((item) => item.check_run_id)).size === ci.length &&
+      ci.every((item) => item.app_id === GITHUB_ACTIONS_APP_ID && positiveInteger(item.check_run_id) &&
+        ["check_suite_id", "workflow_id", "workflow_run_id", "run_attempt"].every((key) =>
+          positiveInteger(item[key]) && item[key] === first[key]));
+  }
   const required = record.risk?.tier === "high" ? [...REQUIRED_DEVELOP_CI, FULL_SUITE_CI] : REQUIRED_DEVELOP_CI;
   return required.every((name) => names.has(name));
 }
@@ -385,18 +399,19 @@ function fail(reasonCode, summary, failure = {}) {
   throw new ChainFailure(reasonCode, summary, failure);
 }
 
-function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, repository }) {
+function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, repository, alignment }) {
   const at = { index, commit: commit?.sha || null, pr: null };
-  // a. Linear.
+  // a. The expected parents.
   const parents = Array.isArray(commit?.parents) ? commit.parents.map((parent) => parent?.sha) : [];
-  if (!sha(commit?.sha) || parents.length !== 1 || parents[0] !== parentSha) {
-    fail("CHAIN_NOT_LINEAR", `Commit ${index + 1} is not a single-parent child of ${parentSha}.`, at);
+  if (!sha(commit?.sha) || parents.length !== (alignment ? 2 : 1) || parents[0] !== parentSha ||
+      (alignment && parents[1] !== alignment.topic.sha)) {
+    fail("CHAIN_NOT_LINEAR", `Commit ${index + 1} does not have the required parents at ${parentSha}.`, at);
   }
-  // b. Trusted-controller squash merge.
+  // b. Trusted-controller merge.
   const title = firstLine(commit.commit?.message);
   const match = CONTROLLER_MERGE_TITLE.exec(title);
   if (commit.commit?.verification?.verified !== true || commit.committer?.login !== CONTROLLER_COMMITTER_LOGIN || !match) {
-    fail("CHAIN_COMMIT_NOT_CONTROLLER_MERGE", `Commit ${commit.sha} is not a GitHub-signed controller squash merge.`, at);
+    fail("CHAIN_COMMIT_NOT_CONTROLLER_MERGE", `Commit ${commit.sha} is not a GitHub-signed controller merge.`, at);
   }
   const prNumber = Number(match[1]);
   at.pr = prNumber;
@@ -428,7 +443,13 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
     );
   }
   const headSha = pr.head.sha;
-  // d. The squash tree is the attested head tree.
+  if (alignment ? (
+    pr.head?.repo?.full_name !== repository || pr.head.ref !== `release/align-develop-${alignment.main}` ||
+    headSha !== alignment.topic.sha
+  ) : ALIGNMENT_REF.test(pr.head?.ref || "")) {
+    fail("CHAIN_ALIGNMENT_UNVERIFIED", `PR #${prNumber} does not match its required alignment topology.`, at);
+  }
+  // d. The landed tree is the attested head tree.
   if (loaded.headCommit?.sha !== headSha || loaded.headCommit?.tree?.sha !== treeSha) {
     fail("CHAIN_TREE_MISMATCH", `The tree of ${commit.sha} is not the tree of PR #${prNumber} head ${headSha}.`, at);
   }
@@ -436,7 +457,8 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
   const headCompare = loaded.headCompare;
   if (
     !["ahead", "identical"].includes(headCompare?.status) || headCompare.behind_by !== 0 ||
-    headCompare.merge_base_commit?.sha !== parentSha
+    headCompare.merge_base_commit?.sha !== parentSha ||
+    (alignment && (headCompare.status !== "ahead" || !positiveInteger(headCompare.ahead_by) || headCompare.ahead_by < 2))
   ) {
     fail("CHAIN_HEAD_NOT_UP_TO_DATE", `PR #${prNumber} head ${headSha} did not contain its base ${parentSha}.`, at);
   }
@@ -464,7 +486,7 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
     fail("CHAIN_ATTESTATION_MISSING", `PR #${prNumber} has no valid signed quorum at head ${headSha} that existed before its gate PASS.`, at);
   }
   // h. The attested CI is exact-head green with the tier's required checks.
-  const exact = groups.filter((group) => ciIsExact(group.record, headSha))
+  const exact = groups.filter((group) => ciIsExact(group.record, headSha, alignment))
     .sort((left, right) => right.newestPassAt - left.newestPassAt || digest(left.record).localeCompare(digest(right.record)));
   if (!exact.length) {
     fail("CHAIN_CI_NOT_EXACT", `PR #${prNumber}'s attested CI is not exact-head green with its tier's checks.`, at);
@@ -501,6 +523,37 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
   }
   const group = authorized[0];
   const recorded = group.record;
+  const labels = decodeAttestedLabels(recorded.labels_sha256);
+  if (!labels) fail("CHAIN_LABELS_UNDECODABLE", `PR #${prNumber}'s attested label set is not a PASS-eligible release label set.`, at);
+  const evidence = {
+    roles: group.selected.map(({ record, commentId }) => ({
+      role: record.judge.role,
+      verdict: record.verdict,
+      keyId: record.judge.key_id,
+      profile: record.judge.profile,
+      model: record.judge.model,
+      provider: record.judge.provider,
+      reviewedAt: record.reviewed_at,
+      commentId,
+    })),
+    attestationCommentIds: group.selected.map(({ commentId }) => commentId).sort((left, right) => left - right),
+    gateAuthorizationStatusId: authorization.id ?? null,
+  };
+  if (alignment) {
+    // E has a single parent M. Since older develop is distinct from both and is an ancestor
+    // of E (step e), it is strictly contained in the signed production revision M.
+    const proof = recorded.risk.alignment;
+    if (proof?.repository !== repository || proof.pr !== prNumber || proof.head !== headSha ||
+        proof.base !== parentSha || proof.main !== alignment.main || proof.tree !== treeSha ||
+        !positiveInteger(proof.deploymentRun) || !positiveInteger(proof.deploymentAttempt) ||
+        !positiveInteger(proof.deploymentId)) {
+      fail("CHAIN_ALIGNMENT_UNVERIFIED", `PR #${prNumber}'s signed alignment proof does not bind this merge and its deployment.`, at);
+    }
+    return { ...proof, merge: commit.sha, ...evidence };
+  }
+  if (recorded.risk?.alignment) {
+    fail("CHAIN_ALIGNMENT_UNVERIFIED", `PR #${prNumber} records alignment as a squash merge.`, at);
+  }
   // j. The recorded tier is not lower than a conservative re-classification of the landed diff.
   const files = Array.isArray(headCompare.files) ? headCompare.files : null;
   if (!files) fail("CHAIN_EVIDENCE_UNAVAILABLE", `PR #${prNumber}'s changed files were not loaded.`, at);
@@ -527,10 +580,7 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
       at,
     );
   }
-  // k. The attested labels decode to the release flags.
-  const labels = decodeAttestedLabels(recorded.labels_sha256);
-  if (!labels) fail("CHAIN_LABELS_UNDECODABLE", `PR #${prNumber}'s attested label set is not a PASS-eligible release label set.`, at);
-  // l. The verified entry. Its domains are every domain its recorded or re-classified codes name; a PR whose own diff
+  // k. The verified entry. Its domains are every domain its recorded or re-classified codes name; a PR whose own diff
   // spans clinical and release control is "mixed" by itself.
   const reasonCodes = Array.isArray(recorded.risk?.reasonCodes) ? [...recorded.risk.reasonCodes].sort() : [];
   const domains = [...new Set([...riskDomains(reasonCodes), ...riskDomains(analyzed.reasonCodes)])].sort();
@@ -550,20 +600,29 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
     remediation: labels.remediation,
     urgent: labels.urgent,
     labels: labels.labels,
-    roles: group.selected.map(({ record, commentId }) => ({
-      role: record.judge.role,
-      verdict: record.verdict,
-      keyId: record.judge.key_id,
-      profile: record.judge.profile,
-      model: record.judge.model,
-      provider: record.judge.provider,
-      reviewedAt: record.reviewed_at,
-      commentId,
-    })),
-    attestationCommentIds: group.selected.map(({ commentId }) => commentId).sort((left, right) => left - right),
-    gateAuthorizationStatusId: authorization.id ?? null,
+    ...evidence,
     files: touchedPaths(files),
   };
+}
+
+function verifyAlignmentPrefix({ commits, main, facts, publicKeys, policy, repository }) {
+  const [topic, merge] = commits;
+  const base = merge?.parents?.[0]?.sha;
+  const production = facts.alignmentMain;
+  const tree = production?.tree?.sha;
+  const at = { index: 1, commit: merge?.sha };
+  if (!sha(topic?.sha) || topic.sha === main || topic.parents?.length !== 1 || topic.parents[0]?.sha !== main ||
+      merge?.parents?.length !== 2 || merge.parents[1]?.sha !== topic.sha ||
+      !sha(base) || base === main || base === topic.sha ||
+      commits.slice(2).some((commit) => commit?.parents?.length > 1) ||
+      production?.sha !== main || !sha(tree) || topic.commit?.tree?.sha !== tree || merge.commit?.tree?.sha !== tree) {
+    fail("CHAIN_ALIGNMENT_UNVERIFIED", "Develop merge topology is not a single unchanged alignment prefix rooted at the production merge base.", at);
+  }
+  try {
+    return verifyCommit({ commit: merge, index: 1, parentSha: base, facts, publicKeys, policy, repository, alignment: { main, topic } });
+  } catch (error) {
+    fail("CHAIN_ALIGNMENT_UNVERIFIED", error.message, error.failure || at);
+  }
 }
 
 function verifyPromotionContent({ facts, policy, mainSha, promotionHeadSha, mergeBaseSha }) {
@@ -695,6 +754,7 @@ function verifyLimits(entries, policy) {
 
 export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY } = {}) {
   const entries = [];
+  let alignment = null;
   let integrationMergedPaths = [];
   const identity = {
     repository: typeof facts?.repository === "string" ? facts.repository : null,
@@ -723,24 +783,32 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
     // 1. Range.
     const range = facts.range;
     const aheadBy = range?.ahead_by;
+    const commits = Array.isArray(range?.commits) ? range.commits : [];
+    const hasMerge = commits.some((commit) => commit?.parents?.length > 1);
     if (!range || !Number.isSafeInteger(aheadBy) || aheadBy < 0) {
-      fail("CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop comparison was not loaded.");
+      fail(hasMerge ? "CHAIN_ALIGNMENT_UNVERIFIED" : "CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop comparison was not loaded.");
     }
-    if (aheadBy === 0) fail("NOTHING_TO_RELEASE", "Develop has no commits that main lacks.");
+    if (aheadBy === 0 && !hasMerge) fail("NOTHING_TO_RELEASE", "Develop has no commits that main lacks.");
     identity.S0 = sha(range.merge_base_commit?.sha) ? range.merge_base_commit.sha : null;
-    if (!identity.S0) fail("CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop merge base is malformed.");
-    const commits = Array.isArray(range.commits) ? range.commits : [];
+    if (!identity.S0) fail(hasMerge ? "CHAIN_ALIGNMENT_UNVERIFIED" : "CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop merge base is malformed.");
     if (aheadBy > policy.maxChainCommits || commits.length !== aheadBy) {
-      fail("CHAIN_TOO_LARGE", `Develop is ${aheadBy} commits ahead; the chain proof covers at most ${policy.maxChainCommits} listed commits.`);
+      fail(hasMerge ? "CHAIN_ALIGNMENT_UNVERIFIED" : "CHAIN_TOO_LARGE",
+        `Develop is ${aheadBy} commits ahead; the chain proof covers at most ${policy.maxChainCommits} listed commits.`);
     }
-    // 2. Each commit.
+    // 2. Verify the optional ancestry-only prefix, then each ordinary squash.
     let parentSha = identity.S0;
-    for (const [index, commit] of commits.entries()) {
+    if (hasMerge) {
+      alignment = verifyAlignmentPrefix({ commits, main: identity.S0, facts, publicKeys, policy, repository: identity.repository });
+      parentSha = alignment.merge;
+    }
+    for (let index = alignment ? 2 : 0; index < commits.length; index += 1) {
+      const commit = commits[index];
       entries.push(verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, repository: identity.repository }));
       parentSha = commit.sha;
     }
     // 3. The range ends at the develop head.
     if (parentSha !== identity.D) fail("CHAIN_NOT_LINEAR", `The verified chain ends at ${parentSha}, not at develop ${identity.D}.`);
+    if (!entries.length) fail("NOTHING_TO_RELEASE", "Develop contains the verified production alignment and no unreleased PRs.");
     // 4. Promotion content.
     if (identity.P) {
       integrationMergedPaths = verifyPromotionContent({
@@ -774,6 +842,7 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
     D: identity.D,
     S0: identity.S0,
     P: identity.P,
+    ...(alignment && { alignment }),
     entries,
     counts: { commits: Number.isSafeInteger(facts?.range?.ahead_by) ? facts.range.ahead_by : null, ...countEntries(entries) },
     domain: entries.length ? batchDomain(entries) : null,
@@ -880,6 +949,7 @@ export function summarizePromotionChain(chain) {
     develop: chain.D,
     mergeBase: chain.S0,
     promotion: chain.P,
+    ...(chain.alignment && { alignment: chain.alignment }),
     domain: chain.domain,
     counts: chain.counts,
     prs: (chain.entries || []).map((entry) => ({
@@ -1042,12 +1112,20 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
     return facts;
   }
   // Sequential per commit: bounded bursts keep the workflow token clear of secondary rate limits.
-  // Each PR's diff is compared from the commit's own parent; the verifier checks that this parent is
-  // the chain's. A failed read is recorded as a fact so the verifier reports the first failing step.
+  // Each PR's diff is compared from the commit's first parent. A failed read is recorded as a
+  // fact so the verifier reports the first failing step.
+  if (facts.range.commits.some((commit) => commit.parents.length > 1)) {
+    try {
+      const production = await api.request(`${root}/git/commits/${mergeBase}`);
+      facts.alignmentMain = { sha: production?.sha, tree: { sha: production?.tree?.sha } };
+    } catch {
+      // Missing production-tree evidence fails verification of the alignment prefix.
+    }
+  }
   for (const commit of facts.range.commits) {
     const match = CONTROLLER_MERGE_TITLE.exec(firstLine(commit.commit.message));
     const parents = commit.parents.map((parent) => parent.sha);
-    if (!match || !sha(commit.sha) || parents.length !== 1 || !sha(parents[0])) continue;
+    if (!match || !sha(commit.sha) || ![1, 2].includes(parents.length) || !sha(parents[0])) continue;
     try {
       facts.commits[commit.sha] = await loadCommitFacts(api, root, Number(match[1]), parents[0]);
     } catch (error) {

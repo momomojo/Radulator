@@ -569,6 +569,12 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
     return blocked(pr.headSha, pr.baseSha, ciPolicy.summary, ciPolicy.reasonCode, ciPolicy.risk ? { risk: ciPolicy.risk } : {});
   }
   const risk = ciPolicy.risk;
+  // A full feature review cannot substitute for the signed production
+  // baseline. A malformed alignment must also fail in report mode.
+  if (isPromotionPr(pr) && promotionChain?.reasonCode === "CHAIN_ALIGNMENT_UNVERIFIED") {
+    return failure(pr.headSha, pr.baseSha, "The develop alignment lacks a verified production receipt.",
+      "CHAIN_ALIGNMENT_UNVERIFIED", { risk });
+  }
   if (
     promotionChainEnforced(promotionChainEnforcement) && isPromotionPr(pr) &&
     promotionChain?.ok !== true && !labels.has(LABEL_FULL_REVIEW)
