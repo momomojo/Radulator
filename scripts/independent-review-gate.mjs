@@ -6,7 +6,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { alignmentMatches, isDevelopAlignment, loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
 
 import {
+  alignmentBinding,
+  checkBindsPull,
   currentAuthorizationStatus,
+  gateReceiptId,
+  passOutputMatches,
+  RECORD_SCHEMA,
   ENFORCEMENT_CONTEXT,
   isAuthorizationStatus,
   isPromotionPr,
@@ -28,9 +33,8 @@ import {
 } from "./release-policy.mjs";
 
 export const REQUIRED_CONTEXT = "Radulator Clinical Release Gate (exact head)";
-export { ENFORCEMENT_CONTEXT };
+export { checkBindsPull, ENFORCEMENT_CONTEXT, gateReceiptId, passOutputMatches, RECORD_SCHEMA };
 export const MAX_PR_FILES = 3000;
-export const RECORD_SCHEMA = "radulator-clinical-gate-result/v1";
 export const ATTESTATION_MARKER = "<!-- radulator-clinical-attestation/v1 -->";
 // Promotions to main carry the promotion chain proof (scripts/promotion-chain.mjs) in the gate
 // result and check output. "report" publishes it without changing any verdict (the live test plan
@@ -911,38 +915,6 @@ export async function createAndVerifyPendingCheck(token, repository, payload, ap
   }, message, api.wait);
 }
 
-export function gateReceiptId(prNumber, fingerprint) {
-  if (!positiveInteger(prNumber)) throw new Error("Expected a valid PR number for the gate receipt.");
-  return `radulator-clinical-gate/v2/${prNumber}/${fingerprint}`;
-}
-
-// GitHub Actions can replace the supplied details_url with the check's
-// own URL. Bind the PR in two independently read fields instead. An unknown
-// link (including a different PR on the same commit) is never acceptable.
-export function checkBindsPull(check, repository, prNumber) {
-  const prUrl = `https://github.com/${repository}/pull/${prNumber}`;
-  if (check.html_url !== `https://github.com/${repository}/runs/${check.id}` ||
-      (check.details_url !== prUrl && check.details_url !== check.html_url)) return false;
-  try {
-    return JSON.parse(check.output.text).pull_request_url === prUrl;
-  } catch {
-    return false;
-  }
-}
-
-// Receipt consumers must agree with the fresh evaluation, even when
-// the surrounding GitHub check and status metadata look valid.
-export function passOutputMatches(check, repository, number, result) {
-  if (!result?.eligible || result.reasonCode !== "PASS" || result.conclusion !== "success" ||
-      !sha(result.headSha) || !sha(result.baseSha) || !/^[a-f0-9]{64}$/.test(result.fingerprint) ||
-      !checkBindsPull(check, repository, number) || check.head_sha !== result.headSha ||
-      check.external_id !== gateReceiptId(number, result.fingerprint)) return false;
-  const output = JSON.parse(check.output.text);
-  return output.schema === RECORD_SCHEMA && output.policy_mode === "active" &&
-    output.reason_code === "PASS" && output.eligible === true && output.head_sha === result.headSha &&
-    output.base_sha === result.baseSha && output.evaluation_fingerprint === result.fingerprint;
-}
-
 export function checkCompletionPayload(result, prNumber, repository) {
   return {
     name: REQUIRED_CONTEXT,
@@ -1344,6 +1316,7 @@ export function readPublications(env) {
   }
   if (!/^[1-9]\d*$/.test(env.GITHUB_RUN_ID) || !/^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT) ||
       data?.run !== env.GITHUB_RUN_ID || data.attempt !== env.GITHUB_RUN_ATTEMPT ||
+      (data.binding !== undefined && !/^[a-f0-9]{64}$/.test(data.binding)) ||
       !Array.isArray(data.receipts) || !data.receipts.every(row =>
         positiveInteger(row?.pr) && positiveInteger(row.check) && positiveInteger(row.status)) ||
       ["pr", "check", "status"].some(key => new Set(data.receipts.map(row => row[key])).size !== data.receipts.length)) {
@@ -1352,8 +1325,8 @@ export function readPublications(env) {
   return data.receipts;
 }
 
-export function publicationOutput(env, receipts) {
-  const value = JSON.stringify({ run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, receipts });
+export function publicationOutput(env, receipts, binding) {
+  const value = JSON.stringify({ run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, receipts, binding });
   readPublications({ ...env, PUBLISHED_RECEIPTS: value });
   return `publications=${value}\n`;
 }
@@ -1375,6 +1348,8 @@ async function run() {
   const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
 
   const receipts = [];
+  let binding;
+  let alignmentReceipt;
   for (const prNumber of prNumbers) {
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
     const outcome = await runGateForPullRequest({
@@ -1411,12 +1386,23 @@ async function run() {
       }));
       process.exitCode = 1;
     } else {
-      if (outcome.publication) receipts.push(outcome.publication);
+      if (outcome.publication) {
+        if (result.risk?.alignment) {
+          if (binding) throw new Error("Only one alignment may enter the merge queue.");
+          alignmentReceipt = outcome.publication;
+          binding = alignmentBinding(result.risk.alignment, result.fingerprint, outcome.publication,
+            runId, process.env.GITHUB_RUN_ATTEMPT);
+        } else {
+          receipts.push(outcome.publication);
+        }
+      }
       console.log(JSON.stringify(output));
     }
   }
   if (!dryRun && !process.exitCode) {
-    await appendFile(process.env.GITHUB_OUTPUT, publicationOutput(process.env, receipts));
+    // No unrelated merge can fail this job after it records an alignment.
+    if (alignmentReceipt) receipts.push(alignmentReceipt);
+    await appendFile(process.env.GITHUB_OUTPUT, publicationOutput(process.env, receipts, binding));
   }
 }
 

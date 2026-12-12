@@ -211,6 +211,7 @@ try {
   const sha = git("rev-parse", "HEAD");
   const envelope = { run: "7001", attempt: "1", receipts: [] };
   let publications;
+  let stagedPublications;
   for (const [job, writer] of [["evaluate", gateJob], ["merge", merge.jobs.merge]]) {
     const guard = writer.steps.find(s => s.id === "guard");
     const proofMode = job === "evaluate" ? "github.event_name == 'workflow_dispatch'" : "inputs.guard_only";
@@ -243,6 +244,7 @@ try {
       GITHUB_JOB: job === "evaluate" ? "stage-evaluate" : "merge",
       GITHUB_WORKFLOW_REF: guardEnv.GITHUB_WORKFLOW_REF.replace("refs/heads/main", ref),
     };
+    if (job === "merge") staged.PUBLISHED_RECEIPTS = stagedPublications;
     assert.throws(() => assertWriterRevision(job, staged), /outside the protected workflow queues/);
     for (const change of [{ GITHUB_ACTOR: "other" }, { GITHUB_EVENT_NAME: "push" }, { GITHUB_TOKEN: "present" }]) {
       assert.equal(spawnSync(process.execPath, args, { cwd: temp, env: { ...staged, ...change } }).status, 1);
@@ -251,6 +253,13 @@ try {
     assert.equal(stagedProof.writerRefused, true);
     assert.equal(stagedProof.attempt, envelope.attempt);
     assert.equal(stagedProof.refused, older);
+    if (job === "evaluate") {
+      stagedPublications = (await readFile(staged.GITHUB_OUTPUT, "utf8")).trim().split("publications=")[1];
+      assert.deepEqual(JSON.parse(stagedPublications), { ...envelope, binding: "a".repeat(64) });
+    } else {
+      assert.equal(writer.steps.at(-1).name, "Re-evaluate and merge exact authorized head" +
+        "${{ fromJSON(inputs.publications).binding && format(' {0}', fromJSON(inputs.publications).binding) || '' }}");
+    }
     const proof = execFileSync(process.execPath, args, { cwd: temp, encoding: "utf8", env: guardEnv });
     assert.equal(JSON.parse(proof).refused, older);
     assert.equal(git("rev-parse", "HEAD"), sha);

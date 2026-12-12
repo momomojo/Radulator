@@ -32,4 +32,4 @@ console.log(JSON.stringify({
   ...(staged && { run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, writerRefused: true }),
 }));
 appendFileSync(env.GITHUB_OUTPUT, `proven_sha=${env.GITHUB_SHA}\n`);
-if (job === "evaluate") appendFileSync(env.GITHUB_OUTPUT, publicationOutput(env, []));
+if (job === "evaluate") appendFileSync(env.GITHUB_OUTPUT, publicationOutput(env, [], staged ? "a".repeat(64) : undefined));

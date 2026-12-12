@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
-import { currentAuthorizationStatus } from "./promotion-chain.mjs";
+import { alignmentBinding, currentAuthorizationStatus } from "./promotion-chain.mjs";
 
 import {
   assertWriterRevision,
@@ -308,13 +308,24 @@ export async function runAutoMerge({
       results.push(decision);
       continue;
     }
+    const alignment = finalGate.risk?.alignment;
     if (mergeability.mergeable_state === "behind") {
-      if (finalGate.risk?.alignment) {
+      if (alignment) {
         results.push(blocked("ALIGNMENT_BASE_DRIFT", "A new protected base requires a new alignment and fresh review."));
         continue;
       }
       results.push(await requestBaseRefresh(client, prNumber, finalState.pr.headSha));
       continue;
+    }
+
+    if (alignment) {
+      const { GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt } = env;
+      const binding = alignmentBinding(alignment, finalGate.fingerprint, publication, run, attempt);
+      if (env.GITHUB_WORKFLOW_SHA !== alignment.main || JSON.parse(env.PUBLISHED_RECEIPTS).binding !== binding) {
+        results.push(blocked("ALIGNMENT_WRITE_PRECONDITION_FAILED", "The publisher did not confirm this alignment on the current main revision."));
+        continue;
+      }
+      decision.payload.commit_message = `Radulator-Alignment-v1: ${run} ${attempt} ${publication.check} ${publication.status} ${binding}`;
     }
 
     let merged;
@@ -328,7 +339,7 @@ export async function runAutoMerge({
         continue;
       }
       if (afterRefusal.mergeable_state !== "behind") throw error;
-      if (finalGate.risk?.alignment) {
+      if (alignment) {
         results.push(blocked("ALIGNMENT_BASE_DRIFT", "A new protected base requires a new alignment and fresh review."));
         continue;
       }
@@ -344,12 +355,16 @@ export async function runAutoMerge({
     if (!readback?.merged || readback.state !== "closed" || readback.merge_commit_sha !== merged.sha) {
       throw new Error(`Merged PR #${prNumber} failed authoritative readback verification.`);
     }
-    if (finalGate.risk?.alignment) {
+    if (alignment) {
       const receipt = await client.getCommit(merged.sha);
-      if (receipt?.sha !== merged.sha || receipt.tree?.sha !== finalGate.risk.alignment.tree ||
+      if (receipt?.sha !== merged.sha || receipt.tree?.sha !== alignment.tree ||
           receipt.parents?.length !== 2 || receipt.parents[0]?.sha !== finalState.pr.baseSha ||
           receipt.parents[1]?.sha !== finalState.pr.headSha) {
         throw new Error(`Develop alignment PR #${prNumber} did not return the exact parents and deployed tree.`);
+      }
+      if (typeof receipt.message !== "string" ||
+          receipt.message.trimEnd() !== `${decision.payload.commit_title}\n\n${decision.payload.commit_message}`) {
+        throw new Error(`Develop alignment PR #${prNumber} did not preserve the publication receipt in the merge commit.`);
       }
     }
     let deploymentDispatched = false;

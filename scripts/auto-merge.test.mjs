@@ -8,6 +8,7 @@ import {
   runAutoMerge,
 } from "./auto-merge.mjs";
 import { checkCompletionPayload, gateStateFingerprint, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
+import { alignmentBinding } from "./promotion-chain.mjs";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -486,6 +487,7 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(live[0].merged, true);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].payload.sha, HEAD);
+  assert.equal(Object.hasOwn(calls[0].payload, "commit_message"), false);
   assert.ok(statusHeadShas.length >= 3);
   assert.ok(statusHeadShas.every((headSha) => headSha === HEAD), "every status query must be scoped to the exact current head");
 
@@ -560,11 +562,23 @@ console.log("approval-bound automatic merge tests passed");
   const repositoryFullName = "momomojo/Radulator";
   const alignedPr = { ...state.pr, repositoryFullName, headRef: `release/align-develop-${MAIN}` };
   const deployRun = { ...productionLaneFixture().deployRun, run_attempt: 1 };
-  const receipt = { sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }] };
-  const alignment = { main: MAIN, tree, deploymentRun: deployRun.id, deploymentAttempt: 1, deploymentId: 90 };
+  const alignment = {
+    repository: repositoryFullName, pr: alignedPr.number, head: HEAD, base: BASE,
+    main: MAIN, tree, deploymentRun: deployRun.id, deploymentAttempt: 1, deploymentId: 90,
+  };
+  const run = "9265";
+  const attempt = "2";
+  const binding = alignmentBinding(alignment, FINGERPRINT, publication, run, attempt);
+  const alignedHandoff = { ...handoff, run, attempt, binding };
+  const body = `Radulator-Alignment-v1: 9265 2 5001 6001 ${binding}`;
+  const receipt = {
+    sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }],
+    message: `PR #123: exact-head clinical gate passed\n\n${body}\n`,
+  };
   const runAlignment = (overrides = {}, environment = {}) => runAutoMerge({
     env: {
       ...mergeEnv, RADULATOR_WRITE_GROUP: "pages",
+      GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt, PUBLISHED_RECEIPTS: JSON.stringify(alignedHandoff),
       GITHUB_ACTIONS: "true", GITHUB_JOB: "merge", GITHUB_WORKFLOW_SHA: MAIN, ...environment,
     }, fingerprintImpl: gateStateFingerprint,
     evaluateGateImpl: () => gateFixture({ risk: { alignment } }),
@@ -588,10 +602,21 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(aligned.merged, true);
   assert.equal(aligned.deploymentDispatched, false);
   assert.equal(calls.at(-1).payload.merge_method, "merge");
+  assert.equal(calls.at(-1).payload.commit_message, body);
   assert.equal((await runAlignment({ getMergeability: async () => ({ mergeable_state: "behind", head: { sha: HEAD } }) }))[0].reasonCode, "ALIGNMENT_BASE_DRIFT");
   assert.equal((await runAlignment({ getMergeability: async () => ({ mergeable_state: "clean", head: { sha: HEAD }, base: { sha: MAIN } }) }))[0].reasonCode, "ALIGNMENT_BASE_DRIFT");
   // The snapshots above stay green. Drift only becomes visible at the write boundary.
   const writes = calls.length;
+  for (const stale of [
+    undefined,
+    alignmentBinding(alignment, FINGERPRINT, publication, run, "1"),
+    alignmentBinding(alignment, "a".repeat(64), publication, run, attempt),
+    alignmentBinding({ ...alignment, deploymentId: 91 }, FINGERPRINT, publication, run, attempt),
+  ]) {
+    const [result] = await runAlignment({}, { PUBLISHED_RECEIPTS: JSON.stringify({ ...alignedHandoff, binding: stale }) });
+    assert.equal(result.reasonCode, "ALIGNMENT_WRITE_PRECONDITION_FAILED");
+    assert.equal(calls.length, writes, "an unconfirmed alignment must stop before the merge request");
+  }
   for (const [overrides, env] of [
     [{ getRef: async () => ({ object: { sha: HEAD } }) }],
     [{ getLatestDeployment: async () => ({ ...deployRun, id: deployRun.id + 1 }) }],
@@ -639,6 +664,9 @@ console.log("approval-bound automatic merge tests passed");
   }
   await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, parents: [{ sha: BASE }] }) }), /exact parents/);
   await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, tree: { sha: BASE } }) }), /deployed tree/);
+  for (const message of [undefined, body, receipt.message.replace("9265 2", "9265 1"), receipt.message + "extra"]) {
+    await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, message }) }), /publication receipt/);
+  }
 }
 
 {
@@ -660,7 +688,10 @@ console.log("approval-bound automatic merge tests passed");
       async getBranchRules() { return decisionFixture().branchRules; },
       async listCheckRuns() { return [checkFixture()]; },
       async listCommitStatuses() { return [statusFixture()]; },
-      async merge() { return { merged: true, sha: mergeSha }; },
+      async merge(_, payload) {
+        assert.equal(Object.hasOwn(payload, "commit_message"), false);
+        return { merged: true, sha: mergeSha };
+      },
       async getMergeability() { return { mergeable: true, mergeable_state: "clean", head: { sha: HEAD } }; },
       async getPr() { return { merged: true, state: "closed", merge_commit_sha: mergeSha }; },
       async dispatchDeployment(payload) {

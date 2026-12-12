@@ -399,6 +399,97 @@ export function currentAuthorizationStatus(statuses) {
   return newest;
 }
 
+export const RECORD_SCHEMA = "radulator-clinical-gate-result/v1";
+
+export function gateReceiptId(prNumber, fingerprint) {
+  if (!positiveInteger(prNumber)) throw new Error("Expected a valid PR number for the gate receipt.");
+  return `radulator-clinical-gate/v2/${prNumber}/${fingerprint}`;
+}
+
+// GitHub Actions can replace the supplied details_url with the check's
+// own URL. Bind the PR in two independently read fields instead. An unknown
+// link (including a different PR on the same commit) is never acceptable.
+export function checkBindsPull(check, repository, prNumber) {
+  const prUrl = `https://github.com/${repository}/pull/${prNumber}`;
+  if (check.html_url !== `https://github.com/${repository}/runs/${check.id}` ||
+      (check.details_url !== prUrl && check.details_url !== check.html_url)) return false;
+  try {
+    return JSON.parse(check.output.text).pull_request_url === prUrl;
+  } catch {
+    return false;
+  }
+}
+
+// Receipt consumers must agree with the fresh evaluation, even when
+// the surrounding GitHub check and status metadata look valid.
+export function passOutputMatches(check, repository, number, result) {
+  if (!result?.eligible || result.reasonCode !== "PASS" || result.conclusion !== "success" ||
+      !sha(result.headSha) || !sha(result.baseSha) || !/^[a-f0-9]{64}$/.test(result.fingerprint) ||
+      !checkBindsPull(check, repository, number) || check.head_sha !== result.headSha ||
+      check.external_id !== gateReceiptId(number, result.fingerprint)) return false;
+  const output = JSON.parse(check.output.text);
+  return output.schema === RECORD_SCHEMA && output.policy_mode === "active" &&
+    output.reason_code === "PASS" && output.eligible === true && output.head_sha === result.headSha &&
+    output.base_sha === result.baseSha && output.evaluation_fingerprint === result.fingerprint;
+}
+
+// Both the signed merge commit and the protected merge step carry this
+// binding. Neither a public PASS nor a bot-attributed commit suffices alone.
+export function alignmentBinding(alignment, fingerprint, publication, run, attempt) {
+  return digest({ alignment, fingerprint, publication, run, attempt });
+}
+
+function alignmentReceipt(message) {
+  const parts = /^PR #[1-9]\d*: exact-head clinical gate passed\n\nRadulator-Alignment-v1: ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([a-f0-9]{64})$/.exec(message?.trimEnd());
+  if (!parts || !parts.slice(1, 5).map(Number).every(positiveInteger)) return null;
+  return { run: Number(parts[1]), attempt: Number(parts[2]), check: Number(parts[3]), status: Number(parts[4]), binding: parts[5] };
+}
+
+// Job metadata is sufficient. No log download or expiring artifact is used.
+function verifiedHandoff(loaded, message, alignment, authorization, fingerprint) {
+  const receipt = alignmentReceipt(message);
+  if (!receipt || receipt.status !== authorization.id || !loaded.handoff) return null;
+  const { check, run, jobs } = loaded.handoff;
+  const { repository, main, head, base, pr } = alignment;
+  const { binding, attempt } = receipt;
+  const publication = { pr, check: receipt.check, status: receipt.status };
+  if (binding !== alignmentBinding(alignment, fingerprint, publication, String(receipt.run), String(attempt)) ||
+      check?.id !== receipt.check || check.name !== GATE_CHECK_CONTEXT || check.app?.id !== 15368 ||
+      check.app.slug !== "github-actions" || check.status !== "completed" || check.conclusion !== "success" ||
+      check.html_url !== authorization.target_url || !passOutputMatches(check, repository, pr, {
+        eligible: true, reasonCode: "PASS", conclusion: "success", fingerprint, headSha: head, baseSha: base,
+      })) return null;
+
+  const sameRepo = source => source?.full_name === repository && source.id === loaded.pr.base.repo.id;
+  const merger = run?.referenced_workflows?.find(row =>
+    row.path === `${repository}/.github/workflows/auto-merge.yml@${main}` && row.ref === "refs/heads/main" && row.sha === main);
+  if (!merger || run.id !== receipt.run || run.run_attempt !== attempt || run.workflow_id !== 325360961 ||
+      run.path !== ".github/workflows/independent-review-gate.yml" || run.head_branch !== "main" || run.head_sha !== main ||
+      !sameRepo(run.repository) || !sameRepo(run.head_repository) || run.status !== "completed" || run.conclusion !== "success" ||
+      !["issue_comment", "workflow_run", "push"].includes(run.event)) return null;
+
+  const rows = jobs?.jobs;
+  if (!Array.isArray(rows) || jobs.total_count !== 4 || rows.length !== 4 || jobs.incomplete_results ||
+      new Set(rows.map(row => row.id)).size !== 4 || !rows.every(row => positiveInteger(row.id) &&
+        row.run_id === receipt.run && row.run_attempt === attempt && row.head_sha === main && row.status === "completed") ||
+      !["stage-evaluate", "stage-reconcile-merge"].every(name => rows.some(j => j.name === name && j.conclusion === "skipped"))) {
+    return null;
+  }
+  function completed(name, step, at) {
+    const job = rows.find(item => item.name === name);
+    const steps = job?.steps?.filter(s => s.name === step);
+    return job?.conclusion === "success" && steps?.length === 1 &&
+      steps[0].status === "completed" && steps[0].conclusion === "success" &&
+      time(job.started_at) <= at && at <= time(job.completed_at) &&
+      time(steps[0].started_at) <= at && at <= time(steps[0].completed_at);
+  }
+  if (!completed("evaluate", "Evaluate exact-head risk and judge quorum", time(authorization.created_at)) ||
+      !completed("reconcile-merge / merge", `Re-evaluate and merge exact authorized head ${binding}`, time(loaded.pr.merged_at))) {
+    return null;
+  }
+  return receipt;
+}
+
 // -- The verifier ---------------------------------------------------------------------------------
 
 class ChainFailure extends Error {
@@ -564,7 +655,9 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
         !positiveInteger(proof.deploymentId)) {
       fail("CHAIN_ALIGNMENT_UNVERIFIED", `PR #${prNumber}'s signed alignment proof does not bind this merge and its deployment.`, at);
     }
-    return { ...proof, merge: commit.sha, ...evidence };
+    const handoff = verifiedHandoff(loaded, commit.commit.message, proof, authorization, passFingerprint);
+    if (!handoff) fail("CHAIN_ALIGNMENT_UNVERIFIED", "Missing or invalid completed alignment handoff.", at);
+    return { ...proof, merge: commit.sha, ...evidence, handoff };
   }
   if (recorded.risk?.alignment) {
     fail("CHAIN_ALIGNMENT_UNVERIFIED", `PR #${prNumber} records alignment as a squash merge.`, at);
@@ -1118,7 +1211,7 @@ function pickPr(pr) {
   };
 }
 
-async function loadCommitFacts(api, root, prNumber, expectedParent) {
+async function loadCommitFacts(api, root, prNumber, expectedParent, message) {
   const pr = pickPr(await api.request(`${root}/pulls/${prNumber}`));
   const loaded = { pr, headCommit: null, headCompare: null, comments: [], statuses: [], timeline: [] };
   if (!sha(pr.head.sha)) return loaded;
@@ -1143,6 +1236,14 @@ async function loadCommitFacts(api, root, prNumber, expectedParent) {
       created_at: event.created_at ?? null,
       ...(event.label ? { label: { name: event.label?.name ?? null } } : {}),
     }));
+  const receipt = alignmentReceipt(message);
+  if (receipt) {
+    const path = `${root}/actions/runs/${receipt.run}/attempts/${receipt.attempt}`;
+    const [check, run, jobs] = await Promise.all([
+      api.request(`${root}/check-runs/${receipt.check}`), api.request(path), api.request(`${path}/jobs`),
+    ]);
+    loaded.handoff = { check, run, jobs };
+  }
   loaded.statuses = (Array.isArray(statuses) ? statuses : [])
     .filter(isAuthorizationStatus)
     .map((status) => ({
@@ -1150,6 +1251,7 @@ async function loadCommitFacts(api, root, prNumber, expectedParent) {
       state: status.state,
       context: status.context,
       description: status.description,
+      target_url: status.target_url,
       created_at: status.created_at,
       creator: { id: status.creator?.id ?? null, login: status.creator?.login ?? null },
     }));
@@ -1223,7 +1325,8 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
     const parents = commit.parents.map((parent) => parent.sha);
     if (!match || !sha(commit.sha) || ![1, 2].includes(parents.length) || !sha(parents[0])) continue;
     try {
-      facts.commits[commit.sha] = await loadCommitFacts(api, root, Number(match[1]), parents[0]);
+      facts.commits[commit.sha] = await loadCommitFacts(api, root, Number(match[1]), parents[0],
+        parents.length === 2 ? commit.commit.message : undefined);
     } catch (error) {
       if (parents.length === 2 && deferPromotionRead(error)) throw error;
       facts.commits[commit.sha] = { error: `${error?.message || error}`.slice(0, 300) };
@@ -1305,7 +1408,8 @@ async function loadChain({ api, repository, mainSha, developSha = null, promotio
       const commits = { ...facts.commits };
       if (prior.alignment) {
         const { merge, pr, base } = prior.alignment;
-        commits[merge] = await loadCommitFacts(api, `/repos/${repository}`, pr, base);
+        const message = facts.range.commits.find(row => row.sha === merge)?.commit.message;
+        commits[merge] = await loadCommitFacts(api, `/repos/${repository}`, pr, base, message);
       }
       if (recheckEntries) {
         for (const { squash, pr, base } of prior.entries) {

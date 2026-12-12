@@ -15,12 +15,14 @@ import {
   ATTESTATION_MARKER,
   BATCH_POLICY,
   CHAIN_REASON_CODES,
+  alignmentBinding,
   clearPromotionChainCache,
   decodeAttestedLabels,
   ENFORCEMENT_CONTEXT,
   GATE_CHECK_CONTEXT,
   gatePassFingerprint,
   isPromotionPr,
+  loadDevelopHistory,
   loadPromotionChain,
   loadPromotionChainFacts,
   PROMOTION_CHAIN_SCHEMA,
@@ -221,7 +223,7 @@ function world({
       parents: [{ sha: parent }],
       committer: { login: "web-flow" },
       commit: {
-        message: `PR #${spec.pr}: exact-head clinical gate passed\n\n* ${spec.title}`,
+        message: spec.message || `PR #${spec.pr}: exact-head clinical gate passed\n\n* ${spec.title}`,
         tree: { sha: tree },
         committer: { date: committedAt },
         verification: { verified: true, reason: "valid" },
@@ -1036,6 +1038,59 @@ for (const [label, fingerprint] of [
 }
 
 // ---- A signed develop alignment is ancestry, followed by an ordinary feature promotion ------------
+function alignmentController({ risk, start, pr }) {
+  const { alignment } = risk;
+  const { head: headSha, base: baseSha, main } = alignment;
+  const run = 8101;
+  const attempt = 2;
+  const publication = { pr, check: 8102, status: pr * 10 + 2 };
+  const fingerprint = gatePassFingerprint({ headSha, baseSha, risk });
+  const binding = alignmentBinding(alignment, fingerprint, publication, String(run), String(attempt));
+  const message = `PR #${pr}: exact-head clinical gate passed\n\n` +
+    `Radulator-Alignment-v1: ${run} ${attempt} ${publication.check} ${publication.status} ${binding}`;
+  const target = `https://github.com/${REPO}/runs/${publication.check}`;
+  const checkPath = `${ROOT}/check-runs/${publication.check}`;
+  const runPath = `${ROOT}/actions/runs/${run}/attempts/${attempt}`;
+  const jobsPath = `${runPath}/jobs`;
+  const statusPath = `${ROOT}/commits/${headSha}/statuses`;
+  const repo = { id: REPO_ID, full_name: REPO };
+  const check = {
+    ...gate.checkCompletionPayload({
+      headSha, baseSha, risk, fingerprint, eligible: true, reasonCode: "PASS", conclusion: "success",
+      judgeRoles: ["primary", "verification"], summary: "high risk: exact CI and primary + verification judge attestation passed.",
+    }, pr, REPO),
+    id: publication.check, head_sha: headSha, app: { id: 15368, slug: "github-actions" },
+    html_url: target, details_url: target, completed_at: minutes(start, 4),
+  };
+  const workflow = {
+    id: run, run_attempt: attempt, repository: repo, head_repository: { ...repo }, workflow_id: 325360961,
+    path: ".github/workflows/independent-review-gate.yml", event: "issue_comment", head_branch: "main", head_sha: main,
+    status: "completed", conclusion: "success",
+    referenced_workflows: [{ path: `${REPO}/.github/workflows/auto-merge.yml@${main}`, ref: "refs/heads/main", sha: main }],
+  };
+  const job = { run_id: run, run_attempt: attempt, head_sha: main, status: "completed" };
+  function activeJob(id, name, step, at) {
+    const times = { started_at: minutes(start, at - 0.25), completed_at: minutes(start, at + 0.25) };
+    return { ...job, id, name, ...times, conclusion: "success",
+      steps: [{ name: step, ...times, status: "completed", conclusion: "success" }] };
+  }
+  const jobs = [
+    activeJob(8201, "evaluate", "Evaluate exact-head risk and judge quorum", 4),
+    activeJob(8202, "reconcile-merge / merge", `Re-evaluate and merge exact authorized head ${binding}`, 5),
+    { ...job, id: 8203, name: "stage-evaluate", conclusion: "skipped" },
+    { ...job, id: 8204, name: "stage-reconcile-merge", conclusion: "skipped" },
+  ];
+  return {
+    message, checkPath, runPath, jobsPath, statusPath,
+    attach(responses) {
+      responses[statusPath].find(row => row.id === publication.status).target_url = target;
+      responses[checkPath] = check;
+      responses[runPath] = workflow;
+      responses[jobsPath] = { total_count: jobs.length, jobs };
+    },
+  };
+}
+
 function alignmentWorld({ hotfix = false, reverted = false, edits = 0 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "radulator-promotion-"));
   try {
@@ -1058,7 +1113,22 @@ function alignmentWorld({ hotfix = false, reverted = false, edits = 0 } = {}) {
     const productionTree = tree(deployedFile);
     const production = commit("Live production", productionTree, older);
     const empty = commit("Alignment topic", productionTree, production);
-    const aligned = commit("Signed develop alignment", productionTree, older, empty);
+    const alignment = {
+      repository: REPO, pr: 901, base: older, head: empty, main: production, tree: productionTree,
+      deploymentRun: 700, deploymentAttempt: 2, deploymentId: 900,
+    };
+    const headRef = `release/align-develop-${production}`;
+    const alignmentSpec = entrySpec(alignment.pr, {
+      files: [deployedFile],
+      head: empty,
+      tree: productionTree,
+      risk: { ...classifyRisk([deployedFile]), tier: "high", alignment },
+      ciNames: gate.requiredCiForPullRequest({ baseRef: "develop", headRef }, [deployedFile]),
+    });
+    const controller = alignmentController(alignmentSpec);
+    const aligned = commit(controller.message, productionTree, older, empty);
+    alignmentSpec.squash = aligned;
+    alignmentSpec.message = controller.message;
     const featureTree = tree(deployedFile, featureFile);
     const featureHead = commit("Feature PR head", featureTree, aligned);
     const featureSquash = commit("Feature controller squash", featureTree, aligned);
@@ -1081,19 +1151,6 @@ function alignmentWorld({ hotfix = false, reverted = false, edits = 0 } = {}) {
     const promotion = commit("Next promotion", reverted ? git(["rev-parse", main + "^{tree}"]) :
       tree(deployedFile, featureFile, ...hotfixFiles), main, tip);
     const gitParents = (sha) => git(["show", "-s", "--format=%P", sha]).split(" ").map((parent) => ({ sha: parent }));
-    const alignment = {
-      repository: REPO, pr: 901, base: older, head: empty, main: production, tree: productionTree,
-      deploymentRun: 700, deploymentAttempt: 2, deploymentId: 900,
-    };
-    const headRef = `release/align-develop-${production}`;
-    const alignmentSpec = entrySpec(alignment.pr, {
-      files: [deployedFile],
-      head: empty,
-      squash: aligned,
-      tree: productionTree,
-      risk: { ...classifyRisk([deployedFile]), tier: "high", alignment },
-      ciNames: gate.requiredCiForPullRequest({ baseRef: "develop", headRef }, [deployedFile]),
-    });
     const featureSpec = entrySpec(902, {
       start: "2026-09-29T10:00:00Z",
       files: [featureFile],
@@ -1116,6 +1173,7 @@ function alignmentWorld({ hotfix = false, reverted = false, edits = 0 } = {}) {
       promotionFiles: reverted ? [] : [featureFile],
     });
     const { responses } = fixture;
+    controller.attach(responses);
     const range = responses[`${ROOT}/compare/${main}...${tip}`];
     const [alignmentCommit] = range.commits;
     alignmentCommit.parents = gitParents(aligned);
@@ -1134,7 +1192,7 @@ function alignmentWorld({ hotfix = false, reverted = false, edits = 0 } = {}) {
     };
     assert.equal(git(["diff", "--name-only", production, aligned]), "");
     assert.equal(git(["diff", "--name-only", main, promotion]), reverted ? "" : featureFile.filename);
-    return { ...fixture, S0: production, alignment, files: [featureFile] };
+    return { ...fixture, S0: production, alignment, controller, files: [featureFile] };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -1541,6 +1599,84 @@ for (const hotfix of [false, true]) {
   }, "the alignment cannot authorize altering previously deployed content during the promotion");
   await expectReason("NOTHING_TO_RELEASE", { fixture: { ...fixture, D: chain.alignment.merge }, promotion: false },
     "the verified alignment alone is ancestry");
+}
+
+// A green public status and a bot-authored merge can both survive an
+// interrupted publisher. Neither proves that the protected merger ran.
+{
+  const fixture = alignmentWorld();
+  const { M, D, P, controller, heads } = fixture;
+  const { checkPath, runPath, jobsPath, statusPath } = controller;
+  const aligned = heads[901].squash;
+  function readers(responses) {
+    clearPromotionChainCache();
+    const common = { api: fakeApi(responses), repository: REPO, publicKeys: PUBLIC_KEYS, mainSha: M };
+    return {
+      admit: () => loadDevelopHistory({ ...common, developSha: aligned }),
+      promote: () => loadPromotionChain({ ...common, promotionHeadSha: P }),
+    };
+  }
+  async function expectBlocked({ admit, promote }, label) {
+    const promotion = await promote();
+    for (const chain of [await admit(), promotion]) {
+      assert.equal(chain.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", `${label}: ${chain.summary}`);
+      assert.equal(chain.topologyVerified, false, label);
+    }
+    for (const labels of [["ready-for-gate"], ["ready-for-gate", "promotion-full-review"]]) {
+      const result = evaluateAlignmentPromotion(fixture, promotion, labels);
+      assert.equal(result.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", label);
+      assert.equal(result.eligible, false, label);
+    }
+  }
+  for (const [label, alter] of [
+    ["public PASS without a controller receipt", ({ commit }) => { commit.message = commit.message.split("\n")[0]; }],
+    ["matching receipt and step for a different authorization", ({ commit, merge }) => {
+      commit.message = commit.message.replace(/[a-f0-9]{64}$/, hex64("other"));
+      merge.steps[0].name = merge.steps[0].name.replace(/[a-f0-9]{64}$/, hex64("other"));
+    }],
+    ["duplicate receipt", ({ commit }) => { commit.message += "\n" + commit.message.split("\n").at(-1); }],
+    ["another status ID", ({ status }) => { status.id += 10; }],
+    ["status pointing to another check", ({ status }) => { status.target_url = `https://github.com/${REPO}/runs/999`; }],
+    ["another check ID", ({ check }) => { check.id++; }],
+    ["check bound to another PR", ({ check }) => {
+      const output = JSON.parse(check.output.text);
+      check.output.text = JSON.stringify({ ...output, pull_request_url: `https://github.com/${REPO}/pull/902` });
+    }],
+    ["check bound to another head", ({ check }) => { check.head_sha = D; }],
+    ["failed check", ({ check }) => { check.conclusion = "failure"; }],
+    ["another check publisher", ({ check }) => { check.app.id++; }],
+    ["another workflow ID", ({ workflow }) => { workflow.workflow_id++; }],
+    ["another run ID", ({ workflow }) => { workflow.id++; }],
+    ["another attempt", ({ workflow }) => { workflow.run_attempt++; }],
+    ["failed workflow", ({ workflow }) => { workflow.conclusion = "failure"; }],
+    ["proof-only dispatch", ({ workflow }) => { workflow.event = "workflow_dispatch"; }],
+    ["fork run", ({ workflow }) => { workflow.head_repository.id++; }],
+    ["another protected revision", ({ workflow }) => { workflow.head_sha = D; }],
+    ["different reusable merger", ({ workflow }) => { workflow.referenced_workflows[0].sha = D; }],
+    ["incomplete jobs", ({ jobs }) => { jobs.total_count++; }],
+    ["duplicate job identity", ({ merge, evaluate }) => { merge.id = evaluate.id; }],
+    ["another job attempt", ({ merge }) => { merge.run_attempt++; }],
+    ["skipped evaluation", ({ evaluate }) => { evaluate.conclusion = "skipped"; }],
+    ["failed merge step", ({ merge }) => { merge.steps[0].conclusion = "failure"; }],
+    ["unbound merge step", ({ merge }) => { merge.steps[0].name = "Re-evaluate and merge exact authorized head"; }],
+    ["PASS outside evaluation", ({ evaluate }) => { evaluate.steps[0].completed_at = evaluate.started_at; }],
+    ["merge outside its step", ({ merge }) => { merge.steps[0].started_at = merge.completed_at; }],
+    ["merge outside its job", ({ merge }) => { merge.started_at = merge.completed_at; }],
+  ]) {
+    const responses = structuredClone(fixture.responses);
+    const jobs = responses[jobsPath];
+    const commit = responses[`${ROOT}/compare/${M}...${D}`].commits[1].commit;
+    const status = responses[statusPath].find(row => row.context === ENFORCEMENT_CONTEXT && row.state === "success");
+    alter({ commit, status, check: responses[checkPath], workflow: responses[runPath], jobs,
+      evaluate: jobs.jobs[0], merge: jobs.jobs[1] });
+    responses[`${ROOT}/git/commits/${aligned}`].commit.message = commit.message;
+    await expectBlocked(readers(responses), label);
+  }
+  const current = readers(fixture.responses);
+  assert.equal((await current.admit()).reasonCode, "NOTHING_TO_RELEASE");
+  assert.equal((await current.promote()).reasonCode, "CHAIN_VERIFIED");
+  fixture.responses[jobsPath].jobs[1].conclusion = "failure";
+  await expectBlocked(current, "a previous success must not conceal a changed merge job");
 }
 
 {
