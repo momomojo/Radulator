@@ -1168,6 +1168,18 @@ function evaluateAlignmentPromotion(...args) {
   return gate.evaluateGate(alignmentPromotionState(...args));
 }
 
+function passingReceipts(pass, check) {
+  return {
+    listCheckRuns: async () => [check],
+    listCommitStatuses: async () => [{ ...gate.authorizationStatusPayload(pass, check),
+      creator: { id: 41898282, login: "github-actions[bot]" } }],
+    getBranchRules: async () => [{ type: "required_status_checks", parameters: {
+      strict_required_status_checks_policy: true,
+      required_status_checks: [{ context: gate.ENFORCEMENT_CONTEXT, integration_id: 15368 }],
+    } }],
+  };
+}
+
 // One mutable alignment receipt is required both for admitting the next
 // feature and for promoting it. The Git objects never change in these runs.
 for (const [hotfix, lostReview, edits = 0] of [
@@ -1206,8 +1218,42 @@ for (const [hotfix, lostReview, edits = 0] of [
     for (const pr of Object.keys(heads)) {
       assert.equal(source.calls.filter(path => path === `${ROOT}/issues/${pr}/comments`).length, 2);
     }
+    responses[`${ROOT}/issues/${lostReview}/comments`].pop();
   }
-  responses[`${ROOT}/issues/${lostReview}/comments`].pop();
+  for (const withdraw of edits ? [] : [false, true]) {
+    // Keep the feature's head, base, both receipts and branch policy green.
+    // Lose only a historical signature while reloading the final PR state.
+    const pr = { ...feature, labels: hotfix ? feature.labels : [], number: 905, state: "open", headSha: hex("next-feature") };
+    const pass = { eligible: true, reasonCode: "PASS", conclusion: "success", fingerprint: "a".repeat(64),
+      headSha: pr.headSha, baseSha: pr.baseSha };
+    const check = { ...gate.checkCompletionPayload(pass, pr.number, REPO),
+      id: 75, head_sha: pr.headSha, app: { id: 15368, slug: "github-actions" },
+      html_url: `https://github.com/${REPO}/runs/75`, details_url: `https://github.com/${REPO}/runs/75` };
+    let snapshots = 0;
+    const [decision] = await runAutoMerge({
+      env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+      evaluateGateImpl: () => pass, fingerprintImpl: () => pass.fingerprint,
+      api: {
+        ...passingReceipts(pass, check),
+        findPullNumbers: async () => [pr.number],
+        getMergeability: async () => ({ head: { sha: pr.headSha }, mergeable_state: "clean" }),
+        loadProductionSingleFlightEvidence: current => loadProductionSingleFlightEvidence(api, current),
+        loadGateState: async () => {
+          if (++snapshots === 3 && withdraw) responses[`${ROOT}/issues/${lostReview}/comments`].pop();
+          return { pr };
+        },
+        merge: async (_, payload) => {
+          assert.equal(withdraw, false, "historical receipt lost at final authorization");
+          assert.equal(payload.sha, pr.headSha);
+          return { merged: true, sha: hex("next-merge") };
+        },
+        getPr: async () => ({ state: "closed", merged: true, merge_commit_sha: hex("next-merge") }),
+      },
+    });
+    assert.equal(snapshots, 3);
+    if (withdraw) assert.equal(decision.reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
+    else assert.equal(decision.merged, true);
+  }
   assert.equal((await read()).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
   feature.labels = [];
   assert.equal((await read()).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
@@ -1251,13 +1297,7 @@ for (const stage of ["publication", "merge"]) {
       api: {
         findPullNumbers: async () => [state.pr.number], loadGateState: snapshot,
         getMergeability: async () => ({ head: { sha: P }, mergeable_state: "clean" }),
-        listCheckRuns: async () => [check],
-        listCommitStatuses: async () => [{ ...gate.authorizationStatusPayload(pass, check),
-          creator: { id: 41898282, login: "github-actions[bot]" } }],
-        getBranchRules: async () => [{ type: "required_status_checks", parameters: {
-          strict_required_status_checks_policy: true,
-          required_status_checks: [{ context: gate.ENFORCEMENT_CONTEXT, integration_id: 15368 }],
-        } }],
+        ...passingReceipts(pass, check),
         merge: async () => assert.fail("lost signed alignment evidence must stop the write"),
       },
     });
