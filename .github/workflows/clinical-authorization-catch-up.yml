@@ -26,7 +26,7 @@ jobs:
   # GitHub schedules only on the default branch. Exercise the two real
   # reusable jobs first, without invoking a publication or merge command.
   prove:
-    if: vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true'
+    if: vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' && vars.RADULATOR_CUTOVER_357 == 'drained-and-proven'
     permissions:
       contents: write
       actions: read
@@ -42,7 +42,7 @@ jobs:
       catch_up_head: ${{ github.sha }}
 
   discover:
-    if: vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true'
+    if: vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' && vars.RADULATOR_CUTOVER_357 == 'drained-and-proven'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -85,7 +85,7 @@ jobs:
   retry:
     needs: [prove, discover, reconcile]
     if: >-
-      always() && vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' &&
+      always() && vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' && vars.RADULATOR_CUTOVER_357 == 'drained-and-proven' &&
       (needs.discover.outputs.incomplete == 'true' || needs.prove.outputs.proven_sha != github.sha)
     runs-on: ubuntu-latest
     permissions: {}

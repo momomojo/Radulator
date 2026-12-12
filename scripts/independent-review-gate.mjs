@@ -1053,7 +1053,7 @@ export async function runGateForPullRequest({
     check: null,
     pending: null,
     publishing: null,
-    verifiedWait: false,
+    verifiedBlock: null,
     pass: null,
   };
 
@@ -1062,7 +1062,7 @@ export async function runGateForPullRequest({
     active.baseSha = baseSha;
     active.check = null;
     active.publishing = null;
-    active.verifiedWait = false;
+    active.verifiedBlock = null;
     active.pass = null;
     requirePublicationCapacity(await api.listStatuses(headSha), headSha);
     active.pending = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
@@ -1083,12 +1083,12 @@ export async function runGateForPullRequest({
       result = { ...result, revokedPass: { fingerprint: active.pass, run: String(runId) } };
     }
     active.publishing = result;
-    active.verifiedWait = false;
+    active.verifiedBlock = null;
     if (result.conclusion === "success") active.pass = result.fingerprint;
     const verifiedCheck = await api.completeAndVerify(active.check, result);
-    // If the status arrived but its readback failed, the paired check is
-    // already non-authorizing. Keep its authenticated recovery reason.
-    active.verifiedWait = result.conclusion === "neutral" || recoverableFailures.includes(result.reasonCode);
+    // Readback failure does not prove status loss. Never replace a
+    // verified non-authorizing check or change a signed denial's reason.
+    active.verifiedBlock = result.conclusion === "success" ? null : result;
     await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
     active.publishing = null;
     return verifiedCheck;
@@ -1116,7 +1116,7 @@ export async function runGateForPullRequest({
         description: `Publication interrupted for PR #${prNumber} in run ${runId}`,
       });
     } else {
-      await api.publishStatus(active.headSha, authorizationStatusPayload(result, active.check));
+      await api.publishStatus(active.headSha, authorizationStatusPayload(active.verifiedBlock ?? result, active.check));
     }
   }
 
@@ -1181,7 +1181,7 @@ export async function runGateForPullRequest({
       // depend on reading or replacing the shared commit status (or vice versa).
       const repairs = await Promise.allSettled([
         recoverStatus(error, result),
-        ...(active.verifiedWait ? [] : [api.completeAndVerify(active.check, result)]),
+        ...(active.verifiedBlock ? [] : [api.completeAndVerify(active.check, result)]),
       ]);
       const failures = repairs.filter(repair => repair.status === "rejected").map(repair => repair.reason);
       publicationError = failures.length > 1

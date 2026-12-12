@@ -545,6 +545,9 @@ for (const authorized of [true, false]) {
       transient ? "PRODUCTION_ALIGNMENT_UNVERIFIED" : "MISSING_JUDGE_ROLE";
     await recoverySequence(scenario, initial, { ...base, reviews }, initialReason);
   }
+  for (const scenario of ["clinical readback", "clinical undelivered"]) {
+    await recoverySequence(scenario, { ...base, reviews: [reviews[0], blocked] }, { ...base, reviews }, "NEEDS_FIX");
+  }
   for (const reason of ["CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE"]) {
     await recoverySequence(reason, { ...base, alignment: null, reviews }, { ...base, reviews }, reason);
   }
@@ -1655,6 +1658,10 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
           throw new Error("failure status was not delivered");
         }
         const terminal = run === 70 && payload.target_url === check?.html_url;
+        if (terminal && scenario === "clinical undelivered" && dropped === 0) {
+          dropped++;
+          throw new Error("denial not delivered");
+        }
         if (terminal && scenario === "lost denial") throw new Error("status was not delivered");
         const row = { ...payload, id: history.length + 1, creator: actor };
         history.unshift(row);
@@ -1666,7 +1673,20 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
   const first = await publish();
   assert.equal(independentGate.catchUpEligible(first, HEAD, false), false);
   if (scenario.endsWith("readback") || scenario === "lost denial") assert.ok(first.error);
-  assert.equal(JSON.parse(check.output.text).reason_code, initialReason);
+  const output = JSON.parse(check.output.text);
+  assert.equal(output.reason_code, initialReason);
+  if (initialReason === "NEEDS_FIX") {
+    const denial = evaluateGate(current);
+    if (scenario !== "clinical denial") assert.ok(first.error);
+    assert.equal(first.publicationError ?? null, null);
+    assert.equal(check.conclusion, "failure");
+    assert.equal(check.head_sha, HEAD);
+    assert.equal(check.external_id, independentGate.gateReceiptId(pr.number, denial.fingerprint));
+    assert.equal(output.evaluation_fingerprint, denial.fingerprint);
+    assert.equal(output.eligible, false);
+    assert.equal(history.length, 2, "one pending and one delivered denial");
+    assert.deepEqual(history[0], { ...independentGate.authorizationStatusPayload(denial, check), id: 2, creator: actor });
+  }
   const retry = () => reconcileScheduled(scheduled, pr.number, HEAD, publish);
   if (scenario === "legacy wait") {
     const text = JSON.parse(check.output.text);
@@ -1683,7 +1703,7 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     assert.match(history[0].description, /^Publication interrupted/);
   }
   current = restored;
-  if (scenario === "clinical denial" || scenario === "invalid history") {
+  if (initialReason === "NEEDS_FIX" || scenario === "invalid history") {
     assert.equal(await retry(), null, "the scanner never rearms an authenticated denial");
     return;
   }

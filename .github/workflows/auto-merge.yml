@@ -64,6 +64,7 @@ jobs:
       cancel-in-progress: false
     if: >-
       github.ref == 'refs/heads/main' &&
+      (inputs.guard_only || vars.RADULATOR_CUTOVER_357 == 'drained-and-proven') &&
       (github.event_name != 'check_run' || github.event.check_run.name == 'Radulator Clinical Release Gate (exact head)')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -86,7 +87,7 @@ jobs:
           fetch-depth: ${{ inputs.guard_only && 2 || 1 }}
           ref: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
 
-      - name: Verify the scheduled merge guard without release writes
+      - name: Verify the merge guard without release writes
         if: inputs.guard_only
         id: guard
         run: node scripts/independent-review-gate-writer-proof.mjs merge
