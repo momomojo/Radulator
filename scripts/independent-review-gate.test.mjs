@@ -1611,9 +1611,13 @@ async function recoverySequence(scenario, current, restored, initialReason) {
         html_url: `https://github.com/${REPOSITORY}/actions/runs/70`, path: ".github/workflows/independent-review-gate.yml",
       };
       if (path === `/check-runs/${check.id}`) return check;
+      if (path === "/pulls/101") return {
+        number: 101, state: "closed", head: { sha: HEAD, repo: { id: pr.repositoryId } },
+        base: { ref: pr.baseRef, sha: BASE, repo: { id: pr.repositoryId } },
+      };
       assert.equal(path, `/pulls/${pr.number}`);
       return { number: pr.number, state: "open", draft: false, labels: [{ name: "ready-for-gate" }],
-        head: { sha: HEAD, repo: { id: pr.repositoryId } }, base: { ref: pr.baseRef, repo: { id: pr.repositoryId } } };
+        head: { sha: HEAD, repo: { id: pr.repositoryId } }, base: { ref: pr.baseRef, sha: BASE, repo: { id: pr.repositoryId } } };
     },
   };
   const publish = () => independentGate.runGateForPullRequest({
@@ -1665,6 +1669,28 @@ async function recoverySequence(scenario, current, restored, initialReason) {
   const writes = history.length;
   assert.deepEqual(await retry(), { handoffOnly: true });
   assert.equal(history.length, writes);
+
+  if (scenario === "missing signature") {
+    // A closed sibling publishes after our signed PASS. No new event
+    // arrives for this PR. Re-evaluate and write a distinct bound check.
+    const oldId = check.id;
+    const closed = evaluateGate({ ...current, pr: { ...pr, number: 101, state: "closed" } });
+    const retiredUrl = `https://github.com/${REPOSITORY}/runs/900`;
+    check = { ...check, id: 900, html_url: retiredUrl, details_url: retiredUrl,
+      ...checkCompletionPayload(closed, 101, REPOSITORY) };
+    history.unshift({ ...independentGate.authorizationStatusPayload(closed, check), id: writes + 1, creator: actor });
+    run++;
+    current = { ...restored, reviews: restored.reviews.slice(0, 1) };
+    assert.equal(await retry(), null, "a stale approval is not reused");
+    current = restored;
+    const replacement = await retry();
+    assert.equal(independentGate.catchUpEligible(replacement, HEAD, false), true);
+    assert.equal(history.length, writes + 3);
+    assert.notEqual(check.id, oldId);
+    assert.equal(independentGate.passOutputMatches(check, REPOSITORY, pr.number, replacement.result), true);
+    assert.equal(history[0].target_url, check.html_url);
+    assert.deepEqual(await retry(), { handoffOnly: true });
+  }
 }
 
 function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionChain = verifiedChain(), pr = {} } = {}) {

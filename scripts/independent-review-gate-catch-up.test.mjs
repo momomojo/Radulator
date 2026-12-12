@@ -56,7 +56,7 @@ function fixture(options = {}) {
       if (route.startsWith("/pulls/")) {
         currentPr = Number(route.slice(7));
         const state = options.open?.some(pr => pr.number === currentPr) ? "open" : "closed";
-        return { number: currentPr, state, head: { sha: head, repo: { id: 10 } }, base: { ref: "main", repo: { id: 10 } },
+        return { number: currentPr, state, head: { sha: head, repo: { id: 10 } }, base: { ref: "main", sha: baseSha, repo: { id: 10 } },
           draft: false, labels: [{ name: "ready-for-gate" }], ...options.pr, ...options.overrides?.[currentPr] };
       }
       assert.equal(route, "/check-runs/7");
@@ -82,7 +82,8 @@ function fixture(options = {}) {
     async loadState(number) {
       calls.push(`load:${number}`);
       if (options.failRead) throw new Error("temporary read failure");
-      return { pr: { headSha: options.currentHead ?? head, baseSha } };
+      return { pr: { number, repositoryId: 10, baseRef: "main", headSha: options.currentHead ?? head,
+        baseSha: options.currentBase ?? baseSha } };
     },
     evaluate: () => options.fresh ? { ...freshPass, ...options.fresh } : { eligible: false, fingerprint: "c".repeat(64) },
   };
@@ -166,11 +167,17 @@ for (const [state, conclusion, reason] of [
     { head: { sha: head, repo: { id: 99 } } }, { base: { repo: { id: 99 } } }, { number: 349 }]) {
     assert.equal(await recover({ overrides: { 347: previous } }), null, "an unrelated or reopened owner cannot yield");
   }
-  assert.equal(await recover({ history: [row, ...shared.slice(1)] }), null, "not a first evaluation");
+  const evaluated = { history: [row, ...shared.slice(1)], fresh: freshPass };
+  assert.equal(await recover(evaluated), "fresh evaluation for #348", "an earlier start cannot strand a signed sibling");
+  for (const changed of [
+    { currentHead: baseSha }, { currentBase: head }, { fresh: { ...freshPass, baseSha: head } },
+    { fresh: { eligible: false, reasonCode: "NEEDS_FIX", conclusion: "failure" } },
+    { overrides: { 347: { state: "open" } } },
+  ]) assert.equal(await recover({ ...evaluated, ...changed }), null);
   assert.equal(await recover({ overrides: { 348: { draft: true } } }), null);
   assert.equal(await recover({ check: { ...check, output: { text: JSON.stringify({ pull_request_url: `${repoUrl}/pull/347` }) } } }), null);
   await assert.rejects(recover({ changeDuringEvaluation: true }), /changed/);
-  assert.equal(evaluations, 1);
+  assert.equal(evaluations, 2);
 }
 
 // A held PR can outlive hundreds of sweeps. Preserve the last available

@@ -49,15 +49,30 @@ function linkedPull(check) {
   return Number(/^radulator-clinical-gate\/v2\/([1-9]\d*)\//.exec(check.external_id)?.[1]);
 }
 
-// A SHA-level status does not cover a new PR on that same commit. Only a
-// confirmed closed owner may yield to a ready sibling's first evaluation.
-// Recheck ownership under the writer queue. Never hand off the old receipt.
-async function firstSiblingEvaluation(api, pr, owner, head, history, repoUrl) {
-  if (!ready(pr) || history.some(row => actionsStatus(row) && interruptedOwner(row, repoUrl)?.number === pr.number)) return false;
-  const previous = await api.get(`/pulls/${owner}`);
-  return previous.number === owner && previous.state === "closed" &&
-    previous.base?.repo?.id === api.repositoryId && previous.head?.repo?.id === api.repositoryId &&
-    previous.head.sha === head;
+// A commit status is shared, but its authorization always belongs to
+// one PR. Never hand a sibling's receipt to the merger.
+async function recoverSibling(api, pr, owner, head, history, repoUrl) {
+  if (!ready(pr)) return false;
+  const closedOwner = async () => {
+    const previous = await api.get(`/pulls/${owner}`);
+    return previous.number === owner && previous.state === "closed" &&
+      previous.base?.repo?.id === api.repositoryId && previous.head?.repo?.id === api.repositoryId &&
+      previous.head.sha === head;
+  };
+  if (!await closedOwner()) return false;
+  const seen = history.some(row => actionsStatus(row) && interruptedOwner(row, repoUrl)?.number === pr.number);
+  if (!seen) return true; // Missed first evaluation. No authorization is inferred.
+  const state = await api.loadState(pr.number);
+  if (state.pr.number !== pr.number || state.pr.repositoryId !== api.repositoryId ||
+      state.pr.headSha !== head || state.pr.baseSha !== pr.base.sha || state.pr.baseRef !== pr.base.ref) return false;
+  const fresh = api.evaluate(state);
+  if (!fresh.eligible || fresh.reasonCode !== "PASS" || fresh.conclusion !== "success" ||
+      fresh.headSha !== head || fresh.baseSha !== pr.base.sha) return false;
+  // Check for a reopen or branch change during evidence collection.
+  // The caller still needs to publish and verify a brand new receipt.
+  const target = await api.get(`/pulls/${pr.number}`);
+  return target.number === pr.number && ready(target) && target.base.repo.id === api.repositoryId &&
+    target.head.sha === head && target.base.ref === pr.base.ref && target.base.sha === pr.base.sha && await closedOwner();
 }
 
 async function deferralOwner(api, row, head, reason) {
@@ -126,7 +141,7 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   const owner = deferred ? await deferralOwner(api, current, head, deferred) : receipt?.owner;
   if (owner && owner !== prNumber) {
     if ((deferred && deferred !== "PR_NOT_OPEN_READY") ||
-        !await firstSiblingEvaluation(api, pr, owner, head, history, repoUrl)) return null;
+        !await recoverSibling(api, pr, owner, head, history, repoUrl)) return null;
   } else if (deferred) {
     if (owner !== prNumber) return null;
     const state = await api.loadState(prNumber);
