@@ -1762,7 +1762,9 @@ for (const hotfix of [false, true]) {
   }
   for (const outcome of ["failure", "cancelled"]) {
     await expectLanded(cleanupInterrupted(outcome), outcome);
-    await expectLanded(lateLanding(outcome), outcome);
+    const delayed = lateLanding(outcome);
+    delayed.merge.completed_at = at(16);
+    await expectLanded(delayed, outcome);
     for (const [label, alter] of [
       ["unrelated failure", ({ cleanup }) => { cleanup.name = "Other cleanup"; }],
       ["unfinished cleanup", ({ cleanup }) => { cleanup.status = "in_progress"; }],
@@ -1778,6 +1780,12 @@ for (const hotfix of [false, true]) {
       await expectBlocked(readers(proof.responses), `${outcome}: ${label}`);
     }
     for (const [label, alter] of [
+      ["merged after Pages lock release", ({ merge }) => { merge.completed_at = at(14); }],
+      ["subsecond Pages lock release", ({ merge }) => { merge.completed_at = at(15.9); }],
+      ["indistinguishable Pages lock release", ({ merge }) => { merge.completed_at = at(15); }],
+      ["interruption and release in merge second", ({ merge, write }) => {
+        merge.completed_at = write.completed_at = at(15);
+      }],
       ["landing at 16 seconds", ({ pr, event }) => { pr.merged_at = event.created_at = at(16); }],
       ["issued after interruption", ({ commit, exact }) => {
         exact.message = commit.message = commit.message.replace(String(controller.issued), String(controller.issued + 2));

@@ -508,6 +508,10 @@ function verifiedHandoff(loaded, message, alignment, authorization, fingerprint,
         time(publisher.completed_at) <= time(authorized.started_at) && time(authorized.completed_at) <= time(write.started_at) &&
         time(write.started_at) <= issued && issued <= time(write.completed_at) && issued <= mergedAt)) return null;
 
+  // The Pages lock ends with the job. Without a successful response,
+  // second-resolution timestamps must prove settlement strictly before then.
+  const lockEndSecond = Math.floor(time(mergerJob.completed_at) / 1000);
+  if (write.conclusion !== "success" && !(Math.floor(mergedAt / 1000) < lockEndSecond)) return null;
   if (write.conclusion !== run.conclusion) {
     // An explicit, later checkout failure is distinct from an inconsistent
     // merge result. The successful write must still cover the merge time.
