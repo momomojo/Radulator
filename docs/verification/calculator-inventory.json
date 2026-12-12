@@ -19,8 +19,8 @@
       "other": 0
     },
     "compute": {
-      "fixtureFiles": 12,
-      "cases": 313
+      "fixtureFiles": 13,
+      "cases": 451
     },
     "browser": {
       "allSpecFiles": 48,
@@ -1495,26 +1495,28 @@
       "id": "orads",
       "name": "ACR O-RADS",
       "category": "Women's Imaging",
-      "guidelineVersion": "ACR O-RADS 2020",
+      "guidelineVersion": "ACR O-RADS US v2022 (simple ovarian cysts and classic benign lesions)",
       "sourcePath": "src/components/calculators/ORADS.jsx",
       "registry": {
         "status": "seed-unverified",
         "lastVerified": null,
         "reviewScope": "registry row only; no implementation_evidence block",
-        "justification": "The code combines O-RADS ultrasound and MRI material under a 2020 claim; modality-specific current versions require authoritative reconciliation.",
+        "justification": "The simple ovarian cyst branch follows the v2022 assessment table. Other ultrasound lesion types and MRI scoring require separate source review.",
         "sourceReferences": [
           {
             "authority": "American College of Radiology",
             "title": "O-RADS Ultrasound",
             "role": "official-authority",
-            "url": "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS/Ultrasound"
+            "url": "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/O-RADS/Ultrasound"
           }
         ],
         "implementationEvidence": null
       },
       "compute": {
-        "fixturePaths": [],
-        "caseCount": 0
+        "fixturePaths": [
+          "tests/fixtures/compute/orads.json"
+        ],
+        "caseCount": 138
       },
       "browser": {
         "specPaths": [
@@ -1527,7 +1529,9 @@
       "sourcePointers": {
         "calculator": "src/components/calculators/ORADS.jsx",
         "registry": "ops/hermes/radulator/skills/radulator-operations/references/guideline-versions.json",
-        "computeFixtures": [],
+        "computeFixtures": [
+          "tests/fixtures/compute/orads.json"
+        ],
         "browserSpecs": [
           "tests/e2e/calculators/womens/o-rads.spec.js"
         ]
