@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 
 import * as independentGate from "./independent-review-gate.mjs";
 import "./independent-review-gate-catch-up.test.mjs";
+import { reconcileScheduled } from "./independent-review-gate-catch-up.mjs";
 import { resolveSignalPull } from "./independent-review-gate-pr-signal.mjs";
 import { loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
 import { collectCandidates } from "../ops/hermes/radulator/judge-candidates.mjs";
@@ -502,6 +503,32 @@ for (const authorized of [true, false]) {
   assert.equal(evaluateGate({ ...base, alignment: freshDeployment, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
   const changedReceipt = await loadDevelopAlignment({ ...api, getPagesWrite: async () => pages(54, 82, 93) }, pr);
   assert.equal(evaluateGate({ ...base, alignment: changedReceipt, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
+  // A temporary missing deployment proof was delivered as a denial.
+  // Keep the PR, head, CI and signed records fixed while the marker returns.
+  const denied = evaluateGate({ ...base, reviews, alignment: null });
+  assert.equal(denied.reasonCode, "PRODUCTION_ALIGNMENT_UNVERIFIED");
+  const failedCheck = {
+    ...independentGate.checkCompletionPayload(denied, pr.number, REPOSITORY),
+    id: 8, head_sha: HEAD, app: { id: CI_APP_ID, slug: "github-actions" },
+    html_url: `https://github.com/${REPOSITORY}/runs/8`, details_url: `https://github.com/${REPOSITORY}/runs/8`,
+  };
+  const failureRow = { ...independentGate.authorizationStatusPayload(denied, failedCheck),
+    id: 7, creator: { id: 41898282, login: "github-actions[bot]" } };
+  const restore = (alignment, signed = reviews, check = failedCheck) => reconcileScheduled({
+    repository: REPOSITORY, repositoryId: pr.repositoryId,
+    get: async path => path === "/check-runs/8" ? check : {
+      number: pr.number, state: "open", draft: false, labels: [{ name: "ready-for-gate" }],
+      head: { sha: HEAD, repo: { id: pr.repositoryId } }, base: { ref: "develop", repo: { id: pr.repositoryId } },
+    },
+    list: async () => [failureRow],
+    loadState: async () => ({ ...base, alignment, reviews: signed }),
+    evaluate: evaluateGate,
+  }, pr.number, HEAD, () => "reevaluate and publish");
+  assert.equal(await restore(null), null);
+  assert.equal(await restore(proof, reviews.slice(0, 1)), null);
+  assert.equal(await restore(proof, reviews, { ...failedCheck, head_sha: BASE }), null);
+  assert.equal(await restore(proof), "reevaluate and publish");
+  assert.equal(await restore(changedReceipt), null, "a different Pages receipt needs both signatures again");
   const retried = { ...deployments[0], run_attempt: 2 };
   const retriedDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [retried],
     getLatestDeployment: async () => retried, getPagesWrite: async () => pages(54, 84, 92),

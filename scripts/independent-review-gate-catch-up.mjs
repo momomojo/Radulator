@@ -33,7 +33,39 @@ async function completedWriter(api, runId, url) {
     run.status === "completed";
 }
 
+function ready(pr) {
+  return pr.state === "open" && pr.draft === false && ["develop", "main"].includes(pr.base.ref) &&
+    pr.head.repo?.id === pr.base.repo.id && pr.labels?.some(label => label.name === "ready-for-gate");
+}
+
+async function alignmentDenial(api, row, head, number) {
+  const fp = /^PRODUCTION_ALIGNMENT_UNVERIFIED ([a-f0-9]{64})$/.exec(row.description)?.[1];
+  const id = /\/runs\/([1-9]\d*)$/.exec(row.target_url)?.[1];
+  if (!fp || !id || row.state !== "failure" || !actionsStatus(row) ||
+      row.target_url !== `https://github.com/${api.repository}/runs/${id}`) return false;
+  const check = await api.get(`/check-runs/${id}`);
+  if (check.id !== Number(id) || check.name !== REQUIRED_CONTEXT || check.head_sha !== head ||
+      check.app?.id !== 15368 || check.app.slug !== "github-actions" ||
+      check.status !== "completed" || check.conclusion !== "failure" ||
+      check.external_id !== gateReceiptId(number, fp) || !checkBindsPull(check, api.repository, number)) return false;
+  const result = JSON.parse(check.output.text);
+  return result.head_sha === head && result.reason_code === "PRODUCTION_ALIGNMENT_UNVERIFIED" &&
+    result.evaluation_fingerprint === fp && result.eligible === false;
+}
+
 export async function stalePass(api, prNumber, expectedHead = null) {
+  return (await recoveryPlan(api, prNumber, expectedHead))?.head ?? null;
+}
+
+export async function reconcileScheduled(api, prNumber, expectedHead, publish) {
+  const plan = await recoveryPlan(api, prNumber, expectedHead);
+  if (!plan) return null;
+  return plan.handoffOnly ? { handoffOnly: true } : publish();
+}
+
+// Discovery sends only a PR and SHA. The serialized gate recalculates this
+// plan, and the merge controller independently verifies both receipts.
+async function recoveryPlan(api, prNumber, expectedHead = null) {
   const pr = await api.get(`/pulls/${prNumber}`);
   if (pr.number !== prNumber || pr.base?.repo?.id !== api.repositoryId ||
       !/^[a-f0-9]{40}$/.test(pr.head?.sha || "")) throw new Error(`Bad GitHub identity for PR #${prNumber}.`);
@@ -44,40 +76,60 @@ export async function stalePass(api, prNumber, expectedHead = null) {
   if (statuses.length > 1) throw new Error("Multiple current authorization statuses.");
   const summary = statuses[0];
   const repoUrl = `https://github.com/${api.repository}`;
-  // Exclude neutral decisions, clinical failures and ordinary policy denials.
-  if (!summary || (summary.state !== "success" && interruptedOwner(summary, repoUrl)?.number !== prNumber)) return null;
+  const alignment = summary?.state === "failure" && summary.description?.startsWith("PRODUCTION_ALIGNMENT_UNVERIFIED ");
+  if (!summary || alignment) {
+    if (!ready(pr)) return null;
+  } else if (summary.state !== "success" && interruptedOwner(summary, repoUrl)?.number !== prNumber) return null;
   // The combined-status endpoint omits the publisher. Read the concrete status
   // rows before treating this as a prior authorization from the gate.
   const history = await api.list(`/commits/${head}/statuses`);
   const current = history.filter((row) => row.context === ENFORCEMENT_CONTEXT).sort((a, b) => b.id - a.id)[0];
+  if (!summary) {
+    // A missed first event needs a real evaluation. A missing combined row
+    // must never mask a delivered denial in the concrete status history.
+    if (current) throw new Error("Authorization missing from combined status.");
+    return { head, handoffOnly: false };
+  }
   if (!current || current.id !== summary.id || current.state !== summary.state) {
     throw new Error(`Authorization changed during readback on ${head}.`);
   }
 
   if (Number.isSafeInteger(current.creator?.id) && current.creator.id > 0 && current.creator.id !== BOT &&
       current.creator.login && current.creator.login !== "github-actions[bot]") return null;
-  if (current.state !== "success") {
+  let handoffOnly = false;
+  if (alignment) {
+    if (!await alignmentDenial(api, current, head, prNumber)) return null;
+    const state = await api.loadState(prNumber);
+    if (state.pr.headSha !== head) return null;
+    const fresh = api.evaluate(state);
+    // Do not repeatedly publish an unavailable proof. A changed deployment
+    // or CI attempt requires new signatures on the replacement evidence.
+    if (!fresh.eligible || fresh.reasonCode !== "PASS" || !fresh.risk?.alignment) return null;
+  } else if (current.state !== "success") {
     const owner = interruptedOwner(current, repoUrl);
     if (!actionsStatus(current) || owner?.number !== prNumber) return null;
     if (!await completedWriter(api, owner.run, current.target_url)) return null;
   } else {
-    const fingerprint = await passFingerprint(api, current, history, repoUrl, prNumber, head);
-    if (!fingerprint) return null;
+    const receipt = await passReceipt(api, current, history, repoUrl, prNumber, head);
+    if (!receipt) return null;
     const state = await api.loadState(prNumber);
     if (state.pr.headSha !== head) return null;
     const fresh = api.evaluate(state);
-    // The handoff can be interrupted after a verified PASS. While still open,
-    // re-enter the protected gate even if its fingerprint has not changed.
-    if (fresh.eligible && fresh.fingerprint === fingerprint && pr.state !== "open") return null;
+    if (fresh.eligible && fresh.fingerprint === receipt.fingerprint) {
+      if (pr.state !== "open") return null;
+      // Retry only the handoff. Rewriting an unchanged PASS on each sweep
+      // consumes the finite per-head commit status budget.
+      handoffOnly = receipt.intact && fresh.reasonCode === "PASS" && fresh.conclusion === "success";
+    }
   }
   const readback = await api.list(`/commits/${head}/status`, "statuses");
   if (readback.find((s) => s.context === ENFORCEMENT_CONTEXT)?.id !== current.id) {
     throw new Error(`Authorization changed during evaluation on ${head}.`);
   }
-  return head;
+  return { head, handoffOnly };
 }
 
-async function passFingerprint(api, current, history, repoUrl, prNumber, head) {
+async function passReceipt(api, current, history, repoUrl, prNumber, head) {
   const fingerprint = /^PASS ([a-f0-9]{64})$/.exec(current.description)?.[1];
   const checkId = /\/runs\/(\d+)$/.exec(current.target_url)?.[1];
   if (!actionsStatus(current) || !fingerprint || !checkId || current.target_url !== `${repoUrl}/runs/${checkId}`) {
@@ -99,7 +151,7 @@ async function passFingerprint(api, current, history, repoUrl, prNumber, head) {
         !checkBindsPull(check, api.repository, prNumber) ||
         check.external_id !== `${gateReceiptId(prNumber, fingerprint)}/revoked/${owner.run}` ||
         !await completedWriter(api, owner.run, start.target_url)) return null;
-    return fingerprint;
+    return { fingerprint, intact: false };
   }
   if (check.conclusion !== "success") throw new Error(`Invalid PASS check on ${head}.`);
   // Only receipts published before PR binding may use unambiguous historical
@@ -119,7 +171,7 @@ async function passFingerprint(api, current, history, repoUrl, prNumber, head) {
         check.external_id !== gateReceiptId(linked, fingerprint)) throw new Error("Invalid PR link or repository receipt.");
     if (linked !== prNumber) return null;
   }
-  return fingerprint;
+  return { fingerprint, intact: check.external_id === gateReceiptId(prNumber, fingerprint) };
 }
 
 async function previousScanStart(api, now) {

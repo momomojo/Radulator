@@ -1208,12 +1208,7 @@ async function run() {
   for (const prNumber of prNumbers) {
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
     const catchUp = process.env.GITHUB_EVENT_NAME === "schedule" || process.argv.includes("--catch-up-pass");
-    if (catchUp) {
-      const { catchUpApi, stalePass } = await import("./independent-review-gate-catch-up.mjs");
-      if (!sha(process.env.CATCH_UP_HEAD || "") || process.env.CATCH_UP_HEAD !== initial.headSha) continue;
-      if (!await stalePass(catchUpApi(process.env), prNumber, initial.headSha)) continue;
-    }
-    const outcome = await runGateForPullRequest({
+    const publish = () => runGateForPullRequest({
       prNumber,
       initial,
       runId,
@@ -1231,6 +1226,19 @@ async function run() {
         completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result, prNumber),
       },
     });
+    let outcome;
+    if (catchUp) {
+      const { catchUpApi, reconcileScheduled } = await import("./independent-review-gate-catch-up.mjs");
+      if (!sha(process.env.CATCH_UP_HEAD || "") || process.env.CATCH_UP_HEAD !== initial.headSha) continue;
+      outcome = await reconcileScheduled(catchUpApi(process.env), prNumber, initial.headSha, publish);
+      if (!outcome) continue;
+      if (outcome.handoffOnly) {
+        if (!dryRun) await appendFile(process.env.GITHUB_OUTPUT, "catch_up_eligible=true\n");
+        continue;
+      }
+    } else {
+      outcome = await publish();
+    }
     const { result } = outcome;
     const output = {
       pr: prNumber,

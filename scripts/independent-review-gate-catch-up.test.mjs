@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import { evaluateAutoMerge } from "./auto-merge.mjs";
-import { discoverCatchUp, stalePass } from "./independent-review-gate-catch-up.mjs";
+import { discoverCatchUp, reconcileScheduled, stalePass } from "./independent-review-gate-catch-up.mjs";
 import {
   catchUpEligible, completeAndVerifyCheck, ENFORCEMENT_CONTEXT, publishAuthorizationStatus, REQUIRED_CONTEXT, runGateForPullRequest,
 } from "./independent-review-gate.mjs";
@@ -54,7 +54,8 @@ function fixture(options = {}) {
       if (route.startsWith("/pulls/")) {
         currentPr = Number(route.slice(7));
         const state = options.open?.some(pr => pr.number === currentPr) ? "open" : "closed";
-        return { number: currentPr, state, head: { sha: head }, base: { repo: { id: 10 } } };
+        return { number: currentPr, state, head: { sha: head, repo: { id: 10 } }, base: { ref: "main", repo: { id: 10 } },
+          draft: false, labels: [{ name: "ready-for-gate" }], ...options.pr };
       }
       assert.equal(route, "/check-runs/7");
       return { ...receipt, ...(options.bindCurrent ? {
@@ -140,6 +141,27 @@ for (const next of [fingerprint, "c".repeat(64)]) {
   assert.deepEqual((await discoverCatchUp(missedHandoff, now)).targets, target, "resume either unchanged or refreshed eligible handoff");
   assert.equal(await stalePass(missedHandoff, 347, head), head, "confirmed again inside the gate");
 }
+
+// A held PR can outlive hundreds of sweeps. Preserve the last available
+// status for a real change, even when the merge controller keeps refusing.
+const healthy = { ...pass, id: 999 };
+const nearCap = [healthy, ...Array.from({ length: 998 }, (_, i) => ({ ...started, id: i + 1 }))];
+const held = fixture({ open, summary: [healthy], history: nearCap,
+  fresh: { eligible: true, conclusion: "success", reasonCode: "PASS", fingerprint } });
+for (let sweep = 0; sweep < 3; sweep++) {
+  assert.deepEqual((await discoverCatchUp(held, now)).targets, target);
+  assert.deepEqual(await reconcileScheduled(held, 347, head, () => assert.fail("unchanged PASS was rewritten")),
+    { handoffOnly: true });
+}
+assert.equal(nearCap.length, 999);
+const missing = { open, summary: [], history: [] };
+assert.deepEqual((await discoverCatchUp(fixture(missing), now)).targets, target);
+for (const pr of [{ draft: true }, { labels: [] }, { state: "closed" }, { head: { sha: head, repo: { id: 11 } } }]) {
+  assert.equal(await stalePass(fixture({ ...missing, pr }), 347), null);
+}
+await assert.rejects(stalePass(fixture({ ...missing, history: [started] }), 347), /missing from combined/);
+assert.equal(await reconcileScheduled(fixture(missing), 347, head, () => "first publication"), "first publication");
+assert.equal(await reconcileScheduled(fixture(missing), 347, "e".repeat(40), () => assert.fail("wrong head")), null);
 
 // Exhaust reads of both the PASS and its fail-closed receipt. No PR edit,
 // new signature or successful workflow is available to wake another run.
