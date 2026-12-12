@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { githubRequest, paged } from "./independent-review-gate.mjs";
+import { githubRequest, paged, readPublications } from "./independent-review-gate.mjs";
 import { probeMainDeployment, productionLaneApi } from "./auto-merge-production-lane.mjs";
 
 const { GITHUB_REPOSITORY: repository, GITHUB_TOKEN: token, PR_NUMBER, PR_HEAD_SHA } = process.env;
@@ -13,6 +13,8 @@ assert.equal(pr.number, Number(PR_NUMBER));
 assert.equal(pr.base.repo.full_name, repository);
 assert.equal(pr.head.sha, PR_HEAD_SHA);
 assert.equal(pr.state, "open");
+assert.deepEqual(readPublications(process.env), [{ pr: pr.number, check: 1, status: 2 }]);
+console.log("Synthetic receipt verified", process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT);
 console.log("Read-only handoff confirmed", pr.number, pr.head.sha);
 
 // Check live evidence with the same reader used before a protected merge.

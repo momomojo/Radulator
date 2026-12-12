@@ -33,12 +33,14 @@ Only protected main starts a writer. An ordinary developer push to develop that 
 
 ### One-time activation of the #357 writers
 
-Leave the repository variable `RADULATOR_CUTOVER_357` absent through the deployment. This disables new writes, including direct merge dispatches. Keep the existing review, branch and CI requirements enabled. The previous controller completes its own deployment handoff.
+Leave the repository variable `RADULATOR_CUTOVER_357` absent through the deployment. This disables new writes. The merger has no independent event or dispatch entry point. Keep the existing review, branch and CI requirements enabled. The previous controller completes its own deployment handoff.
 
 1. Verify the signed #357 merge, production deployment and marker. Stop if the main SHA changes. Wait for the legacy runs to finish. Do not rerun old workflow definitions.
 2. Run `gh workflow run independent-review-gate.yml --ref main` on the deployed revision. This manual entry only exercises the two protected jobs. Require a successful first attempt on that exact main SHA, with both guards successful and both release commands skipped. Verify the logs for the caller, SHA, rejected first parent and restored checkout in each job. A skipped job, missing proof or an older attempt provides no evidence.
 3. Check [active run counts](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow) twice for both the clinical gate and automatic merge workflows. Require zero for each of `requested`, `pending`, `waiting`, `queued` and `in_progress`, including reruns. Retain the proof run link, exact SHA and timestamped drain results. On any error, incomplete response, active job or changed revision leave the marker absent.
 4. Only after verifying both the protected handoff and the drain, have the supervised repository operator set `RADULATOR_CUTOVER_357` to `drained-and-proven` and confirm readback. The jobs have no permission to set this variable. It records the one-time migration and grants no PR approval. Confirm the next fresh lifecycle signal on the alignment PR. Remove the marker to stop new writer runs if cutover verification fails. Already running jobs still need to drain.
+
+A public green status can appear while GitHub readback is still in progress. Only a successful protected evaluation can pass the verified PR, check and status IDs to its nested merge job. That job requires the same run and attempt. It compares both IDs during preflight and again against the latest receipts before merge. A failed publisher blocks the whole handoff. Rerunning just the merger cannot reuse the previous attempt. In proof mode the two jobs pass a verified empty list and skip both release commands.
 
 ### Recheck a single interrupted PR
 
@@ -51,7 +53,7 @@ This version is event-driven. It has no scheduled repair. After cutover and afte
 
 In the [isolated GitHub round trip](https://github.com/momomojo/Radulator/actions/runs/48920640441/job/150458697023), GitHub returned the check URL in `details_url` when supplied the PR URL. The v2 check embeds the PR number in `external_id` and the exact repository and PR URL in its output. The publisher and merger require both and reject unrelated links. The gate test replays the captured check and status responses through the production validators. Only the non-enforcing names are mapped. The test deliberately ended with its own synthetic approval revoked.
 
-The read-only **Rehearse clinical authorization handoffs** workflow runs on changes to the release gate. It resolves the completed GitHub lifecycle signal, passes its PR and commit to a typed reusable workflow, and verifies the active Pages deployment against the actual attempt-specific job. This rehearsal cannot publish a status or merge anything. After deployment, check the real default-branch gate separately.
+The read-only **Rehearse clinical authorization handoffs** workflow runs on changes to the release gate. It resolves the completed GitHub lifecycle signal, passes its PR, commit and a synthetic publication through the same job output format to a typed reusable workflow, and verifies the active Pages deployment against the actual attempt-specific job. This rehearsal cannot publish a status or merge anything. After deployment, check the real default-branch gate separately.
 
 The rehearsal is a separate Actions run from **E2E Tests**. Include both job links in the PR evidence after each revision. To locate it without relying on a previous commit's links, run the following from the candidate checkout.
 

@@ -46,6 +46,14 @@ const CI_APP_ID = 15368;
 const CHECK_SUITE_ID = 700;
 const E2E_WORKFLOW_NAME = "E2E Tests";
 const REPOSITORY = "momomojo/Radulator";
+const STRICT_RULES = [{ type: "required_status_checks", parameters: { strict_required_status_checks_policy: true,
+  required_status_checks: [{ context: independentGate.ENFORCEMENT_CONTEXT, integration_id: CI_APP_ID }] } }];
+
+function mergeEnvironment(receipts) {
+  const env = { RADULATOR_AUTO_MERGE_ENABLED: "true", GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1" };
+  const output = independentGate.publicationOutput(env, receipts);
+  return { ...env, PUBLISHED_RECEIPTS: output.replace(/^publications=/, "").trimEnd() };
+}
 
 // Real workflow-run associations can be empty even on a merged, same-repository PR.
 {
@@ -395,12 +403,13 @@ for (const authorized of [true, false]) {
         published.push(result.reasonCode);
         return check;
       },
-      publishStatus: async (_head, status) => { published.push(status.state); },
+      publishStatus: async (_head, status) => { published.push(status.state); return { id: published.length }; },
     },
   });
   assert.deepEqual(published, authorized ? ["pending", "PASS", "success"] : ["pending", "MISSING_JUDGE_ROLE", "pending"]);
   assert.equal(outcome.error, null);
   assert.equal(outcome.result.eligible, authorized);
+  assert.deepEqual(outcome.publication ?? null, authorized ? { pr: state.pr.number, check: 5001, status: 3 } : null);
 }
 
 {
@@ -1697,6 +1706,7 @@ async function publicationSequence(scenario, current, passing, initialReason, de
   });
   const first = await publish();
   assert.equal(first.result.eligible, initialReason === "PASS");
+  if (initialReason !== "PASS") assert.ok(!first.publication, scenario);
   if (scenario.endsWith("readback") || scenario === "lost denial") assert.ok(first.error);
   if (scenario === "clinical PATCH always lost") {
     const denial = evaluateGate(current);
@@ -1757,10 +1767,9 @@ async function publicationSequence(scenario, current, passing, initialReason, de
   delete output.pull_request_url;
   const legacy = { ...check, external_id: `radulator-clinical-gate/v1/${first.result.fingerprint}`,
     output: { ...check.output, text: JSON.stringify(output) } };
-  const rules = [{ type: "required_status_checks", parameters: { strict_required_status_checks_policy: true,
-    required_status_checks: [{ context: independentGate.ENFORCEMENT_CONTEXT, integration_id: CI_APP_ID }] } }];
-  const decision = (checkRuns, commitStatuses = history) => evaluateAutoMerge({
-    pr, gateResult: evaluateGate(current), checkRuns, commitStatuses, branchRules: rules, expectedGateAppId: CI_APP_ID,
+  const decision = (checkRuns, commitStatuses = history, publication = first.publication) => evaluateAutoMerge({
+    pr, gateResult: evaluateGate(current), checkRuns, commitStatuses, branchRules: STRICT_RULES, expectedGateAppId: CI_APP_ID,
+    publication,
   });
   assert.equal(decision([legacy]).reasonCode, "GATE_CHECK_FINGERPRINT_MISMATCH");
 
@@ -1774,9 +1783,9 @@ async function publicationSequence(scenario, current, passing, initialReason, de
     assert.equal(JSON.parse(check.output.text).previous_status, 2);
   } else assert.equal(check.conclusion, "failure");
   const interrupted = check;
-  const [blocked] = await runAutoMerge({ env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, api: {
-    findPullNumbers: async () => [pr.number], loadGateState: read, listCheckRuns: async () => [legacy, interrupted],
-    listCommitStatuses: async () => history, getBranchRules: async () => rules,
+  const [blocked] = await runAutoMerge({ env: mergeEnvironment([first.publication]), api: {
+    loadGateState: read, listCheckRuns: async () => [legacy, interrupted],
+    listCommitStatuses: async () => history, getBranchRules: async () => STRICT_RULES,
     merge: () => assert.fail("stale pair cannot merge"),
   } });
   assert.equal(blocked.reasonCode, "GATE_CHECK_NOT_SUCCESS");
@@ -1791,6 +1800,7 @@ async function publicationSequence(scenario, current, passing, initialReason, de
   const checks = [legacy, interrupted, check];
   if (current === denied) {
     assert.equal(next.result.reasonCode, "NEEDS_FIX");
+    assert.ok(!next.publication, "a signed denial cannot hand off to the merger");
     assert.equal(check.conclusion, "failure");
     assert.equal(history[0].state, "failure");
     assert.equal(decision(checks).reasonCode, "LIVE_GATE_NOT_PASSING");
@@ -1800,7 +1810,8 @@ async function publicationSequence(scenario, current, passing, initialReason, de
   assert.equal(history[0].state, "success");
   assert.equal(decision(checks, history.slice(1)).reasonCode, "GATE_AUTHORIZATION_STATUS_NOT_SUCCESS");
   assert.equal(decision(checks, legacyStatuses).reasonCode, "GATE_AUTHORIZATION_STATUS_CHECK_LINK_MISMATCH");
-  assert.equal(decision(checks).reasonCode, "MERGE_AUTHORIZED");
+  assert.equal(decision(checks).reasonCode, "PUBLICATION_NOT_CONFIRMED", "the old handoff cannot authorize the new check");
+  assert.equal(decision(checks, history, next.publication).reasonCode, "MERGE_AUTHORIZED");
 }
 
 function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionChain = verifiedChain(), pr = {} } = {}) {
@@ -1812,6 +1823,91 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   const primary = signedRecord(PRIMARY, state);
   const verification = signedRecord(VERIFICATION, state, { reviewed_at: "2026-08-23T20:01:30Z" });
   return { ...base, reviews: [carrier(primary), carrier(verification, 813)], promotionChain };
+}
+
+// Public success can precede the publisher's readback and final state check.
+// Hold each operation in flight while an independent merger reads the same rows.
+{
+  function pause() {
+    let signal, resume;
+    const reached = new Promise(resolve => { signal = resolve; });
+    const blocked = new Promise(resolve => { resume = resolve; });
+    return { reached, resume, wait() { signal(); return blocked; } };
+  }
+  const readback = pause();
+  const postState = pause();
+  const state = promotionFixture();
+  const { pr } = state;
+  let check;
+  const statuses = [];
+  let reads = 0;
+  const api = {
+    listStatuses: async () => statuses,
+    async loadState() {
+      if (++reads === 3) await postState.wait();
+      return state;
+    },
+    async createCheck(head) {
+      const url = `https://github.com/${REPOSITORY}/runs/5001`;
+      check = { id: 5001, head_sha: head, html_url: url, details_url: url, app: { id: CI_APP_ID, slug: "github-actions" } };
+      return check;
+    },
+    completeAndVerify: (started, result) => independentGate.completeAndVerifyCheck(
+      "test", "momomojo", "Radulator", started.id, result, pr.number, {
+        async request(_auth, _path, options) {
+          if (options?.method === "PATCH") check = { ...check, ...JSON.parse(options.body) };
+          return check;
+        },
+      }),
+    publishStatus: (head, payload) => independentGate.publishAuthorizationStatus("test", "momomojo", "Radulator", head, payload, {
+      async request(_auth, path, options) {
+        const row = { ...JSON.parse(options.body), id: 8001 + statuses.length, url: `https://api.github.com${path}`,
+          creator: { id: 41898282, login: "github-actions[bot]" } };
+        statuses.unshift(row);
+        return row;
+      },
+      async list() {
+        if (payload.state === "success") await readback.wait();
+        return statuses;
+      },
+    }),
+  };
+  const options = { prNumber: pr.number, initial: pr, runId: "123", runUrl: `https://github.com/${REPOSITORY}/actions/runs/123`, api };
+  const dryRun = await independentGate.runGateForPullRequest({ ...options, dryRun: true });
+  assert.equal(dryRun.result.reasonCode, "PASS");
+  assert.ok(!dryRun.publication);
+  reads = 0;
+  let publication;
+  const publisher = independentGate.runGateForPullRequest({ ...options, dryRun: false }).then(outcome => {
+    publication = outcome.publication;
+    return outcome;
+  });
+  const decide = () => evaluateAutoMerge({ pr, gateResult: evaluateGate(state), checkRuns: [check], commitStatuses: statuses,
+    branchRules: STRICT_RULES, expectedGateAppId: CI_APP_ID, publication });
+  const merges = [];
+  const mergeSha = "f".repeat(40);
+  const merge = () => runAutoMerge({ env: mergeEnvironment(publication ? [publication] : []), api: {
+    loadGateState: async () => state, listCheckRuns: async () => [check], listCommitStatuses: async () => statuses,
+    getBranchRules: async () => STRICT_RULES, getMergeability: async () => ({ head: { sha: HEAD }, mergeable_state: "clean" }),
+    async merge(number, payload) { merges.push([number, payload.sha]); return { merged: true, sha: mergeSha }; },
+    getPr: async () => ({ merged: true, state: "closed", merge_commit_sha: mergeSha }),
+    dispatchDeployment: async () => ({ accepted: true, eventType: "radulator-auto-merge-deploy" }),
+  } });
+  for (const step of [readback, postState]) {
+    assert.equal(await Promise.race([step.reached, publisher]), undefined, "publisher finished before verification");
+    assert.equal(check.conclusion, "success");
+    assert.equal(statuses[0].state, "success");
+    assert.equal(decide().reasonCode, "PUBLICATION_NOT_CONFIRMED");
+    assert.deepEqual(await merge(), [], "public success alone cannot start the merger");
+    step.resume();
+  }
+  const outcome = await publisher;
+  assert.equal(outcome.error, null);
+  assert.deepEqual(publication, { pr: pr.number, check: 5001, status: 8002 });
+  assert.equal(decide().reasonCode, "MERGE_AUTHORIZED");
+  const [merged] = await merge();
+  assert.equal(merged.reasonCode, "MERGED");
+  assert.deepEqual(merges, [[pr.number, HEAD]]);
 }
 
 {

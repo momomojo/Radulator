@@ -17,6 +17,14 @@ const ACTIONS_BOT_ID = 41898282;
 const ENFORCEMENT_CONTEXT = "Radulator Clinical Release Authorization";
 const MAIN = "d".repeat(40);
 const DEPLOY_WORKFLOW_ID = 7001;
+const publication = { pr: 123, check: 5001, status: 6001 };
+const handoff = { run: "123", attempt: "1", receipts: [publication] };
+const mergeEnv = {
+  RADULATOR_AUTO_MERGE_ENABLED: "true",
+  GITHUB_RUN_ID: "123",
+  GITHUB_RUN_ATTEMPT: "1",
+  PUBLISHED_RECEIPTS: JSON.stringify(handoff),
+};
 
 function prFixture(overrides = {}) {
   return {
@@ -79,6 +87,7 @@ function statusFixture(overrides = {}) {
 
 function decisionFixture(overrides = {}) {
   return {
+    publication: overrides.publication ?? publication,
     pr: prFixture(overrides.pr),
     gateResult: gateFixture(overrides.gateResult),
     checkRuns: overrides.checkRuns || [checkFixture()],
@@ -354,6 +363,15 @@ assert.equal(evaluateAutoMerge(decisionFixture({
   checkRuns: [checkFixture({ external_id: "wrong" })],
 })).reasonCode, "GATE_CHECK_FINGERPRINT_MISMATCH");
 
+// A publisher can stop after GitHub records both successes but before
+// confirming the publication. Neither those successes nor a sibling's
+// handoff can authorize a merge.
+for (const receipt of [
+  undefined, { ...publication, pr: 124 }, { ...publication, check: 5002 }, { ...publication, status: 6002 },
+]) {
+  assert.equal(evaluateAutoMerge({ ...decisionFixture(), publication: receipt }).reasonCode, "PUBLICATION_NOT_CONFIRMED");
+}
+
 {
   const valid = JSON.parse(checkFixture().output.text);
   for (const change of [
@@ -373,6 +391,7 @@ assert.equal(evaluateAutoMerge(decisionFixture({
   assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns: [olderSuccess, newerFailure] })).reasonCode, "GATE_CHECK_NOT_SUCCESS");
   const newestSuccess = checkFixture({ id: 5003, completed_at: "2026-08-23T20:12:00Z" });
   assert.equal(evaluateAutoMerge(decisionFixture({
+    publication: { ...publication, check: newestSuccess.id },
     checkRuns: [newerFailure, newestSuccess], commitStatuses: [statusFixture({ target_url: newestSuccess.html_url })],
   })).ok, true);
 }
@@ -385,7 +404,9 @@ assert.equal(evaluateAutoMerge(decisionFixture({
     "GATE_AUTHORIZATION_STATUS_NOT_SUCCESS",
   );
   const newestSuccess = statusFixture({ id: 6003, created_at: "2026-08-23T20:12:00Z" });
-  assert.equal(evaluateAutoMerge(decisionFixture({ commitStatuses: [newerPending, newestSuccess] })).ok, true);
+  assert.equal(evaluateAutoMerge(decisionFixture({
+    publication: { ...publication, status: newestSuccess.id }, commitStatuses: [newerPending, newestSuccess],
+  })).ok, true);
 }
 
 console.log("approval-bound automatic merge tests passed");
@@ -403,7 +424,6 @@ console.log("approval-bound automatic merge tests passed");
   const statusHeadShas = [];
   const api = {
     ...productionLaneApi(),
-    async findPullNumbers() { return [123]; },
     async loadGateState() { return structuredClone(state); },
     async getBranchRules() { return decisionFixture().branchRules; },
     async listCheckRuns() { return [checkFixture()]; },
@@ -420,8 +440,28 @@ console.log("approval-bound automatic merge tests passed");
   };
   const evaluateGateImpl = () => gateFixture();
   const fingerprintImpl = () => "stable";
+  const withOutput = output => runAutoMerge({
+    env: { ...mergeEnv, PUBLISHED_RECEIPTS: output }, api, evaluateGateImpl, fingerprintImpl,
+  });
+  const sibling = { pr: 124, check: 5002, status: 6002 };
+  for (const output of [
+    undefined, "", "{", JSON.stringify([]),
+    JSON.stringify({ ...handoff, run: "122" }),
+    JSON.stringify({ ...handoff, receipts: null }),
+    ...[{ pr: 0 }, { check: "5002" }, { status: -1 },
+      { pr: publication.pr }, { check: publication.check }, { status: publication.status }].map(invalid =>
+      JSON.stringify({ ...handoff, receipts: [publication, { ...sibling, ...invalid }] })),
+  ]) {
+    await assert.rejects(withOutput(output), /publication/i);
+  }
+  await assert.rejects(runAutoMerge({
+    env: { ...mergeEnv, GITHUB_RUN_ATTEMPT: "2" }, api, evaluateGateImpl, fingerprintImpl,
+  }), /publication/i);
+  assert.deepEqual(await withOutput(JSON.stringify({ ...handoff, receipts: [] })), []);
+  assert.equal(calls.length, 0, "missing, stale or malformed publication must never merge a green PR");
+
   const dry = await runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "false" },
+    env: { ...mergeEnv, RADULATOR_AUTO_MERGE_ENABLED: "false" },
     api,
     evaluateGateImpl,
     fingerprintImpl,
@@ -430,7 +470,7 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(calls.length, 0);
 
   const live = await runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+    env: mergeEnv,
     api,
     evaluateGateImpl,
     fingerprintImpl,
@@ -451,12 +491,15 @@ console.log("approval-bound automatic merge tests passed");
       [{ ci: { ok: false, evidence: [] } }, "CONCURRENT_GATE_STATE_CHANGE"],
       [{ checks: [] }, "MISSING_GATE_CHECK"],
       [{ statuses: [statusFixture({ state: "failure" })] }, "GATE_AUTHORIZATION_STATUS_NOT_SUCCESS"],
+      [{ statuses: [statusFixture({ id: 6002 })] }, "PUBLICATION_NOT_CONFIRMED"],
+      [{ checks: [checkFixture({ id: 5002 })],
+        statuses: [statusFixture({ id: 6002, target_url: checkFixture({ id: 5002 }).html_url })] }, "PUBLICATION_NOT_CONFIRMED"],
       [{ rules: [] }, "BASE_UPDATE_NOT_SERVER_ENFORCED"],
     ]) {
       let reads = 0;
       const count = calls.length;
       const [result] = await runAutoMerge({
-        env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, evaluateGateImpl,
+        env: mergeEnv, evaluateGateImpl,
         api: { ...api,
           loadProductionSingleFlightEvidence: async () => {
             reads++;
@@ -489,7 +532,7 @@ console.log("approval-bound automatic merge tests passed");
   ]) {
     const count = calls.length;
     const [result] = await runAutoMerge({
-      env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, evaluateGateImpl, fingerprintImpl,
+      env: mergeEnv, evaluateGateImpl, fingerprintImpl,
       api: { ...api, loadGateState: async () => ({ ...state, pr: repair }),
         loadProductionSingleFlightEvidence: async pr => {
           const evidence = remediationEvidence(pr);
@@ -511,7 +554,7 @@ console.log("approval-bound automatic merge tests passed");
   const alignment = { main: MAIN, tree, deploymentRun: deployRun.id, deploymentAttempt: 1, deploymentId: 90 };
   const runAlignment = (overrides = {}, environment = {}) => runAutoMerge({
     env: {
-      RADULATOR_AUTO_MERGE_ENABLED: "true", RADULATOR_WRITE_GROUP: "pages",
+      ...mergeEnv, RADULATOR_WRITE_GROUP: "pages",
       GITHUB_ACTIONS: "true", GITHUB_JOB: "merge", GITHUB_WORKFLOW_SHA: MAIN, ...environment,
     }, fingerprintImpl: gateStateFingerprint,
     evaluateGateImpl: () => gateFixture({ risk: { alignment } }),
@@ -600,10 +643,9 @@ console.log("approval-bound automatic merge tests passed");
   };
   const deploymentDispatches = [];
   const result = await runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+    env: mergeEnv,
     api: {
       ...productionLaneApi(),
-      async findPullNumbers() { return [123]; },
       async loadGateState() { return structuredClone(state); },
       async getBranchRules() { return decisionFixture().branchRules; },
       async listCheckRuns() { return [checkFixture()]; },
@@ -628,10 +670,9 @@ console.log("approval-bound automatic merge tests passed");
   let loads = 0;
   let merged = false;
   const result = await runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+    env: mergeEnv,
     api: {
       ...productionLaneApi(),
-      async findPullNumbers() { return [123]; },
       async loadGateState() { loads += 1; return structuredClone(state); },
       async getBranchRules() { return decisionFixture().branchRules; },
       async listCheckRuns() { return [checkFixture()]; },
@@ -658,10 +699,9 @@ console.log("approval-bound automatic merge tests passed");
   const updates = [];
   let merged = false;
   const result = await runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+    env: mergeEnv,
     api: {
       ...productionLaneApi(),
-      async findPullNumbers() { return [123]; },
       async loadGateState() { return structuredClone(state); },
       async getBranchRules() { return decisionFixture().branchRules; },
       async listCheckRuns() { return [checkFixture()]; },
@@ -698,10 +738,9 @@ console.log("approval-bound automatic merge tests passed");
   let mergeabilityReads = 0;
   const mergeRefusal = Object.assign(new Error("strict required checks are expected"), { status: 405 });
   const result = await runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+    env: mergeEnv,
     api: {
       ...productionLaneApi(),
-      async findPullNumbers() { return [123]; },
       async loadGateState() { return structuredClone(state); },
       async getBranchRules() { return decisionFixture().branchRules; },
       async listCheckRuns() { return [checkFixture()]; },

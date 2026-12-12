@@ -2,6 +2,9 @@ name: Check authorization inputs without publishing
 on:
   workflow_call:
     inputs:
+      publications:
+        type: string
+        required: true
       pr_number:
         type: number
         required: true
@@ -21,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
+      PUBLISHED_RECEIPTS: ${{ inputs.publications }}
       PR_NUMBER: ${{ inputs.pr_number }}
       PR_HEAD_SHA: ${{ inputs.pr_head_sha }}
     steps:

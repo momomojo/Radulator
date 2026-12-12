@@ -1173,10 +1173,23 @@ function evaluateAlignmentPromotion(...args) {
   return gate.evaluateGate(alignmentPromotionState(...args));
 }
 
+const authorizationId = 6001;
+
+function mergeEnvironment(pr, check) {
+  return {
+    RADULATOR_AUTO_MERGE_ENABLED: "true",
+    GITHUB_RUN_ID: "123",
+    GITHUB_RUN_ATTEMPT: "1",
+    PUBLISHED_RECEIPTS: JSON.stringify({
+      run: "123", attempt: "1", receipts: [{ pr, check: check.id, status: authorizationId }],
+    }),
+  };
+}
+
 function passingReceipts(pass, check) {
   return {
     listCheckRuns: async () => [check],
-    listCommitStatuses: async () => [{ ...gate.authorizationStatusPayload(pass, check),
+    listCommitStatuses: async () => [{ ...gate.authorizationStatusPayload(pass, check), id: authorizationId,
       creator: { id: 41898282, login: "github-actions[bot]" } }],
     getBranchRules: async () => [{ type: "required_status_checks", parameters: {
       strict_required_status_checks_policy: true,
@@ -1273,11 +1286,10 @@ for (const [hotfix, lostReview, edits = 0] of [
       html_url: `https://github.com/${REPO}/runs/75`, details_url: `https://github.com/${REPO}/runs/75` };
     let snapshots = 0;
     const [decision] = await runAutoMerge({
-      env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+      env: mergeEnvironment(pr.number, check),
       evaluateGateImpl: () => pass, fingerprintImpl: () => pass.fingerprint,
       api: {
         ...passingReceipts(pass, check),
-        findPullNumbers: async () => [pr.number],
         getMergeability: async () => ({ head: { sha: pr.headSha }, mergeable_state: "clean" }),
         loadProductionSingleFlightEvidence: current => loadProductionSingleFlightEvidence({
           ...api,
@@ -1357,10 +1369,9 @@ for (const [hotfix, lostReview, edits = 0] of [
       return Response.json(responses[path]);
     };
     const [result] = await runAutoMerge({
-      env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+      env: mergeEnvironment(number, check),
       api: {
         ...passingReceipts(pass, check),
-        findPullNumbers: async () => [number],
         loadGateState: async () => {
           const { reviews, promotionChain } = await gate.loadGateState("test", ...REPO.split("/"), number,
             { publicKeys: PUBLIC_KEYS });
@@ -1414,9 +1425,9 @@ for (const stage of ["publication", "merge"]) {
     assert.equal(log.includes("success"), false);
   } else {
     const [result] = await runAutoMerge({
-      env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+      env: mergeEnvironment(state.pr.number, check),
       api: {
-        findPullNumbers: async () => [state.pr.number], loadGateState: snapshot,
+        loadGateState: snapshot,
         getMergeability: async () => ({ head: { sha: P }, mergeable_state: "clean" }),
         ...passingReceipts(pass, check),
         merge: async () => assert.fail("lost signed alignment evidence must stop the write"),
@@ -1456,10 +1467,9 @@ for (const stage of ["publication", "merge"]) {
     id: 81, head_sha: P, app: { id: 15368, slug: "github-actions" },
     html_url: `https://github.com/${REPO}/runs/81`, details_url: `https://github.com/${REPO}/runs/81` };
   const [decision] = await runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+    env: mergeEnvironment(state.pr.number, check),
     api: {
       ...passingReceipts(pass, check),
-      findPullNumbers: async () => [state.pr.number],
       loadGateState: async () => ({ ...state, promotionChain: await load() }),
       getMergeability: async () => {
         responses[ref].object.sha = reverted.D;

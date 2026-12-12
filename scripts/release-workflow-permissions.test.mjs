@@ -83,10 +83,7 @@ assert.deepEqual(gate.on, {
   workflow_run: { workflows: [e2e.name, signal.name], types: ["completed"] },
   push: { branches: ["main"] },
 });
-assert.equal(merge.on.pull_request_target, undefined);
-assert.equal(merge.on.workflow_run, undefined, "a signal reaches the merge controller only after the gate");
-assert.equal(gate.jobs["reconcile-merge"].needs, "evaluate");
-assert.equal(gate.jobs["reconcile-merge"].with.pr_number, "${{ fromJSON(needs.evaluate.outputs.pr_number) }}");
+assert.deepEqual(Object.keys(merge.on), ["workflow_call"], "no public check or direct dispatch can independently trigger a merge");
 assert.equal(gate.jobs.evaluate.steps[1].env.SIGNAL_RUN_ID, "${{ github.event.workflow_run.id }}");
 for (const privileged of [gate.jobs.evaluate, merge.jobs.merge]) {
   const checkouts = privileged.steps.filter((step) => step.uses);
@@ -107,26 +104,45 @@ assert.equal(gateJob.permissions.deployments, "read");
 assert.equal(merge.permissions.deployments, "read");
 assert.deepEqual(handoff.permissions, merge.permissions);
 assert.equal(handoff.uses, "./.github/workflows/auto-merge.yml");
-assert.deepEqual(Object.keys(handoff.with).sort(), Object.keys(merge.on.workflow_call.inputs).sort());
-assert.deepEqual(merge.on.workflow_call.inputs.guard_only, { type: "boolean", default: false });
 assert.match(gateJob.if, /github.event_name != 'issue_comment' \|\| github.event.issue.pull_request/);
-assert.equal(gateJob.steps.at(-1).env.PR_NUMBER, "${{ steps.signal.outputs.pr_number || github.event.issue.number || 0 }}");
-assert.equal(gateJob.outputs.pr_number, "${{ steps.signal.outputs.pr_number || github.event.issue.number || '0' }}");
-assert.ok(gateJob.steps.at(-1).if.includes("steps.signal.outputs.pr_number != '0'"));
-assert.ok(handoff.if.includes("needs.evaluate.outputs.pr_number != '0'"));
-assert.equal(gateJob.env.CHECK_SUITE_HEAD_SHA, handoff.with.check_suite_head_sha);
+const publisher = gateJob.steps.at(-1);
+assert.equal(publisher.id, "gate");
+assert.equal(publisher.run, "node scripts/independent-review-gate.mjs");
+assert.equal(publisher.env.PR_NUMBER, "${{ steps.signal.outputs.pr_number || github.event.issue.number || 0 }}");
+assert.ok(publisher.if.includes("steps.signal.outputs.pr_number > 0"));
+assert.equal(gateJob.env.CHECK_SUITE_HEAD_SHA, "${{ github.event.workflow_run.path == '.github/workflows/e2e-tests.yml' && github.event.workflow_run.head_sha || '' }}");
+
+// A skipped publisher has no receipts. A failed publisher cannot hand off
+// even if its last external write succeeded before the interruption.
+assert.equal(gateJob.outputs.publications, "${{ steps.gate.outputs.publications || steps.guard.outputs.publications }}");
+assert.equal(handoff.needs, "evaluate");
+assert.equal(handoff.if.replace(/\s+/g, " "),
+  "needs.evaluate.result == 'success' && needs.evaluate.outputs.publications != '' && " +
+  "(github.event_name != 'workflow_dispatch' || needs.evaluate.outputs.proven_sha == github.sha)");
+assert.deepEqual(handoff.with, {
+  guard_only: "${{ github.event_name == 'workflow_dispatch' }}",
+  publications: "${{ needs.evaluate.outputs.publications }}",
+});
+assert.deepEqual(merge.on.workflow_call.inputs, {
+  guard_only: { type: "boolean", default: false },
+  publications: { type: "string", required: true },
+});
+assert.equal(merge.jobs.merge.env.PUBLISHED_RECEIPTS, "${{ inputs.publications }}");
+for (const selector of ["PR_NUMBER", "BASE_REF", "CHECK_SUITE_HEAD_SHA"]) {
+  assert.equal(merge.jobs.merge.env[selector], undefined, "only the gate resolves PRs");
+}
 // With the repository marker absent, only a proof-only main dispatch
 // can enter both jobs. A gate dispatch can never invoke a release command.
 assert.ok(gateJob.if.includes(`(github.event_name == 'workflow_dispatch' || ${cutover}) &&`));
-assert.ok(merge.jobs.merge.if.includes(`(inputs.guard_only || ${cutover}) &&`));
-assert.ok(handoff.if.includes("github.event_name != 'workflow_dispatch' || needs.evaluate.outputs.proven_sha == github.sha"));
-assert.equal(handoff.with.guard_only, "${{ github.event_name == 'workflow_dispatch' }}");
+assert.equal(merge.jobs.merge.if.replace(/\s+/g, " "),
+  "github.ref == 'refs/heads/main' && inputs.publications != '' && " +
+  "((inputs.guard_only && github.event_name == 'workflow_dispatch') || " +
+  `(!inputs.guard_only && github.event_name != 'workflow_dispatch' && ${cutover}))`);
 assert.equal(merge.on.workflow_call.outputs.proven_sha.value, "${{ jobs.merge.outputs.proven_sha }}");
 
 // Reproduce the migration boundary with the real executables and no
 // credentials. An older queued run may check out the current main.
 assert.equal(gateJob.env.RADULATOR_WRITE_GROUP, gate.concurrency.group);
-assert.equal(gateJob.env.BASE_REF, handoff.with.base_ref);
 assert.match(gateJob.env.BASE_REF, /workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop'/);
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 const prior = "82d65322baf7f1cca848ef790601823e9c516a32";
@@ -142,16 +158,14 @@ for (const [job, writer, file] of [
     GITHUB_WORKFLOW_REF: "momomojo/Radulator/.github/workflows/independent-review-gate.yml@refs/heads/main",
     RADULATOR_WRITE_GROUP: writer.env.RADULATOR_WRITE_GROUP,
   };
-  for (const caller of new Set([file, "independent-review-gate"])) {
-    assertWriterRevision(job, {
-      ...context, GITHUB_WORKFLOW_REF: `momomojo/Radulator/.github/workflows/${caller}.yml@refs/heads/main`,
-    });
-  }
+  assertWriterRevision(job, context);
   for (const [change, reason] of [
     [{ GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/develop", GITHUB_SHA: prior, GITHUB_WORKFLOW_SHA: prior,
       GITHUB_WORKFLOW_REF: context.GITHUB_WORKFLOW_REF.replace("heads/main", "heads/develop"),
       RADULATOR_WRITE_GROUP: undefined }, /outside the protected workflow queues/],
     [{ RADULATOR_WRITE_GROUP: undefined }, /outside the protected workflow queues/],
+    [{ GITHUB_WORKFLOW_REF: context.GITHUB_WORKFLOW_REF.replace("independent-review-gate", "auto-merge") },
+      /outside the protected workflow queues/],
     [{ GITHUB_WORKFLOW_REF: context.GITHUB_WORKFLOW_REF.replace("independent-review-gate", "unrelated") },
       /outside the protected workflow queues/],
     [{ GITHUB_SHA: prior, GITHUB_WORKFLOW_SHA: prior }, /different workflow revision/],
@@ -177,6 +191,8 @@ try {
   git("add", "scripts");
   commit("trusted revision");
   const sha = git("rev-parse", "HEAD");
+  const envelope = { run: "7001", attempt: "1", receipts: [] };
+  let publications;
   for (const [job, writer] of [["evaluate", gateJob], ["merge", merge.jobs.merge]]) {
     const guard = writer.steps.find(s => s.id === "guard");
     const proofMode = job === "evaluate" ? "github.event_name == 'workflow_dispatch'" : "inputs.guard_only";
@@ -191,21 +207,28 @@ try {
     const args = guard.run.split(" ").slice(1);
     const guardEnv = {
       ...env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "momomojo/Radulator", GITHUB_ACTIONS: "true",
+      GITHUB_RUN_ID: envelope.run, GITHUB_RUN_ATTEMPT: envelope.attempt,
       GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_JOB: job, RADULATOR_WRITE_GROUP: writer.env.RADULATOR_WRITE_GROUP,
       GITHUB_WORKFLOW_REF: "momomojo/Radulator/.github/workflows/independent-review-gate.yml@refs/heads/main",
       GITHUB_SHA: sha, GITHUB_WORKFLOW_SHA: sha, GITHUB_REF: "refs/heads/main",
     };
-    // A normal merge job can be its own caller, but cannot prove the nested handoff.
     if (job === "merge") {
-      const direct = spawnSync(process.execPath, args, { cwd: temp, env: {
-        ...guardEnv, GITHUB_WORKFLOW_REF: guardEnv.GITHUB_WORKFLOW_REF.replace("independent-review-gate", "auto-merge"),
+      guardEnv.PUBLISHED_RECEIPTS = publications;
+      const retry = spawnSync(process.execPath, args, { cwd: temp, env: {
+        ...guardEnv, GITHUB_RUN_ATTEMPT: "2",
       } });
-      assert.equal(direct.status, 1, "a direct merge dispatch must not prove the gate's handoff");
+      assert.equal(retry.status, 1, "a rerun of the merge job cannot reuse an earlier attempt's proof");
     }
     const proof = execFileSync(process.execPath, args, { cwd: temp, encoding: "utf8", env: guardEnv });
     assert.equal(JSON.parse(proof).refused, older);
     assert.equal(git("rev-parse", "HEAD"), sha);
-    assert.equal((await readFile(output, "utf8")).trim(), `proven_sha=${sha}`);
+    const lines = (await readFile(output, "utf8")).trim().split("\n");
+    if (job === "evaluate") {
+      assert.deepEqual(lines, [`proven_sha=${sha}`, `publications=${JSON.stringify(envelope)}`]);
+      publications = lines[1].slice("publications=".length);
+    } else {
+      assert.deepEqual(lines, [`proven_sha=${sha}`]);
+    }
   }
 } finally {
   await rm(temp, { recursive: true, force: true });
@@ -223,11 +246,15 @@ for (const file of [rehearsal, probe]) {
 assert.equal(rehearsal.jobs.discover.outputs.pr_number, "${{ steps.signal.outputs.pr_number }}");
 assert.equal(rehearsal.jobs.reconcile.needs, "discover");
 assert.equal(rehearsal.jobs.reconcile.uses, "./.github/workflows/clinical-authorization-probe.yml");
+assert.equal(rehearsal.jobs.discover.outputs.publications, "${{ steps.sample.outputs.publications }}");
+assert.equal(probe.jobs.probe.env.PUBLISHED_RECEIPTS, merge.jobs.merge.env.PUBLISHED_RECEIPTS);
 assert.deepEqual(rehearsal.jobs.reconcile.with, {
+  publications: "${{ needs.discover.outputs.publications }}",
   pr_number: "${{ fromJSON(needs.discover.outputs.pr_number) }}",
   pr_head_sha: "${{ github.event.pull_request.head.sha }}",
 });
 assert.deepEqual(probe.on.workflow_call.inputs, {
+  publications: merge.on.workflow_call.inputs.publications,
   pr_number: { type: "number", required: true },
   pr_head_sha: { type: "string", required: true },
 });

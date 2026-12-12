@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       pr_number: ${{ steps.signal.outputs.pr_number }}
+      publications: ${{ steps.sample.outputs.publications }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,9 +54,20 @@ jobs:
           EXPECTED: ${{ github.event.pull_request.number }}
         run: test "$PR" = "$EXPECTED"
 
+      - name: Prepare one synthetic receipt without publishing
+        id: sample
+        env:
+          PR: ${{ steps.signal.outputs.pr_number }}
+        run: |
+          node --input-type=module >> "$GITHUB_OUTPUT" <<'JS'
+          import { publicationOutput } from "./scripts/independent-review-gate.mjs";
+          process.stdout.write(publicationOutput(process.env, [{ pr: Number(process.env.PR), check: 1, status: 2 }]));
+          JS
+
   reconcile:
     needs: discover
     uses: ./.github/workflows/clinical-authorization-probe.yml
     with:
+      publications: ${{ needs.discover.outputs.publications }}
       pr_number: ${{ fromJSON(needs.discover.outputs.pr_number) }}
       pr_head_sha: ${{ github.event.pull_request.head.sha }}

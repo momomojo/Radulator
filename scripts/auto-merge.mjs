@@ -8,13 +8,12 @@ import {
   configuredPublicKeys,
   ENFORCEMENT_CONTEXT,
   evaluateGate,
-  findPullNumbers,
+  readPublications,
   gateStateFingerprint,
   githubRequest,
   loadGateState,
   paged,
   passOutputMatches,
-  REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 import {
   evaluateProductionSingleFlight,
@@ -50,7 +49,7 @@ async function requestBaseRefresh(client, prNumber, headSha, extras = {}) {
   };
 }
 
-export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, branchRules, expectedGateAppId }) {
+export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, branchRules, expectedGateAppId, publication }) {
   if (pr?.merged) return blocked("ALREADY_MERGED", "Pull request is already merged.");
   if (!pr || pr.state !== "open" || pr.draft) return blocked("PR_NOT_OPEN_READY", "Pull request is not open and ready.");
   if (!ALLOWED_BASE_REFS.has(pr.baseRef)) return blocked("UNSUPPORTED_BASE", "Pull request base is outside develop/main.");
@@ -103,6 +102,10 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
     return blocked("GATE_AUTHORIZATION_STATUS_CHECK_LINK_MISMATCH", "Clinical authorization status does not link to the verified exact-head gate check.");
   }
 
+  if (publication?.pr !== pr.number || publication.check !== current.id || publication.status !== authorization.id) {
+    return blocked("PUBLICATION_NOT_CONFIRMED", "The publisher did not finish verifying this exact check and status pair.");
+  }
+
   return {
     ok: true,
     reasonCode: "MERGE_AUTHORIZED",
@@ -129,7 +132,6 @@ function defaultApi(env) {
     publicKeys: configuredPublicKeys(env),
   };
   const api = {
-    findPullNumbers: () => findPullNumbers(token, owner, repo, env),
     loadGateState: (prNumber) => loadGateState(token, owner, repo, prNumber, config),
     listCheckRuns: (headSha) => listGateChecks(token, owner, repo, headSha),
     listCommitStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
@@ -185,10 +187,10 @@ export async function runAutoMerge({
   fingerprintImpl = gateStateFingerprint,
 } = {}) {
   const client = api || defaultApi(env);
-  const prNumbers = await client.findPullNumbers();
   const results = [];
 
-  for (const prNumber of prNumbers) {
+  for (const publication of readPublications(env)) {
+    const prNumber = publication.pr;
     const before = await client.loadGateState(prNumber);
     const beforeFingerprint = fingerprintImpl(before);
     const current = await client.loadGateState(prNumber);
@@ -206,6 +208,7 @@ export async function runAutoMerge({
     ]);
     let decision = evaluateAutoMerge({
       pr: current.pr,
+      publication,
       gateResult,
       checkRuns: checks,
       commitStatuses: statuses,
@@ -299,6 +302,7 @@ export async function runAutoMerge({
     ]);
     decision = evaluateAutoMerge({
       pr: finalState.pr,
+      publication,
       gateResult: finalGate,
       checkRuns: finalChecks,
       commitStatuses: finalStatuses,

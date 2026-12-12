@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { assertWriterRevision } from "./independent-review-gate.mjs";
+import { assertWriterRevision, publicationOutput, readPublications } from "./independent-review-gate.mjs";
 
 // Exercise both protected jobs at cutover without a token or an API client.
 const job = process.argv[2];
@@ -11,6 +11,8 @@ assert.equal(env.GITHUB_EVENT_NAME, "workflow_dispatch");
 assert.equal(env.GITHUB_WORKFLOW_REF, `${env.GITHUB_REPOSITORY}/.github/workflows/independent-review-gate.yml@refs/heads/main`);
 assert.ok(!env.GITHUB_TOKEN);
 assertWriterRevision(job, env);
+
+if (job === "merge") assert.deepEqual(readPublications(env), []);
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const parent = git("rev-parse", "HEAD^");
@@ -27,3 +29,4 @@ console.log(JSON.stringify({
   event: env.GITHUB_SHA, checkout: git("rev-parse", "HEAD"), refused: parent,
 }));
 appendFileSync(env.GITHUB_OUTPUT, `proven_sha=${env.GITHUB_SHA}\n`);
+if (job === "evaluate") appendFileSync(env.GITHUB_OUTPUT, publicationOutput(env, []));

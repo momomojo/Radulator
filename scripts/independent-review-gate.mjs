@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
+import { appendFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { alignmentMatches, isDevelopAlignment, loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
@@ -1137,8 +1138,8 @@ export async function runGateForPullRequest({
     if (result.conclusion === "success") active.pass = result.fingerprint;
     const verifiedCheck = await api.completeAndVerify(active.check, result);
     active.verifiedBlock = result.conclusion !== "success";
-    await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
-    return verifiedCheck;
+    const status = await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
+    return { pr: prNumber, check: verifiedCheck.id, status: status?.id };
   }
 
   // A readback timeout says nothing about delivery. Under the shared queue,
@@ -1188,7 +1189,7 @@ export async function runGateForPullRequest({
     }
 
     if (!dryRun) {
-      await completePublication(result);
+      const publication = await completePublication(result);
       const post = await api.loadState();
       if (fingerprintImpl(post) !== afterFingerprint) {
         const nextResult = failure(
@@ -1209,6 +1210,10 @@ export async function runGateForPullRequest({
         }
         await completePublication(nextResult);
         result = nextResult;
+      } else if (result.eligible && result.conclusion === "success" && result.reasonCode === "PASS") {
+        // The public check and status are already visible while readback is
+        // pending. Only this completed, stable evaluation can hand them off.
+        return { result, error: null, publication };
       }
     }
 
@@ -1294,11 +1299,9 @@ export async function findPullNumbers(token, owner, repo, env = process.env) {
 // Local reusable workflows share the protected caller's immutable revision.
 export function assertWriterRevision(job, env) {
   const group = job === "evaluate" ? "radulator-clinical-authorization-publication" : "pages";
-  const callers = ["independent-review-gate"];
-  if (job === "merge") callers.push("auto-merge");
-  const expectedRef = (name) => `${env.GITHUB_REPOSITORY}/.github/workflows/${name}.yml@refs/heads/main`;
+  const expectedRef = `${env.GITHUB_REPOSITORY}/.github/workflows/independent-review-gate.yml@refs/heads/main`;
   if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_JOB !== job || env.RADULATOR_WRITE_GROUP !== group ||
-      env.GITHUB_REF !== "refs/heads/main" || !callers.some(name => env.GITHUB_WORKFLOW_REF === expectedRef(name)) ||
+      env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_WORKFLOW_REF !== expectedRef ||
       !sha(env.GITHUB_WORKFLOW_SHA) || env.GITHUB_SHA !== env.GITHUB_WORKFLOW_SHA) {
     throw new Error("Refusing a release write outside the protected workflow queues.");
   }
@@ -1308,6 +1311,31 @@ export function assertWriterRevision(job, env) {
   if (checkout !== env.GITHUB_WORKFLOW_SHA) {
     throw new Error("Refusing a release write from a different workflow revision.");
   }
+}
+
+// This is a protected job output, never a PR input or an artifact. A retry
+// of just the merge job must not reuse an earlier publisher attempt.
+export function readPublications(env) {
+  let data;
+  try {
+    data = JSON.parse(env.PUBLISHED_RECEIPTS);
+  } catch {
+    throw new Error("Missing or malformed publication handoff.");
+  }
+  if (!/^[1-9]\d*$/.test(env.GITHUB_RUN_ID) || !/^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT) ||
+      data?.run !== env.GITHUB_RUN_ID || data.attempt !== env.GITHUB_RUN_ATTEMPT ||
+      !Array.isArray(data.receipts) || !data.receipts.every(row =>
+        positiveInteger(row?.pr) && positiveInteger(row.check) && positiveInteger(row.status)) ||
+      ["pr", "check", "status"].some(key => new Set(data.receipts.map(row => row[key])).size !== data.receipts.length)) {
+    throw new Error("Invalid publication receipts or publisher attempt.");
+  }
+  return data.receipts;
+}
+
+export function publicationOutput(env, receipts) {
+  const value = JSON.stringify({ run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, receipts });
+  readPublications({ ...env, PUBLISHED_RECEIPTS: value });
+  return `publications=${value}\n`;
 }
 
 async function run() {
@@ -1326,6 +1354,7 @@ async function run() {
   const runId = process.env.GITHUB_RUN_ID || "manual";
   const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
 
+  const receipts = [];
   for (const prNumber of prNumbers) {
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
     const outcome = await runGateForPullRequest({
@@ -1362,8 +1391,12 @@ async function run() {
       }));
       process.exitCode = 1;
     } else {
+      if (outcome.publication) receipts.push(outcome.publication);
       console.log(JSON.stringify(output));
     }
+  }
+  if (!dryRun && !process.exitCode) {
+    await appendFile(process.env.GITHUB_OUTPUT, publicationOutput(process.env, receipts));
   }
 }
 

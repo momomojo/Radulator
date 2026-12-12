@@ -31,7 +31,7 @@ jobs:
            (github.event.workflow_run.path == '.github/workflows/e2e-tests.yml' && github.event.workflow_run.workflow_id == fromJSON(vars.RADULATOR_E2E_WORKFLOW_ID || '0')))))
     outputs:
       proven_sha: ${{ steps.guard.outputs.proven_sha }}
-      pr_number: ${{ steps.signal.outputs.pr_number || github.event.issue.number || '0' }}
+      publications: ${{ steps.gate.outputs.publications || steps.guard.outputs.publications }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -71,17 +71,20 @@ jobs:
         run: node scripts/independent-review-gate-writer-proof.mjs evaluate
 
       - name: Evaluate exact-head risk and judge quorum
-        if: ${{ github.event_name != 'workflow_dispatch' && (github.event.workflow_run.path != '.github/workflows/pr-lifecycle-signal.yml' || steps.signal.outputs.pr_number != '0') }}
+        id: gate
+        if: ${{ github.event_name != 'workflow_dispatch' && (github.event.workflow_run.path != '.github/workflows/pr-lifecycle-signal.yml' || steps.signal.outputs.pr_number > 0) }}
         env:
           PR_NUMBER: ${{ steps.signal.outputs.pr_number || github.event.issue.number || 0 }}
         run: node scripts/independent-review-gate.mjs
 
   reconcile-merge:
     needs: evaluate
+    # A skipped or interrupted publisher cannot authorize a merge, even if
+    # the public check and status both turned green before readback.
     if: >-
       needs.evaluate.result == 'success' &&
-      (github.event_name != 'workflow_dispatch' || needs.evaluate.outputs.proven_sha == github.sha) &&
-      (github.event.workflow_run.path != '.github/workflows/pr-lifecycle-signal.yml' || needs.evaluate.outputs.pr_number != '0')
+      needs.evaluate.outputs.publications != '' &&
+      (github.event_name != 'workflow_dispatch' || needs.evaluate.outputs.proven_sha == github.sha)
     permissions:
       contents: write
       pull-requests: write
@@ -93,6 +96,4 @@ jobs:
     uses: ./.github/workflows/auto-merge.yml
     with:
       guard_only: ${{ github.event_name == 'workflow_dispatch' }}
-      pr_number: ${{ fromJSON(needs.evaluate.outputs.pr_number) }}
-      base_ref: ${{ github.event_name == 'push' && github.ref_name || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop' && 'develop') || '' }}
-      check_suite_head_sha: ${{ github.event.workflow_run.path == '.github/workflows/e2e-tests.yml' && github.event.workflow_run.head_sha || '' }}
+      publications: ${{ needs.evaluate.outputs.publications }}
