@@ -1052,8 +1052,8 @@ export async function runGateForPullRequest({
     baseSha: initial.baseSha,
     check: null,
     pending: null,
-    publishing: null,
-    verifiedBlock: null,
+    denial: null,
+    verifiedBlock: false,
     pass: null,
   };
 
@@ -1061,8 +1061,8 @@ export async function runGateForPullRequest({
     active.headSha = headSha;
     active.baseSha = baseSha;
     active.check = null;
-    active.publishing = null;
-    active.verifiedBlock = null;
+    active.denial = null;
+    active.verifiedBlock = false;
     active.pass = null;
     requirePublicationCapacity(await api.listStatuses(headSha), headSha);
     active.pending = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
@@ -1082,22 +1082,23 @@ export async function runGateForPullRequest({
     if (active.pass && result.reasonCode === "POST_PUBLISH_STATE_CHANGE") {
       result = { ...result, revokedPass: { fingerprint: active.pass, run: String(runId) } };
     }
-    active.publishing = result;
-    active.verifiedBlock = null;
+    // Capture the original terminal denial before either network write.
+    // A lost PATCH and a delivered PATCH with unreadable GETs are
+    // indistinguishable. Only the same denial may repair either case.
+    active.denial = !active.pass && result.conclusion === "failure" && !recoverableFailures.includes(result.reasonCode)
+      ? result : null;
+    active.verifiedBlock = false;
     if (result.conclusion === "success") active.pass = result.fingerprint;
     const verifiedCheck = await api.completeAndVerify(active.check, result);
-    // Readback failure does not prove status loss. Never replace a
-    // verified non-authorizing check or change a signed denial's reason.
-    active.verifiedBlock = result.conclusion === "success" ? null : result;
+    active.verifiedBlock = result.conclusion !== "success";
     await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
-    active.publishing = null;
     return verifiedCheck;
   }
 
   // A readback timeout says nothing about delivery. Under the shared queue,
   // only revoke our own start or PASS. Never replace another writer's status
   // or turn a delivered policy/clinical decision into a retry.
-  async function recoverStatus(error, result) {
+  async function recoverStatus(error) {
     if (error instanceof SupersededPublication) return;
     const statuses = await api.listStatuses(active.headSha);
     const current = statuses.filter(s => s.context === ENFORCEMENT_CONTEXT).sort((a, b) => b.id - a.id)[0];
@@ -1107,8 +1108,7 @@ export async function runGateForPullRequest({
     const ourPass = current.id > active.pending.id && current.state === "success" &&
       typeof active.check.html_url === "string" && current.target_url === active.check.html_url;
     if (!ourStart && !ourPass) return;
-    if (active.pass || active.publishing?.conclusion !== "failure" ||
-        recoverableFailures.includes(active.publishing.reasonCode)) {
+    if (!active.denial) {
       // Keep this failed, run-linked receipt recognizable even if its own
       // readback times out. Only a fresh exact-state evaluation can clear it.
       await api.publishStatus(active.headSha, {
@@ -1116,7 +1116,7 @@ export async function runGateForPullRequest({
         description: `Publication interrupted for PR #${prNumber} in run ${runId}`,
       });
     } else {
-      await api.publishStatus(active.headSha, authorizationStatusPayload(active.verifiedBlock ?? result, active.check));
+      await api.publishStatus(active.headSha, authorizationStatusPayload(active.denial, active.check));
     }
   }
 
@@ -1168,7 +1168,7 @@ export async function runGateForPullRequest({
 
     return { result, error: null };
   } catch (error) {
-    const result = failure(
+    const result = active.denial ?? failure(
       active.headSha,
       active.baseSha,
       `Gate evaluation error: ${error.message}`,
@@ -1180,7 +1180,7 @@ export async function runGateForPullRequest({
       // Our check is private to this evaluation. Its revocation must never
       // depend on reading or replacing the shared commit status (or vice versa).
       const repairs = await Promise.allSettled([
-        recoverStatus(error, result),
+        recoverStatus(error),
         ...(active.verifiedBlock ? [] : [api.completeAndVerify(active.check, result)]),
       ]);
       const failures = repairs.filter(repair => repair.status === "rejected").map(repair => repair.reason);

@@ -545,7 +545,8 @@ for (const authorized of [true, false]) {
       transient ? "PRODUCTION_ALIGNMENT_UNVERIFIED" : "MISSING_JUDGE_ROLE";
     await recoverySequence(scenario, initial, { ...base, reviews }, initialReason);
   }
-  for (const scenario of ["clinical readback", "clinical undelivered"]) {
+  for (const scenario of ["clinical readback", "clinical undelivered", "clinical PATCH lost", "clinical PATCH unreadable",
+    "clinical PATCH always unreadable", "clinical PATCH always lost"]) {
     await recoverySequence(scenario, { ...base, reviews: [reviews[0], blocked] }, { ...base, reviews }, "NEEDS_FIX");
   }
   for (const reason of ["CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE"]) {
@@ -1619,6 +1620,7 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
   // the head, base, CI and signed records unchanged as the proof returns.
   let greenReads = initialReason === "CONCURRENT_STATE_CHANGE" ? 1 : initialReason === "POST_PUBLISH_STATE_CHANGE" ? 2 : 0;
   let dropped = 0;
+  const attempts = [];
   const read = async () => greenReads-- > 0 ? restored : current;
   const scheduled = {
     repository: REPOSITORY, repositoryId: pr.repositoryId, evaluate: evaluateGate, loadState: read,
@@ -1645,10 +1647,18 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
       loadState: read, listStatuses: async () => history,
       createCheck: async () => {
         const url = `https://github.com/${REPOSITORY}/runs/${run}`;
-        return { id: run, head_sha: HEAD, html_url: url, details_url: url, app: { id: CI_APP_ID, slug: "github-actions" } };
+        check = { id: run, head_sha: HEAD, html_url: url, details_url: url,
+          status: "in_progress", app: { id: CI_APP_ID, slug: "github-actions" } };
+        return check;
       },
       completeAndVerify: async (started, decision) => {
-        check = { ...started, ...checkCompletionPayload(decision, pr.number, REPOSITORY) };
+        const payload = checkCompletionPayload(decision, pr.number, REPOSITORY);
+        attempts.push(payload);
+        if (scenario === "clinical PATCH always lost" ||
+            (scenario === "clinical PATCH lost" && attempts.length === 1)) throw new Error("PATCH not delivered");
+        check = { ...started, ...payload };
+        if (scenario === "clinical PATCH always unreadable" ||
+            (scenario === "clinical PATCH unreadable" && attempts.length === 1)) throw new Error("GET retries exhausted");
         return check;
       },
       publishStatus: async (sha, payload) => {
@@ -1673,12 +1683,27 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
   const first = await publish();
   assert.equal(independentGate.catchUpEligible(first, HEAD, false), false);
   if (scenario.endsWith("readback") || scenario === "lost denial") assert.ok(first.error);
+  if (scenario === "clinical PATCH always lost") {
+    const denial = evaluateGate(current);
+    const expected = checkCompletionPayload(denial, pr.number, REPOSITORY);
+    assert.deepEqual(attempts, [expected, expected]);
+    assert.match(first.publicationError.message, /PATCH not delivered/);
+    assert.equal(check.status, "in_progress");
+    assert.equal(history[0].state, "failure");
+    assert.equal(history[0].description, `NEEDS_FIX ${denial.fingerprint}`);
+    assert.equal(await reconcileScheduled(scheduled, pr.number, HEAD, publish), null);
+    return;
+  }
   const output = JSON.parse(check.output.text);
   assert.equal(output.reason_code, initialReason);
   if (initialReason === "NEEDS_FIX") {
     const denial = evaluateGate(current);
     if (scenario !== "clinical denial") assert.ok(first.error);
-    assert.equal(first.publicationError ?? null, null);
+    assert.equal(first.result.reasonCode, "NEEDS_FIX");
+    if (scenario === "clinical PATCH always unreadable") assert.match(first.publicationError.message, /GET retries exhausted/);
+    else assert.equal(first.publicationError ?? null, null);
+    const expected = checkCompletionPayload(denial, pr.number, REPOSITORY);
+    assert.deepEqual(attempts, scenario.includes("PATCH") ? [expected, expected] : [expected]);
     assert.equal(check.conclusion, "failure");
     assert.equal(check.head_sha, HEAD);
     assert.equal(check.external_id, independentGate.gateReceiptId(pr.number, denial.fingerprint));
