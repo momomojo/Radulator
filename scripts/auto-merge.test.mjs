@@ -174,12 +174,12 @@ function productionLaneApi(overrides = {}) {
     comparison: { status: "diverged", ahead_by: 1, behind_by: 2, merge_base_commit: { sha: HEAD, commit: { tree: { sha: tree } } } },
     developCommit: { sha: BASE, tree: { sha: tree } },
   });
-  assert.equal(evaluateProductionSingleFlight(afterAlignment).reasonCode, "PRODUCTION_LANE_OPEN");
+  assert.equal(evaluateProductionSingleFlight(afterAlignment).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
   assert.equal(evaluateProductionSingleFlight({ ...afterAlignment,
     comparison: { ...afterAlignment.comparison, status: "behind", ahead_by: 0 },
-  }).reasonCode, "PRODUCTION_LANE_OPEN");
+  }).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
   assert.equal(evaluateProductionSingleFlight({ ...afterAlignment, developCommit: { sha: BASE, tree: { sha: HEAD } } }).reasonCode, "UNRELEASED_DEVELOP_HEAD");
-  assert.equal(evaluateProductionSingleFlight({ ...afterAlignment, marker: null }).reasonCode, "CURRENT_MAIN_MARKER_MISMATCH");
+  assert.equal(evaluateProductionSingleFlight({ ...afterAlignment, marker: null }).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
   assert.equal(evaluateAutoMerge(decisionFixture({ gateResult: { risk: { alignment: { tree } } } })).payload.merge_method, "merge");
   assert.deepEqual(open, {
     ok: true,

@@ -23,7 +23,7 @@ On 2026-10-03 this happened with the `braces` advisory fix:
 ## Prevention
 
 - **Pair the counterpart with real content.** A develop PR whose content main already has must not be the only unreleased develop change. Put real content in the same PR. Or give the counterpart the `release-remediation` label and merge it while another develop change is still unreleased. Without the label, the controller holds it as `UNRELEASED_DEVELOP_HEAD` as soon as that other change has merged. Either way, the promotion that carries it is not empty.
-- The controller also checks whether develop's exact tree matches its common ancestor with main. A history-only alignment leaves the next ordinary develop PR eligible after production deployment and live smoke pass. The promoter waits for an actual change on develop before opening a production PR.
+- The controller requires a matching tree and the same signed alignment proof used for promotion before opening the ordinary develop lane. It reuses the immutable Git graph and rechecks the alignment PR, timeline, signed comments and authorization status on subsequent gate and merge reads. The promoter waits for an actual change on develop before opening a production PR.
 
 ## Recovering an interrupted authorization
 

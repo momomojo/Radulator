@@ -808,8 +808,8 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
   };
   if (isDevelopAlignment(pr)) state.alignment = alignment;
   if (isPromotionPr(pr)) {
-    // Memoized per process: the before/after/post loads of one run see the same chain. Unavailable
-    // ancestry is recorded in the chain and blocks the promotion even when batch policy only reports.
+    // Reuse immutable history only where safe. The required alignment receipt is refreshed
+    // at preflight, publication, post-publication and the final protected merge check.
     state.promotionChain = await loadPromotionChain({
       api: {
         request: (path) => githubRequest(token, path),

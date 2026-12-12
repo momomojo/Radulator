@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import * as gate from "./independent-review-gate.mjs";
+import { runAutoMerge } from "./auto-merge.mjs";
+import { evaluateProductionSingleFlight, loadProductionSingleFlightEvidence, productionLaneApi } from "./auto-merge-production-lane.mjs";
 import {
   ATTESTATION_MARKER,
   BATCH_POLICY,
@@ -1109,7 +1111,7 @@ function alignmentWorld({ hotfix = false } = {}) {
   }
 }
 
-function evaluateAlignmentPromotion(fixture, promotionChain, labels = ["ready-for-gate"], reviewers = [PRIMARY, VERIFICATION]) {
+function alignmentPromotionState(fixture, promotionChain, labels = ["ready-for-gate"], reviewers = [PRIMARY, VERIFICATION]) {
   const pr = {
     repositoryId: REPO_ID,
     repositoryFullName: REPO,
@@ -1135,10 +1137,95 @@ function evaluateAlignmentPromotion(fixture, promotionChain, labels = ["ready-fo
     stateEpoch: { event_id: pr.stateEpoch.eventId, event_created_at: pr.stateEpoch.eventCreatedAt },
     labelsSha256: pr.labelsDigest, risk: classifyRisk(fixture.files, pr), ci: evidence, reviewedAt: "2026-09-30T10:02:00Z",
   }, { base_ref: "main", review: promotionReviewBinding(promotionChain, labels) }), 9031 + index));
-  return gate.evaluateGate({
+  return {
     pr, requiredCi, ci: { ok: true, evidence }, files: fixture.files,
     reviews, publicKeys: PUBLIC_KEYS, promotionChain,
-  });
+  };
+}
+
+function evaluateAlignmentPromotion(...args) {
+  return gate.evaluateGate(alignmentPromotionState(...args));
+}
+
+// One mutable alignment receipt is required both for admitting the next
+// feature and for promoting it. The Git objects never change in these runs.
+for (const hotfix of [false, true]) {
+  clearPromotionChainCache();
+  const { M, S0, heads, responses, alignment } = alignmentWorld({ hotfix });
+  const D = heads[901].squash;
+  const source = fakeApi(responses);
+  const api = {
+    ...productionLaneApi("momomojo", "Radulator", source.request, source.paged, fetch, PUBLIC_KEYS),
+    getRef: async name => ({ object: { sha: name === "main" ? M : D } }),
+    getCommit: async sha => { assert.equal(sha, D); return { sha: D, tree: { sha: alignment.tree } }; },
+    compare: async () => ({ status: hotfix ? "diverged" : "behind", ahead_by: Number(hotfix), behind_by: 2,
+      merge_base_commit: { sha: S0, commit: { tree: { sha: alignment.tree } } } }),
+    getDeployWorkflow: async () => ({ id: 10, path: ".github/workflows/deploy.yml", state: "active" }),
+    listDeployRuns: async () => [{ id: 50, workflow_id: 10, path: ".github/workflows/deploy.yml", event: "push",
+      head_branch: "main", head_sha: M, status: "completed", conclusion: "success" }],
+    getRunJobs: async () => [{ steps: ["Authorize immutable deployment source", "Deploy to GitHub Pages", "Verify deployed site"]
+      .map(name => ({ name, conclusion: "success" })) }],
+    getReleaseMarker: async () => ({ ok: true, status: 200, data: { schema: "radulator-release/v1", sha: M } }),
+  };
+  const feature = { baseSha: D, baseRef: "develop", repositoryFullName: REPO };
+  const read = async () => evaluateProductionSingleFlight(await loadProductionSingleFlightEvidence(api, feature));
+  assert.equal((await read()).reasonCode, "PRODUCTION_LANE_OPEN");
+  responses[`${ROOT}/issues/901/comments`].pop();
+  assert.equal((await read()).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
+}
+
+for (const stage of ["publication", "merge"]) {
+  clearPromotionChainCache();
+  const fixture = alignmentWorld();
+  const { responses, M, P, alignment } = fixture;
+  const source = fakeApi(responses);
+  const load = () => loadPromotionChain({ api: source, repository: REPO, mainSha: M, promotionHeadSha: P, publicKeys: PUBLIC_KEYS });
+  const state = alignmentPromotionState(fixture, await load());
+  const pass = gate.evaluateGate(state);
+  assert.equal(pass.reasonCode, "PASS");
+  let reads = 0;
+  const snapshot = async () => {
+    if (++reads === (stage === "publication" ? 2 : 3)) {
+      if (stage === "publication") responses[`${ROOT}/issues/901/comments`].pop();
+      else responses[`${ROOT}/commits/${alignment.head}/statuses`] = [];
+    }
+    return { ...state, promotionChain: await load() };
+  };
+  const check = { ...gate.checkCompletionPayload(pass, state.pr.number, REPO),
+    id: 71, head_sha: P, app: { id: 15368, slug: "github-actions" },
+    html_url: `https://github.com/${REPO}/runs/71`, details_url: `https://github.com/${REPO}/runs/71` };
+  if (stage === "publication") {
+    const log = [];
+    const result = await gate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 70, runUrl: "https://github.com/momomojo/Radulator/actions/runs/70",
+      dryRun: false, api: {
+        loadState: snapshot, createCheck: async () => check,
+        publishStatus: async (_, row) => log.push(row.state),
+        completeAndVerify: async (_, row) => { log.push(row.conclusion); return check; },
+      },
+    });
+    assert.equal(result.result.reasonCode, "CONCURRENT_STATE_CHANGE");
+    assert.equal(log.includes("success"), false);
+  } else {
+    const [result] = await runAutoMerge({
+      env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+      api: {
+        findPullNumbers: async () => [state.pr.number], loadGateState: snapshot,
+        getMergeability: async () => ({ head: { sha: P }, mergeable_state: "clean" }),
+        listCheckRuns: async () => [check],
+        listCommitStatuses: async () => [{ ...gate.authorizationStatusPayload(pass, check),
+          creator: { id: 41898282, login: "github-actions[bot]" } }],
+        getBranchRules: async () => [{ type: "required_status_checks", parameters: {
+          strict_required_status_checks_policy: true,
+          required_status_checks: [{ context: gate.ENFORCEMENT_CONTEXT, integration_id: 15368 }],
+        } }],
+        merge: async () => assert.fail("lost signed alignment evidence must stop the write"),
+      },
+    });
+    assert.equal(result.reasonCode, "CONCURRENT_GATE_STATE_CHANGE");
+  }
+  assert.equal(source.calls.filter(path => path === `${ROOT}/git/commits/${P}`).length, 1, "reuse immutable parents");
+  assert.equal((await load()).topologyVerified, false);
 }
 
 // A complete linear history beyond the batch budget still admits fresh full

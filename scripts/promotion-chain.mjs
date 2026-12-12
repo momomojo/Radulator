@@ -9,8 +9,8 @@
 // develop's attested content (plus three-way merges with main drift, which judges review fully).
 //
 // verifyPromotionChain() is a pure function of loaded facts. loadPromotionChainFacts() reads only
-// immutable history, signed comments on merged PRs, and commit statuses, and is memoized per
-// process. Every missing, malformed, or unexpected fact fails closed with a reason code.
+// history, signed comments on merged PRs and commit statuses. Reuse the immutable graph, but
+// re-read required alignment evidence at every gate and merge snapshot.
 
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
@@ -1256,27 +1256,31 @@ export function loadPromotionChainFacts(api, {
 }
 
 // Loads and verifies; a loading error becomes a not-ok chain (CHAIN_EVIDENCE_UNAVAILABLE) instead of
-// an exception, so callers that only report the chain never fail because of it. Results are
-// memoized with the facts, so repeated gate loads within one process see one consistent chain.
+// an exception. Never reuse a mutable alignment receipt from an earlier successful read. A
+// failed proof remains blocked for the run, including throttled reads.
 export async function loadPromotionChain({ api, repository, mainSha, developSha = null, promotionHeadSha = null, publicKeys, policy = BATCH_POLICY }) {
   const key = canonicalJson([repository, mainSha, developSha, promotionHeadSha, digest(publicKeys || {}), policy]);
-  if (!chainCache.has(key)) {
-    chainCache.set(key, (async () => {
-      try {
-        const facts = await loadPromotionChainFacts(api, {
-          repository,
-          mainSha,
-          developSha,
-          promotionHeadSha,
-          maxChainCommits: policy?.maxChainCommits ?? BATCH_POLICY.maxChainCommits,
-        });
-        return verifyPromotionChain({ facts, publicKeys, policy });
-      } catch (error) {
-        return unavailablePromotionChain({ repository, mainSha, developSha, promotionHeadSha, policy, error });
-      }
-    })());
-  }
-  return chainCache.get(key);
+  const previous = chainCache.get(key);
+  const snapshot = (async () => {
+    try {
+      const prior = await previous;
+      if (prior && (!prior.topologyVerified || !prior.alignment)) return prior;
+      const facts = await loadPromotionChainFacts(api, {
+        repository, mainSha, developSha, promotionHeadSha,
+        maxChainCommits: policy?.maxChainCommits ?? BATCH_POLICY.maxChainCommits,
+      });
+      if (!prior) return verifyPromotionChain({ facts, publicKeys, policy });
+      const { merge, pr, base } = prior.alignment;
+      const refreshed = await loadCommitFacts(api, `/repos/${repository}`, pr, base);
+      return verifyPromotionChain({
+        facts: { ...facts, commits: { ...facts.commits, [merge]: refreshed } }, publicKeys, policy,
+      });
+    } catch (error) {
+      return unavailablePromotionChain({ repository, mainSha, developSha, promotionHeadSha, policy, error });
+    }
+  })();
+  chainCache.set(key, snapshot);
+  return snapshot;
 }
 
 // -- CLI ------------------------------------------------------------------------------------------

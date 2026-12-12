@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { loadPromotionChain } from "./promotion-chain.mjs";
 import {
   DEPLOY_WORKFLOW_PATH,
   deploymentSourceRef,
@@ -54,6 +55,7 @@ export function evaluateProductionSingleFlight({
   developRef,
   comparison,
   developCommit,
+  history,
   deployWorkflow,
   deployRun,
   latestDeploy,
@@ -78,11 +80,19 @@ export function evaluateProductionSingleFlight({
   // The alignment merge puts production in develop's ancestry. Develop can
   // then differ in history alone until the next real feature is promoted.
   const commonTree = comparison?.merge_base_commit?.commit?.tree?.sha;
-  const developReleased = containedByHistory || (
+  const treeOnly = (
     ["behind", "diverged"].includes(comparison?.status) && SHA_PATTERN.test(comparison.merge_base_commit?.sha || "") &&
     SHA_PATTERN.test(commonTree || "") &&
     developCommit?.sha === developSha && developCommit.tree?.sha === commonTree
   );
+  if (treeOnly && !(history?.topologyVerified === true && history.reasonCode === "NOTHING_TO_RELEASE" &&
+      history.repository === pr.repositoryFullName && history.M === mainSha && history.D === developSha &&
+      history.S0 === comparison.merge_base_commit.sha && history.counts?.commits === 2 &&
+      history.alignment?.merge === developSha && history.alignment.main === history.S0 &&
+      history.alignment.tree === commonTree)) {
+    return blocked("DEVELOP_ALIGNMENT_UNVERIFIED", "An unchanged develop tree requires a verified signed alignment.");
+  }
+  const developReleased = containedByHistory || treeOnly;
   const releaseRemediation = (pr.labels || []).includes("release-remediation");
   if (!developReleased && !releaseRemediation) {
     return blocked(
@@ -172,6 +182,9 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
       ? api.getRunJobs(deployRun.id, alignment ? deployRun.run_attempt : undefined) : [],
     ["behind", "diverged"].includes(comparison?.status) ? api.getCommit(developSha) : null,
   ]);
+  const history = developCommit?.sha === developSha && SHA_PATTERN.test(developCommit.tree?.sha || "") &&
+    developCommit.tree.sha === comparison?.merge_base_commit?.commit?.tree?.sha
+    ? await api.getDevelopHistory(mainSha, developSha) : null;
   // A rerun keeps its original creation date and can be active behind the
   // newest-created run. Read both views after collecting the attempt's jobs.
   const [latestDeploy, deploymentIdle, pages] = alignment ? await Promise.all([
@@ -183,6 +196,7 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     developRef,
     comparison,
     developCommit,
+    history,
     deployWorkflow,
     deployRun,
     latestDeploy,
@@ -222,8 +236,11 @@ export function alignmentMatches(pr, proof) {
     pr.headRef === `release/align-develop-${proof.main}`;
 }
 
-export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch) {
+export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch, publicKeys = {}) {
   return {
+    getDevelopHistory: (mainSha, developSha) => loadPromotionChain({
+      api: { request, paged }, repository: `${owner}/${repo}`, mainSha, developSha, publicKeys,
+    }),
     getCommit: (sha) => request(`/repos/${owner}/${repo}/git/commits/${sha}`),
     getRef: (branch) => request(`/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`),
     compare: (baseSha, headSha) => request(`/repos/${owner}/${repo}/compare/${baseSha}...${headSha}`),
