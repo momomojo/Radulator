@@ -66,11 +66,8 @@ assert.equal(
   "read",
   "the reusable merge caller must pass commit-status read permission",
 );
-assert.equal(
-  merge.permissions.statuses,
-  "read",
-  "the reusable merge workflow must request commit-status read permission",
-);
+assert.equal(merge.permissions, undefined, "the merger inherits the permissions of its caller");
+assert.equal(merge.jobs.merge.permissions, undefined);
 const signal = await workflow("../.github/workflows/pr-lifecycle-signal.yml");
 assert.deepEqual(signal.on, {
   pull_request: { types: ["opened", "reopened", "closed", "synchronize", "edited", "labeled", "unlabeled", "ready_for_review", "converted_to_draft"] },
@@ -101,8 +98,25 @@ const handoff = gate.jobs["reconcile-merge"];
 assert.equal(gateJob.permissions.contents, "read");
 assert.equal(gateJob.permissions["pull-requests"], "read");
 assert.equal(gateJob.permissions.deployments, "read");
-assert.equal(merge.permissions.deployments, "read");
-assert.deepEqual(handoff.permissions, merge.permissions);
+assert.deepEqual(handoff.permissions, {
+  contents: "write", "pull-requests": "write", issues: "read", actions: "read",
+  deployments: "read", checks: "read", statuses: "read",
+});
+const stage = gate.jobs["stage-evaluate"];
+const stagedCall = gate.jobs["stage-reconcile-merge"];
+assert.deepEqual(stage.permissions, { contents: "read" });
+assert.deepEqual(stagedCall.permissions, { contents: "read" });
+assert.deepEqual(stage.steps, gateJob.steps);
+assert.deepEqual(stage.outputs, gateJob.outputs);
+assert.deepEqual(stage.env, { RADULATOR_WRITE_GROUP: gate.concurrency.group });
+assert.equal(stagedCall.needs, "stage-evaluate");
+assert.equal(stagedCall.uses, handoff.uses);
+assert.deepEqual(stagedCall.with, {
+  guard_only: true, publications: "${{ needs.stage-evaluate.outputs.publications }}",
+});
+assert.equal(stagedCall.if.replace(/\s+/g, " "), "github.event_name == 'workflow_dispatch' && " +
+  "needs.stage-evaluate.result == 'success' && needs.stage-evaluate.outputs.publications != '' && " +
+  "needs.stage-evaluate.outputs.proven_sha == github.sha");
 assert.equal(handoff.uses, "./.github/workflows/auto-merge.yml");
 assert.match(gateJob.if, /github.event_name != 'issue_comment' \|\| github.event.issue.pull_request/);
 const publisher = gateJob.steps.at(-1);
@@ -136,7 +150,8 @@ for (const selector of ["PR_NUMBER", "BASE_REF", "CHECK_SUITE_HEAD_SHA"]) {
 assert.ok(gateJob.if.includes(`(github.event_name == 'workflow_dispatch' || ${cutover}) &&`));
 const trustedRef = "(github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'momomojo' && " +
   "github.ref == 'refs/heads/codex/clinical-gate-publication-readback' && !vars.RADULATOR_CUTOVER_357)) && ";
-assert.ok(gateJob.if.replace(/\s+/g, " ").startsWith(trustedRef));
+assert.ok(gateJob.if.startsWith("github.ref == 'refs/heads/main' && "));
+assert.ok(trustedRef.includes("(" + stage.if.replace(/\s+/g, " ") + ")"));
 assert.equal(merge.jobs.merge.if.replace(/\s+/g, " "),
   trustedRef + "inputs.publications != '' && " +
   "((inputs.guard_only && github.event_name == 'workflow_dispatch') || " +
@@ -225,6 +240,7 @@ try {
     const ref = "refs/heads/codex/clinical-gate-publication-readback";
     const staged = {
       ...guardEnv, GITHUB_REF: ref, GITHUB_ACTOR: "momomojo", GITHUB_OUTPUT: output + "-staged",
+      GITHUB_JOB: job === "evaluate" ? "stage-evaluate" : "merge",
       GITHUB_WORKFLOW_REF: guardEnv.GITHUB_WORKFLOW_REF.replace("refs/heads/main", ref),
     };
     assert.throws(() => assertWriterRevision(job, staged), /outside the protected workflow queues/);

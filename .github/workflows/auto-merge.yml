@@ -13,15 +13,8 @@ on:
         type: string
         required: true
 
-permissions:
-  contents: write
-  pull-requests: write
-  issues: read
-  checks: read
-  statuses: read
-  actions: read
-  deployments: read
-
+# Inherit the explicit permissions of the protected caller. For the
+# staging caller only contents: read is available, including to actions.
 concurrency:
   # One repository-wide merge lane prevents two independently authorized PRs
   # from racing the same protected base between final readback and merge.

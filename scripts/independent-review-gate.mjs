@@ -1307,13 +1307,14 @@ export function assertStagedRevision(job, env) {
   if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_TOKEN || env.GITHUB_ACTOR !== "momomojo") {
     throw new Error("Expected a token-free owner rehearsal.");
   }
-  assertJobRevision(job, env, "refs/heads/codex/clinical-gate-publication-readback");
+  assertJobRevision(job, env, "refs/heads/codex/clinical-gate-publication-readback",
+    job === "evaluate" ? "stage-evaluate" : "merge");
 }
 
-function assertJobRevision(job, env, ref) {
+function assertJobRevision(job, env, ref, expectedJob = job) {
   const group = job === "evaluate" ? "radulator-clinical-authorization-publication" : "pages";
   const expectedRef = `${env.GITHUB_REPOSITORY}/.github/workflows/independent-review-gate.yml@${ref}`;
-  if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_JOB !== job || env.RADULATOR_WRITE_GROUP !== group ||
+  if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_JOB !== expectedJob || env.RADULATOR_WRITE_GROUP !== group ||
       env.GITHUB_REF !== ref || env.GITHUB_WORKFLOW_REF !== expectedRef ||
       !sha(env.GITHUB_WORKFLOW_SHA) || env.GITHUB_SHA !== env.GITHUB_WORKFLOW_SHA) {
     throw new Error("Refusing a release write outside the protected workflow queues.");
