@@ -578,7 +578,13 @@ console.log("approval-bound automatic merge tests passed");
   const tree = "f".repeat(40);
   const mergeSha = "e".repeat(40);
   const repositoryFullName = "momomojo/Radulator";
-  const alignedPr = { ...state.pr, repositoryFullName, headRef: `release/align-develop-${MAIN}` };
+  const repo = { id: 1027532341, full_name: repositoryFullName };
+  const alignedPr = { ...state.pr, repositoryFullName, repositoryId: repo.id, headRef: `release/align-develop-${MAIN}` };
+  const landed = {
+    number: alignedPr.number, state: "closed", merged: true, merge_commit_sha: mergeSha,
+    head: { repo, ref: alignedPr.headRef, sha: HEAD }, base: { repo, ref: "develop", sha: BASE },
+    merged_at: "2026-08-23T20:12:00Z", merged_by: { id: ACTIONS_BOT_ID, login: "github-actions[bot]" },
+  };
   const deployRun = { ...productionLaneFixture().deployRun, run_attempt: 1 };
   const alignment = {
     repository: repositoryFullName, pr: alignedPr.number, head: HEAD, base: BASE,
@@ -593,7 +599,9 @@ console.log("approval-bound automatic merge tests passed");
     sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }],
     message: `PR #123: exact-head clinical gate passed\n\n${body}\n`,
   };
-  const runAlignment = (overrides = {}, environment = {}) => runAutoMerge({
+  const runAlignment = (overrides = {}, environment = {}, verifyAlignment = false) => runAutoMerge({
+    verifyAlignment,
+    wait: async () => {},
     env: {
       ...mergeEnv, RADULATOR_WRITE_GROUP: "pages",
       GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt, PUBLISHED_RECEIPTS: JSON.stringify(alignedHandoff),
@@ -613,9 +621,17 @@ console.log("approval-bound automatic merge tests passed");
       getPagesWrite: async () => pages(),
       noActiveDeployments: async () => true,
       getReleaseMarker: async () => productionLaneFixture().marker,
-      getCommit: async () => receipt, ...overrides,
+      getPr: async () => landed, getCommit: async () => receipt, ...overrides,
     },
   });
+  const initialWrites = calls.length;
+  assert.deepEqual(await runAlignment({}, {}, true), [{ ok: true, reasonCode: "ALIGNMENT_HANDOFF_VERIFIED", binding }]);
+  await assert.rejects(runAlignment({ listCommitStatuses: async () => [] }, {}, true), /MISSING_GATE_AUTHORIZATION/);
+  await assert.rejects(runAlignment({}, { PUBLISHED_RECEIPTS: JSON.stringify({ ...alignedHandoff, receipts: [] }) }, true),
+    /NO_RECEIPT/);
+  await assert.rejects(runAlignment({}, { GITHUB_WORKFLOW_SHA: HEAD }, true), /No active alignment/);
+  await assert.rejects(runAlignment({}, { RADULATOR_AUTO_MERGE_ENABLED: "false" }, true), /No active alignment/);
+  assert.equal(calls.length, initialWrites, "the separate handoff step cannot issue a merge");
   const [aligned] = await runAlignment();
   assert.equal(aligned.merged, true);
   assert.equal(aligned.deploymentDispatched, false);
@@ -684,6 +700,69 @@ console.log("approval-bound automatic merge tests passed");
   await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, tree: { sha: BASE } }) }), /deployed tree/);
   for (const message of [undefined, body, receipt.message.replace("9265 2", "9265 1"), receipt.message + "extra"]) {
     await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, message }) }), /publication receipt/);
+  }
+
+  const httpError = status => Object.assign(new Error(`HTTP ${status}`), { status });
+  const open = { ...landed, state: "open", merged: false, merged_at: null, merged_by: null, merge_commit_sha: null };
+  for (const lost of [null, httpError(503), Object.assign(new Error("lost response"), { cause: { code: "ECONNRESET" } })]) {
+    let puts = 0, prReads = 0, gitReads = 0;
+    const [result] = await runAlignment({
+      async merge() {
+        puts++;
+        if (lost) throw lost;
+        return { merged: true, sha: mergeSha };
+      },
+      async getPr(number) {
+        assert.equal(number, alignedPr.number);
+        if (++prReads === 1) throw httpError(502);
+        return prReads === 2 ? open : landed;
+      },
+      async getCommit(sha) {
+        assert.equal(sha, mergeSha);
+        if (++gitReads === 1) throw httpError(404);
+        return receipt;
+      },
+    });
+    assert.equal(result.mergeSha, mergeSha);
+    assert.deepEqual([puts, prReads, gitReads], [1, 3, 2]);
+  }
+  for (const method of ["getPr", "getCommit"]) {
+    for (const status of [403, 429, 503, 404]) {
+      const count = calls.length;
+      let reads = 0;
+      const transient = status === 503 || status === 404;
+      await assert.rejects(runAlignment({
+        async [method]() { reads++; throw httpError(status); },
+      }), transient ? /Could not confirm/ : /HTTP/);
+      assert.equal(reads, transient ? 4 : 1);
+      assert.equal(calls.length, count + 1, "exhausted or forbidden reads must never repeat the PUT");
+    }
+  }
+  for (const conflict of [
+    { number: 124 }, { head: { ...landed.head, sha: MAIN } }, { base: { ...landed.base, sha: MAIN } },
+    { base: { ...landed.base, ref: "main" } }, { head: { ...landed.head, repo: { ...repo, id: 999 } } },
+    { merged_by: { ...landed.merged_by, id: 99 } }, { merged_by: { ...landed.merged_by, login: "other" } },
+    { merged: false }, { merge_commit_sha: MAIN }, { merged_at: null },
+  ]) {
+    const count = calls.length;
+    let reads = 0;
+    await assert.rejects(runAlignment({
+      async getPr() { return ++reads === 1 ? { ...landed, ...conflict } : landed; },
+    }), /readback verification/);
+    assert.equal(reads, 1, "do not poll past contradictory evidence");
+    assert.equal(calls.length, count + 1);
+  }
+  let lostPuts = 0;
+  await assert.rejects(runAlignment({
+    async merge() { lostPuts++; throw httpError(504); },
+    getCommit: async () => ({ ...receipt, sha: MAIN }),
+  }), /exact parents/);
+  assert.equal(lostPuts, 1);
+  for (const status of [401, 403, 405, 409, 429]) {
+    await assert.rejects(runAlignment({
+      async merge() { throw httpError(status); },
+      getPr: async () => assert.fail("a definite refusal cannot be reconciled as success"),
+    }), new RegExp(`HTTP ${status}`));
   }
 }
 

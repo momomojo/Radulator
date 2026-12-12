@@ -471,7 +471,7 @@ function verifiedHandoff(loaded, message, alignment, authorization, fingerprint)
     row.path === `${repository}/.github/workflows/auto-merge.yml@${main}` && row.ref === "refs/heads/main" && row.sha === main);
   if (!merger || run.id !== receipt.run || run.run_attempt !== attempt || run.workflow_id !== 325360961 ||
       run.path !== ".github/workflows/independent-review-gate.yml" || run.head_branch !== "main" || run.head_sha !== main ||
-      !sameRepo(run.repository) || !sameRepo(run.head_repository) || run.status !== "completed" || run.conclusion !== "success" ||
+      !sameRepo(run.repository) || !sameRepo(run.head_repository) || run.status !== "completed" || !["success", "failure", "cancelled"].includes(run.conclusion) ||
       !["issue_comment", "workflow_run", "push"].includes(run.event)) return null;
 
   const rows = jobs?.jobs;
@@ -481,19 +481,31 @@ function verifiedHandoff(loaded, message, alignment, authorization, fingerprint)
       !["stage-evaluate", "stage-reconcile-merge"].every(name => rows.some(j => j.name === name && j.conclusion === "skipped"))) {
     return null;
   }
-  function completed(name, step, at) {
-    const job = rows.find(item => item.name === name);
-    const steps = job?.steps?.filter(s => s.name === step);
-    return job?.conclusion === "success" && steps?.length === 1 &&
-      steps[0].status === "completed" && steps[0].conclusion === "success" &&
-      time(job.started_at) <= at && at <= time(job.completed_at) &&
-      time(steps[0].started_at) <= at && at <= time(steps[0].completed_at);
+  // A controller can be interrupted after GitHub has accepted its only
+  // merge PUT. It cannot recover a failed publisher or authorization step.
+  // The protected readers re-establish the landed result from both Git reads,
+  // the merged PR, signed quorum and the original workflow on every access.
+  function step(job, name, conclusion) {
+    const matches = job?.steps?.filter(s => s.name === name);
+    const item = matches?.[0];
+    if (matches?.length !== 1 || item.status !== "completed" || item.conclusion !== conclusion ||
+        !(time(job.started_at) <= time(item.started_at) && time(item.started_at) <= time(item.completed_at) &&
+          time(item.completed_at) <= time(job.completed_at))) return null;
+    return item;
   }
-  if (!completed("evaluate", "Evaluate exact-head risk and judge quorum", time(authorization.created_at)) ||
-      !completed("reconcile-merge / merge", `Re-evaluate and merge exact authorized head ${binding}`, time(loaded.pr.merged_at))) {
-    return null;
-  }
-  return receipt;
+  const publisher = rows.find(j => j.name === "evaluate");
+  const mergerJob = rows.find(j => j.name === "reconcile-merge / merge");
+  const published = step(publisher, "Evaluate exact-head risk and judge quorum", "success");
+  const authorized = step(mergerJob, `Verify alignment handoff ${binding}`, "success");
+  const write = step(mergerJob, `Re-evaluate and merge exact authorized head ${binding}`, run.conclusion);
+  const passAt = time(authorization.created_at);
+  const mergedAt = time(loaded.pr.merged_at);
+  if (!published || !authorized || !write || publisher.conclusion !== "success" || mergerJob.conclusion !== run.conclusion ||
+      !positiveInteger(authorized.number) || write.number !== authorized.number + 1 ||
+      !(time(published.started_at) <= passAt && passAt <= time(published.completed_at) &&
+        time(publisher.completed_at) <= time(authorized.started_at) && time(authorized.completed_at) <= time(write.started_at) &&
+        time(write.started_at) <= mergedAt && mergedAt <= time(write.completed_at))) return null;
+  return run.conclusion === "success" ? receipt : { ...receipt, reconciled: true };
 }
 
 // -- The verifier ---------------------------------------------------------------------------------

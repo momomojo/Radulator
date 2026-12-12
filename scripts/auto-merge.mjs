@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
-import { alignmentBinding, currentAuthorizationStatus } from "./promotion-chain.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { alignmentBinding, currentAuthorizationStatus, temporaryReadError } from "./promotion-chain.mjs";
 
 import {
   assertWriterRevision,
@@ -131,8 +132,9 @@ function defaultApi(env) {
     listCheckRuns: (headSha) => listGateChecks(token, owner, repo, headSha),
     listCommitStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
     getBranchRules: (baseRef) => paged(token, `/repos/${owner}/${repo}/rules/branches/${encodeURIComponent(baseRef)}`),
-    merge: (prNumber, payload) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}/merge`, {
+    merge: (prNumber, payload, signal) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}/merge`, {
       method: "PUT",
+      signal,
       body: JSON.stringify(payload),
     }),
     getMergeability: (prNumber) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`),
@@ -143,8 +145,9 @@ function defaultApi(env) {
       });
       return { accepted: true, response };
     },
-    getPr: (prNumber) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`),
+    getPr: (prNumber, signal) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`, { signal }),
     ...productionLaneApi(owner, repo, (path) => githubRequest(token, path), (path, key) => paged(token, path, key), fetch, config.publicKeys),
+    getCommit: (sha, signal) => githubRequest(token, `/repos/${owner}/${repo}/git/commits/${sha}`, { signal }),
     dispatchDeployment: async (payload) => {
       await githubRequest(token, `/repos/${owner}/${repo}/dispatches`, {
         method: "POST",
@@ -175,16 +178,83 @@ async function alignmentWriteReady(client, env, alignment, evidence) {
     latestDeploy?.id === alignment.deploymentRun && latestDeploy.run_attempt === alignment.deploymentAttempt;
 }
 
+function transientAlignmentError(error) {
+  if (error?.rateLimited) return false;
+  return temporaryReadError(error) || (error?.status >= 500 && error.status < 600) ||
+    (!error?.status && (error?.name === "TimeoutError" || error?.name === "AbortError" ||
+      error instanceof SyntaxError || ["ETIMEDOUT", "ECONNRESET"].includes(error?.code)));
+}
+
+// The PUT may have advanced develop even if its response was lost. Retry
+// only reads, never a conflicting record or an explicit merge refusal.
+async function readAlignmentReceipt(read, label, wait) {
+  for (const delay of [0, 500, 1500, 3000]) {
+    if (delay) await wait(delay);
+    try {
+      const record = await read(AbortSignal.timeout(5000));
+      if (record != null) return record;
+    } catch (error) {
+      if (error?.status !== 404 && !transientAlignmentError(error)) throw error;
+    }
+  }
+  throw new Error(`Could not confirm ${label} after the alignment merge request. Verify the original attempt before proceeding.`);
+}
+
+async function reconcileAlignment(client, pr, alignment, payload, response, wait) {
+  const label = `Develop alignment PR #${pr.number}`;
+  if (response != null && response.merged !== true) {
+    throw new Error(`GitHub refused exact-head merge for PR #${pr.number}: ${response.message || "unknown response"}`);
+  }
+  const sha = await readAlignmentReceipt(async signal => {
+    const row = await client.getPr(pr.number, signal);
+    if (row == null) return null;
+    if (row.number !== pr.number || row.head?.sha !== pr.headSha || row.head.ref !== pr.headRef ||
+        row.base?.sha !== pr.baseSha || row.base.ref !== "develop" ||
+        [row.head.repo, row.base.repo].some(repo => repo?.full_name !== pr.repositoryFullName || repo.id !== pr.repositoryId)) {
+      throw new Error(`${label} failed authoritative head and base readback verification.`);
+    }
+    if (row.state === "open" && row.merged === false && !row.merged_at && !row.merged_by) return null;
+    if (row.state !== "closed" || row.merged !== true || typeof row.merged_at !== "string" || !Number.isFinite(Date.parse(row.merged_at)) ||
+        row.merged_by?.id !== ACTIONS_BOT_ID || row.merged_by.login !== "github-actions[bot]" ||
+        typeof row.merge_commit_sha !== "string" || !/^[0-9a-f]{40}$/.test(row.merge_commit_sha) ||
+        (response?.sha != null && row.merge_commit_sha !== response.sha)) {
+      throw new Error(`${label} failed authoritative merge readback verification.`);
+    }
+    return row.merge_commit_sha;
+  }, label, wait);
+  const receipt = await readAlignmentReceipt(signal => client.getCommit(sha, signal), `${label} commit ${sha}`, wait);
+  if (receipt.sha !== sha || receipt.tree?.sha !== alignment.tree || !Array.isArray(receipt.parents) || receipt.parents.length !== 2 ||
+      receipt.parents[0]?.sha !== pr.baseSha || receipt.parents[1]?.sha !== pr.headSha) {
+    throw new Error(`${label} did not return the exact parents and deployed tree.`);
+  }
+  if (typeof receipt.message !== "string" || receipt.message.trimEnd() !== `${payload.commit_title}\n\n${payload.commit_message}`) {
+    throw new Error(`${label} did not preserve the publication receipt in the merge commit.`);
+  }
+  return { merged: true, sha };
+}
+
+function confirmedAlignment(gate, publication, env) {
+  const alignment = gate.risk?.alignment;
+  if (!alignment || env.GITHUB_WORKFLOW_SHA !== alignment.main) return null;
+  const binding = alignmentBinding(alignment, gate.fingerprint, publication, env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT);
+  return JSON.parse(env.PUBLISHED_RECEIPTS).binding === binding ? binding : null;
+}
+
 export async function runAutoMerge({
   env = process.env,
   api = null,
   evaluateGateImpl = evaluateGate,
   fingerprintImpl = gateStateFingerprint,
+  wait = sleep,
+  verifyAlignment = false,
 } = {}) {
   const client = api || defaultApi(env);
   const results = [];
 
-  for (const publication of readPublications(env)) {
+  const publications = readPublications(env);
+  // An alignment is always the final receipt. The dedicated read-only
+  // handoff step must finish before the separate write step can start.
+  for (const publication of verifyAlignment ? publications.slice(-1) : publications) {
     const prNumber = publication.pr;
     const before = await client.loadGateState(prNumber);
     const beforeFingerprint = fingerprintImpl(before);
@@ -224,6 +294,13 @@ export async function runAutoMerge({
         results.push(lane);
         continue;
       }
+    }
+    if (verifyAlignment) {
+      const binding = confirmedAlignment(gateResult, publication, env);
+      if (current.pr.baseRef !== "develop" || !binding || env.RADULATOR_AUTO_MERGE_ENABLED !== "true") {
+        throw new Error("No active alignment authorization matches the handoff.");
+      }
+      return [{ ok: true, reasonCode: "ALIGNMENT_HANDOFF_VERIFIED", binding }];
     }
     if (env.RADULATOR_AUTO_MERGE_ENABLED !== "true") {
       results.push({ ...decision, dryRun: true });
@@ -320,8 +397,8 @@ export async function runAutoMerge({
 
     if (alignment) {
       const { GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt } = env;
-      const binding = alignmentBinding(alignment, finalGate.fingerprint, publication, run, attempt);
-      if (env.GITHUB_WORKFLOW_SHA !== alignment.main || JSON.parse(env.PUBLISHED_RECEIPTS).binding !== binding) {
+      const binding = confirmedAlignment(finalGate, publication, env);
+      if (!binding) {
         results.push(blocked("ALIGNMENT_WRITE_PRECONDITION_FAILED", "The publisher did not confirm this alignment on the current main revision."));
         continue;
       }
@@ -330,41 +407,36 @@ export async function runAutoMerge({
 
     let merged;
     try {
-      merged = await client.merge(prNumber, decision.payload);
+      merged = await client.merge(prNumber, decision.payload, alignment ? AbortSignal.timeout(15000) : undefined);
     } catch (error) {
-      if (error?.status !== 405) throw error;
-      const afterRefusal = await client.getMergeability(prNumber);
-      if (afterRefusal?.head?.sha !== finalState.pr.headSha) {
-        results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Pull request head changed after protected merge refusal."));
+      if (error?.status !== 405) {
+        if (!alignment || !transientAlignmentError(error)) throw error;
+      } else {
+        const afterRefusal = await client.getMergeability(prNumber);
+        if (afterRefusal?.head?.sha !== finalState.pr.headSha) {
+          results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Pull request head changed after protected merge refusal."));
+          continue;
+        }
+        if (afterRefusal.mergeable_state !== "behind") throw error;
+        if (alignment) {
+          results.push(blocked("ALIGNMENT_BASE_DRIFT", "A new protected base requires a new alignment and fresh review."));
+          continue;
+        }
+        results.push(await requestBaseRefresh(client, prNumber, finalState.pr.headSha, {
+          mergeRefusalRecovered: true,
+        }));
         continue;
       }
-      if (afterRefusal.mergeable_state !== "behind") throw error;
-      if (alignment) {
-        results.push(blocked("ALIGNMENT_BASE_DRIFT", "A new protected base requires a new alignment and fresh review."));
-        continue;
-      }
-      results.push(await requestBaseRefresh(client, prNumber, finalState.pr.headSha, {
-        mergeRefusalRecovered: true,
-      }));
-      continue;
-    }
-    if (!merged?.merged || typeof merged.sha !== "string" || !merged.sha) {
-      throw new Error(`GitHub refused exact-head merge for PR #${prNumber}: ${merged?.message || "unknown response"}`);
-    }
-    const readback = await client.getPr(prNumber);
-    if (!readback?.merged || readback.state !== "closed" || readback.merge_commit_sha !== merged.sha) {
-      throw new Error(`Merged PR #${prNumber} failed authoritative readback verification.`);
     }
     if (alignment) {
-      const receipt = await client.getCommit(merged.sha);
-      if (receipt?.sha !== merged.sha || receipt.tree?.sha !== alignment.tree ||
-          receipt.parents?.length !== 2 || receipt.parents[0]?.sha !== finalState.pr.baseSha ||
-          receipt.parents[1]?.sha !== finalState.pr.headSha) {
-        throw new Error(`Develop alignment PR #${prNumber} did not return the exact parents and deployed tree.`);
+      merged = await reconcileAlignment(client, finalState.pr, alignment, decision.payload, merged, wait);
+    } else {
+      if (!merged?.merged || typeof merged.sha !== "string" || !merged.sha) {
+        throw new Error(`GitHub refused exact-head merge for PR #${prNumber}: ${merged?.message || "unknown response"}`);
       }
-      if (typeof receipt.message !== "string" ||
-          receipt.message.trimEnd() !== `${decision.payload.commit_title}\n\n${decision.payload.commit_message}`) {
-        throw new Error(`Develop alignment PR #${prNumber} did not preserve the publication receipt in the merge commit.`);
+      const readback = await client.getPr(prNumber);
+      if (!readback?.merged || readback.state !== "closed" || readback.merge_commit_sha !== merged.sha) {
+        throw new Error(`Merged PR #${prNumber} failed authoritative readback verification.`);
       }
     }
     let deploymentDispatched = false;
@@ -389,11 +461,14 @@ export async function runAutoMerge({
       deploymentDispatched,
     });
   }
+  if (verifyAlignment) {
+    throw new Error(`Alignment handoff denied: ${results[0]?.reasonCode || "NO_RECEIPT"}`);
+  }
   return results;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  runAutoMerge().then((results) => {
+  runAutoMerge({ verifyAlignment: process.argv.includes("--verify-alignment") }).then((results) => {
     for (const result of results) console.log(JSON.stringify(result));
   }).catch((error) => {
     console.error(error.stack || error.message);

@@ -1091,14 +1091,19 @@ function alignmentController({ risk, start, pr }) {
     referenced_workflows: [{ path: `${REPO}/.github/workflows/auto-merge.yml@${main}`, ref: "refs/heads/main", sha: main }],
   };
   const job = { run_id: run, run_attempt: attempt, head_sha: main, status: "completed" };
-  function activeJob(id, name, step, at) {
-    const times = { started_at: minutes(start, at - 0.25), completed_at: minutes(start, at + 0.25) };
-    return { ...job, id, name, ...times, conclusion: "success",
-      steps: [{ name: step, ...times, status: "completed", conclusion: "success" }] };
-  }
+  // The public PASS lands at minute 4 and GitHub records the merge at minute 5.
+  const interval = (from, to) => ({ started_at: minutes(start, from), completed_at: minutes(start, to) });
+  const step = (number, name, from, to) => ({
+    number, name, ...interval(from, to), status: "completed", conclusion: "success",
+  });
   const jobs = [
-    activeJob(8201, "evaluate", "Evaluate exact-head risk and judge quorum", 4),
-    activeJob(8202, "reconcile-merge / merge", `Re-evaluate and merge exact authorized head ${binding}`, 5),
+    { ...job, id: 8201, name: "evaluate", ...interval(3.5, 4.25), conclusion: "success",
+      steps: [step(1, "Evaluate exact-head risk and judge quorum", 3.75, 4.1)] },
+    { ...job, id: 8202, name: "reconcile-merge / merge", ...interval(4.3, 5.5), conclusion: "success",
+      steps: [
+        step(1, `Verify alignment handoff ${binding}`, 4.5, 4.75),
+        step(2, `Re-evaluate and merge exact authorized head ${binding}`, 4.75, 5.25),
+      ] },
     { ...job, id: 8203, name: "stage-evaluate", conclusion: "skipped" },
     { ...job, id: 8204, name: "stage-reconcile-merge", conclusion: "skipped" },
   ];
@@ -1633,19 +1638,28 @@ for (const hotfix of [false, true]) {
   const aligned = heads[901].squash;
   function readers(responses) {
     clearPromotionChainCache();
-    const common = { api: fakeApi(responses), repository: REPO, publicKeys: PUBLIC_KEYS, mainSha: M };
+    const api = fakeApi(responses);
+    const read = api.request;
+    const writes = [];
+    api.request = (path, options) => {
+      if ((options?.method ?? "GET") !== "GET") writes.push([path, options.method]);
+      return read(path);
+    };
+    const common = { api, repository: REPO, publicKeys: PUBLIC_KEYS, mainSha: M };
     return {
+      writes,
       admit: () => loadDevelopHistory({ ...common, developSha: aligned }),
       promote: () => loadPromotionChain({ ...common, promotionHeadSha: P }),
     };
   }
-  async function expectBlocked({ admit, promote }, label, cause) {
+  async function expectBlocked({ admit, promote, writes }, label, cause) {
     const promotion = await promote();
     for (const chain of [await admit(), promotion]) {
       assert.equal(chain.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", `${label}: ${chain.summary}`);
       assert.equal(chain.topologyVerified, false, label);
       if (cause) assert.match(chain.summary, cause, label);
     }
+    assert.deepEqual(writes, [], label);
     for (const labels of [["ready-for-gate"], ["ready-for-gate", "promotion-full-review"]]) {
       const result = evaluateAlignmentPromotion(fixture, promotion, labels);
       assert.equal(result.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", label);
@@ -1669,11 +1683,59 @@ for (const hotfix of [false, true]) {
       await expectBlocked(readers(responses), label, /exact Git commit/);
     }
   }
+  function landed(conclusion) {
+    const responses = structuredClone(fixture.responses);
+    const jobs = responses[jobsPath];
+    const [evaluate, merge] = jobs.jobs;
+    const [verify, write] = merge.steps;
+    const workflow = responses[runPath];
+    workflow.conclusion = merge.conclusion = write.conclusion = conclusion;
+    const commit = responses[`${ROOT}/compare/${M}...${D}`].commits[1].commit;
+    const exact = responses[`${ROOT}/git/commits/${aligned}`];
+    const status = responses[statusPath].find(row => row.context === ENFORCEMENT_CONTEXT && row.state === "success");
+    return { responses, jobs, evaluate, merge, verify, write, workflow, commit, exact, status, check: responses[checkPath] };
+  }
+  // GitHub may have landed the signed commit before the writer lost its
+  // response. Reconstruct that result from history without issuing a new PUT.
+  for (const outcome of ["success", "failure", "cancelled"]) {
+    const { responses } = landed(outcome);
+    const current = readers(responses);
+    const admission = await current.admit();
+    assert.equal(admission.reasonCode, "NOTHING_TO_RELEASE", admission.summary);
+    const promotion = await current.promote();
+    assert.equal(promotion.reasonCode, "CHAIN_VERIFIED", promotion.summary);
+    for (const chain of [admission, promotion]) {
+      assert.equal(chain.alignment.merge, aligned);
+      assert.equal(chain.alignment.handoff.reconciled ?? false, outcome !== "success");
+    }
+    assert.equal(evaluateAlignmentPromotion(fixture, promotion).reasonCode, "PASS");
+    assert.deepEqual(current.writes, [], "a landed merge must only be read back");
+    responses[statusPath] = [];
+    await expectBlocked(current, `${outcome}: lost authorization on the next read`);
+    for (const [label, alter] of [
+      ["missing verification", ({ merge }) => { merge.steps.shift(); }],
+      ["failed verification", ({ verify }) => { verify.conclusion = "failure"; }],
+      ["failed evaluation", ({ evaluate }) => { evaluate.conclusion = "failure"; }],
+      ["uncompleted write", ({ write }) => { write.status = "in_progress"; }],
+      ["failed publisher step", ({ evaluate }) => { evaluate.steps[0].conclusion = "failure"; }],
+      ["lost verification signature", ({ responses }) => { responses[`${ROOT}/issues/901/comments`].pop(); }],
+      ["different landed tree", ({ exact }) => { exact.tree.sha = hex("other"); }],
+      ["different landed receipt", ({ exact }) => { exact.message = exact.message.split("\n")[0]; }],
+      ["inconsistent run outcome", ({ workflow }) => { workflow.conclusion = outcome === "failure" ? "cancelled" : "failure"; }],
+      ["inconsistent job outcome", ({ merge }) => { merge.conclusion = outcome === "success" ? "failure" : "success"; }],
+      ["inconsistent step outcome", ({ write }) => { write.conclusion = outcome === "success" ? "failure" : "success"; }],
+    ]) {
+      const proof = landed(outcome);
+      alter(proof);
+      await expectBlocked(readers(proof.responses), `${outcome}: ${label}`);
+    }
+  }
+  await expectBlocked(readers(landed("skipped").responses), "the write never started");
   for (const [label, alter] of [
     ["public PASS without a controller receipt", ({ commit }) => { commit.message = commit.message.split("\n")[0]; }],
     ["matching receipt and step for a different authorization", ({ commit, merge }) => {
       commit.message = commit.message.replace(/[a-f0-9]{64}$/, hex64("other"));
-      merge.steps[0].name = merge.steps[0].name.replace(/[a-f0-9]{64}$/, hex64("other"));
+      for (const step of merge.steps) step.name = step.name.replace(/[a-f0-9]{64}$/, hex64("other"));
     }],
     ["duplicate receipt", ({ commit }) => { commit.message += "\n" + commit.message.split("\n").at(-1); }],
     ["another status ID", ({ status }) => { status.id++; }],
@@ -1689,7 +1751,6 @@ for (const hotfix of [false, true]) {
     ["another workflow ID", ({ workflow }) => { workflow.workflow_id++; }],
     ["another run ID", ({ workflow }) => { workflow.id++; }],
     ["another attempt", ({ workflow }) => { workflow.run_attempt++; }],
-    ["failed workflow", ({ workflow }) => { workflow.conclusion = "failure"; }],
     ["proof-only dispatch", ({ workflow }) => { workflow.event = "workflow_dispatch"; }],
     ["fork run", ({ workflow }) => { workflow.head_repository.id++; }],
     ["another protected revision", ({ workflow }) => { workflow.head_sha = D; }],
@@ -1698,20 +1759,25 @@ for (const hotfix of [false, true]) {
     ["duplicate job identity", ({ merge, evaluate }) => { merge.id = evaluate.id; }],
     ["another job attempt", ({ merge }) => { merge.run_attempt++; }],
     ["skipped evaluation", ({ evaluate }) => { evaluate.conclusion = "skipped"; }],
-    ["failed merge step", ({ merge }) => { merge.steps[0].conclusion = "failure"; }],
-    ["unbound merge step", ({ merge }) => { merge.steps[0].name = "Re-evaluate and merge exact authorized head"; }],
+    ["unbound merge step", ({ write }) => { write.name = "Re-evaluate and merge exact authorized head"; }],
+    ["unbound verification", ({ verify }) => { verify.name = "Verify alignment handoff"; }],
+    ["non-positive step numbers", ({ verify, write }) => { verify.number = 0; write.number = 1; }],
+    ["intervening step", ({ merge, verify, write }) => {
+      write.number++;
+      merge.steps.splice(1, 0, { ...verify, number: 2, name: "Other step", started_at: verify.completed_at });
+    }],
     ["PASS outside evaluation", ({ evaluate }) => { evaluate.steps[0].completed_at = evaluate.started_at; }],
-    ["merge outside its step", ({ merge }) => { merge.steps[0].started_at = merge.completed_at; }],
+    ["evaluation still running at verification", ({ evaluate, verify }) => { evaluate.completed_at = verify.completed_at; }],
+    ["verification before merge job", ({ verify, evaluate }) => { verify.started_at = evaluate.completed_at; }],
+    ["verification overlaps write", ({ verify, write }) => { verify.completed_at = write.completed_at; }],
+    ["merge outside its step", ({ write }) => { write.started_at = write.completed_at; }],
+    ["write ends after its job", ({ merge, write }) => { write.completed_at = minutes(merge.completed_at, 1); }],
     ["merge outside its job", ({ merge }) => { merge.started_at = merge.completed_at; }],
   ]) {
-    const responses = structuredClone(fixture.responses);
-    const jobs = responses[jobsPath];
-    const commit = responses[`${ROOT}/compare/${M}...${D}`].commits[1].commit;
-    const status = responses[statusPath].find(row => row.context === ENFORCEMENT_CONTEXT && row.state === "success");
-    alter({ commit, status, check: responses[checkPath], workflow: responses[runPath], jobs,
-      evaluate: jobs.jobs[0], merge: jobs.jobs[1] });
-    responses[`${ROOT}/git/commits/${aligned}`].message = commit.message;
-    await expectBlocked(readers(responses), label);
+    const proof = landed("success");
+    alter(proof);
+    proof.exact.message = proof.commit.message;
+    await expectBlocked(readers(proof.responses), label);
   }
   const current = readers(fixture.responses);
   assert.equal((await current.admit()).reasonCode, "NOTHING_TO_RELEASE");

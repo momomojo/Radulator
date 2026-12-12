@@ -61,6 +61,10 @@ jobs:
         id: guard
         run: node scripts/independent-review-gate-writer-proof.mjs merge
 
+      - name: Verify alignment handoff ${{ fromJSON(inputs.publications).binding }}
+        if: ${{ !inputs.guard_only && fromJSON(inputs.publications).binding != '' }}
+        run: node scripts/auto-merge.mjs --verify-alignment
+
       - name: Re-evaluate and merge exact authorized head${{ fromJSON(inputs.publications).binding && format(' {0}', fromJSON(inputs.publications).binding) || '' }}
         if: ${{ !inputs.guard_only }}
         run: node scripts/auto-merge.mjs
