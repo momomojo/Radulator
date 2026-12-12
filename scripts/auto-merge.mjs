@@ -248,8 +248,6 @@ export async function runAutoMerge({
       results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Pull request head changed during mergeability preflight."));
       continue;
     }
-    // An ordinary develop PR takes its second lane snapshot as part of
-    // final authorization below, after loading the signed state for this PR.
     if (current.pr.baseRef === "develop" && gateResult.risk?.alignment) {
       const evidence = await client.loadProductionSingleFlightEvidence(current.pr);
       const lane = evaluateProductionSingleFlight(evidence);
@@ -270,21 +268,15 @@ export async function runAutoMerge({
       }
     }
 
-    // Under the Pages lock, bind the final PR state, publication receipts,
-    // branch policy and any signed history to one merge decision.
-    const finalState = await client.loadGateState(prNumber);
-    if (fingerprintImpl(finalState) !== currentFingerprint) {
-      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Gate state changed immediately before merge."));
-      continue;
-    }
-    const finalGate = evaluateGateImpl(finalState);
-    const [finalChecks, finalStatuses, finalBranchRules, admission] = await Promise.all([
-      client.listCheckRuns(finalState.pr.headSha),
-      client.listCommitStatuses(finalState.pr.headSha),
-      client.getBranchRules(finalState.pr.baseRef),
-      ordinaryDevelop ? client.loadProductionSingleFlightEvidence(finalState.pr) : null,
-    ]);
     if (ordinaryDevelop) {
+      // Bracket potentially slow historical and live evidence reads with
+      // current-PR snapshots. A change on either side invalidates preflight.
+      const bound = await client.loadGateState(prNumber);
+      if (fingerprintImpl(bound) !== currentFingerprint) {
+        results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Gate state changed before production revalidation."));
+        continue;
+      }
+      const admission = await client.loadProductionSingleFlightEvidence(bound.pr);
       const lane = evaluateProductionSingleFlight(admission);
       if (!lane.ok) {
         results.push(lane);
@@ -302,6 +294,20 @@ export async function runAutoMerge({
         continue;
       }
     }
+
+    // Under the Pages lock, bind the final PR state, publication receipts,
+    // branch policy and any signed history to one merge decision.
+    const finalState = await client.loadGateState(prNumber);
+    if (fingerprintImpl(finalState) !== currentFingerprint) {
+      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Gate state changed immediately before merge."));
+      continue;
+    }
+    const finalGate = evaluateGateImpl(finalState);
+    const [finalChecks, finalStatuses, finalBranchRules] = await Promise.all([
+      client.listCheckRuns(finalState.pr.headSha),
+      client.listCommitStatuses(finalState.pr.headSha),
+      client.getBranchRules(finalState.pr.baseRef),
+    ]);
     decision = evaluateAutoMerge({
       pr: finalState.pr,
       gateResult: finalGate,

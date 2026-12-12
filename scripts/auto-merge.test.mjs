@@ -449,6 +449,38 @@ console.log("approval-bound automatic merge tests passed");
   assert.ok(statusHeadShas.every((headSha) => headSha === HEAD), "every status query must be scoped to the exact current head");
 
   const repair = prFixture({ labels: ["ready-for-gate", "release-remediation"] });
+  // Healthy deployment and unchanged head, but the PR's own authorization
+  // changes during the final production read, after both preflight snapshots.
+  for (const pr of [prFixture(), repair]) {
+    for (const [change, reason] of [
+      [{ pr: { ...pr, labels: ["hold"] } }, "CONCURRENT_GATE_STATE_CHANGE"],
+      [{ reviews: [] }, "CONCURRENT_GATE_STATE_CHANGE"],
+      [{ ci: { ok: false, evidence: [] } }, "CONCURRENT_GATE_STATE_CHANGE"],
+      [{ checks: [] }, "MISSING_GATE_CHECK"],
+      [{ statuses: [statusFixture({ state: "failure" })] }, "GATE_AUTHORIZATION_STATUS_NOT_SUCCESS"],
+      [{ rules: [] }, "BASE_UPDATE_NOT_SERVER_ENFORCED"],
+    ]) {
+      let reads = 0;
+      const count = calls.length;
+      const [result] = await runAutoMerge({
+        env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, evaluateGateImpl,
+        api: { ...api,
+          loadProductionSingleFlightEvidence: async () => {
+            reads++;
+            return pr === repair ? remediationEvidence(pr) : productionLaneFixture({ pr });
+          },
+          loadGateState: async () => ({ ...state, pr, reviews: [{ id: 1, body: "primary" }, { id: 2, body: "verification" }],
+            ...(reads === 2 && change) }),
+          listCheckRuns: async () => (reads === 2 && change.checks) || [checkFixture()],
+          listCommitStatuses: async () => (reads === 2 && change.statuses) || [statusFixture()],
+          getBranchRules: async () => (reads === 2 && change.rules) || decisionFixture().branchRules,
+        },
+      });
+      assert.equal(reads, 2);
+      assert.equal(result.reasonCode, reason);
+      assert.equal(calls.length, count, "no merge after current-PR authorization drift");
+    }
+  }
   for (const change of [
     data => { data.developCommit = null; },
     data => { data.developCommit.sha = HEAD; },

@@ -1278,7 +1278,7 @@ for (const [hotfix, lostReview, edits = 0] of [
         getPr: async () => ({ state: "closed", merged: true, merge_commit_sha: hex("next-merge") }),
       },
     });
-    assert.equal(snapshots, failure === "missing pages" ? 2 : 3);
+    assert.equal(snapshots, failure === "missing pages" ? 2 : failure ? 3 : 4);
     if (failure === "historical review") assert.equal(decision.reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
     else if (failure === "active deploy" || failure === "new receipt") assert.equal(decision.reasonCode, "MAIN_DEPLOYMENT_SUPERSEDED");
     else if (failure) assert.equal(decision.reasonCode, "PAGES_WRITE_UNVERIFIED");
