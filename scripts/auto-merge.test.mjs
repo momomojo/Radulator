@@ -491,6 +491,24 @@ console.log("approval-bound automatic merge tests passed");
   assert.ok(statusHeadShas.length >= 3);
   assert.ok(statusHeadShas.every((headSha) => headSha === HEAD), "every status query must be scoped to the exact current head");
 
+  // An invalid timestamp on the apparent winner or an older case variant
+  // must stop the write, even when the first snapshot was fully verified.
+  const competitor = statusFixture({ id: 6000, context: ENFORCEMENT_CONTEXT.toLowerCase(), state: "failure" });
+  for (const atRead of [1, 2]) {
+    for (const history of [
+      [statusFixture({ created_at: undefined }), competitor],
+      [statusFixture(), { ...competitor, created_at: "invalid" }],
+    ]) {
+      let reads = 0;
+      await assert.rejects(runAutoMerge({
+        env: mergeEnv, evaluateGateImpl, fingerprintImpl,
+        api: { ...api, listCommitStatuses: async () => ++reads === atRead ? history : [statusFixture()] },
+      }), /Ambiguous authorization status history/);
+      assert.equal(reads, atRead);
+      assert.equal(calls.length, 1, "ambiguous history must prevent any further merge request");
+    }
+  }
+
   const repair = prFixture({ labels: ["ready-for-gate", "release-remediation"] });
   // Healthy deployment and unchanged head, but the PR's own authorization
   // changes during the final production read, after both preflight snapshots.

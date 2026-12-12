@@ -229,7 +229,9 @@ function world({
         verification: { verified: true, reason: "valid" },
       },
     });
-    responses[`${ROOT}/git/commits/${squash}`] = structuredClone(rangeCommits.at(-1));
+    responses[`${ROOT}/git/commits/${squash}`] = {
+      sha: squash, parents: [{ sha: parent }], tree: { sha: tree }, message: rangeCommits.at(-1).commit.message,
+    };
     responses[`${ROOT}/pulls/${spec.pr}`] = {
       number: spec.pr,
       created_at: minutes(spec.start, -60),
@@ -269,7 +271,7 @@ function world({
     ];
     responses[`${ROOT}/commits/${head}/statuses`] = [
       {
-        id: spec.pr * 10 + 3,
+        id: spec.pr * 10 + 4, // leave room for a competing pre-merge status
         state: "failure",
         context: ENFORCEMENT_CONTEXT,
         description: `PR_NOT_OPEN_READY ${hex64(`after-${spec.pr}`)}`,
@@ -292,7 +294,7 @@ function world({
         created_at: minutes(spec.start, 3),
         creator: { id: 41898282, login: "github-actions[bot]" },
       },
-      { id: spec.pr * 10 + 4, state: "success", context: "ci/other", description: "unrelated", created_at: epochAt, creator: { id: 1, login: "x" } },
+      { id: spec.pr * 10, state: "success", context: "ci/other", description: "unrelated", created_at: epochAt, creator: { id: 1, login: "x" } },
     ];
     parent = squash;
   }
@@ -831,13 +833,33 @@ await expectReason("CHAIN_LABELS_UNDECODABLE", {
 }, "an attested label set that could never pass the gate");
 
 // ---- Step 2f and 2i: gate authorization ---------------------------------------------------------------------
+// A valid PASS at 10:04 is followed by a failure at 10:06, after the 10:05 merge.
+// Unknown times must not disappear when taking a snapshot as of the merge.
+const invalidAuthorizationTimes = [
+  ["winning PASS with an invalid timestamp", rows => { rows.find(row => row.state === "success").created_at = "unknown"; }],
+  ["winning PASS with a non-UTC suffix", rows => {
+    rows.find(row => row.state === "success").created_at = "2026-09-27T10:04:00+00:00";
+  }],
+  ["newer competing failure with unknown time", rows => {
+    const failure = rows.find(row => row.state === "failure");
+    failure.context = ENFORCEMENT_CONTEXT.toLowerCase();
+    delete failure.created_at;
+  }],
+  ["impossible calendar date on a newer failure", rows => {
+    rows.find(row => row.state === "failure").created_at = "2026-09-31T10:06:00Z";
+  }],
+  ["older pending row dated after the merge", rows => {
+    rows.find(row => row.state === "pending").created_at = "2026-09-27T10:05:30Z";
+  }],
+];
 for (const [label, mutateStatuses] of [
+  ...invalidAuthorizationTimes,
   ["no authorization status", (statuses) => statuses.splice(0)],
   ["a newer case variant of the authorization context", (statuses) => statuses.push({
-    ...statuses.find(row => row.state === "success"), id: 1099, context: ENFORCEMENT_CONTEXT.toLowerCase(),
+    ...statuses.find(row => row.state === "success"), id: 1013, context: ENFORCEMENT_CONTEXT.toLowerCase(),
   })],
   ["a revoked authorization before the merge", (statuses) => statuses.push({
-    id: 1099,
+    id: 1013,
     state: "failure",
     context: ENFORCEMENT_CONTEXT,
     description: `POST_PUBLISH_STATE_CHANGE ${hex64("revoked")}`,
@@ -1185,6 +1207,7 @@ function alignmentWorld({ hotfix = false, reverted = false, edits = 0 } = {}) {
     range.merge_base_commit.sha = git(["merge-base", main, tip]);
     responses[`${ROOT}/pulls/${alignment.pr}`].head.ref = headRef;
     responses[`${ROOT}/git/commits/${empty}`].parents = gitParents(empty);
+    responses[`${ROOT}/git/commits/${empty}`].message = "Alignment topic";
     responses[`${ROOT}/git/commits/${production}`] = { sha: production, tree: { sha: productionTree } };
     responses[`${ROOT}/compare/${production}...${main}`] = { merge_base_commit: { sha: production }, files: hotfixFiles };
     responses[`${ROOT}/compare/${main}...${aligned}`] = {
@@ -1251,7 +1274,7 @@ function passingReceipts(pass, check) {
   return {
     listCheckRuns: async () => [check],
     listCommitStatuses: async () => [{ ...gate.authorizationStatusPayload(pass, check), id: authorizationId,
-      creator: { id: 41898282, login: "github-actions[bot]" } }],
+      created_at: "2026-09-30T10:04:00Z", creator: { id: 41898282, login: "github-actions[bot]" } }],
     getBranchRules: async () => [{ type: "required_status_checks", parameters: {
       strict_required_status_checks_policy: true,
       required_status_checks: [{ context: gate.ENFORCEMENT_CONTEXT, integration_id: 15368 }],
@@ -1616,16 +1639,34 @@ for (const hotfix of [false, true]) {
       promote: () => loadPromotionChain({ ...common, promotionHeadSha: P }),
     };
   }
-  async function expectBlocked({ admit, promote }, label) {
+  async function expectBlocked({ admit, promote }, label, cause) {
     const promotion = await promote();
     for (const chain of [await admit(), promotion]) {
       assert.equal(chain.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", `${label}: ${chain.summary}`);
       assert.equal(chain.topologyVerified, false, label);
+      if (cause) assert.match(chain.summary, cause, label);
     }
     for (const labels of [["ready-for-gate"], ["ready-for-gate", "promotion-full-review"]]) {
       const result = evaluateAlignmentPromotion(fixture, promotion, labels);
       assert.equal(result.reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED", label);
       assert.equal(result.eligible, false, label);
+    }
+  }
+  for (const [label, alter] of invalidAuthorizationTimes) {
+    const responses = structuredClone(fixture.responses);
+    alter(responses[statusPath]);
+    await expectBlocked(readers(responses), label, /Invalid authorization history/);
+  }
+  // Change just one channel. SHA, parents, quorum and public PASS stay fixed.
+  for (const source of ["compare", "git"]) {
+    for (const [index, field] of [[0, "tree"], [1, "tree"], [1, "message"]]) {
+      const responses = structuredClone(fixture.responses);
+      const row = responses[`${ROOT}/compare/${M}...${D}`].commits[index];
+      const commit = source === "compare" ? row.commit : responses[`${ROOT}/git/commits/${row.sha}`];
+      if (field === "tree") commit.tree.sha = hex("different tree");
+      else commit.message = commit.message.replace(/[a-f0-9]{64}$/, hex64("different receipt"));
+      const label = `${source} contradicts the ${index === 0 ? "topic" : "merge"} ${field}`;
+      await expectBlocked(readers(responses), label, /exact Git commit/);
     }
   }
   for (const [label, alter] of [
@@ -1635,7 +1676,7 @@ for (const hotfix of [false, true]) {
       merge.steps[0].name = merge.steps[0].name.replace(/[a-f0-9]{64}$/, hex64("other"));
     }],
     ["duplicate receipt", ({ commit }) => { commit.message += "\n" + commit.message.split("\n").at(-1); }],
-    ["another status ID", ({ status }) => { status.id += 10; }],
+    ["another status ID", ({ status }) => { status.id++; }],
     ["status pointing to another check", ({ status }) => { status.target_url = `https://github.com/${REPO}/runs/999`; }],
     ["another check ID", ({ check }) => { check.id++; }],
     ["check bound to another PR", ({ check }) => {
@@ -1669,7 +1710,7 @@ for (const hotfix of [false, true]) {
     const status = responses[statusPath].find(row => row.context === ENFORCEMENT_CONTEXT && row.state === "success");
     alter({ commit, status, check: responses[checkPath], workflow: responses[runPath], jobs,
       evaluate: jobs.jobs[0], merge: jobs.jobs[1] });
-    responses[`${ROOT}/git/commits/${aligned}`].commit.message = commit.message;
+    responses[`${ROOT}/git/commits/${aligned}`].message = commit.message;
     await expectBlocked(readers(responses), label);
   }
   const current = readers(fixture.responses);

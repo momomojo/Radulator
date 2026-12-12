@@ -46,6 +46,7 @@ const CI_APP_ID = 15368;
 const CHECK_SUITE_ID = 700;
 const E2E_WORKFLOW_NAME = "E2E Tests";
 const REPOSITORY = "momomojo/Radulator";
+const STATUS_TIME = "2026-08-23T20:10:01Z";
 const STRICT_RULES = [{ type: "required_status_checks", parameters: { strict_required_status_checks_policy: true,
   required_status_checks: [{ context: independentGate.ENFORCEMENT_CONTEXT, integration_id: CI_APP_ID }] } }];
 
@@ -107,7 +108,7 @@ function mergeEnvironment(receipts) {
         listStatuses: async () => history,
         async publishStatus(head, payload) {
           assert.equal(head, HEAD);
-          const row = { ...payload, id: history.length + 1, creator: { id: 41898282, login: "github-actions[bot]" } };
+          const row = { ...payload, id: history.length + 1, created_at: STATUS_TIME, creator: { id: 41898282, login: "github-actions[bot]" } };
           history.push(row);
           return row;
         },
@@ -614,6 +615,7 @@ function expectWaiting(reasonCode, options = {}) {
   };
   const created = {
     id: 7001,
+    created_at: STATUS_TIME,
     ...payload,
     url: `https://api.github.com/repos/${REPOSITORY}/statuses/${HEAD}`,
     creator: { id: 41898282, login: "github-actions[bot]" },
@@ -654,7 +656,7 @@ function expectWaiting(reasonCode, options = {}) {
     description: `PASS ${"f".repeat(64)}`,
     target_url: "https://github.com/momomojo/Radulator/runs/5001",
   };
-  const created = { ...payload, id: 7002, url: `https://api.github.com/repos/${REPOSITORY}/statuses/${HEAD}`,
+  const created = { ...payload, id: 7002, created_at: STATUS_TIME, url: `https://api.github.com/repos/${REPOSITORY}/statuses/${HEAD}`,
     creator: { id: 41898282, login: "github-actions[bot]" } };
   for (const fields of [
     { id: 6999 }, { state: "pending" }, { context: "other" }, { description: "wrong fingerprint" },
@@ -722,6 +724,37 @@ function expectWaiting(reasonCode, options = {}) {
   assert.deepEqual(checks, ["PASS", "EVALUATION_ERROR"], "a superseded evaluation closes its own check");
   assert.deepEqual(statuses, ["pending", "success"], "never override the newer status with recovery writes");
 
+  // The success is visible, but either that row or an older case variant
+  // has no reliable creation time. Neither readback nor cleanup can trust it.
+  for (const invalidId of [7001, 7002]) {
+    const writes = [];
+    const history = [];
+    const result = await independentGate.runGateForPullRequest({
+      prNumber: 99, initial: state.pr, runId: "45001", runUrl: payload.target_url, dryRun: false,
+      fingerprintImpl: () => "stable",
+      evaluateGateImpl: () => ({ ...state.pr, eligible: true, reasonCode: "PASS", conclusion: "success", fingerprint: "f".repeat(64) }),
+      api: {
+        listStatuses: async () => history,
+        loadState: async () => state,
+        createCheck: async () => check,
+        completeAndVerify: async () => check,
+        async publishStatus(head, status) {
+          writes.push(status.state);
+          if (status.state === "pending") return { ...created, ...status, id: 7000 };
+          history.push({ ...created, id: 7001, context: payload.context.toUpperCase(), state: "failure" }, { ...created });
+          history.find(row => row.id === invalidId).created_at = "invalid";
+          return independentGate.publishAuthorizationStatus("test", "momomojo", "Radulator", head, status, {
+            request: async () => created, list: async () => history,
+          });
+        },
+      },
+    });
+    assert.match(result.error.message, /Ambiguous authorization status history/);
+    assert.match(result.publicationError.message, /Ambiguous authorization status history/);
+    assert.deepEqual(writes, ["pending", "success"], "cleanup must not overwrite ambiguous history");
+    assert.ok(!result.publication);
+  }
+
   // A timeout can conceal a different writer. A fresh history read, rather
   // than the error type, must protect a competing status during cleanup.
   const rows = [{ ...created, context: payload.context.toUpperCase() }];
@@ -749,9 +782,7 @@ function expectWaiting(reasonCode, options = {}) {
 }
 
 {
-  // Actual GitHub GET responses on an isolated, non-enforcing push. Map
-  // only the two probe names. All identity, link, result and output fields
-  // below were read from GitHub, not constructed by the payload helpers.
+  // GitHub GET responses on an isolated push, including status creation times by ID.
   const receipts = JSON.parse(await readFile(new URL("./independent-review-gate-github-receipts.json", import.meta.url)));
   const { opened, success, revoked } = receipts;
   // The non-enforcing probe closed neutral. The create and GET responses
@@ -766,7 +797,7 @@ function expectWaiting(reasonCode, options = {}) {
       prNumber: 357, initial: { headSha: pending.head_sha, baseSha: BASE }, runId: 48979536099, dryRun: false,
       runUrl: `https://github.com/${REPOSITORY}/actions/runs/48979536099`,
       api: {
-        listStatuses: async () => [{ id: 1234, context: independentGate.ENFORCEMENT_CONTEXT }],
+        listStatuses: async () => [{ id: 1234, created_at: STATUS_TIME, context: independentGate.ENFORCEMENT_CONTEXT }],
         createCheck: (head, previous) => independentGate.createAndVerifyPendingCheck("test", REPOSITORY,
           independentGate.pendingCheckPayload(REPOSITORY, 357, head, 48979536099, previous), {
             wait: async () => {},
@@ -1001,7 +1032,7 @@ function expectWaiting(reasonCode, options = {}) {
       async publishStatus(headSha, payload) {
         log.push({ operation: "status", headSha, state: payload.state, description: payload.description });
         if (payload.state === "pending") {
-          pending = { ...payload, id: log.length, creator: { id: 41898282, login: "github-actions[bot]" } };
+          pending = { ...payload, id: log.length, created_at: STATUS_TIME, creator: { id: 41898282, login: "github-actions[bot]" } };
           return pending;
         }
         if (headSha === nextHead && payload.state === "failure" && !injected) {
@@ -1723,7 +1754,7 @@ async function publicationSequence(scenario, current, passing, initialReason, de
           throw new Error("denial not delivered");
         }
         if (terminal && scenario === "lost denial") throw new Error("status was not delivered");
-        const row = { ...payload, id: history.length + 1, creator: actor };
+        const row = { ...payload, id: history.length + 1, created_at: STATUS_TIME, creator: actor };
         history.unshift(row);
         if (scenario === "unreadable start" && run === 71 && payload.state === "pending") throw new Error("pending unreadable");
         if (terminal && scenario.endsWith("readback")) throw new Error("status readback expired");
@@ -1769,7 +1800,7 @@ async function publicationSequence(scenario, current, passing, initialReason, de
     assert.equal(output.evaluation_fingerprint, denial.fingerprint);
     assert.equal(output.eligible, false);
     assert.equal(history.length, 2, "one pending and one delivered denial");
-    assert.deepEqual(history[0], { ...independentGate.authorizationStatusPayload(denial, check), id: 2, creator: actor });
+    assert.deepEqual(history[0], { ...independentGate.authorizationStatusPayload(denial, check), id: 2, created_at: STATUS_TIME, creator: actor });
   }
   if (scenario === "lost denial") assert.match(history[0].description, /^Publication interrupted/);
   if (scenario === "wait readback" || scenario === "denial readback") {
@@ -1889,7 +1920,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     publishStatus: (head, payload) => independentGate.publishAuthorizationStatus("test", "momomojo", "Radulator", head, payload, {
       async request(_auth, path, options) {
         const row = { ...JSON.parse(options.body), id: 8001 + statuses.length, url: `https://api.github.com${path}`,
-          creator: { id: 41898282, login: "github-actions[bot]" } };
+          created_at: STATUS_TIME, creator: { id: 41898282, login: "github-actions[bot]" } };
         statuses.unshift(row);
         return row;
       },

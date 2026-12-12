@@ -389,14 +389,20 @@ export function isAuthorizationStatus(status) {
   return status?.context?.toLowerCase() === ENFORCEMENT_CONTEXT.toLowerCase();
 }
 
-export function currentAuthorizationStatus(statuses) {
+export function currentAuthorizationStatus(statuses, asOf = Infinity) {
+  // Validate the entire stream before applying a historical cutoff. Unknown
+  // times must never disappear from an as-of lookup and expose an old PASS.
   const rows = statuses.filter(isAuthorizationStatus).sort((a, b) => b.id - a.id);
-  const newest = rows[0];
-  if (rows.some((row, i) => !positiveInteger(row.id) || row.id === rows[i - 1]?.id ||
-      time(row.created_at) > time(newest.created_at))) {
-    throw new Error("Ambiguous authorization status history.");
+  let previousAt = Infinity;
+  for (const [index, row] of rows.entries()) {
+    const at = time(row.created_at);
+    if (!positiveInteger(row.id) || row.id === rows[index - 1]?.id || !Number.isFinite(at) || at > previousAt ||
+        new Date(at).toISOString() !== row.created_at.replace(/(T\d\d:\d\d:\d\d)Z$/, "$1.000Z")) {
+      throw new Error("Ambiguous authorization status history.");
+    }
+    previousAt = at;
   }
-  return newest;
+  return rows.find(row => time(row.created_at) <= asOf);
 }
 
 export const RECORD_SCHEMA = "radulator-clinical-gate-result/v1";
@@ -454,7 +460,7 @@ function verifiedHandoff(loaded, message, alignment, authorization, fingerprint)
   const { binding, attempt } = receipt;
   const publication = { pr, check: receipt.check, status: receipt.status };
   if (binding !== alignmentBinding(alignment, fingerprint, publication, String(receipt.run), String(attempt)) ||
-      check?.id !== receipt.check || check.name !== GATE_CHECK_CONTEXT || check.app?.id !== 15368 ||
+      check?.id !== receipt.check || check.name !== GATE_CHECK_CONTEXT || check.app?.id !== GITHUB_ACTIONS_APP_ID ||
       check.app.slug !== "github-actions" || check.status !== "completed" || check.conclusion !== "success" ||
       check.html_url !== authorization.target_url || !passOutputMatches(check, repository, pr, {
         eligible: true, reasonCode: "PASS", conclusion: "success", fingerprint, headSha: head, baseSha: base,
@@ -569,7 +575,12 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
   }
   // f. The gate authorized this head before the merge: the latest authorization status at or before the merge is the
   //    gate's PASS. Every record and carrier used below must predate it.
-  const authorization = currentAuthorizationStatus((loaded.statuses || []).filter(s => time(s.created_at) <= mergedAt));
+  let authorization;
+  try {
+    authorization = currentAuthorizationStatus(loaded.statuses || [], mergedAt);
+  } catch {
+    fail("CHAIN_GATE_AUTHORIZATION_MISSING", "Invalid authorization history at merge time.", at);
+  }
   if (
     authorization?.context !== ENFORCEMENT_CONTEXT || !positiveInteger(authorization.id) ||
     authorization.state !== "success" || authorization.creator?.id !== GATE_STATUS_CREATOR_ID ||
@@ -746,7 +757,13 @@ function verifyRangeParents(commits, topology, mergeBaseSha, developSha, hasMerg
       fail(reason, `The exact parent list for develop commit ${index + 1} could not be verified.`, at);
     }
     seen.add(commit.sha);
-    if (hasMerge && index < 2) continue;
+    if (hasMerge && index < 2) {
+      if (!sha(exact.tree) || exact.tree !== commit.commit?.tree?.sha ||
+          (index === 1 && (typeof exact.message !== "string" || exact.message !== commit.commit?.message))) {
+        fail(reason, "The alignment tree or merge receipt differs from the exact Git commit.", at);
+      }
+      continue;
+    }
     if (parents.length !== 1 || parents[0] !== parentSha) {
       fail(reason, `Develop commit ${index + 1} does not descend from the preceding commit ${parentSha}.`, at);
     }
@@ -1296,7 +1313,10 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
     if (!sha(commit.sha)) return facts;
     try {
       const exact = await api.request(`${root}/git/commits/${commit.sha}`);
-      facts.topology[commit.sha] = { sha: exact?.sha, parents: exact?.parents?.map((parent) => parent?.sha) };
+      facts.topology[commit.sha] = {
+        sha: exact?.sha, parents: exact?.parents?.map((parent) => parent?.sha),
+        tree: exact?.tree?.sha, message: exact?.message,
+      };
     } catch (error) {
       if (deferPromotionRead(error)) throw error;
       return facts;
