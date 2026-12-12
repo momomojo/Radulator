@@ -32,10 +32,9 @@ function deploymentRunSort(left, right) {
 // Workflow lists are sorted by creation, so a completed rerun of an older
 // workflow can be invisible there. The active Pages environment receipt
 // names the exact job that deployed, including its unique attempt-specific ID.
-function matchesPagesWrite(pr, pages, run, jobs, mainSha) {
+function matchesPagesWrite(repository, pages, run, jobs, mainSha) {
   const { deployment, status } = pages || {};
   const bot = (row) => row?.creator?.id === 41898282 && row.creator.login === "github-actions[bot]";
-  const repository = pr.repositoryFullName;
   const writers = jobs.filter(job => job.name === "deploy");
   const job = writers[0];
   if (!repository || writers.length !== 1 || !Number.isSafeInteger(job.id) || job.id < 1 ||
@@ -49,22 +48,8 @@ function matchesPagesWrite(pr, pages, run, jobs, mainSha) {
     status.environment_url === `${PRODUCTION_BASE_URL}/`;
 }
 
-export function evaluateProductionSingleFlight({
-  pr,
-  mainRef,
-  developRef,
-  comparison,
-  developCommit,
-  commonCommit,
-  history,
-  deployWorkflow,
-  deployRun,
-  latestDeploy,
-  pages,
-  deploymentIdle,
-  deployJobs,
-  marker,
-}) {
+export function evaluateProductionSingleFlight(evidence) {
+  const { pr, mainRef, developRef, comparison, developCommit, commonCommit, history } = evidence;
   const mainSha = mainRef?.object?.sha;
   const developSha = developRef?.object?.sha;
   if (!SHA_PATTERN.test(mainSha || "") || !SHA_PATTERN.test(developSha || "")) {
@@ -115,6 +100,22 @@ export function evaluateProductionSingleFlight({
       "Current develop is not contained in current main; finish the active production release first.",
     );
   }
+  const deployment = evaluateMainDeployment(pr.repositoryFullName, mainSha, evidence);
+  if (!deployment.ok) return deployment;
+  return {
+    ok: true,
+    reasonCode: developReleased
+      ? "PRODUCTION_LANE_OPEN"
+      : "PRODUCTION_REMEDIATION_LANE_OPEN",
+    mainSha,
+    developSha,
+    deployRunId: deployment.deployRunId,
+  };
+}
+
+function evaluateMainDeployment(repository, mainSha, {
+  deployWorkflow, deployRun, latestDeploy, pages, deploymentIdle, deployJobs, marker,
+}) {
   if (
     !Number.isSafeInteger(deployWorkflow?.id) || deployWorkflow.id <= 0 ||
     deployWorkflow.path !== DEPLOY_WORKFLOW_PATH ||
@@ -148,7 +149,7 @@ export function evaluateProductionSingleFlight({
   if (!liveSmokePassed(deployJobs)) {
     return blocked("CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING", "The newest exact-main deployment lacks successful Pages and live smoke proof.");
   }
-  if (!matchesPagesWrite(pr, pages, deployRun, deployJobs, mainSha)) {
+  if (!matchesPagesWrite(repository, pages, deployRun, deployJobs, mainSha)) {
     return blocked("PAGES_WRITE_UNVERIFIED", "The active Pages deployment does not match this exact deploy job and attempt.");
   }
   if (
@@ -159,13 +160,25 @@ export function evaluateProductionSingleFlight({
   }
   return {
     ok: true,
-    reasonCode: developReleased
-      ? "PRODUCTION_LANE_OPEN"
-      : "PRODUCTION_REMEDIATION_LANE_OPEN",
     mainSha,
-    developSha,
     deployRunId: deployRun.id,
+    deploymentId: pages.deployment.id,
+    attempt: deployRun.run_attempt,
+    logUrl: pages.status.log_url,
   };
+}
+
+// Verify only what is live. This receipt cannot establish develop admission.
+export async function probeMainDeployment(api, repository) {
+  const [mainRef, deployWorkflow] = await Promise.all([api.getRef("main"), api.getDeployWorkflow()]);
+  const mainSha = mainRef?.object?.sha;
+  if (!SHA_PATTERN.test(mainSha || "")) {
+    return blocked("PRODUCTION_REF_MALFORMED", "Current main ref is unavailable or malformed.");
+  }
+  const attempt = await loadDeploymentAttempt(api, mainSha, deployWorkflow);
+  return evaluateMainDeployment(repository, mainSha, {
+    deployWorkflow, ...attempt, ...await loadDeploymentActivity(api),
+  });
 }
 
 export async function loadProductionSingleFlightEvidence(api, pr) {
@@ -182,8 +195,21 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
       comparison: null, deployRun: null, deployJobs: [], marker: null,
     };
   }
-  const [comparison, deployRuns, marker] = await Promise.all([
-    api.compare(developSha, mainSha),
+  const [{ comparison, developCommit, commonCommit }, attempt] = await Promise.all([
+    loadDevelopComparison(api, developSha, mainSha),
+    loadDeploymentAttempt(api, mainSha, deployWorkflow),
+  ]);
+  const history = developCommit?.sha === developSha && SHA_PATTERN.test(developCommit.tree?.sha || "") &&
+    developCommit.tree.sha === comparison?.merge_base_commit?.commit?.tree?.sha
+    ? await api.getDevelopHistory(mainSha, developSha) : null;
+  return {
+    pr, mainRef, developRef, comparison, developCommit, commonCommit, history,
+    deployWorkflow, ...attempt, ...await loadDeploymentActivity(api),
+  };
+}
+
+async function loadDeploymentAttempt(api, mainSha, deployWorkflow) {
+  const [deployRuns, marker] = await Promise.all([
     api.listDeployRuns(mainSha),
     api.getReleaseMarker(mainSha),
   ]);
@@ -191,38 +217,29 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     isTrustedDeploymentRun(run, deployWorkflow?.id) &&
     deploymentSourceRef(run) === mainSha).sort(deploymentRunSort);
   const deployRun = trustedRuns[0] || null;
+  const deployJobs = Number.isSafeInteger(deployRun?.run_attempt) && deployRun.run_attempt > 0
+    ? await api.getRunJobs(deployRun.id, deployRun.run_attempt) : [];
+  return { deployRun, deployJobs, marker };
+}
+
+async function loadDevelopComparison(api, developSha, mainSha) {
+  const comparison = await api.compare(developSha, mainSha);
   const needsTrees = ["behind", "diverged"].includes(comparison?.status);
   const common = comparison?.merge_base_commit?.sha;
-  const [deployJobs, developCommit, commonCommit] = await Promise.all([
-    Number.isSafeInteger(deployRun?.run_attempt) && deployRun.run_attempt > 0
-      ? api.getRunJobs(deployRun.id, deployRun.run_attempt) : [],
+  const [developCommit, commonCommit] = await Promise.all([
     needsTrees ? api.getCommit(developSha) : null,
     needsTrees && SHA_PATTERN.test(common || "") ? api.getCommit(common) : null,
   ]);
-  const history = developCommit?.sha === developSha && SHA_PATTERN.test(developCommit.tree?.sha || "") &&
-    developCommit.tree.sha === comparison?.merge_base_commit?.commit?.tree?.sha
-    ? await api.getDevelopHistory(mainSha, developSha) : null;
+  return { comparison, developCommit, commonCommit };
+}
+
+async function loadDeploymentActivity(api) {
   // A rerun keeps its original creation date and can be active behind the
   // newest-created run. Read both views after collecting the attempt's jobs.
   const [latestDeploy, deploymentIdle, pages] = await Promise.all([
     api.getLatestDeployment(), api.noActiveDeployments(), api.getPagesWrite(),
   ]);
-  return {
-    pr,
-    mainRef,
-    developRef,
-    comparison,
-    developCommit,
-    commonCommit,
-    history,
-    deployWorkflow,
-    deployRun,
-    latestDeploy,
-    pages,
-    deploymentIdle,
-    deployJobs,
-    marker,
-  };
+  return { latestDeploy, deploymentIdle, pages };
 }
 
 export async function loadDevelopAlignment(api, pr) {

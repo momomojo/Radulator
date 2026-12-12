@@ -8,7 +8,9 @@ import { join } from "node:path";
 
 import * as gate from "./independent-review-gate.mjs";
 import { runAutoMerge } from "./auto-merge.mjs";
-import { evaluateProductionSingleFlight, loadProductionSingleFlightEvidence, productionLaneApi } from "./auto-merge-production-lane.mjs";
+import {
+  evaluateProductionSingleFlight, loadProductionSingleFlightEvidence, probeMainDeployment, productionLaneApi,
+} from "./auto-merge-production-lane.mjs";
 import {
   ATTESTATION_MARKER,
   BATCH_POLICY,
@@ -1229,6 +1231,29 @@ for (const [hotfix, lostReview, edits = 0] of [
   const feature = { baseSha: D, baseRef: "develop", repositoryFullName: REPO };
   const read = async () => evaluateProductionSingleFlight(await loadProductionSingleFlightEvidence(api, feature));
   assert.equal((await read()).reasonCode, "PRODUCTION_LANE_OPEN");
+  if (!hotfix && !reverted) {
+    // The hosted rehearsal has no judge keys. The same Pages receipt must
+    // survive both signed alignment and the next, still unpromoted squash.
+    const probe = client => probeMainDeployment({
+      ...client, getDevelopHistory: () => assert.fail("Pages verification must not read signed develop history"),
+    }, REPO);
+    const receipt = await probe(api);
+    assert.deepEqual(receipt, { ok: true, mainSha: M, deployRunId: 50, deploymentId: 93, attempt: 2, logUrl: pages.status.log_url });
+    const { squash, tree } = heads[902];
+    const unreleased = {
+      ...api,
+      getRef: async name => ({ object: { sha: name === "main" ? M : squash } }),
+      getCommit: async sha => sha === squash ? { sha, tree: { sha: tree } } : api.getCommit(sha),
+      compare: async () => ({ ...await api.compare(), behind_by: 3,
+        base_commit: { sha: squash, commit: { tree: { sha: tree } } } }),
+    };
+    const admission = await loadProductionSingleFlightEvidence(unreleased, { ...feature, baseSha: squash });
+    assert.equal(evaluateProductionSingleFlight(admission).reasonCode, "UNRELEASED_DEVELOP_HEAD");
+    assert.deepEqual(await probe(unreleased), receipt);
+    assert.equal((await probe({ ...api, getPagesWrite: async () => null })).reasonCode, "PAGES_WRITE_UNVERIFIED");
+    assert.equal((await probe({ ...api, noActiveDeployments: async () => false })).reasonCode, "MAIN_DEPLOYMENT_SUPERSEDED");
+    assert.equal((await probe({ ...api, getReleaseMarker: async () => null })).reasonCode, "CURRENT_MAIN_MARKER_MISMATCH");
+  }
   feature.labels = ["release-remediation"];
   assert.equal((await read()).reasonCode, "PRODUCTION_LANE_OPEN");
   if (edits) {
@@ -1290,6 +1315,69 @@ for (const [hotfix, lostReview, edits = 0] of [
   assert.equal((await read()).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
   feature.labels = [];
   assert.equal((await read()).reasonCode, "DEVELOP_ALIGNMENT_UNVERIFIED");
+}
+
+// Model a withdrawal on the last historical alignment read. Only the
+// current promotion's verification comment disappears. The published
+// receipts, both tips, the deployment and all CI evidence stay unchanged.
+{
+  clearPromotionChainCache();
+  const fixture = alignmentWorld();
+  const { M, P, D, responses } = fixture;
+  const chain = await loadPromotionChain({
+    api: fakeApi(responses), repository: REPO, mainSha: M, promotionHeadSha: P, developSha: D, publicKeys: PUBLIC_KEYS,
+  });
+  const state = alignmentPromotionState(fixture, chain);
+  const { number, headRef, labels } = state.pr;
+  const pass = gate.evaluateGate(state);
+  assert.equal(pass.reasonCode, "PASS");
+  const url = `https://github.com/${REPO}/runs/71`;
+  const check = { ...gate.checkCompletionPayload(pass, number, REPO),
+    id: 71, head_sha: P, app: { id: 15368, slug: "github-actions" }, html_url: url, details_url: url };
+  const repo = { id: REPO_ID, full_name: REPO };
+  const comments = state.reviews.slice();
+  responses[`${ROOT}/git/ref/heads/develop`] = { ref: "refs/heads/develop", object: { type: "commit", sha: D } };
+  responses[`${ROOT}/pulls/${number}`] = {
+    number, state: "open", draft: false, labels: labels.map(name => ({ name })), user: { login: "promoter" },
+    changed_files: fixture.files.length, created_at: "2026-09-30T09:00:00Z",
+    head: { ref: headRef, sha: P, repo }, base: { ref: "main", sha: M, repo },
+  };
+  responses[`${ROOT}/issues/${number}/comments`] = comments;
+  responses[`${ROOT}/issues/${number}/timeline`] = [];
+  responses[`${ROOT}/pulls/${number}/files`] = fixture.files;
+  let final = false;
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = async url => {
+      const path = new URL(url).pathname;
+      if (final && path === `${ROOT}/issues/901/comments`) comments.pop();
+      if (path.endsWith("/runs")) return Response.json({ workflow_runs: [] });
+      if (path.endsWith("/check-runs")) return Response.json({ check_runs: [] });
+      assert.ok(Object.hasOwn(responses, path), path);
+      return Response.json(responses[path]);
+    };
+    const [result] = await runAutoMerge({
+      env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+      api: {
+        ...passingReceipts(pass, check),
+        findPullNumbers: async () => [number],
+        loadGateState: async () => {
+          const { reviews, promotionChain } = await gate.loadGateState("test", ...REPO.split("/"), number,
+            { publicKeys: PUBLIC_KEYS });
+          return { ...state, reviews, promotionChain };
+        },
+        getMergeability: async () => {
+          final = true;
+          return { head: { sha: P }, mergeable_state: "clean" };
+        },
+        merge: async () => assert.fail("cannot merge after withdrawal during ancestry verification"),
+      },
+    });
+    assert.equal(comments.length, 1);
+    assert.equal(result.reasonCode, "CONCURRENT_GATE_STATE_CHANGE");
+  } finally {
+    globalThis.fetch = original;
+  }
 }
 
 for (const stage of ["publication", "merge"]) {

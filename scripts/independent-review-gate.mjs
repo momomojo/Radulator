@@ -758,12 +758,20 @@ function normalizeFile(file) {
 // A signed remediation can supersede a ready promotion without changing
 // that PR, even when no replacement is needed. Never cache the live ref.
 export async function loadCurrentPromotionChain(options) {
-  try {
+  const readDevelop = async () => {
     const ref = await options.api.request(`/repos/${options.repository}/git/ref/heads/develop`);
     if (ref?.ref !== "refs/heads/develop" || ref.object?.type !== "commit" || !sha(ref.object.sha)) {
       throw new Error("Invalid protected develop ref.");
     }
-    return await loadPromotionChain({ ...options, developSha: ref.object.sha });
+    return ref.object.sha;
+  };
+  try {
+    const developSha = await readDevelop();
+    const chain = await loadPromotionChain({ ...options, developSha });
+    if (chain.topologyVerified && await readDevelop() !== developSha) {
+      throw new Error("Protected develop moved during promotion verification.");
+    }
+    return chain;
   } catch (error) {
     return unavailablePromotionChain({ ...options, error });
   }
@@ -772,21 +780,33 @@ export async function loadCurrentPromotionChain(options) {
 export async function loadGateState(token, owner, repo, prNumber, config) {
   const readPr = async () => normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
   const basePr = await readPr();
-  // Deployment reads can be slow. Check for PR edits across them and only
-  // then fetch the mutable timeline, signed reviews and exact CI attempt.
-  let alignment;
+  // Read deployment and historical receipts before current signatures.
+  // A judge can withdraw a comment without changing the PR or either tip.
+  let alignment, promotionChain;
   if (isDevelopAlignment(basePr)) {
     alignment = await loadDevelopAlignment(productionLaneApi(owner, repo,
       (path) => githubRequest(token, path), (path, key) => paged(token, path, key)), basePr);
-    if (digest(await readPr()) !== digest(basePr)) throw new Error("PR changed during deployment verification.");
+  } else if (isPromotionPr(basePr)) {
+    promotionChain = await loadCurrentPromotionChain({
+      api: {
+        request: (path) => githubRequest(token, path),
+        paged: (path, key = null) => paged(token, path, key),
+      },
+      repository: `${owner}/${repo}`,
+      mainSha: basePr.baseSha,
+      promotionHeadSha: basePr.headSha,
+      publicKeys: config.publicKeys,
+    });
   }
-  const [comments, timeline, workflowRuns, checkRuns, files] = await Promise.all([
+  const [comments, timeline, workflowRuns, checkRuns, files, refreshed] = await Promise.all([
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/comments`),
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/timeline`),
     paged(token, `/repos/${owner}/${repo}/actions/workflows/${E2E_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${basePr.headSha}`, "workflow_runs"),
     paged(token, checkRunsPath(owner, repo, basePr.headSha), "check_runs"),
     paged(token, `/repos/${owner}/${repo}/pulls/${prNumber}/files`),
+    isDevelopAlignment(basePr) || isPromotionPr(basePr) ? readPr() : basePr,
   ]);
+  if (digest(refreshed) !== digest(basePr)) throw new Error("PR changed during release verification.");
   const stateEpoch = deriveStateEpoch(timeline, basePr.createdAt);
   const pr = { ...basePr, stateEpoch };
   const normalizedFiles = files.map(normalizeFile);
@@ -822,20 +842,7 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
     publicKeys: config.publicKeys,
   };
   if (isDevelopAlignment(pr)) state.alignment = alignment;
-  if (isPromotionPr(pr)) {
-    // Reuse immutable history only where safe. The required alignment receipt is refreshed
-    // at preflight, publication, post-publication and the final protected merge check.
-    state.promotionChain = await loadCurrentPromotionChain({
-      api: {
-        request: (path) => githubRequest(token, path),
-        paged: (path, key = null) => paged(token, path, key),
-      },
-      repository: `${owner}/${repo}`,
-      mainSha: pr.baseSha,
-      promotionHeadSha: pr.headSha,
-      publicKeys: config.publicKeys,
-    });
-  }
+  if (isPromotionPr(pr)) state.promotionChain = promotionChain;
   return state;
 }
 
