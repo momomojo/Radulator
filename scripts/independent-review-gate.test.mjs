@@ -553,7 +553,7 @@ for (const authorized of [true, false]) {
   for (const reason of ["CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE"]) {
     await recoverySequence(reason, { ...base, alignment: null, reviews }, { ...base, reviews }, reason);
   }
-  for (const fault of ["lost start", "unreadable start"]) {
+  for (const fault of ["lost start", "unreadable start", "abandoned start"]) {
     await recoverySequence(fault, { ...base, reviews }, { ...base, reviews }, "PASS",
       { ...base, reviews: [reviews[0], blocked] });
   }
@@ -1621,6 +1621,7 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
   const history = [];
   const actor = { id: 41898282, login: "github-actions[bot]" };
   let check, prior;
+  let writer = {};
   let run = 70;
   // Lose evidence before the second snapshot or after publication. Keep
   // the head, base, CI and signed records unchanged as the proof returns.
@@ -1636,6 +1637,7 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
       if (path === "/actions/runs/70" || path === "/actions/runs/71") return {
         id: Number(path.split("/").pop()), repository: { id: pr.repositoryId }, status: "completed",
         html_url: `https://github.com/${REPOSITORY}${path}`, path: ".github/workflows/independent-review-gate.yml",
+        head_branch: "main", event: "issue_comment", ...writer,
       };
       if (prior && path === `/check-runs/${prior.id}`) return prior;
       if (path === `/check-runs/${check.id}`) return check;
@@ -1653,13 +1655,14 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     dryRun: false,
     api: {
       loadState: read, listStatuses: async () => history,
-      createCheck: async () => {
+      createCheck: async (_head, previous) => {
         const url = `https://github.com/${REPOSITORY}/runs/${run}`;
-        check = { id: run, head_sha: HEAD, html_url: url, details_url: url,
-          status: "in_progress", app: { id: CI_APP_ID, slug: "github-actions" } };
+        check = { ...independentGate.pendingCheckPayload(REPOSITORY, pr.number, HEAD, run, previous),
+          id: run, html_url: url, details_url: url, conclusion: null, app: { id: CI_APP_ID, slug: "github-actions" } };
         return check;
       },
       completeAndVerify: async (started, decision) => {
+        if (scenario === "abandoned start" && run === 71) throw new Error("writer terminated before repair");
         const payload = checkCompletionPayload(decision, pr.number, REPOSITORY);
         attempts.push(payload);
         if (scenario === "clinical PATCH always lost" ||
@@ -1671,7 +1674,9 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
       },
       publishStatus: async (sha, payload) => {
         assert.equal(sha, HEAD);
-        if (scenario === "lost start" && run === 71 && payload.state === "pending") throw new Error("pending lost");
+        if (["lost start", "abandoned start"].includes(scenario) && run === 71 && payload.state === "pending") {
+          throw new Error("pending lost");
+        }
         if (scenario === "lost revocation" && run === 70 && payload.state === "failure") {
           dropped++;
           throw new Error("failure status was not delivered");
@@ -1731,9 +1736,14 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     prior = check;
     run++;
     assert.match((await publish()).error.message, /pending (lost|unreadable)/);
-    if (scenario === "lost start") assert.equal(history[0].target_url, prior.html_url);
-    else assert.equal(history[0].state, "pending");
-    assert.equal(check.conclusion, "failure");
+    if (scenario === "unreadable start") assert.equal(history[0].state, "pending");
+    else assert.equal(history[0].target_url, prior.html_url);
+    if (scenario === "abandoned start") {
+      assert.equal(check.status, "in_progress");
+      assert.equal(check.conclusion, null);
+      assert.equal(attempts.length, 1);
+      assert.equal(JSON.parse(check.output.text).previous_status, history[0].id);
+    } else assert.equal(check.conclusion, "failure");
     const [blocked] = await runAutoMerge({ env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, api: {
       findPullNumbers: async () => [pr.number], loadGateState: read, listCheckRuns: scheduled.listCheckRuns,
       listCommitStatuses: async () => history, getBranchRules: async () => rules,
@@ -1750,6 +1760,15 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
       assert.equal(await retry(), null, "uncertain evidence must not reauthorize");
     }
     check = interruption;
+    if (scenario === "abandoned start") {
+      for (writer of [{ status: "in_progress" }, { path: "unknown" }, { head_branch: "develop" },
+        { repository: { id: 0 } }, { event: "pull_request" }, { id: 72 }]) assert.equal(await retry(), null);
+      writer = {};
+      const original = check.output.text;
+      check.output.text = JSON.stringify({ ...JSON.parse(original), previous_status: 1 });
+      assert.equal(await retry(), null);
+      check.output.text = original;
+    }
     const repaired = await retry();
     assert.equal(independentGate.catchUpEligible(repaired, HEAD, false), true);
     assert.equal(check.id, 72);

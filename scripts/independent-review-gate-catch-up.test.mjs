@@ -44,7 +44,9 @@ function fixture(options = {}) {
       if (route === `/actions/workflows/${file}`) return workflow;
       if (route === "/actions/runs/70") return {
         id: 70, html_url: started.target_url, repository: { id: 10 }, path: workflowPath,
-        status: "completed", conclusion: "cancelled", ...options.run,
+        status: "completed", conclusion: "cancelled", head_branch: "main",
+        event: options.run?.path === ".github/workflows/independent-review-gate.yml" ? "issue_comment" : "schedule",
+        ...options.run,
       };
       if (route.startsWith("/pulls/")) {
         currentPr = Number(route.slice(7));

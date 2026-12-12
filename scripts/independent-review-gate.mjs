@@ -869,21 +869,20 @@ export function configuredPublicKeys(env = process.env) {
   return parsed;
 }
 
-async function createPendingCheck(token, owner, repo, headSha, prNumber) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs`, {
-    method: "POST",
-    body: JSON.stringify({
-      name: REQUIRED_CONTEXT,
-      head_sha: headSha,
-      details_url: `https://github.com/${owner}/${repo}/pull/${prNumber}`,
-      status: "in_progress",
-      external_id: `radulator-clinical-gate/v2/pending/${process.env.GITHUB_RUN_ID || "manual"}/${prNumber}`,
-      output: {
-        title: "Clinical release evaluation in progress",
-        summary: "A fresh exact-state risk and judge evaluation is running.",
-      },
-    }),
-  });
+export function pendingCheckPayload(repository, prNumber, headSha, runId, previous) {
+  const details = `https://github.com/${repository}/pull/${prNumber}`;
+  return {
+    name: REQUIRED_CONTEXT,
+    head_sha: headSha,
+    details_url: details,
+    status: "in_progress",
+    external_id: `radulator-clinical-gate/v2/pending/${runId}/${prNumber}`,
+    output: {
+      title: "Clinical release evaluation in progress",
+      summary: "A fresh exact-state risk and judge evaluation is running.",
+      text: JSON.stringify({ pull_request_url: details, head_sha: headSha, run: String(runId), previous_status: previous }),
+    },
+  };
 }
 
 export function gateReceiptId(prNumber, fingerprint) {
@@ -1086,7 +1085,7 @@ export async function runGateForPullRequest({
     requirePublicationCapacity(history, headSha);
     const previous = history.filter(row => row.context === ENFORCEMENT_CONTEXT).sort((a, b) => b.id - a.id)[0];
     active.pending = null;
-    const check = await api.createCheck(headSha);
+    const check = await api.createCheck(headSha, previous?.id ?? null);
     if (!check || check.head_sha !== headSha || !positiveInteger(check.id)) {
       throw new Error("Pending gate check creation returned the wrong head or identity.");
     }
@@ -1329,7 +1328,9 @@ async function run() {
         },
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
         listStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
-        createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
+        createCheck: (headSha, previous) => githubRequest(token, `/repos/${repository}/check-runs`, {
+          method: "POST", body: JSON.stringify(pendingCheckPayload(repository, prNumber, headSha, runId, previous)),
+        }),
         completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result, prNumber),
       },
     });

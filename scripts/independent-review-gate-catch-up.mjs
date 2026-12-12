@@ -64,8 +64,9 @@ async function interruptedReceipt(api, row, repoUrl, prNumber, head) {
 async function completedWriter(api, runId, url) {
   const run = await api.get(`/actions/runs/${runId}`);
   return run.id === runId && run.repository?.id === api.repositoryId && run.html_url === url &&
-    [`.github/workflows/${FILE}`, ".github/workflows/independent-review-gate.yml"].includes(run.path) &&
-    run.status === "completed";
+    run.status === "completed" && run.head_branch === "main" &&
+    ((run.path === `.github/workflows/${FILE}` && run.event === "schedule") ||
+      (run.path === ".github/workflows/independent-review-gate.yml" && ["issue_comment", "workflow_run", "push"].includes(run.event)));
 }
 
 function ready(pr) {
@@ -255,20 +256,23 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
   const latest = currentGateCheck(await api.listCheckRuns(head), head);
   if (!latest) return null;
   if (latest.id !== check.id) {
-    // Accept only an authenticated failed start on this PR that tried
-    // to replace this exact status. Never hand the older pair to merge.
-    if (latest.id < check.id || latest.status !== "completed" || latest.conclusion !== "failure" ||
-        latest.app?.id !== 15368 || latest.app.slug !== "github-actions" ||
+    // Both a hard stop after creation and a handled status-write error
+    // must bind the same prior status, PR and completed protected writer.
+    if (latest.id < check.id || latest.app?.id !== 15368 || latest.app.slug !== "github-actions" ||
         !checkBindsPull(latest, api.repository, prNumber)) return null;
     const result = JSON.parse(latest.output.text);
-    const run = Number(result.lost_start?.run);
-    if (result.schema !== RECORD_SCHEMA || result.policy_mode !== "active" || result.eligible !== false ||
-        result.head_sha !== head || !/^[a-f0-9]{40}$/.test(result.base_sha) || result.reason_code !== "EVALUATION_ERROR" ||
+    const start = latest.status === "in_progress" ? result : result.lost_start;
+    const run = Number(start?.run);
+    if (result.head_sha !== head || start?.previous_status !== current.id ||
+        !Number.isSafeInteger(run) || run <= 0 || start.run !== String(run)) return null;
+    if (latest.status === "in_progress") {
+      if (latest.conclusion !== null || latest.external_id !== `radulator-clinical-gate/v2/pending/${run}/${prNumber}`) return null;
+    } else if (latest.status !== "completed" || latest.conclusion !== "failure" ||
+        result.schema !== RECORD_SCHEMA || result.policy_mode !== "active" || result.eligible !== false ||
+        !/^[a-f0-9]{40}$/.test(result.base_sha) || result.reason_code !== "EVALUATION_ERROR" ||
         !/^[a-f0-9]{64}$/.test(result.evaluation_fingerprint) ||
-        latest.external_id !== gateReceiptId(prNumber, result.evaluation_fingerprint) ||
-        result.lost_start?.previous_status !== current.id || !Number.isSafeInteger(run) || run <= 0 ||
-        result.lost_start.run !== String(run) ||
-        !await completedWriter(api, run, `${repoUrl}/actions/runs/${run}`)) return null;
+        latest.external_id !== gateReceiptId(prNumber, result.evaluation_fingerprint)) return null;
+    if (!await completedWriter(api, run, `${repoUrl}/actions/runs/${run}`)) return null;
     return { owner: prNumber, retryOnly: true };
   }
   if (latest.conclusion !== check.conclusion || latest.external_id !== check.external_id ||
