@@ -831,6 +831,9 @@ await expectReason("CHAIN_LABELS_UNDECODABLE", {
 // ---- Step 2f and 2i: gate authorization ---------------------------------------------------------------------
 for (const [label, mutateStatuses] of [
   ["no authorization status", (statuses) => statuses.splice(0)],
+  ["a newer case variant of the authorization context", (statuses) => statuses.push({
+    ...statuses.find(row => row.state === "success"), id: 1099, context: ENFORCEMENT_CONTEXT.toLowerCase(),
+  })],
   ["a revoked authorization before the merge", (statuses) => statuses.push({
     id: 1099,
     state: "failure",

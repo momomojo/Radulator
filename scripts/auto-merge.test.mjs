@@ -397,6 +397,14 @@ for (const receipt of [
 }
 
 {
+  const competing = statusFixture({ id: 6020, context: ENFORCEMENT_CONTEXT.toUpperCase(), state: "failure" });
+  assert.equal(evaluateAutoMerge(decisionFixture({ commitStatuses: [statusFixture(), competing] })).reasonCode,
+    "GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH");
+  for (const id of [6000, 6001]) {
+    const conflicting = { ...competing, id, created_at: "2026-08-23T20:15:00Z" };
+    assert.throws(() => evaluateAutoMerge(decisionFixture({ commitStatuses: [statusFixture(), conflicting] })),
+      /Ambiguous authorization status history/);
+  }
   const olderSuccess = statusFixture({ id: 6000, created_at: "2026-08-23T20:09:00Z" });
   const newerPending = statusFixture({ id: 6002, state: "pending", created_at: "2026-08-23T20:11:00Z" });
   assert.equal(
@@ -492,6 +500,8 @@ console.log("approval-bound automatic merge tests passed");
       [{ checks: [] }, "MISSING_GATE_CHECK"],
       [{ statuses: [statusFixture({ state: "failure" })] }, "GATE_AUTHORIZATION_STATUS_NOT_SUCCESS"],
       [{ statuses: [statusFixture({ id: 6002 })] }, "PUBLICATION_NOT_CONFIRMED"],
+      [{ statuses: [statusFixture(), statusFixture({ id: 6002, context: ENFORCEMENT_CONTEXT.toLowerCase() })] },
+        "GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH"],
       [{ checks: [checkFixture({ id: 5002 })],
         statuses: [statusFixture({ id: 6002, target_url: checkFixture({ id: 5002 }).html_url })] }, "PUBLICATION_NOT_CONFIRMED"],
       [{ rules: [] }, "BASE_UPDATE_NOT_SERVER_ENFORCED"],

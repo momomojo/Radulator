@@ -6,6 +6,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { alignmentMatches, isDevelopAlignment, loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
 
 import {
+  currentAuthorizationStatus,
+  ENFORCEMENT_CONTEXT,
+  isAuthorizationStatus,
   isPromotionPr,
   LABEL_FULL_REVIEW,
   LABEL_URGENT,
@@ -25,7 +28,7 @@ import {
 } from "./release-policy.mjs";
 
 export const REQUIRED_CONTEXT = "Radulator Clinical Release Gate (exact head)";
-export const ENFORCEMENT_CONTEXT = "Radulator Clinical Release Authorization";
+export { ENFORCEMENT_CONTEXT };
 export const MAX_PR_FILES = 3000;
 export const RECORD_SCHEMA = "radulator-clinical-gate-result/v1";
 export const ATTESTATION_MARKER = "<!-- radulator-clinical-attestation/v1 -->";
@@ -1035,7 +1038,7 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
   const failureMessage = `Published authorization status ${created.id} failed exact readback verification.`;
   return readAfterPublication(async () => {
     const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
-    if (statuses.some((status) => status.context === payload.context && status.id > created.id)) {
+    if (currentAuthorizationStatus(statuses)?.id > created.id) {
       throw new SupersededPublication(failureMessage + " A newer publication superseded this status.");
     }
     const readback = statuses.find((status) => status.id === created.id);
@@ -1064,7 +1067,7 @@ export class InsufficientStatusCapacity extends Error {}
 // GitHub limits statuses per commit and case-insensitive context. Reserve
 // pending, terminal and a possible revocation before creating either receipt.
 export function requirePublicationCapacity(history, head) {
-  const used = history.filter(s => s.context.toLowerCase() === ENFORCEMENT_CONTEXT.toLowerCase()).length;
+  const used = history.filter(isAuthorizationStatus).length;
   if (used + 3 > 1000) {
     throw new InsufficientStatusCapacity(`Insufficient authorization status capacity on ${head} (${used}/1000). Push a fresh head and obtain fresh CI and signed approvals.`);
   }
@@ -1106,7 +1109,7 @@ export async function runGateForPullRequest({
     active.pass = null;
     const history = await api.listStatuses(headSha);
     requirePublicationCapacity(history, headSha);
-    const previous = history.filter(row => row.context === ENFORCEMENT_CONTEXT).sort((a, b) => b.id - a.id)[0];
+    const previous = currentAuthorizationStatus(history);
     active.pending = null;
     const check = await api.createCheck(headSha, previous?.id ?? null);
     if (!check || check.head_sha !== headSha || !positiveInteger(check.id)) {
@@ -1148,11 +1151,14 @@ export async function runGateForPullRequest({
   async function recoverStatus(error) {
     if (error instanceof SupersededPublication) return;
     const statuses = await api.listStatuses(active.headSha);
-    const current = statuses.filter(s => s.context === ENFORCEMENT_CONTEXT).sort((a, b) => b.id - a.id)[0];
-    if (!positiveInteger(active.pending?.id) || current?.creator?.id !== PUBLISHER_USER_ID ||
+    const current = currentAuthorizationStatus(statuses);
+    if (current?.context !== ENFORCEMENT_CONTEXT || !positiveInteger(current.id) ||
+        !positiveInteger(active.pending?.id) || current.creator?.id !== PUBLISHER_USER_ID ||
         current.creator.login !== "github-actions[bot]") return;
-    const ourStart = current.id === active.pending.id && current.target_url === runUrl && current.state === "pending";
-    const ourPass = current.id > active.pending.id && current.state === "success" &&
+    const ourStart = current.id === active.pending.id && current.target_url === runUrl &&
+      current.state === "pending" && current.description === active.pending.description;
+    const ourPass = active.pass && current.id > active.pending.id && current.state === "success" &&
+      current.description === `PASS ${active.pass}` &&
       typeof active.check.html_url === "string" && current.target_url === active.check.html_url;
     if (!ourStart && !ourPass) return;
     if (!active.denial) {

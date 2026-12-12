@@ -658,6 +658,7 @@ function expectWaiting(reasonCode, options = {}) {
     creator: { id: 41898282, login: "github-actions[bot]" } };
   for (const fields of [
     { id: 6999 }, { state: "pending" }, { context: "other" }, { description: "wrong fingerprint" },
+    { context: payload.context.toLowerCase() },
     { target_url: "https://github.com/other" }, { url: `https://api.github.com/repos/${REPOSITORY}/statuses/${BASE}` },
     { creator: { ...created.creator, id: 1 } },
     { creator: { ...created.creator, login: "untrusted-bot" } },
@@ -710,15 +711,41 @@ function expectWaiting(reasonCode, options = {}) {
         if (status.state === "success") {
           return independentGate.publishAuthorizationStatus("token", "momomojo", "Radulator", head, status, {
             request: async () => created,
-            list: async () => [{ ...created, id: 7003, state: "pending" }, created],
+            list: async () => [{ ...created, id: 7003, context: payload.context.toUpperCase(), state: "pending" }, created],
           });
         }
       },
     },
   });
+  assert.ok(!outcome.publication);
   assert.match(outcome.error.message, /newer publication superseded/);
   assert.deepEqual(checks, ["PASS", "EVALUATION_ERROR"], "a superseded evaluation closes its own check");
   assert.deepEqual(statuses, ["pending", "success"], "never override the newer status with recovery writes");
+
+  // A timeout can conceal a different writer. A fresh history read, rather
+  // than the error type, must protect a competing status during cleanup.
+  const rows = [{ ...created, context: payload.context.toUpperCase() }];
+  const interrupted = await independentGate.runGateForPullRequest({
+    prNumber: 99, initial: state.pr, runId: "45002", runUrl: payload.target_url, dryRun: false,
+    api: {
+      listStatuses: async () => rows,
+      createCheck: async (_, previous) => { assert.equal(previous, created.id); return check; },
+      async publishStatus(_, start) {
+        assert.equal(start.state, "pending");
+        const pending = { ...created, ...start, id: 7003 };
+        rows.push(pending);
+        return pending;
+      },
+      async loadState() {
+        rows.push({ ...created, context: payload.context.toLowerCase(), state: "failure", id: 7004 });
+        throw new Error("read timed out");
+      },
+      completeAndVerify: async () => check,
+    },
+  });
+  assert.match(interrupted.error.message, /read timed out/);
+  assert.equal(interrupted.publicationError, null, "do not attempt to replace the newer case variant");
+  assert.ok(!interrupted.publication);
 }
 
 {

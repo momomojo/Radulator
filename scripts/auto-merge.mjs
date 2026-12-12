@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
+import { currentAuthorizationStatus } from "./promotion-chain.mjs";
 
 import {
   assertWriterRevision,
@@ -27,11 +28,6 @@ const ACTIONS_BOT_ID = 41898282;
 
 function blocked(reasonCode, summary) {
   return { ok: false, reasonCode, summary };
-}
-
-function statusSort(left, right) {
-  const time = Date.parse(right.created_at || 0) - Date.parse(left.created_at || 0);
-  return time || (right.id || 0) - (left.id || 0);
 }
 
 async function requestBaseRefresh(client, prNumber, headSha, extras = {}) {
@@ -83,14 +79,13 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
   if (!passOutputMatches(current, pr.repositoryFullName, pr.number, gateResult)) {
     return blocked("GATE_CHECK_FINGERPRINT_MISMATCH", "Published check does not match the PR and fresh gate evaluation fingerprint.");
   }
-  const authorization = (commitStatuses || [])
-    .filter((status) => status.context === ENFORCEMENT_CONTEXT)
-    .sort(statusSort)[0];
+  const authorization = currentAuthorizationStatus(commitStatuses || []);
   if (!authorization) {
     return blocked("MISSING_GATE_AUTHORIZATION_STATUS", "No server-enforced clinical authorization status exists on the exact head.");
   }
-  if (authorization.creator?.id !== ACTIONS_BOT_ID || authorization.creator?.login !== "github-actions[bot]") {
-    return blocked("GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH", "Clinical authorization status has the wrong publisher identity.");
+  if (authorization.context !== ENFORCEMENT_CONTEXT || !Number.isSafeInteger(authorization.id) || authorization.id <= 0 ||
+      authorization.creator?.id !== ACTIONS_BOT_ID || authorization.creator?.login !== "github-actions[bot]") {
+    return blocked("GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH", "Clinical authorization status has the wrong identity or publisher.");
   }
   if (authorization.state !== "success") {
     return blocked("GATE_AUTHORIZATION_STATUS_NOT_SUCCESS", "Current clinical authorization status is not successful.");

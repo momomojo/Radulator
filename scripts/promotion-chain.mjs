@@ -383,10 +383,20 @@ export function stateEpochAt(timeline, prCreatedAt, at = Number.POSITIVE_INFINIT
   return relevant[0] || { eventId: 0, eventCreatedAt: prCreatedAt };
 }
 
-function latestGateAuthorization(statuses, mergedAt) {
-  return (statuses || [])
-    .filter((status) => status?.context === ENFORCEMENT_CONTEXT && time(status.created_at) <= mergedAt)
-    .sort((left, right) => time(right.created_at) - time(left.created_at) || (right.id || 0) - (left.id || 0))[0] || null;
+// GitHub groups status contexts without regard to case. Select the latest
+// competing row first, then require canonical spelling on accepted receipts.
+export function isAuthorizationStatus(status) {
+  return status?.context?.toLowerCase() === ENFORCEMENT_CONTEXT.toLowerCase();
+}
+
+export function currentAuthorizationStatus(statuses) {
+  const rows = statuses.filter(isAuthorizationStatus).sort((a, b) => b.id - a.id);
+  const newest = rows[0];
+  if (rows.some((row, i) => !positiveInteger(row.id) || row.id === rows[i - 1]?.id ||
+      time(row.created_at) > time(newest.created_at))) {
+    throw new Error("Ambiguous authorization status history.");
+  }
+  return newest;
 }
 
 // -- The verifier ---------------------------------------------------------------------------------
@@ -468,9 +478,10 @@ function verifyCommit({ commit, index, parentSha, facts, publicKeys, policy, rep
   }
   // f. The gate authorized this head before the merge: the latest authorization status at or before the merge is the
   //    gate's PASS. Every record and carrier used below must predate it.
-  const authorization = latestGateAuthorization(loaded.statuses, mergedAt);
+  const authorization = currentAuthorizationStatus((loaded.statuses || []).filter(s => time(s.created_at) <= mergedAt));
   if (
-    authorization?.state !== "success" || authorization.creator?.id !== GATE_STATUS_CREATOR_ID ||
+    authorization?.context !== ENFORCEMENT_CONTEXT || !positiveInteger(authorization.id) ||
+    authorization.state !== "success" || authorization.creator?.id !== GATE_STATUS_CREATOR_ID ||
     authorization.creator?.login !== GATE_STATUS_CREATOR_LOGIN || !GATE_PASS_DESCRIPTION.test(authorization.description || "")
   ) {
     fail("CHAIN_GATE_AUTHORIZATION_MISSING", `PR #${prNumber} head ${headSha} had no gate PASS authorization at merge time.`, at);
@@ -1133,7 +1144,7 @@ async function loadCommitFacts(api, root, prNumber, expectedParent) {
       ...(event.label ? { label: { name: event.label?.name ?? null } } : {}),
     }));
   loaded.statuses = (Array.isArray(statuses) ? statuses : [])
-    .filter((status) => status?.context === ENFORCEMENT_CONTEXT)
+    .filter(isAuthorizationStatus)
     .map((status) => ({
       id: status.id,
       state: status.state,
