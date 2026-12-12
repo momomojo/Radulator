@@ -553,7 +553,7 @@ for (const authorized of [true, false]) {
   for (const reason of ["CONCURRENT_STATE_CHANGE", "POST_PUBLISH_STATE_CHANGE"]) {
     await recoverySequence(reason, { ...base, alignment: null, reviews }, { ...base, reviews }, reason);
   }
-  for (const fault of ["lost start", "unreadable start", "abandoned start"]) {
+  for (const fault of ["lost start", "unreadable start", "abandoned start", "closed owner", "closed owner pending", "closed owner replacement"]) {
     await recoverySequence(fault, { ...base, reviews }, { ...base, reviews }, "PASS",
       { ...base, reviews: [reviews[0], blocked] });
   }
@@ -1622,6 +1622,9 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
   const actor = { id: 41898282, login: "github-actions[bot]" };
   let check, prior;
   let writer = {};
+  const sibling = scenario.startsWith("closed owner");
+  const abandoned = scenario === "abandoned start" || sibling;
+  let ownerState = "closed";
   let run = 70;
   // Lose evidence before the second snapshot or after publication. Keep
   // the head, base, CI and signed records unchanged as the proof returns.
@@ -1642,7 +1645,7 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
       if (prior && path === `/check-runs/${prior.id}`) return prior;
       if (path === `/check-runs/${check.id}`) return check;
       if (path === "/pulls/101") return {
-        number: 101, state: "closed", head: { sha: HEAD, repo: { id: pr.repositoryId } },
+        number: 101, state: ownerState, head: { sha: HEAD, repo: { id: pr.repositoryId } },
         base: { ref: pr.baseRef, sha: BASE, repo: { id: pr.repositoryId } },
       };
       assert.equal(path, `/pulls/${pr.number}`);
@@ -1662,7 +1665,7 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
         return check;
       },
       completeAndVerify: async (started, decision) => {
-        if (scenario === "abandoned start" && run === 71) throw new Error("writer terminated before repair");
+        if (abandoned && run === 71) throw new Error("writer terminated before repair");
         const payload = checkCompletionPayload(decision, pr.number, REPOSITORY);
         attempts.push(payload);
         if (scenario === "clinical PATCH always lost" ||
@@ -1674,7 +1677,7 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
       },
       publishStatus: async (sha, payload) => {
         assert.equal(sha, HEAD);
-        if (["lost start", "abandoned start"].includes(scenario) && run === 71 && payload.state === "pending") {
+        if ((scenario === "lost start" || abandoned) && run === 71 && payload.state === "pending") {
           throw new Error("pending lost");
         }
         if (scenario === "lost revocation" && run === 70 && payload.state === "failure") {
@@ -1733,16 +1736,32 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
       required_status_checks: [{ context: independentGate.ENFORCEMENT_CONTEXT, integration_id: CI_APP_ID }] } }];
     const decision = () => evaluateAutoMerge({ pr, gateResult: evaluateGate(current), checkRuns: [prior, check],
       commitStatuses: history, branchRules: rules, expectedGateAppId: CI_APP_ID });
+    if (sibling) {
+      // PR 101 was approved while open, then closed on the same commit.
+      const old = evaluateGate(gateFixture({ pr: { number: 101 } }));
+      assert.equal(old.reasonCode, "PASS");
+      check = { ...check, ...checkCompletionPayload(old, 101, REPOSITORY) };
+      Object.assign(history[0], independentGate.authorizationStatusPayload(old, check));
+      history[1].description = history[1].description.replace("#99", "#101");
+    }
     prior = check;
     run++;
     assert.match((await publish()).error.message, /pending (lost|unreadable)/);
     if (scenario === "unreadable start") assert.equal(history[0].state, "pending");
     else assert.equal(history[0].target_url, prior.html_url);
-    if (scenario === "abandoned start") {
+    if (sibling && scenario !== "closed owner replacement") {
+      Object.assign(check, independentGate.pendingCheckPayload(REPOSITORY, 101, HEAD, run, history[0].id));
+      if (scenario === "closed owner pending") {
+        const payload = independentGate.pendingAuthorizationStatusPayload(
+          `https://github.com/${REPOSITORY}/actions/runs/${run}`, 101, run, check.id);
+        history.unshift({ ...payload, creator: actor, id: history.length + 1 });
+      }
+    }
+    if (abandoned) {
       assert.equal(check.status, "in_progress");
       assert.equal(check.conclusion, null);
       assert.equal(attempts.length, 1);
-      assert.equal(JSON.parse(check.output.text).previous_status, history[0].id);
+      assert.equal(JSON.parse(check.output.text).previous_status, 2);
     } else assert.equal(check.conclusion, "failure");
     const [blocked] = await runAutoMerge({ env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, api: {
       findPullNumbers: async () => [pr.number], loadGateState: read, listCheckRuns: scheduled.listCheckRuns,
@@ -1760,7 +1779,15 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
       assert.equal(await retry(), null, "uncertain evidence must not reauthorize");
     }
     check = interruption;
-    if (scenario === "abandoned start") {
+    if (sibling) {
+      ownerState = "open";
+      assert.equal(await retry(), null, "the prior owner must still be closed");
+      ownerState = "closed";
+      current = { ...restored, reviews: restored.reviews.slice(0, 1) };
+      assert.equal(await retry(), null, "the new owner needs both signatures");
+      current = restored;
+    }
+    if (abandoned) {
       for (writer of [{ status: "in_progress" }, { path: "unknown" }, { head_branch: "develop" },
         { repository: { id: 0 } }, { event: "pull_request" }, { id: 72 }]) assert.equal(await retry(), null);
       writer = {};
@@ -1772,6 +1799,8 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     const repaired = await retry();
     assert.equal(independentGate.catchUpEligible(repaired, HEAD, false), true);
     assert.equal(check.id, 72);
+    assert.equal(history[0].target_url, check.html_url);
+    assert.equal(independentGate.passOutputMatches(check, REPOSITORY, pr.number, repaired.result), true);
     assert.equal(decision().ok, true);
     assert.deepEqual(await retry(), { handoffOnly: true });
     return;

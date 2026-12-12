@@ -28,11 +28,12 @@ function interruptedOwner(row, repoUrl) {
 // An interrupted start is bound to one immutable check. A completed
 // denial, an unbound legacy start or an uncertain read never wakes a
 // writer. A split PASS or wait requires a fresh PASS and new publication.
-async function interruptedReceipt(api, row, repoUrl, prNumber, head) {
+async function interruptedReceipt(api, row, repoUrl, target, head, history) {
   const owner = interruptedOwner(row, repoUrl);
-  if (!actionsStatus(row) || owner?.number !== prNumber ||
+  if (!actionsStatus(row) || !Number.isSafeInteger(owner?.number) ||
       !await completedWriter(api, owner.run, row.target_url)) return null;
-  if (row.state === "failure") return { owner: prNumber };
+  const prNumber = owner.number;
+  if (row.state === "failure") return prNumber === target ? { owner: prNumber } : null;
   if (!Number.isSafeInteger(owner.check)) return null;
   const check = await api.get(`/check-runs/${owner.check}`);
   const url = `${repoUrl}/runs/${owner.check}`;
@@ -41,6 +42,10 @@ async function interruptedReceipt(api, row, repoUrl, prNumber, head) {
   if (check.status === "in_progress") {
     if (check.conclusion !== null || check.external_id !== `radulator-clinical-gate/v2/pending/${owner.run}/${prNumber}` ||
         (check.details_url !== url && check.details_url !== `${repoUrl}/pull/${prNumber}`)) return null;
+    const previous = history.filter(s => s.context === ENFORCEMENT_CONTEXT && s.id < row.id).sort((a, b) => b.id - a.id)[0];
+    if (!checkBindsPull(check, api.repository, prNumber)) return null;
+    const start = JSON.parse(check.output.text);
+    if (start.head_sha !== head || start.run !== String(owner.run) || start.previous_status !== (previous?.id ?? null)) return null;
     return { owner: prNumber };
   }
   if (check.status !== "completed" || !checkBindsPull(check, api.repository, prNumber)) return null;
@@ -182,7 +187,7 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   const deferred = deferredReason(summary);
   if (!summary || deferred) {
     if (!ready(pr)) return null;
-  } else if (summary.state !== "success" && interruptedOwner(summary, repoUrl)?.number !== prNumber) return null;
+  } else if (summary.state !== "success" && !interruptedOwner(summary, repoUrl)) return null;
   // The combined-status endpoint omits the publisher. Read the concrete status
   // rows before treating this as a prior authorization from the gate.
   const history = await api.list(`/commits/${head}/statuses`);
@@ -202,7 +207,7 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   let handoffOnly = false;
   const receipt = deferred ? { owner: await deferralOwner(api, current, head, deferred, history, prNumber), retryOnly: true }
     : current.state === "success" ? await passReceipt(api, current, history, repoUrl, prNumber, head)
-      : await interruptedReceipt(api, current, repoUrl, prNumber, head);
+      : await interruptedReceipt(api, current, repoUrl, prNumber, head, history);
   if (!receipt) return null;
   const { owner } = receipt;
   if (owner && owner !== prNumber) {
@@ -256,24 +261,34 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
   const latest = currentGateCheck(await api.listCheckRuns(head), head);
   if (!latest) return null;
   if (latest.id !== check.id) {
-    // Both a hard stop after creation and a handled status-write error
-    // must bind the same prior status, PR and completed protected writer.
+    // Resolve the publisher independently of the PR being scanned.
+    // A closed owner can yield only through recoverSibling, which
+    // verifies the live target quorum and never reuses this PASS.
+    const owner = linkedPull(check);
+    if (!Number.isSafeInteger(owner) || check.conclusion !== "success" ||
+        !checkBindsPull(check, api.repository, owner)) return null;
+    const baseSha = JSON.parse(check.output.text).base_sha;
+    if (!passOutputMatches(check, api.repository, owner, { eligible: true, reasonCode: "PASS", conclusion: "success",
+      headSha: head, baseSha, fingerprint })) return null;
+    // The abandoned attempt may be the old owner's close or the
+    // replacement PR's first write. Do not infer a third PR's identity.
+    const writer = checkBindsPull(latest, api.repository, owner) ? owner : prNumber;
     if (latest.id < check.id || latest.app?.id !== 15368 || latest.app.slug !== "github-actions" ||
-        !checkBindsPull(latest, api.repository, prNumber)) return null;
+        !checkBindsPull(latest, api.repository, writer)) return null;
     const result = JSON.parse(latest.output.text);
     const start = latest.status === "in_progress" ? result : result.lost_start;
     const run = Number(start?.run);
     if (result.head_sha !== head || start?.previous_status !== current.id ||
         !Number.isSafeInteger(run) || run <= 0 || start.run !== String(run)) return null;
     if (latest.status === "in_progress") {
-      if (latest.conclusion !== null || latest.external_id !== `radulator-clinical-gate/v2/pending/${run}/${prNumber}`) return null;
+      if (latest.conclusion !== null || latest.external_id !== `radulator-clinical-gate/v2/pending/${run}/${writer}`) return null;
     } else if (latest.status !== "completed" || latest.conclusion !== "failure" ||
         result.schema !== RECORD_SCHEMA || result.policy_mode !== "active" || result.eligible !== false ||
         !/^[a-f0-9]{40}$/.test(result.base_sha) || result.reason_code !== "EVALUATION_ERROR" ||
         !/^[a-f0-9]{64}$/.test(result.evaluation_fingerprint) ||
-        latest.external_id !== gateReceiptId(prNumber, result.evaluation_fingerprint)) return null;
+        latest.external_id !== gateReceiptId(writer, result.evaluation_fingerprint)) return null;
     if (!await completedWriter(api, run, `${repoUrl}/actions/runs/${run}`)) return null;
-    return { owner: prNumber, retryOnly: true };
+    return { owner, retryOnly: true };
   }
   if (latest.conclusion !== check.conclusion || latest.external_id !== check.external_id ||
       latest.status !== check.status || latest.output?.text !== check.output?.text ||

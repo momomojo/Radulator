@@ -346,7 +346,8 @@ for (const failAt of ["check", "status", "replacement rejected", "ownership unav
 }
 
 const interrupted = { ...started, id: 6, description: started.description + " check 7" };
-const pending = { ...receipt, status: "in_progress", conclusion: null, output: {},
+const pending = { ...receipt, status: "in_progress", conclusion: null,
+  output: { text: JSON.stringify({ pull_request_url: `${repoUrl}/pull/347`, run: "70", previous_status: pass.id, head_sha: head }) },
   external_id: "radulator-clinical-gate/v2/pending/70/347" };
 const unfinished = { open, summary: [interrupted], history: [interrupted, pass, started], check: pending };
 for (const changed of [{ id: 8 }, { head_sha: baseSha }, { app: recoveryApp }, { name: "other" },
