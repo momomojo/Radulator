@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
 import { parse } from "yaml";
+import { assertWriterRevision } from "./independent-review-gate.mjs";
 
 const clinicalJudgeSkill = await readFile(
   new URL("../ops/hermes/radulator/skills/radulator-clinical-judge/SKILL.md", import.meta.url),
@@ -123,6 +125,46 @@ for (const job of [gateJob, handoff]) {
     assert.ok(grant === level || grant === "write", "missing permission for " + scope);
   }
 }
+// Reproduce the migration boundary with the real executables and no
+// credentials. An older queued run may check out the current main.
+assert.deepEqual(gate.on.push.branches, ["main"]);
+assert.equal(gateJob.env.RADULATOR_WRITE_GROUP, gate.concurrency.group);
+assert.equal(gateJob.env.BASE_REF, handoff.with.base_ref);
+assert.match(gateJob.env.BASE_REF, /workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop'/);
+const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+const prior = "82d65322baf7f1cca848ef790601823e9c516a32";
+for (const [job, writer, file] of [
+  ["evaluate", gateJob, "independent-review-gate"],
+  ["merge", merge.jobs.merge, "auto-merge"],
+]) {
+  assert.match(writer.if, /github.ref == 'refs\/heads\/main'/);
+  const context = {
+    PATH: process.env.PATH, HOME: process.env.HOME,
+    GITHUB_ACTIONS: "true", GITHUB_JOB: job, GITHUB_REPOSITORY: "momomojo/Radulator",
+    GITHUB_REF: "refs/heads/main", GITHUB_SHA: revision, GITHUB_WORKFLOW_SHA: revision,
+    GITHUB_WORKFLOW_REF: "momomojo/Radulator/.github/workflows/independent-review-gate.yml@refs/heads/main",
+    RADULATOR_WRITE_GROUP: writer.env.RADULATOR_WRITE_GROUP,
+  };
+  for (const caller of new Set([file, "independent-review-gate", "clinical-authorization-catch-up"])) {
+    assertWriterRevision(job, {
+      ...context, GITHUB_WORKFLOW_REF: `momomojo/Radulator/.github/workflows/${caller}.yml@refs/heads/main`,
+    });
+  }
+  for (const [change, reason] of [
+    [{ GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/develop", GITHUB_SHA: prior, GITHUB_WORKFLOW_SHA: prior,
+      GITHUB_WORKFLOW_REF: context.GITHUB_WORKFLOW_REF.replace("heads/main", "heads/develop"),
+      RADULATOR_WRITE_GROUP: undefined }, /outside the protected workflow queues/],
+    [{ RADULATOR_WRITE_GROUP: undefined }, /outside the protected workflow queues/],
+    [{ GITHUB_WORKFLOW_REF: context.GITHUB_WORKFLOW_REF.replace("independent-review-gate", "unrelated") },
+      /outside the protected workflow queues/],
+    [{ GITHUB_SHA: prior, GITHUB_WORKFLOW_SHA: prior }, /different workflow revision/],
+  ]) {
+    const result = spawnSync(process.execPath, [`scripts/${file}.mjs`], { encoding: "utf8", env: { ...context, ...change } });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, reason, "refuse before constructing a write client");
+  }
+}
+
 const rehearsal = await workflow("../.github/workflows/clinical-authorization-rehearsal.yml");
 const probe = await workflow("../.github/workflows/clinical-authorization-probe.yml");
 for (const file of [rehearsal, probe]) {

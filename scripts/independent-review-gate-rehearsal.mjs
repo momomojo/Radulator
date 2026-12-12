@@ -5,6 +5,9 @@ import {
 } from "./auto-merge-production-lane.mjs";
 
 const { GITHUB_REPOSITORY: repository, GITHUB_TOKEN: token, PR_NUMBER, CATCH_UP_HEAD } = process.env;
+assert.equal(process.env.GITHUB_JOB, "probe");
+assert.match(process.env.GITHUB_WORKFLOW_SHA, /^[a-f0-9]{40}$/);
+console.log("Reusable job identity", process.env.GITHUB_JOB, process.env.GITHUB_WORKFLOW_REF, process.env.GITHUB_WORKFLOW_SHA);
 const [owner, repo] = repository.split("/");
 const get = path => githubRequest(token, path);
 const pr = await get(`/repos/${repository}/pulls/${Number(PR_NUMBER)}`);

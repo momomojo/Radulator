@@ -27,6 +27,8 @@ On 2026-10-03 this happened with the `braces` advisory fix:
 
 ## Recovering an interrupted authorization
 
+Only protected main starts a writer. A develop push reaches the main workflow through the completion of its E2E run. The publisher and merger check the calling workflow, job, queue and immutable workflow SHA against the trusted checkout before using any write API. An old develop push or queued workflow that checks out newer code must stop. Before cutover, confirm older gate and merge jobs have drained. A job that already loaded the old executable cannot acquire a new lock retroactively.
+
 The gate serializes every writer to the shared commit status, including scheduled recovery and signals without a PR association. If GitHub cannot confirm publication, recovery checks that the current start or success still belongs to this run. An interrupted publication blocks release. The scheduled scan verifies the bot, PR, commit and completed workflow before requesting a fresh evaluation. It never treats a failure as approval or retries a delivered clinical or policy denial. Only a newly verified PASS can resume the scheduled merge handoff.
 
 In the [isolated GitHub round trip](https://github.com/momomojo/Radulator/actions/runs/48920640441/job/150458697023), GitHub returned the check URL in `details_url` when supplied the PR URL. The v2 check embeds the PR number in `external_id` and the exact repository and PR URL in its output. The publisher, recovery scanner and merger require both and reject unrelated links. The gate test replays the captured check and status responses through the production validators. Only the non-enforcing names are mapped. The test deliberately ended with its own synthetic approval revoked.

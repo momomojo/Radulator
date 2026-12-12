@@ -2,6 +2,7 @@
 import { fileURLToPath } from "node:url";
 
 import {
+  assertWriterRevision,
   checkBindsPull,
   checkRunsPath,
   configuredPublicKeys,
@@ -126,6 +127,7 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
 }
 
 function defaultApi(env) {
+  assertWriterRevision("merge", env);
   const token = env.GITHUB_TOKEN || "";
   const repository = env.GITHUB_REPOSITORY || "";
   if (!token || !repository.includes("/")) throw new Error("GITHUB_TOKEN and GITHUB_REPOSITORY are required.");

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { appendFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -1162,7 +1163,30 @@ export function catchUpEligible(outcome, expectedHead, dryRun) {
     result.conclusion === "success" && result.reasonCode === "PASS";
 }
 
+// A queued workflow from before rollout can check out a newer main. Do not
+// let an old definition run the new writer outside its concurrency groups.
+// Local reusable workflows share the protected caller's immutable revision.
+export function assertWriterRevision(job, env) {
+  const group = job === "evaluate" ? "radulator-clinical-authorization-publication" : "pages";
+  const callers = ["independent-review-gate", "clinical-authorization-catch-up"];
+  if (job === "merge") callers.push("auto-merge");
+  const expectedRef = (name) => `${env.GITHUB_REPOSITORY}/.github/workflows/${name}.yml@refs/heads/main`;
+  if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_JOB !== job || env.RADULATOR_WRITE_GROUP !== group ||
+      env.GITHUB_REF !== "refs/heads/main" || !callers.some(name => env.GITHUB_WORKFLOW_REF === expectedRef(name)) ||
+      !sha(env.GITHUB_WORKFLOW_SHA) || env.GITHUB_SHA !== env.GITHUB_WORKFLOW_SHA) {
+    throw new Error("Refusing a release write outside the protected workflow queues.");
+  }
+  const checkout = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: new URL("../", import.meta.url), encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME },
+  }).trim();
+  if (checkout !== env.GITHUB_WORKFLOW_SHA) {
+    throw new Error("Refusing a release write from a different workflow revision.");
+  }
+}
+
 async function run() {
+  const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
+  if (!dryRun) assertWriterRevision("evaluate", process.env);
   const token = process.env.GITHUB_TOKEN;
   const repository = process.env.GITHUB_REPOSITORY || "";
   if (!token || !repository.includes("/")) throw new Error("GITHUB_TOKEN and GITHUB_REPOSITORY are required.");
@@ -1171,7 +1195,6 @@ async function run() {
     expectedCiAppId: Number(process.env.RADULATOR_CI_APP_ID || 0),
     publicKeys: configuredPublicKeys(process.env),
   };
-  const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
   const [owner, repo] = repository.split("/");
   const prNumbers = await findPullNumbers(token, owner, repo, process.env);
   const runId = process.env.GITHUB_RUN_ID || "manual";

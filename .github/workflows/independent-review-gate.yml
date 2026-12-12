@@ -15,7 +15,8 @@ on:
     workflows: [E2E Tests, Radulator PR Lifecycle Signal]
     types: [completed]
   push:
-    branches: [develop, main]
+    # Develop pushes are reconciled by their E2E workflow_run on main.
+    branches: [main]
 
 concurrency:
   # A lifecycle run can lack its PR number. A push can cover many PRs, and
@@ -27,7 +28,7 @@ concurrency:
 jobs:
   evaluate:
     if: >-
-      vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' &&
+      github.ref == 'refs/heads/main' && vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' &&
       ((github.event_name == 'schedule' && inputs.catch_up_pr > 0 && inputs.catch_up_head != '') ||
         (!inputs.catch_up_pr && !inputs.catch_up_head &&
           (github.event_name == 'issue_comment' || github.event_name == 'push' || github.event_name == 'workflow_run'))) &&
@@ -50,11 +51,12 @@ jobs:
       actions: read
       deployments: read
     env:
+      RADULATOR_WRITE_GROUP: radulator-clinical-authorization-publication
       GITHUB_TOKEN: ${{ github.token }}
       RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
       RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
       RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
-      BASE_REF: ${{ github.event_name == 'push' && github.ref_name || '' }}
+      BASE_REF: ${{ github.event_name == 'push' && github.ref_name || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop' && 'develop') || '' }}
       CHECK_SUITE_HEAD_SHA: ${{ github.event.workflow_run.path == '.github/workflows/e2e-tests.yml' && github.event.workflow_run.head_sha || '' }}
     steps:
       - name: Checkout trusted gate implementation
@@ -96,5 +98,5 @@ jobs:
     with:
       pr_number: ${{ fromJSON(needs.evaluate.outputs.pr_number) }}
       catch_up_head: ${{ inputs.catch_up_head || '' }}
-      base_ref: ${{ github.event_name == 'push' && github.ref_name || '' }}
+      base_ref: ${{ github.event_name == 'push' && github.ref_name || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop' && 'develop') || '' }}
       check_suite_head_sha: ${{ github.event.workflow_run.path == '.github/workflows/e2e-tests.yml' && github.event.workflow_run.head_sha || '' }}

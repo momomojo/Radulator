@@ -54,7 +54,9 @@ jobs:
       group: pages
       queue: max
       cancel-in-progress: false
-    if: github.event_name != 'check_run' || github.event.check_run.name == 'Radulator Clinical Release Gate (exact head)'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'check_run' || github.event.check_run.name == 'Radulator Clinical Release Gate (exact head)')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
