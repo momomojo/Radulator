@@ -2,7 +2,13 @@ name: Approval-Bound Automatic Merge
 
 on:
   workflow_call:
+    outputs:
+      proven_sha:
+        value: ${{ jobs.merge.outputs.proven_sha }}
     inputs:
+      guard_only:
+        type: boolean
+        default: false
       pr_number:
         required: false
         default: 0
@@ -48,6 +54,8 @@ concurrency:
 
 jobs:
   merge:
+    outputs:
+      proven_sha: ${{ steps.guard.outputs.proven_sha }}
     # Serialize with every Pages write, including rollback deployments.
     # Acquire before the checkout and retain through the protected merge.
     concurrency:
@@ -61,7 +69,7 @@ jobs:
     timeout-minutes: 5
     env:
       RADULATOR_WRITE_GROUP: pages
-      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ !inputs.guard_only && github.token || '' }}
       RADULATOR_AUTO_MERGE_ENABLED: ${{ vars.RADULATOR_AUTO_MERGE_ENABLED }}
       RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
       RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
@@ -75,7 +83,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.guard_only && 2 || 1 }}
           ref: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
 
+      - name: Verify the scheduled merge guard without release writes
+        if: inputs.guard_only
+        id: guard
+        run: node scripts/independent-review-gate-writer-proof.mjs merge
+
       - name: Re-evaluate and merge exact authorized head
+        if: ${{ !inputs.guard_only }}
         run: node scripts/auto-merge.mjs

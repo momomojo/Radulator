@@ -23,6 +23,24 @@ env:
   RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
 
 jobs:
+  # GitHub schedules only on the default branch. Exercise the two real
+  # reusable jobs first, without invoking a publication or merge command.
+  prove:
+    if: vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true'
+    permissions:
+      contents: write
+      actions: read
+      deployments: read
+      issues: read
+      pull-requests: write
+      checks: write
+      statuses: write
+    uses: ./.github/workflows/independent-review-gate.yml
+    with:
+      guard_only: true
+      catch_up_pr: 0
+      catch_up_head: ${{ github.sha }}
+
   discover:
     if: vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -42,8 +60,8 @@ jobs:
         run: node scripts/independent-review-gate-catch-up.mjs
 
   reconcile:
-    needs: discover
-    if: needs.discover.outputs.targets != '[]'
+    needs: [prove, discover]
+    if: needs.prove.outputs.proven_sha == github.sha && needs.discover.outputs.targets != '[]'
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -65,10 +83,12 @@ jobs:
       catch_up_head: ${{ matrix.target.head }}
 
   retry:
-    needs: [discover, reconcile]
-    if: always() && needs.discover.outputs.incomplete == 'true'
+    needs: [prove, discover, reconcile]
+    if: >-
+      always() && vars.RADULATOR_CLINICAL_GATE_ENABLED == 'true' &&
+      (needs.discover.outputs.incomplete == 'true' || needs.prove.outputs.proven_sha != github.sha)
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - name: Report discovery errors after processing the other targets
+      - name: Report an incomplete scan or missing protected revision proof
         run: exit 1
