@@ -53,7 +53,7 @@ function linkedPull(check) {
 
 // A commit status is shared, but its authorization always belongs to
 // one PR. Never hand a sibling's receipt to the merger.
-async function recoverSibling(api, pr, owner, head, history, repoUrl) {
+async function recoverSibling(api, pr, owner, head) {
   if (!ready(pr)) return false;
   const closedOwner = async () => {
     const previous = await api.get(`/pulls/${owner}`);
@@ -62,8 +62,8 @@ async function recoverSibling(api, pr, owner, head, history, repoUrl) {
       previous.head.sha === head;
   };
   if (!await closedOwner()) return false;
-  const seen = history.some(row => actionsStatus(row) && interruptedOwner(row, repoUrl)?.number === pr.number);
-  if (!seen) return true; // Missed first evaluation. No authorization is inferred.
+  // A missed close signal can leave a pre-close wait on this SHA. Require
+  // this PR's own complete quorum even if it has never published before.
   const state = await api.loadState(pr.number);
   if (state.pr.number !== pr.number || state.pr.repositoryId !== api.repositoryId ||
       state.pr.headSha !== head || state.pr.baseSha !== pr.base.sha || state.pr.baseRef !== pr.base.ref) return false;
@@ -166,8 +166,7 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   const receipt = current.state === "success" ? await passReceipt(api, current, history, repoUrl, prNumber, head) : null;
   const owner = deferred ? await deferralOwner(api, current, head, deferred, history, prNumber) : receipt?.owner;
   if (owner && owner !== prNumber) {
-    if ((deferred && deferred !== "PR_NOT_OPEN_READY") ||
-        !await recoverSibling(api, pr, owner, head, history, repoUrl)) return null;
+    if (!await recoverSibling(api, pr, owner, head)) return null;
   } else if (deferred) {
     if (owner !== prNumber) return null;
     const state = await api.loadState(prNumber);

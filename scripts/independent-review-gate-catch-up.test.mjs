@@ -140,13 +140,20 @@ for (const next of [fingerprint, "c".repeat(64)]) {
 // for #347 before it closed. Only a fresh evaluation of #348 can publish.
 for (const [state, conclusion, reason] of [
   ["success", "success", "PASS"], ["pending", "neutral", "PR_NOT_OPEN_READY"], ["failure", "failure", "PR_NOT_OPEN_READY"],
+  ["pending", "neutral", "MISSING_JUDGE_ROLE"], ["pending", "neutral", "CI_NOT_EXACT_SUCCESS"],
+  ["failure", "failure", "CONCURRENT_STATE_CHANGE"],
 ]) {
   const row = { ...pass, state, description: `${reason} ${fingerprint}` };
   const check = { ...receipt, conclusion, output: { text: JSON.stringify({
     ...JSON.parse(receipt.output.text), reason_code: reason,
     evaluation_fingerprint: fingerprint, eligible: state === "success",
   }) } };
-  const sibling = { open: [{ number: 348 }], summary: [row], history: [row, started], check };
+  const sibling = { open: [{ number: 348 }], issues: [{ number: 347, pull_request: {} }],
+    summary: [row], history: [row, started], check, fresh: freshPass };
+  const denial = { ...freshPass, eligible: false, reasonCode: "NEEDS_FIX", conclusion: "failure" };
+  // A closed owner's previous PASS may still need independent revocation.
+  assert.deepEqual((await discoverCatchUp(fixture({ ...sibling, fresh: denial }), now)).targets,
+    state === "success" ? [{ number: 347, head }] : []);
   assert.deepEqual((await discoverCatchUp(fixture(sibling), now)).targets, [{ number: 348, head }]);
   let evaluations = 0;
   const recover = changes => reconcileScheduled(fixture({ ...sibling, ...changes }), 348, head, () => {
@@ -154,6 +161,16 @@ for (const [state, conclusion, reason] of [
     return "fresh evaluation for #348";
   });
   assert.equal(await recover({}), "fresh evaluation for #348");
+  assert.equal(await recover({ fresh: denial }), null);
+  const reopened = fixture(sibling);
+  const get = reopened.get;
+  let reads = 0;
+  reopened.get = async path => {
+    const result = await get(path);
+    if (path === "/pulls/347" && ++reads === 2) result.state = "open";
+    return result;
+  };
+  assert.equal(await reconcileScheduled(reopened, 348, head, () => assert.fail("owner reopened")), null);
   for (const previous of [{ state: "open" }, { head: { sha: "d".repeat(40), repo: { id: 10 } } },
     { head: { sha: head, repo: { id: 99 } } }, { base: { repo: { id: 99 } } }, { number: 349 }]) {
     assert.equal(await recover({ overrides: { 347: previous } }), null, "an unrelated or reopened owner cannot yield");

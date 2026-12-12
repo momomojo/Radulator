@@ -1712,22 +1712,25 @@ async function recoverySequence(scenario, current, restored, initialReason) {
   assert.deepEqual(await retry(), { handoffOnly: true });
   assert.equal(history.length, writes);
 
-  if (scenario === "missing signature") {
-    // A closed sibling publishes after our signed PASS. No new event
-    // arrives for this PR. Re-evaluate and write a distinct bound check.
+  if (scenario !== "missing signature") return;
+  // Close with and without a delivered lifecycle signal. Neither receipt
+  // belongs to the still-open PR even though its signed state is unchanged.
+  for (const state of ["closed", "open"]) {
     const oldId = check.id;
-    const closed = evaluateGate({ ...current, pr: { ...pr, number: 101, state: "closed" } });
+    const closed = evaluateGate(gateFixture({ pr: { number: 101, state }, reviews: [] }));
+    assert.equal(closed.reasonCode, state === "closed" ? "PR_NOT_OPEN_READY" : "MISSING_JUDGE_ROLE");
+    const start = history.length;
     const retiredUrl = `https://github.com/${REPOSITORY}/runs/900`;
     check = { ...check, id: 900, html_url: retiredUrl, details_url: retiredUrl,
       ...checkCompletionPayload(closed, 101, REPOSITORY) };
-    history.unshift({ ...independentGate.authorizationStatusPayload(closed, check), id: writes + 1, creator: actor });
+    history.unshift({ ...independentGate.authorizationStatusPayload(closed, check), id: start + 1, creator: actor });
     run++;
     current = { ...restored, reviews: restored.reviews.slice(0, 1) };
     assert.equal(await retry(), null, "a stale approval is not reused");
     current = restored;
     const replacement = await retry();
     assert.equal(independentGate.catchUpEligible(replacement, HEAD, false), true);
-    assert.equal(history.length, writes + 3);
+    assert.equal(history.length, start + 3);
     assert.notEqual(check.id, oldId);
     assert.equal(independentGate.passOutputMatches(check, REPOSITORY, pr.number, replacement.result), true);
     assert.equal(history[0].target_url, check.html_url);
