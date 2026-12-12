@@ -39,10 +39,14 @@ export const LABEL_REMEDIATION = "release-remediation";
 export const LABEL_URGENT = "release-urgent";
 export const LABEL_FULL_REVIEW = "promotion-full-review";
 
+// GitHub's unpaginated compare response lists at most 250 commits. Require a complete comparison
+// and read every immutable parent list within that independent limit, including for full review.
+const MAX_ANCESTRY_COMMITS = 250;
+
 // Batch limits are code constants: they change only through a judged release-control PR.
 // maxPrs (N) counts non-remediation PRs; maxHighRiskClinical (M) counts non-remediation high-tier
 // PRs with a CLINICAL_* reason code. N starts at 2 for the live test plan and is raised later.
-// maxChainCommits bounds the loader's API use (at most seven requests per ordinary commit).
+// maxChainCommits bounds batch PR hydration, excluding the two history-only alignment commits.
 // maxAgeHours bounds the batch's age: its oldest constituent merged at most maxAgeHours before its newest. Both
 // times are GitHub's merged_at, already verified for every entry, so the bound is deterministic and needs no clock
 // (wall-clock time differs between judges and gate runs, and the promotion head's commit date is an unsigned value
@@ -818,8 +822,8 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
         (identity.S0 === identity.D) !== (aheadBy === 0) || (identity.S0 === identity.M) !== (behindBy === 0)) {
       fail("CHAIN_EVIDENCE_UNAVAILABLE", "The main...develop comparison does not bind its exact range and merge base.");
     }
-    if (aheadBy > policy.maxChainCommits || commits.length !== aheadBy) {
-      fail("CHAIN_TOO_LARGE", `Develop is ${aheadBy} commits ahead; the chain proof covers at most ${policy.maxChainCommits} listed commits.`);
+    if (aheadBy > MAX_ANCESTRY_COMMITS || commits.length !== aheadBy) {
+      fail("CHAIN_TOO_LARGE", `Ancestry requires all ${aheadBy} commits in a complete comparison (limit ${MAX_ANCESTRY_COMMITS}).`);
     }
     // 2. Establish the entire ancestry before processing ordinary squash attestations. A failure on
     // an earlier PR must not mask a gap or an unverified alignment farther along the range.
@@ -830,8 +834,12 @@ export function verifyPromotionChain({ facts, publicKeys, policy = BATCH_POLICY 
     }
     topologyVerified = true;
     if (!commits.length) fail("NOTHING_TO_RELEASE", "Develop has no commits that main lacks.");
+    const prefix = alignment ? 2 : 0;
+    if (aheadBy - prefix > policy.maxChainCommits) {
+      fail("CHAIN_TOO_LARGE", `Verified ancestry exceeds the batch limit of ${policy.maxChainCommits} content commits. Full review required.`);
+    }
     // 3. Verify each ordinary squash.
-    for (let index = alignment ? 2 : 0; index < commits.length; index += 1) {
+    for (let index = prefix; index < commits.length; index += 1) {
       const commit = commits[index];
       entries.push(verifyCommit({ commit, index, parentSha: commit.parents[0].sha, facts, publicKeys, policy, repository: identity.repository }));
     }
@@ -1144,7 +1152,7 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
   facts.range = pickCompare(await api.request(`${root}/compare/${mainSha}...${facts.developSha}`), { commits: true });
   const aheadBy = facts.range.ahead_by;
   const mergeBase = facts.range.merge_base_commit.sha;
-  if (!Number.isSafeInteger(aheadBy) || aheadBy <= 0 || aheadBy > maxChainCommits ||
+  if (!Number.isSafeInteger(aheadBy) || aheadBy <= 0 || aheadBy > MAX_ANCESTRY_COMMITS ||
     facts.range.commits?.length !== aheadBy || !sha(mergeBase)) {
     return facts;
   }
@@ -1162,7 +1170,8 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
   // Sequential per commit: bounded bursts keep the workflow token clear of secondary rate limits.
   // Each PR's diff is compared from the commit's first parent. A failed read is recorded as a
   // fact so the verifier reports the first failing step.
-  if (facts.range.commits.some((commit) => commit.parents.length > 1)) {
+  const hasMerge = facts.range.commits.some((commit) => commit.parents.length > 1);
+  if (hasMerge) {
     try {
       const production = await api.request(`${root}/git/commits/${mergeBase}`);
       facts.alignmentMain = { sha: production?.sha, tree: { sha: production?.tree?.sha } };
@@ -1170,7 +1179,12 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
       // Missing production-tree evidence fails verification of the alignment prefix.
     }
   }
-  for (const commit of facts.range.commits) {
+  // Even outside the batch budget the alignment receipt is mandatory.
+  // Only the ordinary content PRs can fall back to full promotion review.
+  const prefix = hasMerge ? 2 : 0;
+  const fullOnly = aheadBy - prefix > maxChainCommits;
+  const reviews = fullOnly ? facts.range.commits.slice(0, prefix) : facts.range.commits;
+  for (const commit of reviews) {
     const match = CONTROLLER_MERGE_TITLE.exec(firstLine(commit.commit.message));
     const parents = commit.parents.map((parent) => parent.sha);
     if (!match || !sha(commit.sha) || ![1, 2].includes(parents.length) || !sha(parents[0])) continue;
@@ -1180,7 +1194,7 @@ async function loadFacts(api, { repository, mainSha, developSha, promotionHeadSh
       facts.commits[commit.sha] = { error: `${error?.message || error}`.slice(0, 300) };
     }
   }
-  if (promotionHeadSha) {
+  if (promotionHeadSha && !fullOnly) {
     try {
       const [promotionCompare, mainDriftCompare] = await Promise.all([
         api.request(`${root}/compare/${mainSha}...${promotionHeadSha}`),

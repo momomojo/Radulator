@@ -1109,7 +1109,7 @@ function alignmentWorld({ hotfix = false } = {}) {
   }
 }
 
-function evaluateAlignmentPromotion(fixture, promotionChain, labels = ["ready-for-gate"]) {
+function evaluateAlignmentPromotion(fixture, promotionChain, labels = ["ready-for-gate"], reviewers = [PRIMARY, VERIFICATION]) {
   const pr = {
     repositoryId: REPO_ID,
     repositoryFullName: REPO,
@@ -1130,22 +1130,47 @@ function evaluateAlignmentPromotion(fixture, promotionChain, labels = ["ready-fo
   const evidence = requiredCi.map((name) => ({
     name, head_sha: pr.headSha, conclusion: "success", completed_at: "2026-09-30T10:01:00Z",
   }));
-  const record = signedRecord(PRIMARY, {
+  const reviews = reviewers.map((key, index) => carrier(signedRecord(key, {
     repositoryId: REPO_ID, pr: pr.number, baseSha: pr.baseSha, headSha: pr.headSha,
     stateEpoch: { event_id: pr.stateEpoch.eventId, event_created_at: pr.stateEpoch.eventCreatedAt },
     labelsSha256: pr.labelsDigest, risk: classifyRisk(fixture.files, pr), ci: evidence, reviewedAt: "2026-09-30T10:02:00Z",
-  }, { base_ref: "main", review: promotionReviewBinding(promotionChain, labels) });
+  }, { base_ref: "main", review: promotionReviewBinding(promotionChain, labels) }), 9031 + index));
   return gate.evaluateGate({
     pr, requiredCi, ci: { ok: true, evidence }, files: fixture.files,
-    reviews: [carrier(record, 9031)], publicKeys: PUBLIC_KEYS, promotionChain,
+    reviews, publicKeys: PUBLIC_KEYS, promotionChain,
   });
+}
+
+// A complete linear history beyond the batch budget still admits fresh full
+// review. Omitted parents must still fail, including with the escape label.
+{
+  const entries = Array.from({ length: BATCH_POLICY.maxChainCommits + 1 }, (_, i) => entrySpec(600 + i));
+  const files = entries.at(-1).files;
+  const fixture = { ...world({ entries, developFiles: files, promotionFiles: files, mainDriftFiles: [] }), files };
+  const { chain, api } = await run(fixture);
+  assert.equal(chain.reasonCode, "CHAIN_TOO_LARGE");
+  assert.equal(chain.topologyVerified, true, chain.summary);
+  assert.equal(promotionReviewMode(chain, [], { batchReview: "on" }), "full");
+  assert.equal(api.calls.some(path => path.includes("/pulls/")), false, "do not hydrate an oversized batch");
+  const broken = await run(fixture, { mutate(responses) {
+    delete responses[`${ROOT}/git/commits/${fixture.heads[600].squash}`];
+  } });
+  for (const labels of [["ready-for-gate"], ["ready-for-gate", "promotion-full-review"]]) {
+    const result = evaluateAlignmentPromotion(fixture, chain, labels);
+    assert.equal(result.promotionChain.enforcement, "report");
+    assert.equal(result.reasonCode, "PASS", result.summary);
+    assert.equal(evaluateAlignmentPromotion(fixture, chain, labels, [PRIMARY]).eligible, false);
+    assert.equal(evaluateAlignmentPromotion(fixture, broken.chain, labels).reasonCode, "CHAIN_ALIGNMENT_UNVERIFIED");
+  }
 }
 
 for (const hotfix of [false, true]) {
   const fixture = alignmentWorld({ hotfix });
-  const { chain } = await run(fixture);
+  // One real feature sits exactly at the budget. The alignment consumes no slots.
+  const { chain } = await run(fixture, { policy: { ...BATCH_POLICY, maxChainCommits: 1 } });
   assert.equal(chain.reasonCode, "CHAIN_VERIFIED", chain.summary);
   assert.equal(chain.topologyVerified, true);
+  assert.equal(evaluateAlignmentPromotion(fixture, chain, ["ready-for-gate", "promotion-full-review"]).reasonCode, "PASS");
   assert.deepEqual(chain.entries.map((entry) => entry.pr), [902], "only the feature counts toward batch limits");
   assert.equal(chain.counts.commits, 3);
   assert.equal(chain.S0, fixture.alignment.main);
@@ -1176,6 +1201,28 @@ for (const hotfix of [false, true]) {
   const prPath = `${ROOT}/pulls/${alignment.pr}`;
   const commentsPath = `${ROOT}/issues/${alignment.pr}/comments`;
   const rangePath = `${ROOT}/compare/${fixture.M}...${fixture.D}`;
+  // Even when feature hydration is skipped on size, the signed alignment
+  // must still be loaded and verified before a full review can clear it.
+  for (const signed of [true, false]) {
+    const { chain } = await run(fixture, {
+      policy: { ...BATCH_POLICY, maxChainCommits: 1 },
+      mutate(responses) {
+        const range = responses[rangePath];
+        const previous = range.commits[2];
+        const extra = { sha: hex("extra"), parents: previous.parents };
+        previous.parents = [{ sha: extra.sha }];
+        responses[`${ROOT}/git/commits/${extra.sha}`] = extra;
+        responses[`${ROOT}/git/commits/${previous.sha}`].parents = previous.parents;
+        range.commits.splice(2, 0, extra);
+        range.total_commits = range.ahead_by = range.commits.length;
+        if (!signed) responses[commentsPath].pop();
+      },
+    });
+    assert.equal(chain.reasonCode, signed ? "CHAIN_TOO_LARGE" : "CHAIN_ALIGNMENT_UNVERIFIED");
+    assert.equal(chain.topologyVerified, signed);
+    const result = evaluateAlignmentPromotion(fixture, chain, ["ready-for-gate", "promotion-full-review"]);
+    assert.equal(result.eligible, signed, result.summary);
+  }
   function resignAlignment(responses, update) {
     for (const [index, key] of [[0, PRIMARY], [1, VERIFICATION]]) {
       resignComment(responses, alignment.pr, index, key, update(attestedRecord(responses, alignment.pr, index)));
