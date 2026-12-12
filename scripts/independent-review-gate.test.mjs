@@ -535,7 +535,7 @@ for (const authorized of [true, false]) {
   // with the same two test keys, CI jobs and deployed tree throughout.
   const blocked = carrier(signedRecord(VERIFICATION, exact, { verdict: "NEEDS_FIX",
     clinical_analysis: "A clinical correction is required.", reviewed_at: "2026-08-23T20:02:00Z" }), 814);
-  for (const scenario of ["missing signature", "wait readback", "lost denial", "denial readback", "clinical denial"]) {
+  for (const scenario of ["missing signature", "wait readback", "lost denial", "denial readback", "clinical denial", "legacy wait"]) {
     const transient = scenario.includes("denial") && scenario !== "clinical denial";
     const initial = { ...base, alignment: transient ? null : proof,
       reviews: transient ? reviews : scenario === "clinical denial" ? [reviews[0], blocked] : [reviews[0]] };
@@ -1649,6 +1649,12 @@ async function recoverySequence(scenario, current, restored, initialReason) {
   if (scenario.endsWith("readback") || scenario === "lost denial") assert.ok(first.error);
   assert.equal(JSON.parse(check.output.text).reason_code, initialReason);
   const retry = () => reconcileScheduled(scheduled, pr.number, HEAD, publish);
+  if (scenario === "legacy wait") {
+    const text = JSON.parse(check.output.text);
+    delete text.pull_request_url;
+    check.external_id = `radulator-clinical-gate/v1/${text.evaluation_fingerprint}`;
+    check.output.text = JSON.stringify(text);
+  }
   const count = history.length;
   run++;
   if (scenario !== "lost denial") {
@@ -1662,8 +1668,19 @@ async function recoverySequence(scenario, current, restored, initialReason) {
     assert.equal(await retry(), null, "the scanner never rearms an authenticated denial");
     return;
   }
+  if (scenario === "legacy wait") {
+    history.push({ ...history[1], id: 0, description: history[1].description.replace("#99", "#101") });
+    assert.equal(await retry(), null, "ambiguous legacy ownership must not wake a writer");
+    history.pop();
+    const pending = history[0];
+    history[0] = { ...pending, state: "failure", description: pending.description.replace("MISSING_JUDGE_ROLE", "NEEDS_FIX") };
+    assert.equal(await retry(), null, "a terminal denial is not a legacy wait");
+    history[0] = pending;
+  }
   const recovered = await retry();
   assert.equal(independentGate.catchUpEligible(recovered, HEAD, false), true);
+  assert.equal(independentGate.passOutputMatches(check, REPOSITORY, pr.number, recovered.result), true);
+  assert.equal(history[0].target_url, check.html_url);
   assert.equal(history[0].state, "success");
   assert.equal(check.conclusion, "success");
   const writes = history.length;

@@ -75,22 +75,46 @@ async function recoverSibling(api, pr, owner, head, history, repoUrl) {
     target.head.sha === head && target.base.ref === pr.base.ref && target.base.sha === pr.base.sha && await closedOwner();
 }
 
-async function deferralOwner(api, row, head, reason) {
+function legacyOwners(history, repoUrl) {
+  const owners = new Set();
+  for (const item of history) {
+    const owner = interruptedOwner(item, repoUrl);
+    if (owner && actionsStatus(item)) owners.add(owner.number);
+  }
+  return owners;
+}
+
+async function deferralOwner(api, row, head, reason, history, prNumber) {
   if (!reason || deferredReason(row) !== reason) return false;
   const fp = row.description.split(" ")[1];
   const id = /\/runs\/([1-9]\d*)$/.exec(row.target_url)?.[1];
   if (!id || !actionsStatus(row) ||
       row.target_url !== `https://github.com/${api.repository}/runs/${id}`) return false;
   const check = await api.get(`/check-runs/${id}`);
+  if (check.id !== Number(id) || check.html_url !== row.target_url || check.name !== REQUIRED_CONTEXT ||
+      check.head_sha !== head || check.app?.id !== 15368 || check.app.slug !== "github-actions" ||
+      check.status !== "completed" || check.conclusion !== (row.state === "pending" ? "neutral" : "failure")) return false;
+  let result;
+  try { result = JSON.parse(check.output.text); } catch { return false; }
+  if (result?.schema !== RECORD_SCHEMA || result.policy_mode !== "active" || !/^[a-f0-9]{40}$/.test(result.base_sha) ||
+      result.head_sha !== head || result.reason_code !== reason ||
+      result.evaluation_fingerprint !== fp || result.eligible !== false) return false;
+  if (check.external_id === `radulator-clinical-gate/v1/${fp}`) {
+    // A legacy neutral wait is a wake-up hint only. Match its actual
+    // preceding bot run and reject ambiguous or cross-PR histories.
+    if (row.state !== "pending" || "pull_request_url" in result ||
+        (check.details_url != null && check.details_url !== check.html_url)) return false;
+    const repoUrl = `https://github.com/${api.repository}`;
+    const owners = legacyOwners(history, repoUrl);
+    const start = history.filter(s => s.context === ENFORCEMENT_CONTEXT && s.id < row.id).sort((a, b) => b.id - a.id)[0];
+    const owner = start && interruptedOwner(start, repoUrl);
+    if (owners.size !== 1 || !owners.has(prNumber) || owner?.number !== prNumber ||
+        start.state !== "pending" || !actionsStatus(start) || !await completedWriter(api, owner.run, start.target_url)) return false;
+    return prNumber;
+  }
   const number = linkedPull(check);
-  if (!Number.isSafeInteger(number) || check.id !== Number(id) || check.name !== REQUIRED_CONTEXT || check.head_sha !== head ||
-      check.app?.id !== 15368 || check.app.slug !== "github-actions" ||
-      check.status !== "completed" || check.conclusion !== (row.state === "pending" ? "neutral" : "failure") ||
-      check.external_id !== gateReceiptId(number, fp) || !checkBindsPull(check, api.repository, number)) return false;
-  const result = JSON.parse(check.output.text);
-  return result.schema === RECORD_SCHEMA && result.policy_mode === "active" && /^[a-f0-9]{40}$/.test(result.base_sha) &&
-    result.head_sha === head && result.reason_code === reason &&
-    result.evaluation_fingerprint === fp && result.eligible === false && number;
+  return Number.isSafeInteger(number) && check.external_id === gateReceiptId(number, fp) &&
+    checkBindsPull(check, api.repository, number) && number;
 }
 
 export async function stalePass(api, prNumber, expectedHead = null) {
@@ -138,7 +162,7 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
       current.creator.login && current.creator.login !== "github-actions[bot]") return null;
   let handoffOnly = false;
   const receipt = current.state === "success" ? await passReceipt(api, current, history, repoUrl, prNumber, head) : null;
-  const owner = deferred ? await deferralOwner(api, current, head, deferred) : receipt?.owner;
+  const owner = deferred ? await deferralOwner(api, current, head, deferred, history, prNumber) : receipt?.owner;
   if (owner && owner !== prNumber) {
     if ((deferred && deferred !== "PR_NOT_OPEN_READY") ||
         !await recoverSibling(api, pr, owner, head, history, repoUrl)) return null;
@@ -208,11 +232,7 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
   // attribution. A damaged v2 link must never fall back to a sibling PR.
   if (check.external_id === `radulator-clinical-gate/v1/${fingerprint}`) {
     if (check.details_url != null && check.details_url !== check.html_url) throw new Error("Unexpected legacy PR link.");
-    const owners = new Set();
-    for (const item of history) {
-      const owner = interruptedOwner(item, repoUrl);
-      if (owner && actionsStatus(item)) owners.add(owner.number);
-    }
+    const owners = legacyOwners(history, repoUrl);
     if (owners.size !== 1) throw new Error(`Legacy PASS has no unique originating PR on ${head}.`);
     if (!owners.has(prNumber)) return null;
   } else {
