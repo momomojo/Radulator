@@ -2,6 +2,7 @@
 import { fileURLToPath } from "node:url";
 
 import {
+  checkBindsPull,
   checkRunsPath,
   configuredPublicKeys,
   ENFORCEMENT_CONTEXT,
@@ -87,7 +88,7 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
   if (current.status !== "completed" || current.conclusion !== "success") {
     return blocked("GATE_CHECK_NOT_SUCCESS", "Current exact-head gate check is not a completed success.");
   }
-  if (current.details_url !== `https://github.com/${pr.repositoryFullName}/pull/${pr.number}` ||
+  if (!checkBindsPull(current, pr.repositoryFullName, pr.number) ||
       current.external_id !== gateReceiptId(pr.number, gateResult.fingerprint)) {
     return blocked("GATE_CHECK_FINGERPRINT_MISMATCH", "Published check does not match the PR and fresh gate evaluation fingerprint.");
   }

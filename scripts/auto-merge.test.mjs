@@ -46,17 +46,20 @@ function gateFixture(overrides = {}) {
 }
 
 function checkFixture(overrides = {}) {
+  const id = overrides.id ?? 5001;
+  const url = `https://github.com/momomojo/Radulator/runs/${id}`;
   return {
-    id: 5001,
+    id,
     name: REQUIRED_CONTEXT,
     head_sha: HEAD,
     app: { id: ACTIONS_APP_ID, slug: "github-actions" },
     status: "completed",
     conclusion: "success",
     completed_at: "2026-08-23T20:10:00Z",
-    details_url: "https://github.com/momomojo/Radulator/pull/123",
+    details_url: url,
+    output: { text: JSON.stringify({ pull_request_url: "https://github.com/momomojo/Radulator/pull/123" }) },
     external_id: `radulator-clinical-gate/v2/123/${FINGERPRINT}`,
-    html_url: "https://github.com/momomojo/Radulator/runs/5001",
+    html_url: url,
     ...overrides,
   };
 }
@@ -345,7 +348,9 @@ assert.equal(evaluateAutoMerge(decisionFixture({
   const newerFailure = checkFixture({ id: 5002, conclusion: "failure", completed_at: "2026-08-23T20:11:00Z" });
   assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns: [olderSuccess, newerFailure] })).reasonCode, "GATE_CHECK_NOT_SUCCESS");
   const newestSuccess = checkFixture({ id: 5003, completed_at: "2026-08-23T20:12:00Z" });
-  assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns: [newerFailure, newestSuccess] })).ok, true);
+  assert.equal(evaluateAutoMerge(decisionFixture({
+    checkRuns: [newerFailure, newestSuccess], commitStatuses: [statusFixture({ target_url: newestSuccess.html_url })],
+  })).ok, true);
 }
 
 {

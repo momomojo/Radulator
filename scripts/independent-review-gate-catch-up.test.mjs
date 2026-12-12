@@ -24,6 +24,7 @@ const receipt = {
   id: 7, html_url: pass.target_url, details_url: `${repoUrl}/pull/347`, app: { id: 15368, slug: "github-actions" },
   name: REQUIRED_CONTEXT, head_sha: head, status: "completed", conclusion: "success",
   external_id: `radulator-clinical-gate/v2/347/${fingerprint}`,
+  output: { text: JSON.stringify({ pull_request_url: `${repoUrl}/pull/347` }) },
 };
 const previous = {
   id: 101, run_attempt: 1,
@@ -58,6 +59,7 @@ function fixture(options = {}) {
       assert.equal(route, "/check-runs/7");
       return { ...receipt, ...(options.bindCurrent ? {
         details_url: `${repoUrl}/pull/${currentPr}`, external_id: `radulator-clinical-gate/v2/${currentPr}/${fingerprint}`,
+        output: { text: JSON.stringify({ pull_request_url: `${repoUrl}/pull/${currentPr}` }) },
       } : {}), ...options.check };
     },
     async list(route, key) {
@@ -100,7 +102,11 @@ assert.equal(await stalePass(fixture({ check: { ...legacy, details_url: pass.tar
 assert.equal(await stalePass(fixture({ check: legacy }), 342), null);
 await assert.rejects(stalePass(fixture({ check: legacy, history: shared }), 347), /unique/);
 await assert.rejects(stalePass(fixture({ check: legacy, history: [pass] }), 347), /unique/);
-for (const details_url of [null, pass.target_url, `${repoUrl}/pull/348`, "https://github.com/other/repo/pull/347"]) {
+assert.equal(await stalePass(fixture({ check: { details_url: pass.target_url }, history: shared }), 347), head);
+for (const output of [null, { text: "{}" }, { text: JSON.stringify({ pull_request_url: `${repoUrl}/pull/348` }) }]) {
+  await assert.rejects(stalePass(fixture({ check: { details_url: pass.target_url, output }, history: shared }), 347), /PR link/);
+}
+for (const details_url of [null, `${repoUrl}/pull/348`, "https://github.com/other/repo/pull/347"]) {
   for (const number of [347, 348]) {
     await assert.rejects(stalePass(fixture({ check: { details_url }, history: shared }), number), /PR link/);
   }

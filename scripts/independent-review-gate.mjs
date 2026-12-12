@@ -832,7 +832,21 @@ export function gateReceiptId(prNumber, fingerprint) {
   return `radulator-clinical-gate/v2/${prNumber}/${fingerprint}`;
 }
 
-export function checkCompletionPayload(result, prNumber) {
+// GitHub Actions can replace the supplied details_url with the check's
+// own URL. Bind the PR in two independently read fields instead. An unknown
+// link (including a different PR on the same commit) is never acceptable.
+export function checkBindsPull(check, repository, prNumber) {
+  const prUrl = `https://github.com/${repository}/pull/${prNumber}`;
+  if (check.html_url !== `https://github.com/${repository}/runs/${check.id}` ||
+      (check.details_url !== prUrl && check.details_url !== check.html_url)) return false;
+  try {
+    return JSON.parse(check.output.text).pull_request_url === prUrl;
+  } catch {
+    return false;
+  }
+}
+
+export function checkCompletionPayload(result, prNumber, repository) {
   return {
     name: REQUIRED_CONTEXT,
     status: "completed",
@@ -850,6 +864,7 @@ export function checkCompletionPayload(result, prNumber) {
       text: JSON.stringify({
         schema: RECORD_SCHEMA,
         policy_mode: "active",
+        pull_request_url: `https://github.com/${repository}/pull/${prNumber}`,
         reason_code: result.reasonCode,
         eligible: result.eligible,
         head_sha: result.headSha,
@@ -891,7 +906,11 @@ async function readAfterPublication(read, failureMessage, wait = sleep) {
       const record = await read();
       if (record) return record;
     } catch (error) {
-      if (error.status !== 404) throw error;
+      // Do not retry contradictory evidence, permission denials or throttling.
+      const temporary = [404, 408, 500, 502, 503, 504].includes(error.status) ||
+        (!error.status && ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]
+          .includes(error.cause?.code));
+      if (!temporary) throw error;
     }
   }
   throw new Error(failureMessage);
@@ -1088,7 +1107,8 @@ export async function runGateForPullRequest({
 
 export async function completeAndVerifyCheck(token, owner, repo, checkId, result, prNumber, { request = githubRequest, wait } = {}) {
   const path = `/repos/${owner}/${repo}/check-runs/${checkId}`;
-  const payload = checkCompletionPayload(result, prNumber);
+  const repository = `${owner}/${repo}`;
+  const payload = checkCompletionPayload(result, prNumber, repository);
   await request(token, path, {
     method: "PATCH",
     body: JSON.stringify(payload),
@@ -1099,7 +1119,7 @@ export async function completeAndVerifyCheck(token, owner, repo, checkId, result
     if (
       check?.id !== checkId ||
       check.html_url !== `https://github.com/${owner}/${repo}/runs/${checkId}` ||
-      check.details_url !== `https://github.com/${owner}/${repo}/pull/${prNumber}` ||
+      (check.details_url !== check.html_url && check.details_url !== `https://github.com/${repository}/pull/${prNumber}`) ||
       check.name !== REQUIRED_CONTEXT ||
       check.head_sha !== result.headSha ||
       check.app?.id !== PUBLISHER_APP_ID || check.app.slug !== "github-actions"
@@ -1108,6 +1128,7 @@ export async function completeAndVerifyCheck(token, owner, repo, checkId, result
       check.status === payload.status &&
       check.conclusion === payload.conclusion &&
       check.external_id === payload.external_id &&
+      checkBindsPull(check, repository, prNumber) &&
       check.output?.title === payload.output.title &&
       check.output?.summary === payload.output.summary &&
       check.output?.text === payload.output.text

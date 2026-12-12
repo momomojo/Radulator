@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
+import { readFile } from "node:fs/promises";
 
 import * as independentGate from "./independent-review-gate.mjs";
 import "./independent-review-gate-catch-up.test.mjs";
@@ -548,7 +549,7 @@ function expectBlocked(reasonCode, options = {}) {
   assert.equal(result.conclusion, "failure");
   assert.equal(result.eligible, false);
   assert.equal(result.reasonCode, reasonCode);
-  assert.equal(checkCompletionPayload(result, 99).output.title, "Clinical release gate blocked");
+  assert.equal(checkCompletionPayload(result, 99, REPOSITORY).output.title, "Clinical release gate blocked");
   assert.equal(independentGate.authorizationStatusPayload(result, TARGET).state, "failure");
   return result;
 }
@@ -561,7 +562,7 @@ function expectWaiting(reasonCode, options = {}) {
   assert.equal(result.conclusion, "neutral");
   assert.equal(result.eligible, false);
   assert.equal(result.reasonCode, reasonCode);
-  const check = checkCompletionPayload(result, 99);
+  const check = checkCompletionPayload(result, 99, REPOSITORY);
   assert.equal(check.conclusion, "neutral");
   assert.equal(check.output.title, "Clinical release gate waiting");
   assert.equal(JSON.parse(check.output.text).eligible, false);
@@ -642,6 +643,22 @@ function expectWaiting(reasonCode, options = {}) {
     if (fields.id) assert.equal(reads, 4, "stop polling when the created status remains absent");
     else assert.equal(reads, 1, "a mismatched immutable status fails immediately");
   }
+  for (const unavailable of [1, 4]) {
+    let writes = 0;
+    let reads = 0;
+    const attempt = independentGate.publishAuthorizationStatus("token", "momomojo", "Radulator", HEAD, payload, {
+      async request() { writes++; return created; },
+      async list() {
+        if (++reads <= unavailable) throw Object.assign(new Error("temporary GitHub error"), { status: 503 });
+        return [created];
+      },
+      wait: async () => {},
+    });
+    if (unavailable === 4) await assert.rejects(attempt, /failed exact readback/);
+    else assert.deepEqual(await attempt, created);
+    assert.equal(writes, 1);
+    assert.equal(reads, Math.min(4, unavailable + 1));
+  }
   const state = { pr: { headSha: HEAD, baseSha: BASE } };
   const check = { id: 5001, head_sha: HEAD, html_url: payload.target_url };
   const statuses = [];
@@ -671,13 +688,60 @@ function expectWaiting(reasonCode, options = {}) {
 }
 
 {
+  // Actual GitHub GET responses on an isolated, non-enforcing push. Map
+  // only the two probe names. All identity, link, result and output fields
+  // below were read from GitHub, not constructed by the payload helpers.
+  const receipts = JSON.parse(await readFile(new URL("./independent-review-gate-github-receipts.json", import.meta.url)));
+  const { opened, success, revoked } = receipts;
+  const run = "48920640441";
+  const headSha = "0338875e20ea1de925b34cb069a529936b7063c9";
+  const summary = "Synthetic receipt only. No release authority.";
+  const baseSha = "af98a0f16f1d3e78c2751552d26e7a985e87e0d9";
+  const pass = { headSha, baseSha, summary, eligible: true, conclusion: "success", reasonCode: "PASS", fingerprint: "f".repeat(64) };
+  const failure = { headSha, baseSha, summary, eligible: false, conclusion: "failure", reasonCode: "EVALUATION_ERROR",
+    fingerprint: "e".repeat(64), revocation: { fingerprint: pass.fingerprint, run } };
+  assert.equal(opened.status, "in_progress");
+  assert.equal(opened.details_url, opened.html_url, "GitHub normalized the submitted PR link at creation");
+  assert.equal(opened.head_sha, headSha);
+  for (const [row, decision] of [[success, pass], [revoked, failure]]) {
+    assert.equal(row.check.name, "Isolated receipt test 357 (non-enforcing)");
+    assert.equal(row.status.context, "Isolated status test 357 (non-enforcing)");
+    const check = { ...row.check, name: REQUIRED_CONTEXT };
+    const status = { ...row.status, context: independentGate.ENFORCEMENT_CONTEXT };
+    const confirmed = await independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", opened.id, decision, 357, {
+      async request(_auth, path, options = {}) {
+        assert.equal(path, `/repos/${REPOSITORY}/check-runs/${opened.id}`);
+        if (options.method === "PATCH") {
+          const patch = JSON.parse(options.body);
+          for (const field of Object.keys(patch)) assert.deepEqual(patch[field], check[field]);
+        }
+        return check;
+      },
+    });
+    assert.equal(independentGate.checkBindsPull(confirmed, REPOSITORY, 347), false);
+    assert.equal(independentGate.checkBindsPull({ ...confirmed, output: {} }, REPOSITORY, 357), false);
+    const payload = decision.eligible ? independentGate.authorizationStatusPayload(decision, confirmed) : {
+      state: "failure", context: independentGate.ENFORCEMENT_CONTEXT,
+      target_url: `https://github.com/${REPOSITORY}/actions/runs/${run}`,
+      description: `Publication interrupted for PR #357 in run ${run}`,
+    };
+    const verified = await independentGate.publishAuthorizationStatus("test", "momomojo", "Radulator", headSha, payload, {
+      request: async () => ({ id: status.id }), list: async () => [status],
+    });
+    assert.equal(verified.state, decision.conclusion);
+    assert.equal(confirmed.conclusion, decision.conclusion);
+  }
+  console.log("GitHub publication and revocation receipts verified", receipts.source);
+}
+
+{
   const checkId = 5001;
   const result = {
     headSha: HEAD, baseSha: BASE, conclusion: "success", fingerprint: "f".repeat(64),
     reasonCode: "PASS", eligible: true, summary: "Exact-state fixture",
   };
   const completed = {
-    ...checkCompletionPayload(result, 99),
+    ...checkCompletionPayload(result, 99, REPOSITORY),
     details_url: `https://github.com/${REPOSITORY}/pull/99`,
     id: checkId, head_sha: HEAD, app: { id: CI_APP_ID, slug: "github-actions" },
     html_url: `https://github.com/${REPOSITORY}/runs/${checkId}`,
@@ -689,7 +753,7 @@ function expectWaiting(reasonCode, options = {}) {
         assert.equal(actualPath, path);
         methods.push(options.method || "GET");
         if (options.method === "PATCH") {
-          assert.deepEqual(JSON.parse(options.body), checkCompletionPayload(publication, 99));
+          assert.deepEqual(JSON.parse(options.body), checkCompletionPayload(publication, 99, REPOSITORY));
           return completed;
         }
         return read();
@@ -708,7 +772,7 @@ function expectWaiting(reasonCode, options = {}) {
   assert.deepEqual(readback, completed);
   assert.deepEqual(methods, ["PATCH", "GET", "GET", "GET"]);
   const waiting = { ...result, conclusion: "neutral", eligible: false, fingerprint: "e".repeat(64) };
-  const revoked = { ...completed, ...checkCompletionPayload(waiting, 99) };
+  const revoked = { ...completed, ...checkCompletionPayload(waiting, 99, REPOSITORY) };
   const revocationReads = [];
   assert.deepEqual(await publishWith(() => revocationReads.length === 2 ? completed : revoked, revocationReads, waiting), revoked);
   assert.deepEqual(revocationReads, ["PATCH", "GET", "GET"]);
@@ -727,6 +791,19 @@ function expectWaiting(reasonCode, options = {}) {
     const expectedReads = fields.status === "in_progress" ? 4 : 1;
     assert.deepEqual(attempts, ["PATCH", ...Array(expectedReads).fill("GET")]);
   }
+  for (const fault of [{ status: 503 }, { cause: { code: "ECONNRESET" } }]) {
+    const methods = [];
+    const read = () => {
+      if (methods.length === 2) throw Object.assign(new Error("temporary GET failure"), fault);
+      return completed;
+    };
+    assert.deepEqual(await publishWith(read, methods), completed);
+    assert.deepEqual(methods, ["PATCH", "GET", "GET"]);
+  }
+  const exhausted = [];
+  await assert.rejects(publishWith(() => { throw Object.assign(new Error("unavailable"), { status: 503 }); }, exhausted),
+    /failed exact readback verification/);
+  assert.deepEqual(exhausted, ["PATCH", "GET", "GET", "GET", "GET"]);
   const denied = [];
   await assert.rejects(publishWith(() => { throw Object.assign(new Error("forbidden"), { status: 403 }); }, denied), /forbidden/);
   assert.deepEqual(denied, ["PATCH", "GET"]);
@@ -870,7 +947,7 @@ function expectWaiting(reasonCode, options = {}) {
   assert.equal(result.reasonCode, "PASS");
   assert.equal(result.risk.tier, "standard");
   assert.deepEqual(result.judgeRoles, ["primary"]);
-  const update = checkCompletionPayload(result, 99);
+  const update = checkCompletionPayload(result, 99, REPOSITORY);
   assert.equal(update.conclusion, "success");
   assert.equal(update.output.title, "Clinical release gate passed");
   const authorization = independentGate.authorizationStatusPayload(result, {
@@ -1503,7 +1580,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     "high risk: exact CI and primary + verification judge attestation passed.",
     "report mode leaves the verdict summary unchanged",
   );
-  const payload = checkCompletionPayload(result, 99);
+  const payload = checkCompletionPayload(result, 99, REPOSITORY);
   assert.match(payload.output.summary, /Promotion chain \(report\): verified, 2 PR\(s\), digest [0-9a-f]{12}\. Report only/);
   const text = JSON.parse(payload.output.text);
   assert.equal(text.promotion_chain.ok, true, "the check output reports the chain");
@@ -1517,7 +1594,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   const reported = evaluateGate(promotionFixture({ promotionChain: unverified }));
   assert.equal(reported.reasonCode, "PASS", "report mode preserves full review once ancestry is verified");
   assert.equal(reported.promotionChain.reasonCode, "CHAIN_ATTESTATION_MISSING");
-  assert.match(checkCompletionPayload(reported, 99).output.summary, /Promotion chain \(report\): CHAIN_ATTESTATION_MISSING\./);
+  assert.match(checkCompletionPayload(reported, 99, REPOSITORY).output.summary, /Promotion chain \(report\): CHAIN_ATTESTATION_MISSING\./);
   assert.equal(
     reported.fingerprint,
     result.fingerprint,
@@ -1560,7 +1637,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   const enforcedPass = evaluateGate(promotionFixture(), { promotionChainEnforcement: "enforce" });
   assert.equal(enforcedPass.reasonCode, "PASS", "a verified chain passes under enforcement");
   assert.match(enforcedPass.summary, /Promotion chain \(enforce\): verified, 2 PR\(s\)/);
-  assert.equal(checkCompletionPayload(enforcedPass, 99).output.summary, enforcedPass.summary);
+  assert.equal(checkCompletionPayload(enforcedPass, 99, REPOSITORY).output.summary, enforcedPass.summary);
   assert.notEqual(
     enforcedPass.fingerprint,
     evaluateGate(promotionFixture({ promotionChain: verifiedChain({ integrationMergedPaths: [] }) }), { promotionChainEnforcement: "enforce" }).fingerprint,
@@ -1591,7 +1668,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     const hotfix = evaluateGate(promotionFixture({ promotionChain: unverified, pr }), { promotionChainEnforcement: "enforce" });
     assert.equal(hotfix.reasonCode, "PASS");
     assert.equal(Object.hasOwn(hotfix, "promotionChain"), false);
-    assert.equal(Object.hasOwn(JSON.parse(checkCompletionPayload(hotfix, 99).output.text), "promotion_chain"), false);
+    assert.equal(Object.hasOwn(JSON.parse(checkCompletionPayload(hotfix, 99, REPOSITORY).output.text), "promotion_chain"), false);
   }
   // Develop PRs keep their exact results and fingerprints.
   const developResult = evaluateGate(gateFixture());

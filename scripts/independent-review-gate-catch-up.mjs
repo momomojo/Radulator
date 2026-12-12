@@ -2,7 +2,7 @@ import { appendFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import {
-  configuredPublicKeys, ENFORCEMENT_CONTEXT, evaluateGate, gateReceiptId, githubRequest,
+  checkBindsPull, configuredPublicKeys, ENFORCEMENT_CONTEXT, evaluateGate, gateReceiptId, githubRequest,
   loadGateState, paged, REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 
@@ -96,7 +96,7 @@ async function passFingerprint(api, current, history, repoUrl, prNumber, head) {
       .sort((a, b) => b.id - a.id)[0];
     const owner = start && interruptedOwner(start, repoUrl);
     if (!owner || owner.number !== prNumber || !actionsStatus(start) || start.state !== "pending" ||
-        check.details_url !== `${repoUrl}/pull/${prNumber}` ||
+        !checkBindsPull(check, api.repository, prNumber) ||
         check.external_id !== `${gateReceiptId(prNumber, fingerprint)}/revoked/${owner.run}` ||
         !await completedWriter(api, owner.run, start.target_url)) return null;
     return fingerprint;
@@ -114,8 +114,8 @@ async function passFingerprint(api, current, history, repoUrl, prNumber, head) {
     if (owners.size !== 1) throw new Error(`Legacy PASS has no unique originating PR on ${head}.`);
     if (!owners.has(prNumber)) return null;
   } else {
-    const linked = Number(/\/pull\/([1-9]\d*)$/.exec(check.details_url)?.[1]);
-    if (!Number.isSafeInteger(linked) || check.details_url !== `${repoUrl}/pull/${linked}` ||
+    const linked = Number(/^radulator-clinical-gate\/v2\/([1-9]\d*)\//.exec(check.external_id)?.[1]);
+    if (!Number.isSafeInteger(linked) || !checkBindsPull(check, api.repository, linked) ||
         check.external_id !== gateReceiptId(linked, fingerprint)) throw new Error("Invalid PR link or repository receipt.");
     if (linked !== prNumber) return null;
   }
