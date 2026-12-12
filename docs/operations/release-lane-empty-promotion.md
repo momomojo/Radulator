@@ -33,6 +33,16 @@ In the [isolated GitHub round trip](https://github.com/momomojo/Radulator/action
 
 The read-only **Rehearse clinical authorization handoffs** workflow runs on changes to the release gate. It resolves the completed GitHub lifecycle signal, passes its PR and commit through a matrix and typed reusable workflow, and verifies the active Pages deployment against the actual attempt-specific job. The permission tests bind its inputs and matrix to the scheduled workflow. This rehearsal cannot publish a status or merge anything. After deployment, check the real default-branch gate and the next scheduled run separately.
 
+The rehearsal is a separate Actions run from **E2E Tests**. Include both job links in the PR evidence after each revision. To locate it without relying on a previous commit's links, run the following from the candidate checkout.
+
+```sh
+head=$(git rev-parse HEAD)
+gh api "repos/{owner}/{repo}/actions/runs?event=pull_request&head_sha=$head&per_page=100" \
+  --jq '.workflow_runs[] | select(.path == ".github/workflows/clinical-authorization-rehearsal.yml") | [.id,.head_sha,.run_attempt,.conclusion,.html_url]'
+```
+
+Check the PR and head on the run, then inspect the successful attempt with `gh run view RUN_ID --attempt ATTEMPT --log`. In `discover`, verify the lifecycle run ID against the matching successful PR signal. In `reconcile (PR, HEAD) / probe`, verify the exact read-only handoff, deployed main SHA, Pages deployment ID, attempt and job link against the active deployment. A prior run, a unit fixture or the isolated publication test cannot establish this receipt.
+
 ## Aligning develop with deployed main
 
 When develop is strictly behind main and the whole deployed baseline is intended for integration, create a unique topic on the exact live main and make one empty commit. Include the high-risk marker in the PR body so the full suite runs.
