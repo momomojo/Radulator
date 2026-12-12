@@ -55,7 +55,7 @@ function fixture(options = {}) {
         currentPr = Number(route.slice(7));
         const state = options.open?.some(pr => pr.number === currentPr) ? "open" : "closed";
         return { number: currentPr, state, head: { sha: head, repo: { id: 10 } }, base: { ref: "main", repo: { id: 10 } },
-          draft: false, labels: [{ name: "ready-for-gate" }], ...options.pr };
+          draft: false, labels: [{ name: "ready-for-gate" }], ...options.pr, ...options.overrides?.[currentPr] };
       }
       assert.equal(route, "/check-runs/7");
       return { ...receipt, ...(options.bindCurrent ? {
@@ -140,6 +140,35 @@ for (const next of [fingerprint, "c".repeat(64)]) {
   const missedHandoff = fixture({ open, fresh: { eligible: true, fingerprint: next } });
   assert.deepEqual((await discoverCatchUp(missedHandoff, now)).targets, target, "resume either unchanged or refreshed eligible handoff");
   assert.equal(await stalePass(missedHandoff, 347, head), head, "confirmed again inside the gate");
+}
+
+// No lifecycle event on #348. The current SHA-level receipt was issued
+// for #347 before it closed. Only a fresh evaluation of #348 can publish.
+for (const [state, conclusion, reason] of [
+  ["success", "success", "PASS"], ["pending", "neutral", "PR_NOT_OPEN_READY"], ["failure", "failure", "PR_NOT_OPEN_READY"],
+]) {
+  const row = { ...pass, state, description: `${reason} ${fingerprint}` };
+  const check = { ...receipt, conclusion, output: { text: JSON.stringify({
+    pull_request_url: `${repoUrl}/pull/347`, head_sha: head, reason_code: reason,
+    evaluation_fingerprint: fingerprint, eligible: state === "success",
+  }) } };
+  const sibling = { open: [{ number: 348 }], summary: [row], history: [row, started], check };
+  assert.deepEqual((await discoverCatchUp(fixture(sibling), now)).targets, [{ number: 348, head }]);
+  let evaluations = 0;
+  const recover = changes => reconcileScheduled(fixture({ ...sibling, ...changes }), 348, head, () => {
+    evaluations++;
+    return "fresh evaluation for #348";
+  });
+  assert.equal(await recover({}), "fresh evaluation for #348");
+  for (const previous of [{ state: "open" }, { head: { sha: "d".repeat(40), repo: { id: 10 } } },
+    { head: { sha: head, repo: { id: 99 } } }, { base: { repo: { id: 99 } } }, { number: 349 }]) {
+    assert.equal(await recover({ overrides: { 347: previous } }), null, "an unrelated or reopened owner cannot yield");
+  }
+  assert.equal(await recover({ history: [row, ...shared.slice(1)] }), null, "not a first evaluation");
+  assert.equal(await recover({ overrides: { 348: { draft: true } } }), null);
+  assert.equal(await recover({ check: { ...check, output: receipt.output } }), null);
+  await assert.rejects(recover({ changeDuringEvaluation: true }), /changed/);
+  assert.equal(evaluations, 1);
 }
 
 // A held PR can outlive hundreds of sweeps. Preserve the last available

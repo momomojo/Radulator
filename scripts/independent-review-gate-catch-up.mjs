@@ -39,26 +39,42 @@ function ready(pr) {
 }
 
 function deferredReason(row) {
-  if (row?.state === "failure") return /^(PRODUCTION_ALIGNMENT_UNVERIFIED) [a-f0-9]{64}$/.exec(row.description)?.[1];
+  if (row?.state === "failure") return /^(PRODUCTION_ALIGNMENT_UNVERIFIED|PR_NOT_OPEN_READY) [a-f0-9]{64}$/.exec(row.description)?.[1];
   if (row?.state === "pending") {
     return /^(MISSING_JUDGE_ROLE|STALE_ATTESTATION|PROMOTION_READ_UNAVAILABLE|CI_NOT_EXACT_SUCCESS|READY_LABEL_MISSING|PR_NOT_OPEN_READY) [a-f0-9]{64}$/.exec(row.description)?.[1];
   }
 }
 
-async function verifiedDeferral(api, row, head, number, reason) {
+function linkedPull(check) {
+  return Number(/^radulator-clinical-gate\/v2\/([1-9]\d*)\//.exec(check.external_id)?.[1]);
+}
+
+// A SHA-level status does not cover a new PR on that same commit. Only a
+// confirmed closed owner may yield to a ready sibling's first evaluation.
+// Recheck ownership under the writer queue. Never hand off the old receipt.
+async function firstSiblingEvaluation(api, pr, owner, head, history, repoUrl) {
+  if (!ready(pr) || history.some(row => actionsStatus(row) && interruptedOwner(row, repoUrl)?.number === pr.number)) return false;
+  const previous = await api.get(`/pulls/${owner}`);
+  return previous.number === owner && previous.state === "closed" &&
+    previous.base?.repo?.id === api.repositoryId && previous.head?.repo?.id === api.repositoryId &&
+    previous.head.sha === head;
+}
+
+async function deferralOwner(api, row, head, reason) {
   if (!reason || deferredReason(row) !== reason) return false;
   const fp = row.description.split(" ")[1];
   const id = /\/runs\/([1-9]\d*)$/.exec(row.target_url)?.[1];
   if (!id || !actionsStatus(row) ||
       row.target_url !== `https://github.com/${api.repository}/runs/${id}`) return false;
   const check = await api.get(`/check-runs/${id}`);
-  if (check.id !== Number(id) || check.name !== REQUIRED_CONTEXT || check.head_sha !== head ||
+  const number = linkedPull(check);
+  if (!Number.isSafeInteger(number) || check.id !== Number(id) || check.name !== REQUIRED_CONTEXT || check.head_sha !== head ||
       check.app?.id !== 15368 || check.app.slug !== "github-actions" ||
       check.status !== "completed" || check.conclusion !== (row.state === "pending" ? "neutral" : "failure") ||
       check.external_id !== gateReceiptId(number, fp) || !checkBindsPull(check, api.repository, number)) return false;
   const result = JSON.parse(check.output.text);
   return result.head_sha === head && result.reason_code === reason &&
-    result.evaluation_fingerprint === fp && result.eligible === false;
+    result.evaluation_fingerprint === fp && result.eligible === false && number;
 }
 
 export async function stalePass(api, prNumber, expectedHead = null) {
@@ -105,8 +121,13 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   if (Number.isSafeInteger(current.creator?.id) && current.creator.id > 0 && current.creator.id !== BOT &&
       current.creator.login && current.creator.login !== "github-actions[bot]") return null;
   let handoffOnly = false;
-  if (deferred) {
-    if (!await verifiedDeferral(api, current, head, prNumber, deferred)) return null;
+  const receipt = current.state === "success" ? await passReceipt(api, current, history, repoUrl, prNumber, head) : null;
+  const owner = deferred ? await deferralOwner(api, current, head, deferred) : receipt?.owner;
+  if (owner && owner !== prNumber) {
+    if ((deferred && deferred !== "PR_NOT_OPEN_READY") ||
+        !await firstSiblingEvaluation(api, pr, owner, head, history, repoUrl)) return null;
+  } else if (deferred) {
+    if (owner !== prNumber) return null;
     const state = await api.loadState(prNumber);
     if (state.pr.headSha !== head) return null;
     const fresh = api.evaluate(state);
@@ -120,7 +141,6 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
     if (!actionsStatus(current) || owner?.number !== prNumber) return null;
     if (!await completedWriter(api, owner.run, current.target_url)) return null;
   } else {
-    const receipt = await passReceipt(api, current, history, repoUrl, prNumber, head);
     if (!receipt) return null;
     const state = await api.loadState(prNumber);
     if (state.pr.headSha !== head) return null;
@@ -176,10 +196,15 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
     if (owners.size !== 1) throw new Error(`Legacy PASS has no unique originating PR on ${head}.`);
     if (!owners.has(prNumber)) return null;
   } else {
-    const linked = Number(/^radulator-clinical-gate\/v2\/([1-9]\d*)\//.exec(check.external_id)?.[1]);
+    const linked = linkedPull(check);
     if (!Number.isSafeInteger(linked) || !checkBindsPull(check, api.repository, linked) ||
         check.external_id !== gateReceiptId(linked, fingerprint)) throw new Error("Invalid PR link or repository receipt.");
-    if (linked !== prNumber) return null;
+    if (linked !== prNumber) {
+      const output = JSON.parse(check.output.text);
+      if (output.reason_code !== "PASS" || output.eligible !== true || output.head_sha !== head ||
+          output.evaluation_fingerprint !== fingerprint) return null;
+      return { owner: linked, intact: false };
+    }
   }
   return { fingerprint, intact: check.external_id === gateReceiptId(prNumber, fingerprint) };
 }
