@@ -39,10 +39,10 @@ async function interruptedReceipt(api, row, repoUrl, target, head, history) {
   const url = `${repoUrl}/runs/${owner.check}`;
   if (check?.id !== owner.check || check.html_url !== url || check.head_sha !== head ||
       check.name !== REQUIRED_CONTEXT || check.app?.id !== 15368 || check.app.slug !== "github-actions") return null;
+  const previous = history.filter(s => s.context === ENFORCEMENT_CONTEXT && s.id < row.id).sort((a, b) => b.id - a.id)[0];
   if (check.status === "in_progress") {
     if (check.conclusion !== null || check.external_id !== `radulator-clinical-gate/v2/pending/${owner.run}/${prNumber}` ||
         (check.details_url !== url && check.details_url !== `${repoUrl}/pull/${prNumber}`)) return null;
-    const previous = history.filter(s => s.context === ENFORCEMENT_CONTEXT && s.id < row.id).sort((a, b) => b.id - a.id)[0];
     if (!checkBindsPull(check, api.repository, prNumber)) return null;
     const start = JSON.parse(check.output.text);
     if (start.head_sha !== head || start.run !== String(owner.run) || start.previous_status !== (previous?.id ?? null)) return null;
@@ -52,16 +52,25 @@ async function interruptedReceipt(api, row, repoUrl, target, head, history) {
   const result = JSON.parse(check.output.text);
   const fp = result.evaluation_fingerprint;
   if (result.schema !== RECORD_SCHEMA || result.policy_mode !== "active" || result.head_sha !== head ||
-      !/^[a-f0-9]{40}$/.test(result.base_sha) || !/^[a-f0-9]{64}$/.test(fp) ||
-      check.external_id !== gateReceiptId(prNumber, fp)) return null;
+      !/^[a-f0-9]{40}$/.test(result.base_sha) || !/^[a-f0-9]{64}$/.test(fp)) return null;
+  if (check.conclusion === "failure" && result.reason_code === "EVALUATION_ERROR") {
+    // A failed initial write has no verified pending ID. Later failures
+    // also bind the precise pending status the publisher read back.
+    const marker = result.interruption;
+    if (result.eligible !== false || marker?.run !== String(owner.run) ||
+        marker.previous_status !== (previous?.id ?? null) ||
+        (marker.pending_status !== null && marker.pending_status !== row.id)) return null;
+    const revoked = /^radulator-clinical-gate\/v2\/[1-9]\d*\/([a-f0-9]{64})\/revoked\/[1-9]\d*$/.exec(check.external_id)?.[1];
+    const expected = revoked ? `${gateReceiptId(prNumber, revoked)}/revoked/${owner.run}` : gateReceiptId(prNumber, fp);
+    return check.external_id === expected ? { owner: prNumber, retryOnly: true } : null;
+  }
+  if (check.external_id !== gateReceiptId(prNumber, fp)) return null;
   if (check.conclusion === "success") {
     if (result.reason_code !== "PASS" || result.eligible !== true) return null;
   } else {
     if (!["neutral", "failure"].includes(check.conclusion)) return null;
     const state = check.conclusion === "neutral" ? "pending" : check.conclusion;
-    const failedStart = state === "failure" && result.reason_code === "EVALUATION_ERROR" &&
-      result.lost_start?.run === String(owner.run);
-    if (result.eligible !== false || (!failedStart && !deferredReason({ state, description: `${result.reason_code} ${fp}` }))) return null;
+    if (result.eligible !== false || !deferredReason({ state, description: `${result.reason_code} ${fp}` })) return null;
   }
   return { owner: prNumber, retryOnly: true };
 }
@@ -276,13 +285,13 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
     if (latest.id < check.id || latest.app?.id !== 15368 || latest.app.slug !== "github-actions" ||
         !checkBindsPull(latest, api.repository, writer)) return null;
     const result = JSON.parse(latest.output.text);
-    const start = latest.status === "in_progress" ? result : result.lost_start;
+    const start = latest.status === "in_progress" ? result : result.interruption;
     const run = Number(start?.run);
     if (result.head_sha !== head || start?.previous_status !== current.id ||
         !Number.isSafeInteger(run) || run <= 0 || start.run !== String(run)) return null;
     if (latest.status === "in_progress") {
       if (latest.conclusion !== null || latest.external_id !== `radulator-clinical-gate/v2/pending/${run}/${writer}`) return null;
-    } else if (latest.status !== "completed" || latest.conclusion !== "failure" ||
+    } else if (start.pending_status !== null || latest.status !== "completed" || latest.conclusion !== "failure" ||
         result.schema !== RECORD_SCHEMA || result.policy_mode !== "active" || result.eligible !== false ||
         !/^[a-f0-9]{40}$/.test(result.base_sha) || result.reason_code !== "EVALUATION_ERROR" ||
         !/^[a-f0-9]{64}$/.test(result.evaluation_fingerprint) ||

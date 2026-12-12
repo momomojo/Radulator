@@ -945,7 +945,7 @@ export function checkCompletionPayload(result, prNumber, repository) {
         judge_roles: result.judgeRoles || [],
         evaluation_fingerprint: result.fingerprint,
         ...(result.revokedPass ? { revoked_pass: result.revokedPass } : {}),
-        ...(result.lostStart ? { lost_start: result.lostStart } : {}),
+        ...(result.interruption ? { interruption: result.interruption } : {}),
         ...(result.promotionChain ? { promotion_chain: result.promotionChain } : {}),
       }),
     },
@@ -1068,7 +1068,7 @@ export async function runGateForPullRequest({
     baseSha: initial.baseSha,
     check: null,
     pending: null,
-    lostStart: null,
+    publication: null,
     denial: null,
     verifiedBlock: false,
     pass: null,
@@ -1092,9 +1092,9 @@ export async function runGateForPullRequest({
     active.check = check;
     // A cancelled job may leave only this status and a completed denial.
     // Bind the immutable check ID before evaluating or publishing anything.
-    active.lostStart = { run: String(runId), previous_status: previous?.id ?? null };
+    active.publication = { run: String(runId), previous_status: previous?.id ?? null, pending_status: null };
     active.pending = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId, check.id));
-    active.lostStart = null;
+    active.publication.pending_status = active.pending?.id ?? null;
   }
 
   async function completePublication(result) {
@@ -1197,8 +1197,10 @@ export async function runGateForPullRequest({
       active.baseSha,
       `Gate evaluation error: ${error.message}`,
       "EVALUATION_ERROR",
-      active.pass ? { revocation: { fingerprint: active.pass, run: runId } }
-        : active.lostStart ? { lostStart: active.lostStart } : {},
+      {
+        interruption: active.publication,
+        ...(active.pass && { revocation: { fingerprint: active.pass, run: runId } }),
+      },
     );
     let publicationError = null;
     if (!dryRun && active.check) {

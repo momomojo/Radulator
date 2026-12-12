@@ -557,6 +557,9 @@ for (const authorized of [true, false]) {
     await recoverySequence(fault, { ...base, reviews }, { ...base, reviews }, "PASS",
       { ...base, reviews: [reviews[0], blocked] });
   }
+  for (const scenario of ["first read", "second read"]) {
+    await recoverySequence(scenario, { ...base, reviews: [reviews[0], blocked] }, { ...base, reviews }, "EVALUATION_ERROR");
+  }
   await recoverySequence("lost revocation", { ...base, alignment: null, reviews }, { ...base, reviews },
     "POST_PUBLISH_STATE_CHANGE", { ...base, reviews: [reviews[0], blocked] });
   const retried = { ...deployments[0], run_attempt: 2 };
@@ -1631,7 +1634,14 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
   let greenReads = initialReason === "CONCURRENT_STATE_CHANGE" ? 1 : initialReason === "POST_PUBLISH_STATE_CHANGE" ? 2 : 0;
   let dropped = 0;
   const attempts = [];
-  const read = async () => greenReads-- > 0 ? restored : current;
+  let reads = 0;
+  const read = async () => {
+    reads++;
+    if (scenario === "first read" && reads === 1 || scenario === "second read" && reads === 2) {
+      throw new Error("GitHub temporarily unavailable");
+    }
+    return greenReads-- > 0 ? restored : current;
+  };
   const scheduled = {
     repository: REPOSITORY, repositoryId: pr.repositoryId, evaluate: evaluateGate, loadState: read,
     listCheckRuns: async () => prior ? [prior, check] : [check],
@@ -1680,7 +1690,7 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
         if ((scenario === "lost start" || abandoned) && run === 71 && payload.state === "pending") {
           throw new Error("pending lost");
         }
-        if (scenario === "lost revocation" && run === 70 && payload.state === "failure") {
+        if ((scenario === "lost revocation" || initialReason === "EVALUATION_ERROR") && run === 70 && payload.state === "failure") {
           dropped++;
           throw new Error("failure status was not delivered");
         }
@@ -1714,6 +1724,14 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
   }
   const output = JSON.parse(check.output.text);
   assert.equal(output.reason_code, initialReason);
+  if (initialReason === "EVALUATION_ERROR") {
+    assert.match(first.error.message, /GitHub temporarily unavailable/);
+    assert.match(first.publicationError.message, /failure status was not delivered/);
+    assert.equal(check.conclusion, "failure");
+    assert.equal(history.length, 1);
+    assert.equal(history[0].state, "pending");
+    assert.equal(evaluateGate(current).reasonCode, "NEEDS_FIX");
+  }
   if (initialReason === "NEEDS_FIX") {
     const denial = evaluateGate(current);
     if (scenario !== "clinical denial") assert.ok(first.error);
@@ -1845,6 +1863,15 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
     assert.equal(await retry(), null, "a terminal denial is not a legacy wait");
     history[0] = pending;
   }
+  if (initialReason === "EVALUATION_ERROR") {
+    const stored = check.output.text;
+    for (const change of [{ run: "71" }, { previous_status: 2 }, { pending_status: 2 }]) {
+      check.output.text = JSON.stringify({ ...output, interruption: { ...output.interruption, ...change } });
+      assert.equal(await retry(), null, "the interruption must bind this writer and status history");
+    }
+    check.output.text = stored;
+    assert.equal(history.length, count);
+  }
   if (scenario === "lost revocation") {
     assert.ok(first.error && first.publicationError);
     assert.equal(dropped, 2);
@@ -1881,6 +1908,7 @@ async function recoverySequence(scenario, current, restored, initialReason, deni
   }
   const recovered = await retry();
   if (scenario === "lost revocation") assert.equal(check.id, 71, "must publish a new verified check before handoff");
+  assert.ok(recovered && !recovered.handoffOnly, "recovery must publish before handoff");
   assert.equal(independentGate.catchUpEligible(recovered, HEAD, false), true);
   assert.equal(independentGate.passOutputMatches(check, REPOSITORY, pr.number, recovered.result), true);
   assert.equal(history[0].target_url, check.html_url);
