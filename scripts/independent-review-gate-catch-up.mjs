@@ -38,18 +38,26 @@ function ready(pr) {
     pr.head.repo?.id === pr.base.repo.id && pr.labels?.some(label => label.name === "ready-for-gate");
 }
 
-async function alignmentDenial(api, row, head, number) {
-  const fp = /^PRODUCTION_ALIGNMENT_UNVERIFIED ([a-f0-9]{64})$/.exec(row.description)?.[1];
+function deferredReason(row) {
+  if (row?.state === "failure") return /^(PRODUCTION_ALIGNMENT_UNVERIFIED) [a-f0-9]{64}$/.exec(row.description)?.[1];
+  if (row?.state === "pending") {
+    return /^(MISSING_JUDGE_ROLE|STALE_ATTESTATION|CI_NOT_EXACT_SUCCESS|READY_LABEL_MISSING|PR_NOT_OPEN_READY) [a-f0-9]{64}$/.exec(row.description)?.[1];
+  }
+}
+
+async function verifiedDeferral(api, row, head, number, reason) {
+  if (!reason || deferredReason(row) !== reason) return false;
+  const fp = row.description.split(" ")[1];
   const id = /\/runs\/([1-9]\d*)$/.exec(row.target_url)?.[1];
-  if (!fp || !id || row.state !== "failure" || !actionsStatus(row) ||
+  if (!id || !actionsStatus(row) ||
       row.target_url !== `https://github.com/${api.repository}/runs/${id}`) return false;
   const check = await api.get(`/check-runs/${id}`);
   if (check.id !== Number(id) || check.name !== REQUIRED_CONTEXT || check.head_sha !== head ||
       check.app?.id !== 15368 || check.app.slug !== "github-actions" ||
-      check.status !== "completed" || check.conclusion !== "failure" ||
+      check.status !== "completed" || check.conclusion !== (row.state === "pending" ? "neutral" : "failure") ||
       check.external_id !== gateReceiptId(number, fp) || !checkBindsPull(check, api.repository, number)) return false;
   const result = JSON.parse(check.output.text);
-  return result.head_sha === head && result.reason_code === "PRODUCTION_ALIGNMENT_UNVERIFIED" &&
+  return result.head_sha === head && result.reason_code === reason &&
     result.evaluation_fingerprint === fp && result.eligible === false;
 }
 
@@ -76,8 +84,8 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   if (statuses.length > 1) throw new Error("Multiple current authorization statuses.");
   const summary = statuses[0];
   const repoUrl = `https://github.com/${api.repository}`;
-  const alignment = summary?.state === "failure" && summary.description?.startsWith("PRODUCTION_ALIGNMENT_UNVERIFIED ");
-  if (!summary || alignment) {
+  const deferred = deferredReason(summary);
+  if (!summary || deferred) {
     if (!ready(pr)) return null;
   } else if (summary.state !== "success" && interruptedOwner(summary, repoUrl)?.number !== prNumber) return null;
   // The combined-status endpoint omits the publisher. Read the concrete status
@@ -97,14 +105,15 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
   if (Number.isSafeInteger(current.creator?.id) && current.creator.id > 0 && current.creator.id !== BOT &&
       current.creator.login && current.creator.login !== "github-actions[bot]") return null;
   let handoffOnly = false;
-  if (alignment) {
-    if (!await alignmentDenial(api, current, head, prNumber)) return null;
+  if (deferred) {
+    if (!await verifiedDeferral(api, current, head, prNumber, deferred)) return null;
     const state = await api.loadState(prNumber);
     if (state.pr.headSha !== head) return null;
     const fresh = api.evaluate(state);
-    // Do not repeatedly publish an unavailable proof. A changed deployment
-    // or CI attempt requires new signatures on the replacement evidence.
-    if (!fresh.eligible || fresh.reasonCode !== "PASS" || !fresh.risk?.alignment) return null;
+    // Re-evaluate without writing until the missing evidence produces
+    // a fresh PASS. This plan only requests a new full publication.
+    if (!fresh.eligible || fresh.reasonCode !== "PASS" || fresh.conclusion !== "success" ||
+        fresh.headSha !== head || (deferred === "PRODUCTION_ALIGNMENT_UNVERIFIED" && !fresh.risk?.alignment)) return null;
   } else if (current.state !== "success") {
     const owner = interruptedOwner(current, repoUrl);
     if (!actionsStatus(current) || owner?.number !== prNumber) return null;

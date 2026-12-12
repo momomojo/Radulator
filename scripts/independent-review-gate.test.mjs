@@ -529,6 +529,85 @@ for (const authorized of [true, false]) {
   assert.equal(await restore(proof, reviews, { ...failedCheck, head_sha: BASE }), null);
   assert.equal(await restore(proof), "reevaluate and publish");
   assert.equal(await restore(changedReceipt), null, "a different Pages receipt needs both signatures again");
+  // Exercise the actual publisher and scheduled recovery on one head,
+  // with the same two test keys, CI jobs and deployed tree throughout.
+  const blocked = carrier(signedRecord(VERIFICATION, exact, { verdict: "NEEDS_FIX",
+    clinical_analysis: "A clinical correction is required.", reviewed_at: "2026-08-23T20:02:00Z" }), 814);
+  for (const scenario of ["missing signature", "wait readback", "lost denial", "denial readback", "clinical denial"]) {
+    const history = [];
+    const actor = { id: 41898282, login: "github-actions[bot]" };
+    const transient = scenario.includes("denial") && scenario !== "clinical denial";
+    let current = { ...base, alignment: transient ? null : proof,
+      reviews: transient ? reviews : scenario === "clinical denial" ? [reviews[0], blocked] : [reviews[0]] };
+    let check;
+    let run = 70;
+    const read = async () => current;
+    const scheduled = {
+      repository: REPOSITORY, repositoryId: pr.repositoryId, evaluate: evaluateGate, loadState: read,
+      list: async path => path.endsWith("/status") ? history.slice(0, 1) : history,
+      get: async path => {
+        if (path === "/actions/runs/70") return {
+          id: 70, repository: { id: pr.repositoryId }, status: "completed",
+          html_url: `https://github.com/${REPOSITORY}/actions/runs/70`, path: ".github/workflows/independent-review-gate.yml",
+        };
+        if (path === `/check-runs/${check.id}`) return check;
+        assert.equal(path, `/pulls/${pr.number}`);
+        return { number: pr.number, state: "open", draft: false, labels: [{ name: "ready-for-gate" }],
+          head: { sha: HEAD, repo: { id: pr.repositoryId } }, base: { ref: "develop", repo: { id: pr.repositoryId } } };
+      },
+    };
+    const publish = () => independentGate.runGateForPullRequest({
+      prNumber: pr.number, initial: pr, runId: run, runUrl: `https://github.com/${REPOSITORY}/actions/runs/${run}`,
+      dryRun: false,
+      api: {
+        loadState: read, listStatuses: async () => history,
+        createCheck: async () => {
+          const url = `https://github.com/${REPOSITORY}/runs/${run}`;
+          return { id: run, head_sha: HEAD, html_url: url, details_url: url, app: failedCheck.app };
+        },
+        completeAndVerify: async (started, decision) => {
+          check = { ...started, ...checkCompletionPayload(decision, pr.number, REPOSITORY) };
+          return check;
+        },
+        publishStatus: async (sha, payload) => {
+          assert.equal(sha, HEAD);
+          const terminal = run === 70 && payload.target_url === check?.html_url;
+          if (terminal && scenario === "lost denial") throw new Error("status was not delivered");
+          const row = { ...payload, id: history.length + 1, creator: actor };
+          history.unshift(row);
+          if (terminal && scenario.endsWith("readback")) throw new Error("status readback expired");
+          return row;
+        },
+      },
+    });
+    const first = await publish();
+    assert.equal(independentGate.catchUpEligible(first, HEAD, false), false);
+    if (scenario.endsWith("readback") || scenario === "lost denial") assert.ok(first.error);
+    const initialReason = scenario === "clinical denial" ? "NEEDS_FIX" :
+      transient ? "PRODUCTION_ALIGNMENT_UNVERIFIED" : "MISSING_JUDGE_ROLE";
+    assert.equal(JSON.parse(check.output.text).reason_code, initialReason);
+    const retry = () => reconcileScheduled(scheduled, pr.number, HEAD, publish);
+    const count = history.length;
+    run++;
+    if (scenario !== "lost denial") {
+      assert.equal(await retry(), null);
+      assert.equal(history.length, count, "unchanged waiting evidence is read-only");
+    } else {
+      assert.match(history[0].description, /^Publication interrupted/);
+    }
+    current = { ...base, reviews };
+    if (scenario === "clinical denial") {
+      assert.equal(await retry(), null, "the scanner never rearms an authenticated clinical denial");
+      continue;
+    }
+    const recovered = await retry();
+    assert.equal(independentGate.catchUpEligible(recovered, HEAD, false), true);
+    assert.equal(history[0].state, "success");
+    assert.equal(check.conclusion, "success");
+    const writes = history.length;
+    assert.deepEqual(await retry(), { handoffOnly: true });
+    assert.equal(history.length, writes);
+  }
   const retried = { ...deployments[0], run_attempt: 2 };
   const retriedDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [retried],
     getLatestDeployment: async () => retried, getPagesWrite: async () => pages(54, 84, 92),

@@ -986,6 +986,7 @@ export async function runGateForPullRequest({
     check: null,
     pending: null,
     publishing: null,
+    verifiedWait: false,
     pass: null,
   };
 
@@ -993,6 +994,8 @@ export async function runGateForPullRequest({
     active.headSha = headSha;
     active.baseSha = baseSha;
     active.check = null;
+    active.publishing = null;
+    active.verifiedWait = false;
     active.pass = null;
     active.pending = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
     const check = await api.createCheck(headSha);
@@ -1007,8 +1010,12 @@ export async function runGateForPullRequest({
       throw new Error("Terminal gate publication does not match the active head/base.");
     }
     active.publishing = result;
+    active.verifiedWait = false;
     if (result.conclusion === "success") active.pass = result.fingerprint;
     const verifiedCheck = await api.completeAndVerify(active.check, result);
+    // If the status arrived but its readback failed, the paired check is
+    // already non-authorizing. Keep its authenticated recovery reason.
+    active.verifiedWait = result.conclusion === "neutral" || result.reasonCode === "PRODUCTION_ALIGNMENT_UNVERIFIED";
     await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
     active.publishing = null;
     return verifiedCheck;
@@ -1027,7 +1034,8 @@ export async function runGateForPullRequest({
     const ourPass = current.id > active.pending.id && current.state === "success" &&
       typeof active.check.html_url === "string" && current.target_url === active.check.html_url;
     if (!ourStart && !ourPass) return;
-    if (active.pass || active.publishing?.conclusion !== "failure") {
+    if (active.pass || active.publishing?.conclusion !== "failure" ||
+        active.publishing.reasonCode === "PRODUCTION_ALIGNMENT_UNVERIFIED") {
       // Keep this failed, run-linked receipt recognizable even if its own
       // readback times out. Only a fresh exact-state evaluation can clear it.
       await api.publishStatus(active.headSha, {
@@ -1100,7 +1108,7 @@ export async function runGateForPullRequest({
       // depend on reading or replacing the shared commit status (or vice versa).
       const repairs = await Promise.allSettled([
         recoverStatus(error, result),
-        api.completeAndVerify(active.check, result),
+        ...(active.verifiedWait ? [] : [api.completeAndVerify(active.check, result)]),
       ]);
       const failures = repairs.filter(repair => repair.status === "rejected").map(repair => repair.reason);
       publicationError = failures.length > 1
