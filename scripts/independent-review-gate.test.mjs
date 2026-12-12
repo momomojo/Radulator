@@ -78,7 +78,39 @@ const REPOSITORY = "momomojo/Radulator";
   const wrongFork = { ...pull, head: { ...pull.head, repo: { id: 102 } } };
   const wrongRef = { ...pull, head: { ...pull.head, ref: "other" } };
   const stale = { ...pull, head: { ...pull.head, sha: BASE } };
-  assert.equal(await resolve({ changeRun: noLink, pulls: [wrongFork, wrongRef, stale, pull] }), 347);
+  const recoveredNumber = await resolve({ changeRun: noLink, pulls: [wrongFork, wrongRef, stale, pull] });
+  assert.equal(recoveredNumber, 347);
+  // Simulate an already-running lifecycle writer during rollout. A comment
+  // completes while the first writer is blocked waiting for check readback.
+  const history = [];
+  async function publish(number, runId, onCheck) {
+    const pr = { headSha: HEAD, baseSha: BASE };
+    return independentGate.runGateForPullRequest({
+      prNumber: number, initial: pr, runId, runUrl: `https://github.com/${REPOSITORY}/actions/runs/${runId}`, dryRun: false,
+      fingerprintImpl: () => "stable",
+      evaluateGateImpl: () => ({ ...pr, eligible: true, conclusion: "success", reasonCode: "PASS", fingerprint: "f".repeat(64) }),
+      api: {
+        loadState: async () => ({ pr }),
+        createCheck: async () => ({ id: runId, head_sha: HEAD, html_url: `https://github.com/${REPOSITORY}/runs/${runId}` }),
+        completeAndVerify: async check => { if (onCheck) await onCheck(); return check; },
+        listStatuses: async () => history,
+        async publishStatus(head, payload) {
+          assert.equal(head, HEAD);
+          const row = { ...payload, id: history.length + 1, creator: { id: 41898282, login: "github-actions[bot]" } };
+          history.push(row);
+          return row;
+        },
+      },
+    });
+  }
+  const delayed = await publish(recoveredNumber, 700, async () => {
+    assert.equal((await publish(347, 701)).result.eligible, true);
+    throw new Error("delayed readback");
+  });
+  assert.equal(delayed.result.eligible, false);
+  assert.equal(delayed.publicationError, null);
+  assert.deepEqual(history.map(row => row.state), ["pending", "pending", "success"]);
+  assert.equal(history.at(-1).target_url, `https://github.com/${REPOSITORY}/runs/701`);
   const outside = { ...pull, base: { ref: "scratch", repo } };
   assert.equal(await resolve({ changeRun: { pull_requests: [outside] }, timeline: [{ event: "base_ref_changed" }] }), 347);
   assert.equal(await resolve({ changeRun: { pull_requests: [outside] }, timeline: [] }), 0);
@@ -740,6 +772,7 @@ function expectWaiting(reasonCode, options = {}) {
   ];
   const log = [];
   let checkId = 8100;
+  let pending;
   let injected = false;
   const outcome = await independentGate.runGateForPullRequest({
     prNumber: 99,
@@ -751,11 +784,16 @@ function expectWaiting(reasonCode, options = {}) {
       async loadState() { return structuredClone(states.shift()); },
       async publishStatus(headSha, payload) {
         log.push({ operation: "status", headSha, state: payload.state, description: payload.description });
+        if (payload.state === "pending") {
+          pending = { ...payload, id: log.length, creator: { id: 41898282, login: "github-actions[bot]" } };
+          return pending;
+        }
         if (headSha === nextHead && payload.state === "failure" && !injected) {
           injected = true;
           throw new Error("injected current-head terminal status failure");
         }
       },
+      listStatuses: async () => [pending],
       async createCheck(headSha) {
         checkId += 1;
         log.push({ operation: "create-check", headSha });

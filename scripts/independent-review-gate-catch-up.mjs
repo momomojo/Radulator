@@ -17,9 +17,11 @@ function actionsStatus(status) {
   return status.creator?.id === BOT && status.creator.login === "github-actions[bot]";
 }
 
-function pendingOwner(row, repoUrl) {
-  if (row.context !== ENFORCEMENT_CONTEXT || row.state !== "pending") return null;
-  const match = /^Evaluating exact state for PR #([1-9]\d*) in run ([1-9]\d*)$/.exec(row.description);
+function interruptedOwner(row, repoUrl) {
+  if (row.context !== ENFORCEMENT_CONTEXT) return null;
+  const match = row.state === "pending"
+    ? /^Evaluating exact state for PR #([1-9]\d*) in run ([1-9]\d*)$/.exec(row.description)
+    : row.state === "failure" && /^Publication interrupted for PR #([1-9]\d*) in run ([1-9]\d*)$/.exec(row.description);
   return match && row.target_url === `${repoUrl}/actions/runs/${match[2]}`
     ? { number: Number(match[1]), run: Number(match[2]) } : null;
 }
@@ -35,8 +37,8 @@ export async function stalePass(api, prNumber, expectedHead = null) {
   if (statuses.length > 1) throw new Error("Multiple current authorization statuses.");
   const summary = statuses[0];
   const repoUrl = `https://github.com/${api.repository}`;
-  // A completed neutral decision is pending too. Only a start record can be interrupted.
-  if (!summary || (summary.state !== "success" && pendingOwner(summary, repoUrl)?.number !== prNumber)) return null;
+  // Exclude neutral decisions, clinical failures and ordinary policy denials.
+  if (!summary || (summary.state !== "success" && interruptedOwner(summary, repoUrl)?.number !== prNumber)) return null;
   // The combined-status endpoint omits the publisher. Read the concrete status
   // rows before treating this as a prior authorization from the gate.
   const history = await api.list(`/commits/${head}/statuses`);
@@ -47,8 +49,8 @@ export async function stalePass(api, prNumber, expectedHead = null) {
 
   if (Number.isSafeInteger(current.creator?.id) && current.creator.id > 0 && current.creator.id !== BOT &&
       current.creator.login && current.creator.login !== "github-actions[bot]") return null;
-  if (current.state === "pending") {
-    const owner = pendingOwner(current, repoUrl);
+  if (current.state !== "success") {
+    const owner = interruptedOwner(current, repoUrl);
     if (!actionsStatus(current) || owner?.number !== prNumber) return null;
     const run = await api.get(`/actions/runs/${owner.run}`);
     if (run.id !== owner.run || run.repository?.id !== api.repositoryId || run.html_url !== current.target_url ||
@@ -93,7 +95,7 @@ async function passFingerprint(api, current, history, repoUrl, prNumber, head) {
   } else {
     const owners = new Set();
     for (const item of history) {
-      const owner = pendingOwner(item, repoUrl);
+      const owner = interruptedOwner(item, repoUrl);
       if (owner && actionsStatus(item)) owners.add(owner.number);
     }
     if (owners.size !== 1) throw new Error(`Legacy PASS has no unique originating PR on ${head}.`);

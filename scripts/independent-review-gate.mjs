@@ -944,13 +944,15 @@ export async function runGateForPullRequest({
     headSha: initial.headSha,
     baseSha: initial.baseSha,
     check: null,
+    pending: null,
+    publishing: null,
   };
 
   async function beginPublication(headSha, baseSha) {
     active.headSha = headSha;
     active.baseSha = baseSha;
     active.check = null;
-    await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
+    active.pending = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
     active.check = await api.createCheck(headSha);
     if (!active.check || active.check.head_sha !== headSha || !positiveInteger(active.check.id)) {
       throw new Error("Pending gate check creation returned the wrong head or identity.");
@@ -961,9 +963,40 @@ export async function runGateForPullRequest({
     if (!active.check || result.headSha !== active.headSha || result.baseSha !== active.baseSha) {
       throw new Error("Terminal gate publication does not match the active head/base.");
     }
+    active.publishing = result;
     const verifiedCheck = await api.completeAndVerify(active.check, result);
     await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
+    active.publishing = null;
     return verifiedCheck;
+  }
+
+  // A readback timeout says nothing about delivery. Under the shared queue,
+  // only revoke our own start or PASS. Never replace another writer's status
+  // or turn a delivered policy/clinical decision into a retry.
+  async function recoverPublication(error, result) {
+    if (error instanceof SupersededPublication) {
+      await api.completeAndVerify(active.check, result);
+      return;
+    }
+    const statuses = await api.listStatuses(active.headSha);
+    const current = statuses.filter(s => s.context === ENFORCEMENT_CONTEXT).sort((a, b) => b.id - a.id)[0];
+    if (!positiveInteger(active.pending?.id) || current?.creator?.id !== PUBLISHER_USER_ID ||
+        current.creator.login !== "github-actions[bot]") return;
+    const ourStart = current.id === active.pending.id && current.target_url === runUrl && current.state === "pending";
+    const ourPass = current.id > active.pending.id && current.state === "success" &&
+      typeof active.check.html_url === "string" && current.target_url === active.check.html_url;
+    if (!ourStart && !ourPass) return;
+    if (active.publishing?.conclusion !== "failure") {
+      // Keep this failed, run-linked receipt recognizable even if its own
+      // readback times out. Only a fresh exact-state evaluation can clear it.
+      await api.publishStatus(active.headSha, {
+        state: "failure", context: ENFORCEMENT_CONTEXT, target_url: runUrl,
+        description: `Publication interrupted for PR #${prNumber} in run ${runId}`,
+      });
+      await api.completeAndVerify(active.check, result);
+    } else {
+      await completePublication(result);
+    }
   }
 
   try {
@@ -1023,12 +1056,7 @@ export async function runGateForPullRequest({
     let publicationError = null;
     if (!dryRun && active.check) {
       try {
-        if (error instanceof SupersededPublication) {
-          // Close our own check without replacing the newer evaluator's status.
-          await api.completeAndVerify(active.check, result);
-        } else {
-          await completePublication(result);
-        }
+        await recoverPublication(error, result);
       } catch (publishError) {
         publicationError = publishError;
       }
@@ -1127,6 +1155,7 @@ async function run() {
           return state;
         },
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
+        listStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
         createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
         completeAndVerify: (check, result) => completeAndVerifyCheck(token, owner, repo, check.id, result),
       },

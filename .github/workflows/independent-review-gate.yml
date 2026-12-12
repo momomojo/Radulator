@@ -18,7 +18,9 @@ on:
     branches: [develop, main]
 
 concurrency:
-  group: radulator-clinical-gate-${{ inputs.catch_up_pr || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha || github.ref_name }}
+  # A lifecycle run can lack its PR number. A push can cover many PRs, and
+  # multiple PRs can share a commit. All writers must acquire the same queue.
+  group: radulator-clinical-authorization-publication
   queue: max
   cancel-in-progress: false
 

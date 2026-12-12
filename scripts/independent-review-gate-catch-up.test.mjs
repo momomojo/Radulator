@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 
 import { discoverCatchUp, stalePass } from "./independent-review-gate-catch-up.mjs";
-import { ENFORCEMENT_CONTEXT, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
+import {
+  catchUpEligible, ENFORCEMENT_CONTEXT, publishAuthorizationStatus, REQUIRED_CONTEXT, runGateForPullRequest,
+} from "./independent-review-gate.mjs";
 
 const head = "a".repeat(40);
 const fingerprint = "b".repeat(64);
@@ -120,6 +122,54 @@ for (const next of [fingerprint, "c".repeat(64)]) {
   const missedHandoff = fixture({ open, fresh: { eligible: true, fingerprint: next } });
   assert.deepEqual((await discoverCatchUp(missedHandoff, now)).targets, target, "resume either unchanged or refreshed eligible handoff");
   assert.equal(await stalePass(missedHandoff, 347, head), head, "confirmed again inside the gate");
+}
+
+// Exhaust reads of both the PASS and its fail-closed receipt. No PR edit,
+// new signature or successful workflow is available to wake another run.
+for (const failAt of ["check", "status"]) {
+  const history = [];
+  const pr = { headSha: head, baseSha: "c".repeat(40) };
+  let reads = 0;
+  const attempt = (runId, verdict) => runGateForPullRequest({
+    prNumber: 347, initial: pr, runId, runUrl: `${repoUrl}/actions/runs/${runId}`, dryRun: false,
+    fingerprintImpl: () => "stable",
+    evaluateGateImpl: () => ({ ...pr, fingerprint, eligible: verdict === "PASS", reasonCode: verdict,
+      conclusion: verdict === "PASS" ? "success" : "failure" }),
+    api: {
+      loadState: async () => ({ pr }),
+      createCheck: async () => receipt,
+      async completeAndVerify(check, result) {
+        if (runId === 70 && failAt === "check" && result.eligible) throw new Error("check readback exhausted");
+        return check;
+      },
+      listStatuses: async () => history,
+      publishStatus: (sha, payload) => publishAuthorizationStatus("test", "momomojo", "Radulator", sha, payload, {
+        async request() {
+          const row = { ...payload, url: `https://api.github.com/repos/${repository}/statuses/${sha}`,
+            id: history.length + 1, creator: bot };
+          history.unshift(row);
+          return row;
+        },
+        async list() {
+          if (runId === 70 && payload.state !== "pending") { reads++; return []; }
+          return history;
+        },
+        wait: async () => {},
+      }),
+    },
+  });
+  const failed = await attempt(70, "PASS");
+  assert.equal(reads, failAt === "check" ? 4 : 8);
+  assert.match(failed.publicationError.message, /failed exact readback/);
+  assert.equal(catchUpEligible(failed, head, false), false);
+  assert.equal(history[0].state, "failure");
+  const scan = () => fixture({ open, summary: [history[0]], history, run: { conclusion: "failure" } });
+  assert.deepEqual((await discoverCatchUp(scan(), now)).targets, target);
+  assert.equal(await stalePass(scan(), 347, head), head);
+  assert.equal(await stalePass(scan(), 347, "d".repeat(40)), null);
+  const fresh = await attempt(71, failAt === "status" ? "NEEDS_FIX" : "PASS");
+  assert.equal(catchUpEligible(fresh, head, false), failAt === "check");
+  if (!fresh.result.eligible) assert.equal(await stalePass(scan(), 347, head), null, "never retry a clinical denial");
 }
 
 const interrupted = { ...started, id: 6 };
