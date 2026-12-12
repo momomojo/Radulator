@@ -868,6 +868,19 @@ export function checkBindsPull(check, repository, prNumber) {
   }
 }
 
+// Receipt consumers must agree with the fresh evaluation, even when
+// the surrounding GitHub check and status metadata look valid.
+export function passOutputMatches(check, repository, number, result) {
+  if (!result?.eligible || result.reasonCode !== "PASS" || result.conclusion !== "success" ||
+      !sha(result.headSha) || !sha(result.baseSha) || !/^[a-f0-9]{64}$/.test(result.fingerprint) ||
+      !checkBindsPull(check, repository, number) || check.head_sha !== result.headSha ||
+      check.external_id !== gateReceiptId(number, result.fingerprint)) return false;
+  const output = JSON.parse(check.output.text);
+  return output.schema === RECORD_SCHEMA && output.policy_mode === "active" &&
+    output.reason_code === "PASS" && output.eligible === true && output.head_sha === result.headSha &&
+    output.base_sha === result.baseSha && output.evaluation_fingerprint === result.fingerprint;
+}
+
 export function checkCompletionPayload(result, prNumber, repository) {
   return {
     name: REQUIRED_CONTEXT,

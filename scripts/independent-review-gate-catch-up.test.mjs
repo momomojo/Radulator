@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { evaluateAutoMerge } from "./auto-merge.mjs";
 import { discoverCatchUp, reconcileScheduled, stalePass } from "./independent-review-gate-catch-up.mjs";
 import {
-  catchUpEligible, completeAndVerifyCheck, ENFORCEMENT_CONTEXT, publishAuthorizationStatus, REQUIRED_CONTEXT, runGateForPullRequest,
+  catchUpEligible, checkCompletionPayload, completeAndVerifyCheck, ENFORCEMENT_CONTEXT, publishAuthorizationStatus, REQUIRED_CONTEXT, runGateForPullRequest,
 } from "./independent-review-gate.mjs";
 
 const head = "a".repeat(40);
@@ -20,11 +20,13 @@ const started = {
   ...pass, id: 4, state: "pending", description: "Evaluating exact state for PR #347 in run 70",
   target_url: `${repoUrl}/actions/runs/70`,
 };
+const baseSha = "c".repeat(40);
+const freshPass = { headSha: head, baseSha, fingerprint, eligible: true, conclusion: "success", reasonCode: "PASS" };
 const receipt = {
   id: 7, html_url: pass.target_url, details_url: `${repoUrl}/pull/347`, app: { id: 15368, slug: "github-actions" },
   name: REQUIRED_CONTEXT, head_sha: head, status: "completed", conclusion: "success",
   external_id: `radulator-clinical-gate/v2/347/${fingerprint}`,
-  output: { text: JSON.stringify({ pull_request_url: `${repoUrl}/pull/347` }) },
+  output: checkCompletionPayload(freshPass, 347, repository).output,
 };
 const previous = {
   id: 101, run_attempt: 1,
@@ -60,7 +62,7 @@ function fixture(options = {}) {
       assert.equal(route, "/check-runs/7");
       return { ...receipt, ...(options.bindCurrent ? {
         details_url: `${repoUrl}/pull/${currentPr}`, external_id: `radulator-clinical-gate/v2/${currentPr}/${fingerprint}`,
-        output: { text: JSON.stringify({ pull_request_url: `${repoUrl}/pull/${currentPr}` }) },
+        output: checkCompletionPayload(freshPass, currentPr, repository).output,
       } : {}), ...options.check };
     },
     async list(route, key) {
@@ -80,9 +82,9 @@ function fixture(options = {}) {
     async loadState(number) {
       calls.push(`load:${number}`);
       if (options.failRead) throw new Error("temporary read failure");
-      return { pr: { headSha: options.currentHead ?? head } };
+      return { pr: { headSha: options.currentHead ?? head, baseSha } };
     },
-    evaluate: () => options.fresh ?? { eligible: false, fingerprint: "c".repeat(64) },
+    evaluate: () => options.fresh ? { ...freshPass, ...options.fresh } : { eligible: false, fingerprint: "c".repeat(64) },
   };
 }
 assert.equal(await stalePass(fixture(), 347), head);
@@ -149,7 +151,7 @@ for (const [state, conclusion, reason] of [
 ]) {
   const row = { ...pass, state, description: `${reason} ${fingerprint}` };
   const check = { ...receipt, conclusion, output: { text: JSON.stringify({
-    pull_request_url: `${repoUrl}/pull/347`, head_sha: head, reason_code: reason,
+    ...JSON.parse(receipt.output.text), reason_code: reason,
     evaluation_fingerprint: fingerprint, eligible: state === "success",
   }) } };
   const sibling = { open: [{ number: 348 }], summary: [row], history: [row, started], check };
@@ -166,7 +168,7 @@ for (const [state, conclusion, reason] of [
   }
   assert.equal(await recover({ history: [row, ...shared.slice(1)] }), null, "not a first evaluation");
   assert.equal(await recover({ overrides: { 348: { draft: true } } }), null);
-  assert.equal(await recover({ check: { ...check, output: receipt.output } }), null);
+  assert.equal(await recover({ check: { ...check, output: { text: JSON.stringify({ pull_request_url: `${repoUrl}/pull/347` }) } } }), null);
   await assert.rejects(recover({ changeDuringEvaluation: true }), /changed/);
   assert.equal(evaluations, 1);
 }
@@ -183,6 +185,17 @@ for (let sweep = 0; sweep < 3; sweep++) {
     { handoffOnly: true });
 }
 assert.equal(nearCap.length, 999);
+for (const change of [
+  { schema: "other" }, { policy_mode: "report" }, { reason_code: "NEEDS_FIX" }, { eligible: false },
+  { head_sha: baseSha }, { base_sha: head }, { evaluation_fingerprint: "e".repeat(64) },
+]) {
+  const key = Object.keys(change)[0];
+  for (const value of [undefined, change[key]]) {
+    const output = { text: JSON.stringify({ ...JSON.parse(receipt.output.text), [key]: value }) };
+    const damaged = fixture({ open, fresh: freshPass, check: { output } });
+    assert.equal(await reconcileScheduled(damaged, 347, head, () => assert.fail("damaged PASS")), null, key);
+  }
+}
 const missing = { open, summary: [], history: [] };
 assert.deepEqual((await discoverCatchUp(fixture(missing), now)).targets, target);
 for (const pr of [{ draft: true }, { labels: [] }, { state: "closed" }, { head: { sha: head, repo: { id: 11 } } }]) {

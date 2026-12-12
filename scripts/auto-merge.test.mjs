@@ -7,7 +7,7 @@ import {
   loadProductionSingleFlightEvidence,
   runAutoMerge,
 } from "./auto-merge.mjs";
-import { gateStateFingerprint, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
+import { checkCompletionPayload, gateStateFingerprint, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -57,7 +57,7 @@ function checkFixture(overrides = {}) {
     conclusion: "success",
     completed_at: "2026-08-23T20:10:00Z",
     details_url: url,
-    output: { text: JSON.stringify({ pull_request_url: "https://github.com/momomojo/Radulator/pull/123" }) },
+    output: checkCompletionPayload(gateFixture(), 123, "momomojo/Radulator").output,
     external_id: `radulator-clinical-gate/v2/123/${FINGERPRINT}`,
     html_url: url,
     ...overrides,
@@ -344,6 +344,19 @@ assert.equal(evaluateAutoMerge(decisionFixture({
 })).reasonCode, "GATE_CHECK_FINGERPRINT_MISMATCH");
 
 {
+  const valid = JSON.parse(checkFixture().output.text);
+  for (const change of [
+    { schema: "unknown" }, { policy_mode: "report" }, { eligible: false }, { reason_code: "NEEDS_FIX" },
+    { head_sha: BASE }, { base_sha: HEAD }, { evaluation_fingerprint: "d".repeat(64) },
+    { pull_request_url: "https://github.com/momomojo/Radulator/pull/124" },
+  ]) {
+    const name = Object.keys(change)[0];
+    for (const value of [undefined, change[name]]) {
+      const output = { text: JSON.stringify({ ...valid, [name]: value }) };
+      assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns: [checkFixture({ output })] })).reasonCode,
+        "GATE_CHECK_FINGERPRINT_MISMATCH", name);
+    }
+  }
   const olderSuccess = checkFixture({ id: 5000, completed_at: "2026-08-23T20:09:00Z" });
   const newerFailure = checkFixture({ id: 5002, conclusion: "failure", completed_at: "2026-08-23T20:11:00Z" });
   assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns: [olderSuccess, newerFailure] })).reasonCode, "GATE_CHECK_NOT_SUCCESS");

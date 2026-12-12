@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   checkBindsPull, configuredPublicKeys, ENFORCEMENT_CONTEXT, evaluateGate, gateReceiptId, githubRequest,
-  loadGateState, paged, REQUIRED_CONTEXT,
+  loadGateState, paged, passOutputMatches, RECORD_SCHEMA, REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 
 const FILE = "clinical-authorization-catch-up.yml";
@@ -73,7 +73,8 @@ async function deferralOwner(api, row, head, reason) {
       check.status !== "completed" || check.conclusion !== (row.state === "pending" ? "neutral" : "failure") ||
       check.external_id !== gateReceiptId(number, fp) || !checkBindsPull(check, api.repository, number)) return false;
   const result = JSON.parse(check.output.text);
-  return result.head_sha === head && result.reason_code === reason &&
+  return result.schema === RECORD_SCHEMA && result.policy_mode === "active" && /^[a-f0-9]{40}$/.test(result.base_sha) &&
+    result.head_sha === head && result.reason_code === reason &&
     result.evaluation_fingerprint === fp && result.eligible === false && number;
 }
 
@@ -149,7 +150,11 @@ async function recoveryPlan(api, prNumber, expectedHead = null) {
       if (pr.state !== "open") return null;
       // Retry only the handoff. Rewriting an unchanged PASS on each sweep
       // consumes the finite per-head commit status budget.
-      handoffOnly = receipt.intact && fresh.reasonCode === "PASS" && fresh.conclusion === "success";
+      if (receipt.check) {
+        if (fresh.headSha !== head || fresh.baseSha !== state.pr.baseSha ||
+            !passOutputMatches(receipt.check, api.repository, prNumber, fresh)) return null;
+        handoffOnly = true;
+      }
     }
   }
   const readback = await api.list(`/commits/${head}/status`, "statuses");
@@ -181,7 +186,7 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
         !checkBindsPull(check, api.repository, prNumber) ||
         check.external_id !== `${gateReceiptId(prNumber, fingerprint)}/revoked/${owner.run}` ||
         !await completedWriter(api, owner.run, start.target_url)) return null;
-    return { fingerprint, intact: false };
+    return { fingerprint };
   }
   if (check.conclusion !== "success") throw new Error(`Invalid PASS check on ${head}.`);
   // Only receipts published before PR binding may use unambiguous historical
@@ -201,12 +206,14 @@ async function passReceipt(api, current, history, repoUrl, prNumber, head) {
         check.external_id !== gateReceiptId(linked, fingerprint)) throw new Error("Invalid PR link or repository receipt.");
     if (linked !== prNumber) {
       const output = JSON.parse(check.output.text);
-      if (output.reason_code !== "PASS" || output.eligible !== true || output.head_sha !== head ||
+      if (output.schema !== RECORD_SCHEMA || output.policy_mode !== "active" || !/^[a-f0-9]{40}$/.test(output.base_sha) ||
+          output.reason_code !== "PASS" || output.eligible !== true || output.head_sha !== head ||
           output.evaluation_fingerprint !== fingerprint) return null;
-      return { owner: linked, intact: false };
+      return { owner: linked };
     }
+    return { fingerprint, check };
   }
-  return { fingerprint, intact: check.external_id === gateReceiptId(prNumber, fingerprint) };
+  return { fingerprint };
 }
 
 async function previousScanStart(api, now) {

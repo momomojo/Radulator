@@ -3,17 +3,16 @@ import { fileURLToPath } from "node:url";
 
 import {
   assertWriterRevision,
-  checkBindsPull,
   checkRunsPath,
   configuredPublicKeys,
   ENFORCEMENT_CONTEXT,
   evaluateGate,
   findPullNumbers,
-  gateReceiptId,
   gateStateFingerprint,
   githubRequest,
   loadGateState,
   paged,
+  passOutputMatches,
   REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 import {
@@ -89,8 +88,7 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
   if (current.status !== "completed" || current.conclusion !== "success") {
     return blocked("GATE_CHECK_NOT_SUCCESS", "Current exact-head gate check is not a completed success.");
   }
-  if (!checkBindsPull(current, pr.repositoryFullName, pr.number) ||
-      current.external_id !== gateReceiptId(pr.number, gateResult.fingerprint)) {
+  if (!passOutputMatches(current, pr.repositoryFullName, pr.number, gateResult)) {
     return blocked("GATE_CHECK_FINGERPRINT_MISMATCH", "Published check does not match the PR and fresh gate evaluation fingerprint.");
   }
   const authorization = (commitStatuses || [])
