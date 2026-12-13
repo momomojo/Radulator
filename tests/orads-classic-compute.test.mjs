@@ -427,6 +427,112 @@ test("a technical reassessment separates changed nodule attribution from earlier
   }
 });
 
+function classicWithAscites(subtype, ovarian) {
+  const values = [
+    ["modality", "us"], ["study_complete", "yes"], ["us_menopausal", "premenopausal"],
+    ["us_finding", "classic_benign"], ["us_classic_subtype", subtype], ["us_classic_confidence", "typical"],
+    ...(ovarian ? [["us_size", "10"]] : []), ["us_simple_applicability", "diagnostic_adnexal"],
+    ["us_ascites", "qualifying_unexplained"], ["us_peritoneal_nodules", "none"],
+  ];
+  return values.reduce((state, [id, value]) => select(state, id, value), {});
+}
+
+function numberCurrent(state, number) {
+  const staged = select(state, "us_first_lesion_number", number);
+  return select(staged, "us_first_lesion_action", "assign_current");
+}
+
+for (const [subtype, site] of [
+  ["hemorrhagic", "ovarian"], ["dermoid", "ovarian"], ["endometrioma", "ovarian"],
+  ["hydrosalpinx", "tubal"], ["paraovarian", "paraovarian"], ["peritoneal_inclusion", "peritoneal"],
+]) {
+  test(subtype + " history belongs only to the compatible technical target", () => {
+    const ovarian = site === "ovarian";
+    const first = classicWithAscites(subtype, ovarian);
+    category(ORADS.compute(first), ovarian ? 5 : 2);
+    const limited = select(first, "study_complete", "us_simple_technical");
+    for (const target of ["ovarian", "paraovarian", "tubal", "expected_ovary"]) {
+      const same = site === target;
+      const selected = select(limited, "us_simple_applicability", "technical_" + target);
+      const states = [selected];
+      if (target !== "expected_ovary") states.push(numberCurrent(selected, "2"));
+      for (const state of states) {
+        const current = ORADS.compute(state);
+        category(current, 0);
+        assert.match(current.Management, /repeat ultrasound or MRI/i);
+        assert.equal(current["Assessed lesion number"], state === selected ? undefined : "2", target);
+        assert.equal(current["Documented prior referral"], undefined);
+        assert.equal(Boolean(current["Earlier lesion assessment"]), same, target);
+        if (state !== selected) {
+          const prior = state.us_prior_lesion_findings.at(-1);
+          assert.equal(prior.lesion, same ? 2 : null, target);
+        }
+        if (!ovarian) continue;
+        const correct = same ? "Earlier lesion referral" : "Separate lesion referral";
+        const incorrect = same ? "Separate lesion referral" : "Earlier lesion referral";
+        assert.match(current[correct] ?? "", /gynecologic oncology referral and protocol imaging/i, target);
+        assert.equal(current[incorrect], undefined, target);
+        if (!same) {
+          assert.match(current[correct], /earlier unnumbered lesion.*10 cm/i);
+          assert.doesNotMatch(current[correct], /lesion #2|this lesion/i);
+        }
+      }
+    }
+  });
+}
+
+test("numbered and restored classic histories keep their original ovarian identity", () => {
+  const first = classicWithAscites("endometrioma", true);
+  for (const source of [first, numberCurrent(first, "1")]) {
+    const limited = select(source, "study_complete", "us_simple_technical");
+    const numbered = Boolean(source.us_lesion_number);
+    const saved = limited.us_prior_lesion_findings.at(-1);
+    const restored = { ...limited, us_technical_target_kind: "lesion",
+      us_prior_lesion_findings: [{ ...saved, anatomy: "lesion" }] };
+    for (const state of [limited, restored]) {
+      for (const kind of ["technical_tubal", "technical_paraovarian"]) {
+        const distinct = select(state, "us_simple_applicability", kind);
+        const assigned = numberCurrent(distinct, "2");
+        for (const target of [distinct, assigned]) {
+          const report = ORADS.compute(target);
+          category(report, 0);
+          assert.equal(report["Assessed lesion number"], target === distinct ? undefined : "2");
+          assert.equal(report["Earlier lesion referral"], undefined);
+          assert.match(report["Separate lesion referral"] ?? "", numbered ? /lesion #1/i : /earlier unnumbered lesion/i);
+          assert.match(report["Separate lesion referral"], /endometrioma.*10 cm.*oncology referral/i);
+        }
+      }
+    }
+    const same = select(limited, "us_simple_applicability", "technical_ovarian");
+    const retained = ORADS.compute(same);
+    assert.equal(retained["Assessed lesion number"], numbered ? "1" : undefined);
+    assert.match(retained["Earlier lesion referral"], /oncology referral/i);
+    assert.equal(retained["Separate lesion referral"], undefined);
+  }
+});
+
+test("a confirmed numbered simple ovarian cyst cannot be reassigned by changing technical site", () => {
+  const first = { modality: "us", study_complete: "yes", ...pre, us_lesion_number: "1",
+    us_finding: "simple_ovarian_cyst", us_simple_morphology: "confirmed_v2022_no_septa",
+    us_simple_applicability: "applicable", ...size("10"), us_ascites: "qualifying_unexplained",
+    us_peritoneal_nodules: "none" };
+  category(ORADS.compute(first), 5);
+  const limited = select(first, "study_complete", "us_simple_technical");
+  for (const site of ["technical_paraovarian", "technical_tubal"]) {
+    const other = select(limited, "us_simple_applicability", site);
+    for (const state of [other, numberCurrent(other, "2")]) {
+      const report = ORADS.compute(state);
+      category(report, 0);
+      assert.match(report.Management, /repeat ultrasound or MRI/i);
+      assert.match(report["Separate lesion referral"], /lesion #1.*oncology referral/i);
+      assert.equal(report["Earlier lesion referral"], undefined);
+    }
+  }
+  const current = ORADS.compute(select(limited, "us_simple_applicability", "technical_ovarian"));
+  assert.equal(current["Assessed lesion number"], "1");
+  assert.match(current["Earlier lesion referral"], /oncology referral/i);
+});
+
 function unverifiedObservation(report) {
   assert.match(report["Earlier combined finding review"] ?? "", /unverified.*clarify.*attribution/i);
   assert.equal(report["Legacy high-risk alert"], undefined);

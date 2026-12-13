@@ -1,24 +1,26 @@
 import { isClassicUS, menopauseFallbackAt50, positiveNumber } from "./orads-us-inputs.js";
 
 const subtypes = [
-  { value: "hemorrhagic", label: "Hemorrhagic cyst", ovarian: true,
+  { value: "hemorrhagic", label: "Hemorrhagic cyst", anatomy: "ovarian",
     features: "Unilocular ovarian cyst with no internal vascularity and a reticular fibrin pattern or a retractile clot with straight, concave or angular margins.", management: "Imaging depends on size and menopausal stage." },
-  { value: "dermoid", label: "Dermoid cyst", ovarian: true,
+  { value: "dermoid", label: "Dermoid cyst", anatomy: "ovarian",
     features: "Ovarian cystic lesion with up to 3 locules, no internal vascularity, and at least one of shadowing hyperechoic material, hyperechoic lines and dots, or floating echogenic spheres.", management: "Consider or recommend 12-month ultrasound depending on size for lesions under 10 cm." },
-  { value: "endometrioma", label: "Endometrioma", ovarian: true,
+  { value: "endometrioma", label: "Endometrioma", anatomy: "ovarian",
     features: "Ovarian cystic lesion with up to 3 locules, no internal vascularity, homogeneous ground-glass echoes and smooth inner walls and septations. Peripheral punctate echogenic foci may be present.", management: "Postmenopausal diagnosis may require confirmation before surveillance." },
-  { value: "paraovarian", label: "Paraovarian cyst",
+  { value: "paraovarian", label: "Paraovarian cyst", anatomy: "paraovarian",
     features: "Simple cyst separate from the ovary.", management: "Typical lesions need no imaging follow-up." },
-  { value: "peritoneal_inclusion", label: "Peritoneal inclusion cyst",
+  { value: "peritoneal_inclusion", label: "Peritoneal inclusion cyst", anatomy: "peritoneal",
     features: "Fluid collection that conforms to adjacent pelvic organs, with an ovary at its margin or suspended within it. Adhesions may form septations.", management: "Typical lesions need no imaging follow-up." },
-  { value: "hydrosalpinx", label: "Hydrosalpinx",
+  { value: "hydrosalpinx", label: "Hydrosalpinx", anatomy: "tubal",
     features: "Anechoic fluid-filled tubular structure, sometimes with incomplete septations or short rounded endosalpingeal folds.", management: "Typical lesions need no imaging follow-up." },
 ];
 
 const classicPath = vals => isClassicUS(vals) && vals.study_complete === "yes";
 const subtypeOf = vals => subtypes.find(({ value }) => value === vals.us_classic_subtype);
 const isTypical = vals => vals.us_classic_confidence === "typical";
-export const showsClassicSize = vals => classicPath(vals) && isTypical(vals) && Boolean(subtypeOf(vals)?.ovarian);
+export const classicAnatomy = (subtype, confidence) => confidence === "typical"
+  ? subtypes.find(option => option.value === subtype)?.anatomy : undefined;
+export const showsClassicSize = vals => classicPath(vals) && classicAnatomy(vals.us_classic_subtype, vals.us_classic_confidence) === "ovarian";
 
 const confirmationOptions = "Options to confirm include ultrasound in 2–3 months, evaluation by an ultrasound specialist if available, or MRI with an O-RADS MRI score.";
 const stabilityFollowUp = "If stable, consider ultrasound at 24 months from the initial examination, then as clinically indicated.";
@@ -218,7 +220,7 @@ export function assessClassicBenignUS(vals, allowSelection) {
   if (!classicPath(vals)) return;
   const subtype = subtypeOf(vals);
   const size = positiveNumber(vals.us_size);
-  const lesion = subtype ? { Lesion: `${subtype.label}${subtype.ovarian && Number.isFinite(size) ? `, ${size} cm` : ""}` } : {};
+  const lesion = subtype ? { Lesion: `${subtype.label}${subtype.anatomy === "ovarian" && Number.isFinite(size) ? `, ${size} cm` : ""}` } : {};
   const hemorrhagic = subtype?.value === "hemorrhagic";
   const stage = hemorrhagicStage(vals);
   const age = positiveNumber(vals.us_simple_age);
@@ -242,7 +244,7 @@ export function assessClassicBenignUS(vals, allowSelection) {
     return pending("Suspected classic benign lesion", suggestiveGuidance[suggestiveContext(vals)]);
   }
   if (!isTypical(vals)) return pending("Classic benign morphology confirmation needed", "Confirm whether the ultrasound findings are typical, suggestive, or atypical before selecting a management row.");
-  if (subtype.ovarian && !Number.isFinite(size)) return pending("Classic benign lesion measurement needed", "Enter the largest positive lesion diameter in centimeters.");
+  if (subtype.anatomy === "ovarian" && !Number.isFinite(size)) return pending("Classic benign lesion measurement needed", "Enter the largest positive lesion diameter in centimeters.");
 
   if (hemorrhagic && !premenopausal(vals) && stage !== "early") {
     const pre = postmenopausal(vals) ? "" : `Premenopausal: ${premenopausalHemorrhagicPlan(size)} `;
@@ -251,7 +253,7 @@ export function assessClassicBenignUS(vals, allowSelection) {
       `Clarify menopausal status and, when postmenopausal, time since menopause. ${pre}Early postmenopause (less than 5 years): ${earlyPlan} Late postmenopause (5 years or more): ${recategorize}`);
   }
 
-  const largeOvarian = subtype.ovarian && size >= 10;
+  const largeOvarian = subtype.anatomy === "ovarian" && size >= 10;
   const management = largeOvarian
     ? largeOvarianManagement(vals, size)
     : `${classicImagingPlan(vals, subtype.value, size)} ${gynecology}`;

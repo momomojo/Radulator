@@ -1,5 +1,5 @@
 import { isClassicUS, menopauseFallbackAt50, positiveNumber } from "./orads-us-inputs.js";
-import { assessClassicBenignUS, classicHistory, reassessClassicHistory } from "./orads-us-classic-benign.js";
+import { assessClassicBenignUS, classicAnatomy, classicHistory, reassessClassicHistory } from "./orads-us-classic-benign.js";
 import { hasConfirmedTissue, hasIntralesionalColor, retainedCystTissue } from "./orads-us-cyst-tissue.js";
 
 // ACR O-RADS US v2022 assessment table, p. 1, and US lexicon, pp. 1 and 3.
@@ -36,7 +36,7 @@ const isTechnicalUS = vals => vals.modality === "us" && vals.study_complete === 
 const technicalTarget = vals => isTechnicalUS(vals) && technicalTargets.find(option => option.value === vals.us_simple_applicability);
 const diagnosticAnatomy = finding => finding === "simple_ovarian_cyst" ? "ovarian"
   : isSimpleFinding(finding) || hasLegacyUSFinding(finding) ? "lesion" : "";
-const storedAnatomy = value => value === "lesion" || technicalTargets.some(option => option.anatomy === value) ? value : "";
+const storedAnatomy = value => ["lesion", "peritoneal"].includes(value) || technicalTargets.some(option => option.anatomy === value) ? value : "";
 
 // An unspecified lesion can be resolved to a particular lesion type. An
 // expected unseen ovary has no observed lesion to identify in this way.
@@ -85,7 +85,9 @@ const unnumberedContext = vals => lesionNumber(vals.us_unnumbered_context) || 1;
 const matchingUnnumberedContext = (row, vals) => row.lesion === null && row.context === unnumberedContext(vals);
 
 function recordedAnatomy(row) {
-  return storedAnatomy(row.anatomy) || diagnosticAnatomy(row.finding);
+  // Older snapshots recorded only "lesion" even for a specific classic site.
+  const classic = row.finding === "classic_benign" && classicAnatomy(row.classic?.subtype, row.classic?.confidence);
+  return classic || storedAnatomy(row.anatomy) || diagnosticAnatomy(row.finding);
 }
 
 function historicalContextAnatomy(vals) {
@@ -95,7 +97,8 @@ function historicalContextAnatomy(vals) {
 }
 
 function currentTargetAnatomy(vals) {
-  const selected = isTechnicalUS(vals) ? technicalTarget(vals)?.anatomy : diagnosticAnatomy(vals.us_finding);
+  const classic = isClassicUS(vals) && classicAnatomy(vals.us_classic_subtype, vals.us_classic_confidence);
+  const selected = isTechnicalUS(vals) ? technicalTarget(vals)?.anatomy : classic || diagnosticAnatomy(vals.us_finding);
   const retained = storedAnatomy(vals.us_technical_target_kind);
   if (selected && selected !== "lesion") return selected;
   if (retained && retained !== "lesion") return retained;
@@ -164,7 +167,8 @@ const canConfirmDistinctTarget = vals => hasRelevantScopeHistory(vals) && Boolea
 // Numbered lesions remain identifiable after switching away and returning.
 export function retainUSExamContext(vals, changesTarget = false, anatomy = "") {
   const history = scopeRecords(vals);
-  const detachNumber = anatomy === "expected_ovary" || (vals.us_lesion_number && isExpectedUnseenOvary(vals));
+  const detachNumber = anatomy === "expected_ovary" || (changesTarget && anatomy && isTechnicalUS(vals)) ||
+    (vals.us_lesion_number && isExpectedUnseenOvary(vals));
   // A technical reassessment suspends earlier surveillance for this target.
   // A new diagnostic record supersedes the limitation when that lesion is reassessed.
   const prior = previousLesionFindings(vals);
@@ -329,7 +333,12 @@ function scopeUpdates(vals, next) {
   const restoredMismatch = technical && (kind || scopeReason(next)) &&
     !compatibleAnatomy(historicalContextAnatomy(vals), previous);
   const number = currentUSLesionNumber(vals);
-  const changesTarget = number ? kind === "expected_ovary" : (!compatibleAnatomy(previous, kind) || restoredMismatch);
+  // A number can survive a change in imaging adequacy, but it must not
+  // silently move a confirmed lesion to a different anatomic site.
+  const numbered = number && kind && previousLesionFindings(vals).findLast(row => lesionNumber(row.lesion) === number);
+  const otherSite = numbered && recordedAssessmentStatus(numbered) === "confirmed" &&
+    !compatibleAnatomy(recordedAnatomy(numbered), kind);
+  const changesTarget = number ? kind === "expected_ovary" || otherSite : !compatibleAnatomy(previous, kind) || restoredMismatch;
   const updates = retainUSExamContext(vals, changesTarget, kind);
   if (technical) updates.us_technical_target_kind = kind || previous;
   if (scopeReason(next)) {

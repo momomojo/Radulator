@@ -254,6 +254,57 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [/follow up with ultrasound in 12 months|within 6 months|earlier combined/i]);
     });
 
+    for (const [target, anatomy] of [
+      ["paraovarian", /Technical target:\s*Paraovarian cyst/i],
+      ["tubal", /Technical target:\s*Fallopian[ -]tube lesion/i],
+      ["ovarian", /Technical target:\s*Ovarian lesion/i],
+    ]) {
+      test("numbering a technically limited " + target + " target preserves the correct earlier endometrioma recommendation", async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await choose(page, "us_finding-classic_benign");
+        await choose(page, "us_classic_subtype-endometrioma");
+        await choose(page, "us_classic_confidence-typical");
+        await page.locator("#us_size").fill("10");
+        await confirmClassicScope(page, "qualifying_unexplained");
+        await calculate(page);
+        await checkReports(page, context, [
+          /O-RADS US 5 - High Risk/i, /Endometrioma, 10 cm/i,
+          /qualifying ascites with no other identified cause/i,
+          /Management:\s*Referral to (?:a )?gynecologic oncologist.*imaging per gynecologic oncology protocol/i,
+        ], [/Assessed lesion number:|Documented prior referral:/i]);
+
+        await choose(page, "study_complete-us_simple_technical");
+        await choose(page, "us_simple_applicability-technical_" + target);
+        const incomplete = [
+          /O-RADS US 0 - Incomplete/i, anatomy,
+          /Management:\s*Technical limitations prevented assessment of the target\. Repeat ultrasound or MRI/i,
+        ];
+        const excluded = [/O-RADS Category:\s*O-RADS US 5|Malignancy Risk:|Documented prior referral:/i];
+        const priorRecommendation = target === "ovarian" ? [
+          /Earlier lesion assessment:\s*.{0,160}(?:endometrioma|classic benign lesion).{0,55}10 cm/i,
+          /Earlier lesion referral:\s*.{0,200}current finding of unexplained qualifying ascites support gynecologic oncology referral and protocol imaging/i,
+          /reconcile the earlier recommendation with the current technical limitations/i,
+        ] : [
+          /Separate lesion referral:\s*.{0,120}earlier unnumbered lesion.{0,90}Endometrioma, 10 cm.{0,200}gynecologic oncology referral and protocol imaging/i,
+        ];
+        if (target === "ovarian") excluded.push(/Separate lesion referral:/i);
+        else excluded.push(/Earlier lesion assessment:|Earlier lesion referral:|earlier assessment of this lesion/i);
+
+        await calculate(page);
+        await checkReports(page, context, [...incomplete, ...priorRecommendation],
+          [...excluded, /Assessed lesion number:/i]);
+
+        await page.locator("#us_first_lesion_number").fill("2");
+        await choose(page, "us_first_lesion_action-assign_current");
+        await expect(page.locator("#us_lesion_number")).toHaveValue("2");
+        await expect(page.locator("#us_simple_applicability-technical_" + target)).toBeChecked();
+        await calculate(page);
+        await checkReports(page, context, [
+          ...incomplete, ...priorRecommendation, /Assessed lesion number:\s*2/i,
+        ], excluded);
+      });
+    }
+
     for (const [diameter, category, needsConfirmation, followUp, excludedFollowUp] of [
       ["9.99", 2, true, /once confirmed,.*follow up with ultrasound at 12 months/i, /within 6 months/i],
       ["10", 3, true, /gynecologist evaluation.*within 6 months/i, /12 months/i],

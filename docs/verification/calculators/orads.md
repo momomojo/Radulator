@@ -60,6 +60,29 @@ Record qualifying ascites and peritoneal nodules separately for the current exam
 
 These examples use the assessment table, the committee’s upgrade algorithm and the report template together. For a lesion with US 1 or 2 morphology, unexplained peritoneal findings require evaluation for other causes. Attribution of a nodule to a different numbered lesion does not supply that lesion’s morphology or score. [ACR assessment table, p. 1](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf#page=1) · [ACR report template](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Report-Template.pdf#page=1) · [ACR committee update, Figure 18](https://doi.org/10.1148/radiol.230685) · [ACR governing concepts](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Governing-Concepts.pdf#page=1)
 
+### Anatomy and identity across technical reassessment
+
+A lesion number identifies a target on this examination. Assigning the first
+number to the current target must never renumber a different lesion. Record
+the site of each typical classic finding from the subtype in the assessment
+table (p. 2). Apply Governing Concept 3 to keep its management separate.
+
+| Confirmed classic finding | Same technical site | Different technical site |
+| --- | --- | --- |
+| Hemorrhagic cyst, dermoid or endometrioma | Ovarian | Paraovarian, tubal or an expected unseen ovary |
+| Paraovarian cyst | Paraovarian | Ovarian, tubal or an expected unseen ovary |
+| Hydrosalpinx | Tubal | Ovarian, paraovarian or an expected unseen ovary |
+| Peritoneal inclusion cyst | No matching technical option | All four options |
+
+For a 10 cm typical ovarian lesion or a confirmed simple ovarian cyst of that
+size with unexplained qualifying ascites, retain
+the original lesion's oncology recommendation. A different technical target
+is US 0 with repeat ultrasound or MRI, both before and after assigning its first
+number. A confirmed lesion’s existing number stays with its original site.
+Matching anatomy permits reassessment of the current lesion. A separate
+lesion at the same site requires a different number. An expected unseen ovary
+is always independent of the previously visualized lesion.
+
 ### Combined answer and referral history
 
 A combined answer is an observation. Neither entering it nor viewing a calculator

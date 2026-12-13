@@ -710,6 +710,27 @@ function checkClassicRuntime(scoring, management, article, peritoneal) {
     assert.doesNotMatch(JSON.stringify(changed), /selected confirmation plan|within 6 months|in 12 months/i);
   }
   console.log("Verified independent management after numbered classic-to-simple lesion changes.");
+
+  // The assessment table differentiates ovarian and extraovarian targets.
+  // Governing Concept 3 still applies when a second lesion is incomplete.
+  const ovarian = enter("endometrioma", [premenopausal, ["us_size", String(scoring.largeFrom)]]);
+  const indicated = setField(ovarian, "us_ascites", "qualifying_unexplained");
+  category(ORADS.compute(indicated), scoring.highGrade);
+  const limited = setField(indicated, "study_complete", "us_simple_technical");
+  for (const kind of ["technical_ovarian", "technical_tubal", "technical_paraovarian"]) {
+    const selected = setField(limited, "us_simple_applicability", kind);
+    const same = kind === "technical_ovarian";
+    for (const state of [selected, setField(selected, "us_lesion_number", "2")]) {
+      const report = ORADS.compute(state);
+      category(report, 0);
+      assert.match(report.Management, /repeat ultrasound or MRI/i);
+      assert.match(report[same ? "Earlier lesion referral" : "Separate lesion referral"],
+        /gynecologic oncology referral and protocol imaging/i);
+      assert.equal(report[same ? "Separate lesion referral" : "Earlier lesion referral"], undefined);
+      if (!same) assert.match(report["Separate lesion referral"], /earlier unnumbered lesion.*endometrioma/i);
+    }
+  }
+  console.log("Verified lesion-specific recommendations across technical reassessment and numbering.");
   console.log("Verified executable classic benign subtype, menopause, confirmation, size, and peritoneal source vectors.");
 }
 
