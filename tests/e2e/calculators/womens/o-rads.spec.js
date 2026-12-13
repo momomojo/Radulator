@@ -2022,6 +2022,25 @@ test.describe("ACR O-RADS Calculator", () => {
       ]);
     });
 
+    test("a limited study separates an existing oncology referral from a new peritoneal finding", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await identifyLesion(page, "1");
+      await separateFindings(page, "qualifying_unexplained", "none");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 5 - High Risk/);
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_ovarian");
+      await choose(page, "us_peritoneal_nodules-lesion_attributed");
+      await page.locator("#us_nodule_target").fill("1");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 0 - Incomplete/, /repeat ultrasound or MRI/i,
+        /current finding of unexplained qualifying ascites support gynecologic oncology referral/i,
+        /promptly evaluate peritoneal nodules attributed on imaging to lesion #1.*if reassessment confirms/i,
+      ], [/ascites and peritoneal nodules.*support gynecologic oncology referral/i]);
+    });
+
     for (const firstSize of ["8", "10"]) {
       test(`technical reassessment of a ${firstSize} cm cyst suspends its plan when moving to a second lesion`, async ({ page, context, browserName }) => {
         test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");

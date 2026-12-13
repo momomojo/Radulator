@@ -866,10 +866,16 @@ function earlierReferrals(vals, history, qualifying, currentAssessment) {
   // New peritoneal findings cannot establish the current morphology on an
   // incomplete study. Preserve an existing referral if its basis still holds.
   if (!currentAssessment && isTechnicalUS(vals) && status !== "excluded" &&
-      oncologyReferral(latest, qualifying).currentPeritonealEvidence &&
-      !preservedOncologyBasis(latest, qualifying)) {
+      oncologyReferral(latest, qualifying).currentPeritonealEvidence) {
+    const added = qualifying.filter(observation => !preservedOncologyBasis(latest, [observation]));
+    const retained = preservedOncologyBasis(latest, qualifying);
+    const reassess = added.length ? technicalPeritonealReview(latest, added) : "";
+    if (retained) return {
+      oncology: `The earlier assessment of this lesion and the current finding of ${retained} support gynecologic oncology referral and protocol imaging. Review this referral promptly with the current findings.`,
+      reassess,
+    };
     const historical = historicalReferral(status === "confirmed" ? latest : earlier, qualifying);
-    return { ...(historical.kind && { [historical.kind]: historical.text }), reassess: technicalPeritonealReview(latest, qualifying) };
+    return { ...(historical.kind && { [historical.kind]: historical.text }), reassess };
   }
   if (status !== "confirmed") {
     const historical = historicalReferral(earlier, status === "excluded" ? [] : qualifying);
