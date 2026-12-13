@@ -735,9 +735,64 @@ function expectWaiting(reasonCode, options = {}) {
     assert.deepEqual(writes, ["pending", "success"], "cleanup must leave the shared status untouched");
     assert.deepEqual(checkDecisions, ["success", "failure"], "cleanup must revoke its own check");
   }
+  // The pre-write GET must prove current ownership after any transient
+  // error. A conflicting observation cannot be ignored in favor of a later one.
+  for (const [faults, recovers] of [
+    [[transient(503)], true], [[transport, transient(408), transient(502)], true],
+    [Array(4).fill(transient(503)), false],
+    [[transient(401)], false], [[transient(403)], false], [[transient(404)], false], [[transient(429)], false],
+    [[transient(503), [newer]], false], [[[older, older]], false], [[[]], false],
+  ]) {
+    const state = gateFixture();
+    const events = [];
+    const checks = [];
+    const visible = [];
+    const remaining = [...faults];
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 50, runUrl: "https://github.com/test/run/50",
+      evaluateGateImpl: () => pass,
+      api: {
+        loadState: async () => state,
+        createCheck: async () => pending,
+        async completeAndVerify(_started, result) {
+          checks.push(result.conclusion);
+          return { ...check, ...checkCompletionPayload(result) };
+        },
+        async publishStatus(head, next, previous) {
+          return independentGate.publishAuthorizationStatus(null, "momomojo", "Radulator", head, next, {
+            async request(_auth, _path, options) {
+              assert.equal(options.method, "POST");
+              events.push("POST " + next.state);
+              const row = { ...status, ...next, id: 7200 + visible.length };
+              visible.unshift(row);
+              return row;
+            },
+            async list() {
+              if (next.state === "success" && visible.length === 1) {
+                events.push("ownership");
+                const fault = remaining.shift();
+                if (fault instanceof Error) throw fault;
+                if (fault) return fault;
+              } else events.push("readback");
+              return visible.slice();
+            },
+            wait: async () => {},
+          }, previous);
+        },
+      },
+    });
+    assert.equal(outcome.result.eligible, recovers);
+    assert.deepEqual(checks, recovers ? ["success"] : ["success", "failure"]);
+    assert.deepEqual(events, ["POST pending", "readback", ...faults.map(() => "ownership"),
+      ...(recovers ? ["ownership", "POST success", "readback"] : [])]);
+  }
   // Once our PASS was visible a later evaluator can publish on the same
   // commit before the final state read fails. Do not overwrite its decision.
-  for (const competing of [true, false]) {
+  for (const mode of ["competing", "available", "temporary", "unavailable"]) {
+    const competing = mode === "competing";
+    const outages = { competing: 0, available: 0, temporary: 1, unavailable: 4 }[mode];
+    let ownershipReads = 0;
+    const delays = [];
     const state = gateFixture();
     const writes = [];
     const checks = [];
@@ -765,15 +820,20 @@ function expectWaiting(reasonCode, options = {}) {
               visible.unshift(row);
               return row;
             },
-            list: async () => visible.slice(),
-            wait: async () => assert.fail("a newer status is not propagation lag"),
+            async list() {
+              if (next.state === "failure" && writes.length === 2 && ++ownershipReads <= outages) throw transient(503);
+              return visible.slice();
+            },
+            wait: async delay => delays.push(delay),
           }, previous);
         },
       },
     });
     assert.equal(outcome.result.eligible, false);
     assert.deepEqual(checks, ["success", "failure"]);
-    assert.deepEqual(writes, competing ? ["pending", "success"] : ["pending", "success", "failure"]);
+    assert.equal(ownershipReads, Math.min(outages + 1, 4));
+    assert.deepEqual(delays, [500, 1500, 3000].slice(0, outages));
+    assert.deepEqual(writes, competing || mode === "unavailable" ? ["pending", "success"] : ["pending", "success", "failure"]);
     if (competing) assert.equal(visible[0], newer);
   }
 }

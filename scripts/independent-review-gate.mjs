@@ -873,14 +873,14 @@ class ConflictingCheckReceipt extends Error {}
 
 // Only the GET belongs in this loop. An absent record can be replication
 // lag. A conflicting identity, permission denial or rate limit must stop.
-async function readPublished(read, message, wait = sleep) {
+async function readPublished(read, message, wait = sleep, { afterWrite = true } = {}) {
   for (const delay of [0, 500, 1500, 3000]) {
     if (delay) await wait(delay);
     try {
       const record = await read();
       if (record) return record;
     } catch (error) {
-      const temporary = [404, 408, 500, 502, 503, 504].includes(error.status) ||
+      const temporary = (afterWrite && error.status === 404) || [408, 500, 502, 503, 504].includes(error.status) ||
         (!error.status && ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]
           .includes(error.cause?.code));
       if (!temporary) throw error;
@@ -957,10 +957,12 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
     // Recheck before terminal or cleanup writes. GitHub provides no atomic
     // compare-and-set here, so readback and the independent check still apply.
     if (previous) {
-      const current = authorizationHistory(await list(), `https://api.github.com${path}`, observed)?.[0];
-      if (!current || statusIdentity(current) !== statusIdentity(previous)) {
-        throw new Error("Cannot verify ownership of the latest authorization status.");
-      }
+      const ownershipError = "Cannot verify ownership of the latest authorization status.";
+      await readPublished(async () => {
+        const current = authorizationHistory(await list(), `https://api.github.com${path}`, observed)?.[0];
+        if (!current || statusIdentity(current) !== statusIdentity(previous)) throw new Error(ownershipError);
+        return current;
+      }, ownershipError, client.wait, { afterWrite: false });
     }
     const created = await client.request(token, path, { method: "POST", body: JSON.stringify(payload) });
     if (!positiveInteger(created?.id) || !matchesPublication(created) || !Number.isFinite(statusTime(created.created_at))) {
