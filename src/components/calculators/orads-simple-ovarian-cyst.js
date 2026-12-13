@@ -623,7 +623,7 @@ function unresolvedLesionActions(latest, earlier, qualifying, label) {
   return reasons.join(" ");
 }
 
-function separateLesionReferrals(vals) {
+function separateLesionCare(vals) {
   const byTarget = new Map();
   const scopes = previousScopes(vals);
   const openScopes = scopes.filter(row => row.disposition !== "corrected");
@@ -634,6 +634,7 @@ function separateLesionReferrals(vals) {
     byTarget.get(target).push(row);
   }
   const referrals = [];
+  const followUp = [];
   for (const [target, history] of byTarget) {
     const { latest, earlier, status } = reviewHistory(history, scopes);
     const diagnosticTarget = { modality: "us", study_complete: "yes", us_finding: latest.finding, us_exam_context: true };
@@ -654,7 +655,7 @@ function separateLesionReferrals(vals) {
       if (status === "confirmed" && latest.eligible && hasExplicitSimpleMorphology(latest) && size < 10) {
         const targetLabel = latest.lesion ? `lesion #${latest.lesion}` : "the earlier unnumbered lesion";
         const surveillance = simpleSurveillance(size, menopauseAssessment(vals));
-        referrals.push(`For ${targetLabel} (simple ovarian cyst ${size} cm), use this plan only if independently managed after evaluating the peritoneal findings. ${surveillance.endsWith(".") ? surveillance : surveillance + "."}`);
+        followUp.push(`For ${targetLabel} (simple ovarian cyst ${size} cm), use this plan only if independently managed after evaluating the peritoneal findings. ${surveillance.endsWith(".") ? surveillance : surveillance + "."}`);
       }
       continue;
     }
@@ -671,7 +672,10 @@ function separateLesionReferrals(vals) {
       referrals.push(`If ${targetLabel} remains US 3 after reassessment and is not surgically excised, ${lowRiskImaging}`);
     }
   }
-  return referrals.join(" ");
+  return {
+    ...(referrals.length && { "Separate lesion referral": referrals.join(" ") }),
+    ...(followUp.length && { "Separate lesion follow-up": followUp.join(" ") }),
+  };
 }
 
 export const hasClearFluidAssessment = vals =>
@@ -732,9 +736,8 @@ function peritonealFindings(vals) {
   };
   const noduleCare = Object.hasOwn(noduleActions, nodules) ? noduleActions[nodules] : "Clarify whether peritoneal nodules are present and evaluate their cause if confirmed.";
   const peritonealCare = [fluidCare, noduleCare].filter(Boolean).join(" ");
-  const separateReferral = separateLesionReferrals(vals);
   return { current, otherLesion, qualifying, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion: hasClearFluidAssessment(vals) && nodulesClearForCurrentLesion,
-    observation: notes.join(". ") + ".", peritonealCare, ...(separateReferral && { separateReferral }) };
+    observation: notes.join(". ") + ".", peritonealCare, separateCare: separateLesionCare(vals) };
 }
 
 function excludedReport(vals, outstanding, info, peritonealCare) {
@@ -958,7 +961,7 @@ function conditionalReferrals(vals, tissue, qualifyingFindings, clearForCurrentL
 }
 
 export function assessReclassifiedUS(vals, lesion) {
-  const { current, qualifying, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare, separateReferral } = peritonealFindings(vals);
+  const { current, qualifying, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare, separateCare } = peritonealFindings(vals);
   const scope = scopeAssessment(vals);
   const { eligible, earlier, outstanding } = scope;
   const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
@@ -966,7 +969,7 @@ export function assessReclassifiedUS(vals, lesion) {
   const info = { ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
     ...(history.length && { "Earlier lesion assessment": describeLesionHistory(history) }),
     ...(earlier && { "Earlier target assessment": earlier }), "Peritoneal findings": observation,
-    ...(separateReferral && { "Separate lesion referral": separateReferral }),
+    ...separateCare,
     Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
   const earlierCare = [previous.oncology, previous.consultation].filter(Boolean).join(" ");
   if (!eligible) {
@@ -1041,10 +1044,10 @@ function simpleSurveillance(size, { pre, useAge, age, unknown }) {
 
 export function assessSimpleOvarianCyst(vals) {
   const { current, otherLesion, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion,
-    observation, peritonealCare, separateReferral } = peritonealFindings(vals);
+    observation, peritonealCare, separateCare } = peritonealFindings(vals);
   const { earlier, eligible, outstanding, unresolvedUnseenOvary } = scopeAssessment(vals);
   const info = { ...(earlier && { "Earlier target assessment": earlier }), ...(current && { "Assessed lesion number": String(current) }),
-    "Peritoneal findings": observation, ...(separateReferral && { "Separate lesion referral": separateReferral }),
+    "Peritoneal findings": observation, ...separateCare,
     Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
   const anatomy = technicalTarget(vals);
   if (anatomy) info["Technical target"] = anatomy.label;

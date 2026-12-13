@@ -2042,7 +2042,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await calculate(page);
       await checkReports(page, context, [
         /O-RADS US 5 - High Risk/, /Management: Referral to gynecologic oncologist/i,
-        /lesion #1.*8 cm.*only if.*independent.*after.*peritoneal.*follow-up ultrasound in 12 months/i,
+        /separate lesion follow-up:.*lesion #1.*8 cm.*only if.*independent.*after.*peritoneal.*follow-up ultrasound in 12 months/i,
       ], [/Management: Follow-up ultrasound in 12 months/i]);
       await choose(page, "us_ascites-none");
       await choose(page, "us_peritoneal_nodules-lesion_attributed");
