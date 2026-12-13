@@ -851,7 +851,7 @@ export function pendingAuthorizationStatusPayload(targetUrl, prNumber, runId) {
   };
 }
 
-class SupersededPublication extends Error {}
+class UnconfirmedStatusPublication extends Error {}
 
 // Only the GET belongs in this loop. An absent record can be replication
 // lag. A conflicting identity, permission denial or rate limit must stop.
@@ -905,26 +905,42 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
     request: githubRequest,
     list: (authToken, path) => paged(authToken, path),
   };
-  const created = await client.request(token, `/repos/${owner}/${repo}/statuses/${headSha}`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-  if (!positiveInteger(created?.id)) throw new Error("Authorization status creation returned a malformed identity.");
-  const message = `Published authorization status ${created.id} failed exact readback verification.`;
-  return readPublished(async () => {
-    const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
-    const matches = statuses.filter(row => row.id === created.id);
-    if (!matches.length) return null;
-    const [row] = matches;
-    const latest = latestAuthorizationStatus(statuses);
-    if (!latest) throw new SupersededPublication(message + " Ambiguous publication history.");
-    if (latest !== row) throw new SupersededPublication(message + " A competing status superseded the publication.");
-    if (matches.length !== 1 || row.url !== `https://api.github.com/repos/${owner}/${repo}/statuses/${headSha}` ||
-        row.state !== payload.state || row.context !== payload.context || row.description !== payload.description ||
-        row.target_url !== payload.target_url || row.creator?.id !== PUBLISHER_USER_ID ||
-        row.creator?.login !== "github-actions[bot]") throw new Error(message);
-    return row;
-  }, message, client.wait);
+  const path = `/repos/${owner}/${repo}/statuses/${headSha}`;
+  const matchesPublication = row => row?.url === `https://api.github.com${path}` &&
+    row.state === payload.state && row.context === payload.context && row.description === payload.description &&
+    row.target_url === payload.target_url && row.creator?.id === PUBLISHER_USER_ID &&
+    row.creator?.login === "github-actions[bot]";
+  try {
+    const created = await client.request(token, path, { method: "POST", body: JSON.stringify(payload) });
+    if (!positiveInteger(created?.id) || !matchesPublication(created) || !timestamp(created.created_at)) {
+      throw new Error("Authorization status creation returned an invalid receipt.");
+    }
+    const createdAt = Date.parse(created.created_at);
+    const message = `Published authorization status ${created.id} failed exact readback verification.`;
+    const superseded = message + " A competing status superseded the publication.";
+    return await readPublished(async () => {
+      const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
+      const matches = statuses.filter(row => row.id === created.id);
+      const latest = latestAuthorizationStatus(statuses);
+      if (!matches.length) {
+        // A newer status already supersedes our receipt even if this view omits our ID.
+        // When timestamps tie, wait for both records so GitHub can resolve their order.
+        if (latest && Date.parse(latest.created_at) > createdAt) throw new Error(superseded);
+        return null;
+      }
+      const [row] = matches;
+      if (!latest) throw new Error(message + " Ambiguous publication history.");
+      if (latest !== row) throw new Error(superseded);
+      if (matches.length !== 1 || !matchesPublication(row) || Date.parse(row.created_at) !== createdAt) {
+        throw new Error(message);
+      }
+      return row;
+    }, message, client.wait);
+  } catch (error) {
+    // Once POST is attempted, a failed receipt or readback cannot establish
+    // that we still own the latest authorization in the shared status context.
+    throw new UnconfirmedStatusPublication(error.message, { cause: error });
+  }
 }
 
 export async function runGateForPullRequest({
@@ -1040,8 +1056,8 @@ export async function runGateForPullRequest({
     let publicationError = null;
     if (!dryRun && active.check) {
       // A prior PASS must be revoked even if one API is unavailable.
-      // Never replace the shared status after observing a competing writer.
-      const skipStatus = error instanceof SupersededPublication;
+      // An unconfirmed status publication must not write into the shared context again.
+      const skipStatus = error instanceof UnconfirmedStatusPublication;
       const [check, status] = await Promise.allSettled([
         active.blockingAttempted ? null : api.completeAndVerify(active.check, result, active.pass),
         skipStatus ? null :

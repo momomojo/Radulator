@@ -352,6 +352,16 @@ function expectWaiting(reasonCode, options = {}) {
   assert.equal(calls[0].options.method, "POST");
   assert.deepEqual(JSON.parse(calls[0].options.body), payload);
   assert.equal(calls[1].path, `/repos/momomojo/Radulator/commits/${HEAD}/statuses`);
+  for (const change of [
+    { id: undefined }, { url: created.url.replace(HEAD, BASE) }, { created_at: "invalid" },
+    { state: "failure" }, { description: "OTHER" }, { context: "Other" },
+    { target_url: "https://github.com/other/repo/runs/5001" }, { creator: { ...created.creator, id: 1 } },
+  ]) {
+    await assert.rejects(independentGate.publishAuthorizationStatus("test", "momomojo", "Radulator", HEAD, payload, {
+      request: async () => ({ ...created, ...change }),
+      list: async () => assert.fail("a malformed POST receipt must stop before readback"),
+    }), /invalid receipt/);
+  }
 }
 
 {
@@ -376,7 +386,7 @@ function expectWaiting(reasonCode, options = {}) {
       HEAD,
       payload,
       {
-        async request() { return created; },
+        async request() { return { ...created, creator: { id: 41898282, login: "github-actions[bot]" } }; },
         async list() { return [created]; },
       },
     ),
@@ -449,6 +459,7 @@ function expectWaiting(reasonCode, options = {}) {
   for (const change of [
     { state: "failure" }, { creator: { ...status.creator, id: 1 } }, { url: status.url.replace(HEAD, BASE) },
     { description: "OTHER" }, { target_url: "https://github.com/other/repo/runs/5001" },
+    { created_at: "2026-08-23T20:10:02Z" },
   ]) await verify("status", [[{ ...status, ...change }]], invalid);
   // The surrounding lifecycle may revoke a PASS but must never repeat a
   // blocking PATCH, or overwrite a competing evaluator's newer status.
@@ -583,6 +594,48 @@ function expectWaiting(reasonCode, options = {}) {
     const other = { ...status, id: 6999, context, state: "failure" };
     await verify("status", [[other, status]], /superseded/);
     await verify("status", [[status, { ...other, id: 7002 }]], status);
+  }
+  const newer = { ...status, id: 6999, created_at: "2026-08-23T20:10:02Z", description: "newer authorized decision" };
+  const sameSecond = { ...newer, created_at: status.created_at };
+  const older = { ...newer, created_at: "2026-08-23T20:10:00Z" };
+  await verify("status", [[older], [status, older]], status);
+  await verify("status", [[sameSecond], [status, sameSecond]], status);
+
+  // A delayed GET can show a newer decision while omitting the ID we posted.
+  // Protect the shared authorization context when ordering is still unknown, too.
+  for (const [visible, expectedReads, reason] of [
+    [[newer], 1, /superseded/], [[sameSecond], 4, invalid], [[], 4, invalid],
+  ]) {
+    const state = gateFixture();
+    const writes = [];
+    const checkDecisions = [];
+    let reads = 0;
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 48, runUrl: "https://github.com/test/run/48",
+      evaluateGateImpl: () => pass,
+      api: {
+        loadState: async () => state,
+        createCheck: async () => pending,
+        async completeAndVerify(_started, result) {
+          checkDecisions.push(result.conclusion);
+          return check;
+        },
+        async publishStatus(head, next) {
+          writes.push(next.state);
+          if (next.state === "success") return independentGate.publishAuthorizationStatus(
+            "test", "momomojo", "Radulator", head, next, {
+              request: async () => status,
+              list: async () => { reads++; return visible; },
+              wait: async () => {},
+            });
+        },
+      },
+    });
+    assert.equal(outcome.result.eligible, false);
+    assert.match(outcome.error.message, reason);
+    assert.equal(reads, expectedReads);
+    assert.deepEqual(writes, ["pending", "success"], "cleanup must leave the shared status untouched");
+    assert.deepEqual(checkDecisions, ["success", "failure"], "cleanup must revoke its own check");
   }
 }
 
