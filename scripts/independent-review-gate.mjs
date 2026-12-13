@@ -788,20 +788,37 @@ export function configuredPublicKeys(env = process.env) {
   return parsed;
 }
 
-async function createPendingCheck(token, owner, repo, headSha, prNumber) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs`, {
-    method: "POST",
-    body: JSON.stringify({
-      name: REQUIRED_CONTEXT,
-      head_sha: headSha,
-      status: "in_progress",
-      external_id: `radulator-clinical-gate/v1/pending/${process.env.GITHUB_RUN_ID || "manual"}/${prNumber}`,
-      output: {
-        title: "Clinical release evaluation in progress",
-        summary: "A fresh exact-state risk and judge evaluation is running.",
-      },
-    }),
+function checkIdentity(row, owner, repo, headSha, id) {
+  return positiveInteger(id) && row?.id === id && row.name === REQUIRED_CONTEXT && row.head_sha === headSha &&
+    row.html_url === `https://github.com/${owner}/${repo}/runs/${id}` &&
+    row.url === `https://api.github.com/repos/${owner}/${repo}/check-runs/${id}` &&
+    row.app?.id === PUBLISHER_APP_ID && row.app.slug === "github-actions";
+}
+
+function sameCheckState(row, expected) {
+  return row.status === expected.status && row.conclusion === (expected.conclusion ?? null) &&
+    row.external_id === expected.external_id && row.output?.title === expected.output.title &&
+    row.output?.summary === expected.output.summary && (row.output?.text ?? null) === (expected.output.text ?? null);
+}
+
+export async function createPendingCheck(token, owner, repo, headSha, prNumber, runId, request = githubRequest) {
+  const pending = {
+    name: REQUIRED_CONTEXT,
+    head_sha: headSha,
+    status: "in_progress",
+    external_id: `radulator-clinical-gate/v1/pending/${runId}/${prNumber}`,
+    output: {
+      title: "Clinical release evaluation in progress",
+      summary: "A fresh exact-state risk and judge evaluation is running.",
+    },
+  };
+  const row = await request(token, `/repos/${owner}/${repo}/check-runs`, {
+    method: "POST", body: JSON.stringify(pending),
   });
+  if (!checkIdentity(row, owner, repo, headSha, row?.id) || !sameCheckState(row, pending)) {
+    throw new Error("Pending gate check creation returned an unexpected receipt.");
+  }
+  return row;
 }
 
 export function checkCompletionPayload(result) {
@@ -852,6 +869,7 @@ export function pendingAuthorizationStatusPayload(targetUrl, prNumber, runId) {
 }
 
 class UnconfirmedStatusPublication extends Error {}
+class ConflictingCheckReceipt extends Error {}
 
 // Only the GET belongs in this loop. An absent record can be replication
 // lag. A conflicting identity, permission denial or rate limit must stop.
@@ -1099,15 +1117,17 @@ export async function runGateForPullRequest({
       // A prior PASS must be revoked even if one API is unavailable.
       // An unconfirmed status publication must not write into the shared context again.
       const skipStatus = error instanceof UnconfirmedStatusPublication;
+      // A contrary check receipt invalidates ownership of that check ID.
+      const skipCheck = active.blockingAttempted || error instanceof ConflictingCheckReceipt;
       const [check, status] = await Promise.allSettled([
-        active.blockingAttempted ? null : api.completeAndVerify(active.check, result, active.pass),
+        skipCheck ? null : api.completeAndVerify(active.check, result, active.pass),
         skipStatus ? null :
           api.publishStatus(active.headSha, authorizationStatusPayload(result, active.check), active.status),
       ]);
       publicationError = check.reason ?? status.reason ?? null;
       // If neither channel confirmed revocation, do not blindly PATCH the
       // same record again. Complete a distinct blocking check on this head.
-      const checkBlocked = active.blockingAttempted ? active.blockingVerified : check.status === "fulfilled";
+      const checkBlocked = active.blockingVerified || (!skipCheck && check.status === "fulfilled");
       const statusBlocked = !skipStatus && status.status === "fulfilled";
       if (active.passAttempted && !checkBlocked && !statusBlocked) {
         try {
@@ -1124,28 +1144,26 @@ export async function runGateForPullRequest({
   }
 }
 
-export async function completeAndVerifyCheck(token, owner, repo, checkId, result, { request = githubRequest, wait, priorPass } = {}) {
-  const path = `/repos/${owner}/${repo}/check-runs/${checkId}`;
+export async function completeAndVerifyCheck(token, owner, repo, pending, result, { request = githubRequest, wait, priorPass } = {}) {
+  const path = `/repos/${owner}/${repo}/check-runs/${pending.id}`;
   const payload = checkCompletionPayload(result);
-  await request(token, path, { method: "PATCH", body: JSON.stringify(payload) });
-  const message = `Published check ${checkId} failed exact readback verification.`;
-  return readPublished(async () => {
-    const row = await request(token, path);
-    if (row?.id !== checkId || row.name !== REQUIRED_CONTEXT || row.head_sha !== result.headSha ||
-        row.html_url !== `https://github.com/${owner}/${repo}/runs/${checkId}` ||
-        row.app?.id !== PUBLISHER_APP_ID || row.app.slug !== "github-actions") throw new Error(message);
-    if (row.status === "in_progress" && row.conclusion == null) return null;
-    // A revocation may still read the exact PASS verified by this invocation.
-    // Never poll past a different completed decision or fingerprint.
-    if (priorPass && result.conclusion === "failure" && row.status === "completed" && row.conclusion === "success" &&
-        priorPass.conclusion === "success" && row.id === priorPass.id && row.head_sha === priorPass.head_sha &&
-        row.external_id === priorPass.external_id && row.output?.title === priorPass.output.title &&
-        row.output?.summary === priorPass.output.summary && row.output?.text === priorPass.output.text) return null;
-    if (row.status !== "completed" || row.conclusion !== result.conclusion || row.external_id !== payload.external_id ||
-        row.output?.title !== payload.output.title || row.output?.summary !== payload.output.summary ||
-        row.output?.text !== payload.output.text) throw new Error(message);
-    return row;
-  }, message, wait);
+  const message = `Published check ${pending.id} failed exact readback verification.`;
+  const belongs = row => checkIdentity(row, owner, repo, result.headSha, pending.id);
+  if (!belongs(pending) || pending.status !== "in_progress" || pending.conclusion !== null) throw new ConflictingCheckReceipt(message);
+
+  function observe(row) {
+    if (!belongs(row)) throw new ConflictingCheckReceipt(message);
+    if (sameCheckState(row, payload)) return row;
+    // The POST and any verified PASS are the only earlier states this
+    // invocation can attest to. A different writer is never propagation lag.
+    if (sameCheckState(row, pending)) return null;
+    if (priorPass && result.conclusion === "failure" && belongs(priorPass) &&
+        priorPass.status === "completed" && priorPass.conclusion === "success" &&
+        sameCheckState(row, priorPass)) return null;
+    throw new ConflictingCheckReceipt(message);
+  }
+  observe(await request(token, path, { method: "PATCH", body: JSON.stringify(payload) }));
+  return readPublished(async () => observe(await request(token, path)), message, wait);
 }
 
 export async function findPullNumbers(token, owner, repo, env = process.env) {
@@ -1189,9 +1207,9 @@ async function run() {
         loadState: () => loadGateState(token, owner, repo, prNumber, config),
         publishStatus: (headSha, payload, previous) =>
           publishAuthorizationStatus(token, owner, repo, headSha, payload, null, previous),
-        createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
+        createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber, runId),
         completeAndVerify: (check, result, priorPass) =>
-          completeAndVerifyCheck(token, owner, repo, check.id, result, { priorPass }),
+          completeAndVerifyCheck(token, owner, repo, check, result, { priorPass }),
       },
     });
     const { result } = outcome;

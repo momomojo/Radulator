@@ -402,9 +402,35 @@ function expectWaiting(reasonCode, options = {}) {
   const denied = evaluateGate(gateFixture({ pr: { labels: ["hold"] } }));
   const check = {
     ...checkCompletionPayload(pass), id: 5001, head_sha: HEAD,
+    url: `https://api.github.com/repos/${REPOSITORY}/check-runs/5001`,
     html_url: `https://github.com/${REPOSITORY}/runs/5001`, app: { id: CI_APP_ID, slug: "github-actions" },
   };
-  const pending = { ...check, status: "in_progress", conclusion: null, external_id: "radulator-clinical-gate/v1/pending/45/99" };
+  const pending = {
+    ...check, status: "in_progress", conclusion: null, external_id: "radulator-clinical-gate/v1/pending/45/99",
+    output: { title: "Clinical release evaluation in progress",
+      summary: "A fresh exact-state risk and judge evaluation is running.", text: null },
+  };
+  const newCheck = id => ({ ...pending, id, html_url: `https://github.com/${REPOSITORY}/runs/${id}`,
+    url: `https://api.github.com/repos/${REPOSITORY}/check-runs/${id}` });
+  const create = row => independentGate.createPendingCheck("test", "momomojo", "Radulator", HEAD, 99, 45,
+    async (_auth, path, options) => {
+      assert.equal(path, `/repos/${REPOSITORY}/check-runs`);
+      assert.equal(options.method, "POST");
+      const sent = JSON.parse(options.body);
+      assert.equal(sent.external_id, pending.external_id);
+      assert.equal(sent.head_sha, HEAD);
+      return row;
+    });
+  assert.deepEqual(await create(pending), pending);
+  const pendingConflicts = [
+    { external_id: "radulator-clinical-gate/v1/pending/46/99" }, { external_id: undefined },
+    { conclusion: undefined }, { conclusion: "failure" }, { status: "queued" }, { output: check.output },
+    { output: { ...pending.output, title: "Foreign" } }, { output: { ...pending.output, summary: "Other evaluation" } },
+    { output: { ...pending.output, text: "{}" } }, { url: pending.url.replace("5001", "5010") },
+  ];
+  for (const change of [...pendingConflicts, { head_sha: BASE }, { id: 0 }, { app: { id: 9 } }]) {
+    await assert.rejects(create({ ...pending, ...change }), /unexpected receipt/);
+  }
   const payload = independentGate.authorizationStatusPayload(pass, check);
   const status = {
     ...payload, id: 7001, url: `https://api.github.com/repos/${REPOSITORY}/statuses/${HEAD}`,
@@ -433,7 +459,7 @@ function expectWaiting(reasonCode, options = {}) {
     };
     const outcome = kind === "status"
       ? independentGate.publishAuthorizationStatus("test", "momomojo", "Radulator", HEAD, payload, api)
-      : independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", check.id, decision, api);
+      : independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", pending, decision, api);
     if (expected instanceof RegExp) await assert.rejects(outcome, expected);
     else assert.deepEqual(await outcome, expected);
     assert.deepEqual(methods, [kind === "status" ? "POST" : "PATCH", ...snapshots.map(() => "GET")]);
@@ -444,6 +470,14 @@ function expectWaiting(reasonCode, options = {}) {
   const transport = Object.assign(new Error("network"), { cause: { code: "ECONNRESET" } });
   const invalid = /failed exact readback/;
   await verify("check", [pending, check], check);
+  for (const change of pendingConflicts) await verify("check", [{ ...pending, ...change }], invalid);
+  for (const change of pendingConflicts) {
+    let calls = 0;
+    await assert.rejects(independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", pending, pass, {
+      request: async () => ++calls === 1 ? { ...pending, ...change } : check,
+    }), invalid);
+    assert.equal(calls, 1, "A contradictory PATCH receipt cannot be repaired by a later GET");
+  }
   await verify("status", [[], [status]], status);
   for (const [kind, stale, ready, expected] of [["check", pending, check, check], ["status", [], [status], status]]) {
     await verify(kind, [transient(404), transient(503), transport, ready], expected);
@@ -461,6 +495,49 @@ function expectWaiting(reasonCode, options = {}) {
     { description: "OTHER" }, { target_url: "https://github.com/other/repo/runs/5001" },
     { created_at: "2026-08-23T20:10:02Z" },
   ]) await verify("status", [[{ ...status, ...change }]], invalid);
+  // Only this invocation's own pending check may precede its completion.
+  // A later matching result must never hide contradictory evidence.
+  for (const mode of ["lag", "conflict", "conflict-and-status-outage"]) {
+    const conflict = mode !== "lag";
+    const state = gateFixture();
+    const writes = [];
+    const delays = [];
+    const patches = [];
+    let id = 5001;
+    let observations = 0;
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 45, runUrl: "https://github.com/test/run/45",
+      evaluateGateImpl: () => pass,
+      api: {
+        loadState: async () => state,
+        createCheck: async () => newCheck(id++),
+        async publishStatus(_head, next) {
+          writes.push(next.state);
+          if (mode === "conflict-and-status-outage" && next.state === "failure") throw new Error("status unavailable");
+        },
+        async completeAndVerify(started, result) {
+          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started, result, {
+            wait: async delay => delays.push(delay),
+            async request(_auth, _path, options) {
+              if (options?.method === "PATCH") patches.push([started.id, result.conclusion]);
+              const completed = { ...started, ...checkCompletionPayload(result) };
+              if (!options && result.conclusion === "success" && ++observations === 1) {
+                return conflict ? { ...pending, external_id: "radulator-clinical-gate/v1/pending/46/99" } : pending;
+              }
+              return completed;
+            },
+          });
+        },
+      },
+    });
+    assert.equal(outcome.result.eligible, !conflict);
+    assert.equal(observations, conflict ? 1 : 2);
+    assert.deepEqual(delays, conflict ? [] : [500]);
+    assert.deepEqual(writes, ["pending", conflict ? "failure" : "success"]);
+    const expected = [[5001, "success"]];
+    if (mode === "conflict-and-status-outage") expected.push([5002, "failure"]);
+    assert.deepEqual(patches, expected, "cleanup must never modify a disputed check");
+  }
   // The surrounding lifecycle may revoke a PASS but must never repeat a
   // blocking PATCH, or overwrite a competing evaluator's newer status.
   for (const [decision, superseded] of [[denied, false], [pass, false], [pass, true]]) {
@@ -482,7 +559,7 @@ function expectWaiting(reasonCode, options = {}) {
           }
         },
         async completeAndVerify(started, result) {
-          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started.id, result, {
+          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started, result, {
             wait: async () => {},
             async request(_auth, _path, options) {
               if (options?.method === "PATCH") checks.push(result.conclusion);
@@ -512,7 +589,7 @@ function expectWaiting(reasonCode, options = {}) {
       evaluateGateImpl: () => pass,
       api: {
         loadState: async () => ({ ...state, snapshot: ++reads === 3 ? "changed" : "stable" }),
-        createCheck: async () => ({ ...pending, id: id++ }),
+        createCheck: async () => newCheck(id++),
         async publishStatus(_head, next) {
           if (next.state === "failure") {
             statusFailures++;
@@ -522,7 +599,7 @@ function expectWaiting(reasonCode, options = {}) {
         async completeAndVerify(started, result, priorPass) {
           const row = { ...started, ...checkCompletionPayload(result),
             html_url: `https://github.com/${REPOSITORY}/runs/${started.id}` };
-          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started.id, result, {
+          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started, result, {
             priorPass, wait: async () => {},
             async request(_auth, _path, options) {
               if (options?.method === "PATCH") {
@@ -558,7 +635,7 @@ function expectWaiting(reasonCode, options = {}) {
       evaluateGateImpl: () => pass,
       api: {
         loadState: async () => state,
-        createCheck: async () => ({ ...pending, id: id++ }),
+        createCheck: async () => newCheck(id++),
         async publishStatus(_head, next) {
           writes.push(next.state);
           if (next.state === "failure") throw new Error("status failure");
@@ -569,7 +646,7 @@ function expectWaiting(reasonCode, options = {}) {
             });
         },
         async completeAndVerify(started, result) {
-          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started.id, result, {
+          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started, result, {
             wait: async () => {},
             async request(_auth, _path, options) {
               if (options?.method === "PATCH") ids.push([started.id, result.conclusion]);
