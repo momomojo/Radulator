@@ -647,6 +647,16 @@ function separateLesionCare(vals) {
     if (status === "excluded" || openScopes.some(row =>
       referralTarget(row) === target && needsScopeResolution(row, diagnosticTarget))) continue;
     const qualifying = qualifyingPeritonealObservations(vals, lesionNumber(latest.lesion));
+    const targetLabel = latest.lesion ? `lesion #${latest.lesion}` : "the earlier unnumbered lesion";
+    if (latest.technicallyLimited) {
+      followUp.push(`For ${targetLabel}, technical limitations prevented reassessment. Repeat ultrasound or MRI.`);
+      const historical = historicalReferral(status === "confirmed" ? latest : earlier, qualifying);
+      if (historical.text) referrals.push(`For ${targetLabel}, review the previous referral. ${historical.text}`);
+      if (qualifying.length) {
+        referrals.push(`For ${targetLabel}, promptly evaluate ${describePeritonealBasis(qualifying, true)}. If reassessment confirms US 3–5 morphology with those findings, ${conditionalHighRiskCare}. For US 1 or 2 morphology, investigate other causes.`);
+      }
+      continue;
+    }
     const plan = status === "confirmed" || (latest.eligible && latest.peritonealEscalationEligible) ? referralPlan(latest, qualifying) : {};
     if (status === "unresolved") {
       const label = latest.lesion ? `The latest assessment of lesion #${latest.lesion}` : priorAssessmentLabel(latest);
@@ -656,11 +666,6 @@ function separateLesionCare(vals) {
       if (historical) referrals.push(historical);
     }
     const { action, basis, currentPeritonealEvidence, kind } = plan;
-    const targetLabel = latest.lesion ? `lesion #${latest.lesion}` : "the earlier unnumbered lesion";
-    if (latest.technicallyLimited) {
-      followUp.push(`For ${targetLabel}, technical limitations prevented reassessment. Repeat ultrasound or MRI. Reconcile earlier referrals with the technical findings before using a surveillance plan.`);
-      if (!action) continue;
-    }
     if (!action) {
       const size = positiveNumber(latest.descriptors?.us_size);
       if (status === "confirmed" && latest.eligible && hasExplicitSimpleMorphology(latest) && size < 10) {
@@ -677,7 +682,7 @@ function separateLesionCare(vals) {
     referrals.push(currentPeritonealEvidence
       ? `${label} and the current finding of ${basis} support ${action}. Review this referral promptly and separately.`
       : `${label} supported ${action} based on ${basis}. Review that documented referral separately.`);
-    if (kind === "gynecology" && !latest.technicallyLimited) {
+    if (kind === "gynecology") {
       referrals.push(`If ${targetLabel} remains US 3 after reassessment and is not surgically excised, ${lowRiskImaging}`);
     }
   }

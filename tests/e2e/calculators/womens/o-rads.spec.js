@@ -2022,29 +2022,39 @@ test.describe("ACR O-RADS Calculator", () => {
       ]);
     });
 
-    test("a technical reassessment suspends a previous cyst surveillance plan when moving to a new lesion", async ({ page, context, browserName }) => {
-      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
-      await simple(page, "premenopausal", "8");
-      await identifyLesion(page, "1");
-      await separateFindings(page);
-      await calculate(page);
-      await expect(result(page)).toContainText(/12 months/i);
-      await choose(page, "study_complete-us_simple_technical");
-      await choose(page, "us_simple_applicability-technical_ovarian");
-      await calculate(page);
-      await expect(result(page)).toContainText(/US 0 - Incomplete/i);
-      await identifyLesion(page, "2");
-      await choose(page, "study_complete-yes");
-      await chooseSimpleCyst(page);
-      await choose(page, "us_simple_applicability-applicable");
-      await page.locator("#us_size").fill("10");
-      await choose(page, "us_ascites-qualifying_unexplained");
-      await calculate(page);
-      await checkReports(page, context, [
-        /O-RADS US 5 - High Risk/, /Management: Referral to gynecologic oncologist/i,
-        /lesion #1.*technical.*repeat ultrasound or MRI/i,
-      ], [/12 months/i]);
-    });
+    for (const firstSize of ["8", "10"]) {
+      test(`technical reassessment of a ${firstSize} cm cyst suspends its plan when moving to a second lesion`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await simple(page, "premenopausal", firstSize);
+        await identifyLesion(page, "1");
+        await separateFindings(page);
+        await calculate(page);
+        await expect(result(page)).toContainText(firstSize === "8" ? /12 months/i : /within 6 months/i);
+        await choose(page, "study_complete-us_simple_technical");
+        await choose(page, "us_simple_applicability-technical_ovarian");
+        await calculate(page);
+        await expect(result(page)).toContainText(/US 0 - Incomplete/i);
+        await identifyLesion(page, "2");
+        await choose(page, "study_complete-yes");
+        await chooseSimpleCyst(page);
+        await choose(page, "us_simple_applicability-applicable");
+        await page.locator("#us_size").fill(firstSize === "8" ? "10" : "8");
+        await choose(page, "us_ascites-qualifying_unexplained");
+        await calculate(page);
+        const repeat = /lesion #1.*technical.*repeat ultrasound or MRI/i;
+        if (firstSize === "8") {
+          await checkReports(page, context, [
+            /O-RADS US 5 - High Risk/, /Management: Referral to gynecologic oncologist/i, repeat,
+          ], [/12 months/i]);
+        } else {
+          await checkReports(page, context, [
+            /O-RADS US 2 -/, /assessed lesion number: 2/i, /conditional cyst plan:.*12 months/i, repeat,
+            /lesion #1.*gynecologist evaluation.*historical advice/i,
+            /if reassessment confirms.*US 3.*refer.*gynecologic oncologist/i,
+          ], [/support gynecologic oncology referral|within 6 months/i]);
+        }
+      });
+    }
 
     test("a lower-risk first cyst keeps its own surveillance when a larger cyst is assessed next", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
