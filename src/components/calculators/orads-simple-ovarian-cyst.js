@@ -629,8 +629,11 @@ function unresolvedLesionActions(latest, earlier, qualifying, label) {
   return reasons.join(" ");
 }
 
-function technicalPeritonealReview(qualifying) {
-  return `Promptly evaluate ${describePeritonealBasis(qualifying, true)}. If reassessment confirms US 3–5 morphology with those findings, ${conditionalHighRiskCare}. For US 1 or 2 morphology, investigate other causes.`;
+function technicalPeritonealReview(record, qualifying) {
+  const review = `Promptly evaluate ${describePeritonealBasis(qualifying, true)}.`;
+  return oncologyReferral(record, qualifying).currentPeritonealEvidence
+    ? `${review} If reassessment confirms US 3–5 morphology with those findings, ${conditionalHighRiskCare}. For US 1 or 2 morphology, investigate other causes.`
+    : `${review} Investigate other causes and reconcile the findings with this lesion on specialist clinical and imaging review.`;
 }
 
 function separateLesionCare(vals) {
@@ -657,7 +660,7 @@ function separateLesionCare(vals) {
       const historical = historicalReferral(status === "confirmed" ? latest : earlier, qualifying);
       if (historical.text) referrals.push(`For ${targetLabel}, review the previous referral. ${historical.text}`);
       if (qualifying.length) {
-        referrals.push(`Review ${targetLabel}. ${technicalPeritonealReview(qualifying)}`);
+        referrals.push(`Review ${targetLabel}. ${technicalPeritonealReview(latest, qualifying)}`);
       }
       continue;
     }
@@ -862,10 +865,11 @@ function earlierReferrals(vals, history, qualifying, currentAssessment) {
   const { latest, earlier, status } = reviewHistory(currentAssessment ? [...history, currentAssessment] : history, scopeRecords(vals));
   // New peritoneal findings cannot establish the current morphology on an
   // incomplete study. Preserve an existing referral if its basis still holds.
-  if (!currentAssessment && isTechnicalUS(vals) && qualifying.length && status !== "excluded" &&
+  if (!currentAssessment && isTechnicalUS(vals) && status !== "excluded" &&
+      oncologyReferral(latest, qualifying).currentPeritonealEvidence &&
       !preservedOncologyBasis(latest, qualifying)) {
     const historical = historicalReferral(status === "confirmed" ? latest : earlier, qualifying);
-    return { ...(historical.kind && { [historical.kind]: historical.text }), reassess: technicalPeritonealReview(qualifying) };
+    return { ...(historical.kind && { [historical.kind]: historical.text }), reassess: technicalPeritonealReview(latest, qualifying) };
   }
   if (status !== "confirmed") {
     const historical = historicalReferral(earlier, status === "excluded" ? [] : qualifying);
