@@ -1,3 +1,5 @@
+import { isClassicUS, menopauseFallbackAt50, positiveNumber } from "./orads-us-inputs.js";
+import { assessClassicBenignUS, classicHistory, reassessClassicHistory } from "./orads-us-classic-benign.js";
 import { hasConfirmedTissue, hasIntralesionalColor, retainedCystTissue } from "./orads-us-cyst-tissue.js";
 
 // ACR O-RADS US v2022 assessment table, p. 1, and US lexicon, pp. 1 and 3.
@@ -14,7 +16,6 @@ export const hasUSPeritonealFindings = vals => vals.modality === "us" && Boolean
 export const hasUSExamContext = vals => vals.modality === "us" && Boolean(hasUSPeritonealFindings(vals) ||
   vals.us_exam_context === true || vals.us_prior_lesion_findings?.length || vals.us_scope_history?.length || vals.us_simple_applicability || vals.us_simple_morphology || vals.us_peritoneal || vals.us_lesion_number ||
   vals.us_scope_decision_target || vals.us_unilocular_management_row || hasConfirmedTissue(vals) || hasIntralesionalColor(vals));
-export const isClassicUS = vals => vals.modality === "us" && vals.us_finding === "classic_benign";
 export const isReclassifiedUS = vals => vals.study_complete === "yes" &&
   (isClassicUS(vals) || (hasLegacyUSFinding(vals.us_finding) && hasUSExamContext(vals)));
 const showSeparateFindings = vals => usesScopedUSExam(vals) || isClassicUS(vals) || hasUSExamContext(vals);
@@ -43,7 +44,6 @@ const compatibleAnatomy = (previous, current) => !previous || !current || previo
   ((previous === "lesion" || current === "lesion") && previous !== "expected_ovary" && current !== "expected_ovary");
 
 export const menopauseRule = "Postmenopause means at least 1 year of amenorrhea. If status is uncertain or the uterus is surgically absent, use the postmenopausal pathway when age is greater than 50 years.";
-export const menopauseFallbackAt50 = "At exactly age 50, menopausal status remains unconfirmed. This calculator follows the ACR O-RADS US v2022 assessment table and Governing Concept 4, which use age greater than 50. The 2023 Radiology committee update uses age 50 or older. Confirm clinical menopausal status.";
 const scopeReasons = [
   { value: "pid", label: "Pelvic inflammatory disease explains the finding" },
   { value: "ectopic", label: "Ectopic pregnancy explains the finding" },
@@ -638,6 +638,26 @@ function technicalPeritonealReview(record, qualifying) {
     : `${review} Investigate other causes and reconcile the findings with this lesion on specialist clinical and imaging review.`;
 }
 
+function separateClassicCare(vals, row, target, qualifying) {
+  const current = { ...vals, study_complete: "yes", us_finding: row.finding, us_lesion_number: row.lesion };
+  const findings = peritonealFindings(current);
+  const assessment = reassessClassicHistory(row, vals, findings.clearForCurrentLesion);
+  const label = `For ${target} (${assessment.Lesion || "earlier classic finding"})`;
+  if (!assessment.grade) return { referral: `${label}, reassess the prior findings. ${assessment.Management}` };
+  if (assessment.grade === 3 && qualifying.length) {
+    return { referral: `${label}, ${describePeritonealBasis(qualifying, true)} supports O-RADS US 5. Arrange gynecologic oncology referral and protocol imaging.` };
+  }
+  if (qualifying.some(observation => observation.cause === "attributed")) {
+    return { referral: `Arrange specialist clinical and imaging review for ${target} to reconcile ${assessment.Lesion} with its attributed peritoneal nodules.` };
+  }
+  if (!findings.nodulesClearForCurrentLesion || (assessment.grade === 3 && !findings.clearForCurrentLesion)) {
+    return { referral: `${label}, resolve the peritoneal assessment before choosing follow-up. ${findings.peritonealCare}` };
+  }
+  const choice = assessment["Selected confirmation plan"];
+  const plan = `${label}, use this plan only if independently managed after evaluating the peritoneal findings. ${assessment.Management}`;
+  return { followUp: choice ? `${plan} Selected confirmation plan: ${choice}.` : plan };
+}
+
 function separateLesionCare(vals) {
   const byTarget = new Map();
   const scopes = previousScopes(vals);
@@ -664,6 +684,12 @@ function separateLesionCare(vals) {
       if (qualifying.length) {
         referrals.push(`Review ${targetLabel}. ${technicalPeritonealReview(latest, qualifying)}`);
       }
+      continue;
+    }
+    if (status === "confirmed" && latest.eligible && latest.finding === "classic_benign" && latest.classic) {
+      const care = separateClassicCare(vals, latest, targetLabel, qualifying);
+      if (care.referral) referrals.push(care.referral);
+      if (care.followUp) followUp.push(care.followUp);
       continue;
     }
     const plan = status === "confirmed" || (latest.eligible && latest.peritonealEscalationEligible) ? referralPlan(latest, qualifying) : {};
@@ -760,7 +786,7 @@ function peritonealFindings(vals) {
   const noduleCare = Object.hasOwn(noduleActions, nodules) ? noduleActions[nodules] : "Clarify whether peritoneal nodules are present and evaluate their cause if confirmed.";
   const peritonealCare = [fluidCare, noduleCare].filter(Boolean).join(" ");
   return { current, otherLesion, qualifying, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion: hasClearFluidAssessment(vals) && nodulesClearForCurrentLesion,
-    observation: notes.join(". ") + ".", peritonealCare, separateCare: separateLesionCare(vals) };
+    observation: notes.join(". ") + ".", peritonealCare };
 }
 
 export const canSelectClassicPlan = vals => scopeAssessment(vals).eligible &&
@@ -786,11 +812,6 @@ function simpleMorphologyConflict(vals) {
     (vals.us_color_score && !["1", "lesion_1", "parenchymal_only"].includes(String(vals.us_color_score)));
 }
 
-export function positiveNumber(raw) {
-  if (typeof raw !== "number" && (typeof raw !== "string" || !/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw.trim()))) return NaN;
-  const number = Number(raw);
-  return number > 0 && Number.isFinite(number) ? number : NaN;
-}
 
 const managementContext = { "Management context": "Initial management guidance is for average-risk patients without acute symptoms." };
 const lowRiskImaging = "consider follow-up ultrasound within 6 months.";
@@ -850,18 +871,21 @@ function lesionAssessment(vals, description, { eligible, outstanding } = scopeAs
   const oncology = oncologyReferral(referral, qualifying);
   return { lesion, ...(!lesion && { context: unnumberedContext(vals), ...(anatomy && { anatomy }) }), finding: vals.us_finding, description, assessmentStatus,
     eligible, descriptors: targetIdentity(vals).descriptors,
+    ...(eligible && classic?.grade && !retainedCystTissue(vals) && { classic: classicHistory(vals, classic) }),
     ...(isSimpleUS(vals) && vals.us_simple_morphology && { simpleMorphology: vals.us_simple_morphology }),
     ...(outstanding.length && { exclusions: outstanding.map(row => row.scope) }),
     ...(oncology.currentPeritonealEvidence && { oncologyAtAssessment: oncology.basis, oncologyObservations: qualifying }), ...referral };
 }
 
-export function retainUSLesionFinding(vals, description, classic) {
-  const assessment = lesionAssessment(vals, description, undefined, classic);
+export function retainUSLesionFinding(vals, description) {
+  const classic = isClassicUS(vals) ? assessClassicBenignUS(vals, canSelectClassicPlan(vals)) : undefined;
+  const assessment = lesionAssessment(vals, description, scopeAssessment(vals), classic);
   const history = previousLesionFindings(vals);
   const sameObservation = row => sameScopeTarget(row, vals) && row.finding === assessment.finding &&
     row.anatomy === assessment.anatomy && row.description === description && row.assessmentStatus === assessment.assessmentStatus && row.eligible === assessment.eligible &&
     JSON.stringify(row.descriptors) === JSON.stringify(assessment.descriptors) && JSON.stringify(row.exclusions) === JSON.stringify(assessment.exclusions) &&
     JSON.stringify(row.oncologyObservations) === JSON.stringify(assessment.oncologyObservations) &&
+    JSON.stringify(row.classic) === JSON.stringify(assessment.classic) &&
     ["simpleMorphology", "oncology", "oncologyAtAssessment", "consultation", "gynecology", "peritonealEscalationEligible"].every(key => row[key] === assessment[key]);
   return [...history.filter(row => !sameObservation(row)), assessment];
 }
@@ -1001,17 +1025,18 @@ function conditionalReferrals(vals, tissue, qualifyingFindings, clearForCurrentL
   return findings;
 }
 
-export function assessReclassifiedUS(vals, lesion, classic) {
+export function assessReclassifiedUS(vals, lesion) {
   const peritoneal = peritonealFindings(vals);
-  const { current, qualifying, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare, separateCare } = peritoneal;
+  const { current, qualifying, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare } = peritoneal;
   const scope = scopeAssessment(vals);
   const { eligible, earlier, outstanding } = scope;
+  const classic = assessClassicBenignUS(vals, eligible && clearForCurrentLesion && !["present", "yes"].includes(vals.peritoneal));
   const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
   const previous = earlierReferrals(vals, history, qualifying, lesionAssessment(vals, lesion, scope, classic));
   const info = { ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
     ...(history.length && { "Earlier lesion assessment": describeLesionHistory(history) }),
     ...(earlier && { "Earlier target assessment": earlier }), "Peritoneal findings": observation,
-    ...separateCare,
+    ...separateLesionCare(vals),
     Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
   const earlierCare = [previous.oncology, previous.consultation].filter(Boolean).join(" ");
   if (!eligible) {
@@ -1096,10 +1121,10 @@ function simpleSurveillance(size, { pre, useAge, age, unknown }) {
 
 export function assessSimpleOvarianCyst(vals) {
   const peritoneal = peritonealFindings(vals);
-  const { current, clearForCurrentLesion, observation, peritonealCare, separateCare } = peritoneal;
+  const { current, clearForCurrentLesion, observation, peritonealCare } = peritoneal;
   const { earlier, eligible, outstanding, unresolvedUnseenOvary } = scopeAssessment(vals);
   const info = { ...(earlier && { "Earlier target assessment": earlier }), ...(current && { "Assessed lesion number": String(current) }),
-    "Peritoneal findings": observation, ...separateCare,
+    "Peritoneal findings": observation, ...separateLesionCare(vals),
     Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
   const anatomy = technicalTarget(vals);
   if (anatomy) info["Technical target"] = anatomy.label;

@@ -1,4 +1,4 @@
-import { canSelectClassicPlan, isClassicUS, menopauseFallbackAt50, positiveNumber } from "./orads-simple-ovarian-cyst.js";
+import { isClassicUS, menopauseFallbackAt50, positiveNumber } from "./orads-us-inputs.js";
 
 const subtypes = [
   { value: "hemorrhagic", label: "Hemorrhagic cyst", ovarian: true,
@@ -124,7 +124,7 @@ export const classicConfirmationField = {
   label: "Confirmation plan (optional)",
   subLabel: "Choose a plan for this examination. The report includes all ACR options.",
   type: "radio",
-  showIf: vals => classicPath(vals) && isTypical(vals) && canSelectClassicPlan(vals) &&
+  showIf: vals => classicPath(vals) && isTypical(vals) &&
     ((vals.us_classic_subtype === "hemorrhagic" && positiveNumber(vals.us_size) < 10 && hemorrhagicStage(vals) === "early") ||
       (initialExamRelevant(vals) && vals.us_classic_endometrioma_exam === "initial")),
   opts: [
@@ -183,7 +183,38 @@ function largeOvarianManagement(vals, size) {
   return `${instruction} ${confirmationOptions} Separate US 3 management and surveillance once confirmed: ${plan}`;
 }
 
-export function assessClassicBenignUS(vals) {
+// Keep only inputs. A stored instruction or a prior category cannot authorize
+// today's recommendation after other findings on the examination have changed.
+export function classicHistory(vals, assessment) {
+  if (!assessment?.grade) return;
+  return {
+    subtype: vals.us_classic_subtype,
+    confidence: vals.us_classic_confidence,
+    menopause: vals.us_menopausal,
+    age: positiveNumber(vals.us_simple_age) || undefined,
+    stage: earlyLateRelevant(vals) ? vals.us_classic_postmenopause : undefined,
+    exam: initialExamRelevant(vals) ? vals.us_classic_endometrioma_exam : undefined,
+    plan: assessment["Selected confirmation plan"] ? vals[classicConfirmationId] : undefined,
+  };
+}
+
+export function reassessClassicHistory(row, vals, allowSelection) {
+  const saved = row.classic;
+  const status = vals.us_menopausal || saved.menopause;
+  const age = vals.us_simple_age ?? saved.age;
+  const unchanged = status === saved.menopause &&
+    (status !== "uncertain_or_uterus_absent" || Object.is(positiveNumber(age), positiveNumber(saved.age)));
+  return assessClassicBenignUS({
+    modality: "us", study_complete: "yes", us_finding: "classic_benign",
+    us_classic_subtype: saved.subtype, us_classic_confidence: saved.confidence,
+    us_size: row.descriptors?.us_size, us_menopausal: status, us_simple_age: age,
+    us_classic_postmenopause: unchanged ? saved.stage : undefined,
+    us_classic_endometrioma_exam: unchanged ? saved.exam : undefined,
+    [classicConfirmationId]: unchanged ? saved.plan : undefined,
+  }, allowSelection);
+}
+
+export function assessClassicBenignUS(vals, allowSelection) {
   if (!classicPath(vals)) return;
   const subtype = subtypeOf(vals);
   const size = positiveNumber(vals.us_size);
@@ -224,7 +255,7 @@ export function assessClassicBenignUS(vals) {
   const management = largeOvarian
     ? largeOvarianManagement(vals, size)
     : `${classicImagingPlan(vals, subtype.value, size)} ${gynecology}`;
-  const selectedPlan = classicConfirmationField.showIf(vals) &&
+  const selectedPlan = allowSelection && classicConfirmationField.showIf(vals) &&
     classicConfirmationField.opts.find(({ value }) => value === vals[classicConfirmationId]);
   return {
     grade: largeOvarian ? 3 : 2,

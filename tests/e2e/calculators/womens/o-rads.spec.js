@@ -280,6 +280,96 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
+    for (const [diameter, grade, afterConfirmation, oldInterval] of [
+      ["8", 2, /once confirmed, if not surgically excised, follow up with ultrasound at 12 months/i, /within 6 months/i],
+      ["10", 3, /once confirmed:\s*gynecologist evaluation.*if not surgically excised, consider follow-up ultrasound within 6 months/i, /12 months/i],
+    ]) {
+      test(`a numbered ${diameter} cm endometrioma keeps its confirmation plan for a different lesion and revises it with new findings`, async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await choose(page, "us_menopausal-postmenopausal");
+        await choose(page, "us_finding-classic_benign");
+        await page.locator("#us_first_lesion_number").fill("1");
+        await choose(page, "us_first_lesion_action-assign_current");
+        await choose(page, "us_classic_subtype-endometrioma");
+        await choose(page, "us_classic_confidence-typical");
+        await page.locator("#us_size").fill(diameter);
+        await confirmClassicScope(page);
+        await choose(page, "us_classic_endometrioma_exam-initial");
+        await choose(page, "us_classic_confirmation_plan-interval_us");
+
+        const currentNumber = page.locator("#us_lesion_number");
+        const confirmation = /options to confirm include ultrasound in 2[–-]3 months.*ultrasound specialist.*MRI/i;
+        const selected = /selected confirmation plan:\s*follow-up ultrasound in 2[–-]3 months/i;
+        const retained = new RegExp(`Separate lesion follow-up:\\s*For lesion #1 \\(Endometrioma, ${diameter} cm\\).*independently managed`, "i");
+        const currentCyst = [
+          /O-RADS US 2 - Almost Certainly Benign/i,
+          /assessed lesion number:\s*2/i,
+          /simple ovarian cyst 3 cm/i,
+        ];
+        const currentCystPlan = /Management:\s*No routine imaging follow-up/i;
+        const staleEndometriomaPlan = [/selected confirmation plan:|options to confirm include|ultrasound in 2[–-]3 months|once confirmed\b/i];
+        async function assessSecondCyst() {
+          await currentNumber.fill("2");
+          await expect(page.locator("#us_finding-classic_benign")).not.toBeChecked();
+          await choose(page, "us_finding-simple_ovarian_cyst");
+          await choose(page, "us_simple_morphology-confirmed_v2022_no_septa");
+          await expect(page.locator("#us_menopausal-postmenopausal")).toBeChecked();
+          await page.locator("#us_size").fill("3");
+          await choose(page, "us_simple_applicability-applicable");
+        }
+
+        await expect(currentNumber).toHaveValue("1");
+        await calculate(page);
+        await checkReports(page, context, [
+          new RegExp(`O-RADS US ${grade} -`, "i"), /assessed lesion number:\s*1/i,
+          new RegExp(`Endometrioma, ${diameter} cm`, "i"), confirmation, selected, afterConfirmation,
+        ], [oldInterval]);
+
+        await assessSecondCyst();
+        await expect(page.locator("#us_ascites-none")).toBeChecked();
+        await expect(page.locator("#us_peritoneal_nodules-none")).toBeChecked();
+        await calculate(page);
+        await checkReports(page, context, [
+          ...currentCyst, currentCystPlan, retained, confirmation, selected, afterConfirmation,
+        ], [oldInterval, /Management:\s*Options to confirm/i]);
+
+        if (diameter === "8") {
+          await choose(page, "us_peritoneal_nodules-lesion_attributed");
+          await page.locator("#us_nodule_target").fill("1");
+        } else {
+          await choose(page, "us_ascites-qualifying_unexplained");
+        }
+        await calculate(page);
+        const peritonealCare = diameter === "8"
+          ? /arrange specialist clinical and imaging review for lesion #1/i
+          : /separate lesion referral:.*lesion #1.*gynecologic oncology referral and protocol imaging/i;
+        await checkReports(page, context, [...currentCyst, peritonealCare],
+          [...staleEndometriomaPlan, /12 months|within 6 months/i, /O-RADS US 5 - High Risk \(lesion #2\)/i]);
+
+        await choose(page, "us_ascites-none");
+        await choose(page, "us_peritoneal_nodules-none");
+        await currentNumber.fill("1");
+        await expect(page.locator("#us_finding-simple_ovarian_cyst")).not.toBeChecked();
+        await choose(page, "us_finding-classic_benign");
+        await choose(page, "us_classic_subtype-dermoid");
+        await choose(page, "us_classic_confidence-typical");
+        await page.locator("#us_size").fill("3");
+        await confirmClassicScope(page);
+        await calculate(page);
+        await checkReports(page, context, [
+          /O-RADS US 2 -/, /assessed lesion number:\s*1/i, /dermoid cyst, 3 cm/i,
+          /may consider follow-up ultrasound in 12 months/i,
+        ], [...staleEndometriomaPlan, /within 6 months/i]);
+
+        await assessSecondCyst();
+        await calculate(page);
+        await checkReports(page, context, [
+          ...currentCyst, currentCystPlan,
+          /separate lesion follow-up:\s*For lesion #1 \(Dermoid cyst, 3 cm\).*May consider follow-up ultrasound in 12 months/i,
+        ], [...staleEndometriomaPlan, /Endometrioma|within 6 months|gynecologic oncolog/i]);
+      });
+    }
+
     test("an eligible physician can record a confirmation plan and revising the findings clears it", async ({ page, context }) => {
       await choose(page, "us_menopausal-postmenopausal");
       await choose(page, "us_finding-classic_benign");

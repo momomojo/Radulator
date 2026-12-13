@@ -7,7 +7,9 @@ const pre = { us_menopausal: "premenopausal" };
 const post = { us_menopausal: "postmenopausal" };
 const size = us_size => ({ us_size });
 function eligible(state) {
-  return select({ us_ascites: "none", us_peritoneal_nodules: "none", ...state }, "us_simple_applicability", "diagnostic_adnexal");
+  const { us_classic_confirmation_plan, ...fields } = state;
+  const confirmed = select({ us_ascites: "none", us_peritoneal_nodules: "none", ...fields }, "us_simple_applicability", "diagnostic_adnexal");
+  return { ...confirmed, us_classic_confirmation_plan };
 }
 const evaluate = (us_classic_subtype, details = {}) => ORADS.compute(eligible({
   ...classic, us_classic_subtype, us_classic_confidence: "typical", ...details,
@@ -250,6 +252,70 @@ const selectedPlan = "Selected confirmation plan";
 const confirmationState = subtype => eligible({
   ...classic, ...post, ...size("8"), us_classic_subtype: subtype, us_classic_confidence: "typical",
   ...(subtype === "hemorrhagic" ? { us_classic_postmenopause: "early" } : { us_classic_endometrioma_exam: "initial" }),
+});
+
+function switchToSimple(state, number, diameter = "3") {
+  const next = select(state, "us_lesion_number", number);
+  return [
+    ["us_finding", "simple_ovarian_cyst"], ["us_simple_applicability", "applicable"],
+    ["us_simple_morphology", "confirmed_v2022_no_septa"], ["us_size", diameter],
+  ].reduce((form, [id, value]) => select(form, id, value), next);
+}
+
+function numberedClassic(details) {
+  const state = eligible({
+    ...classic, ...post, us_lesion_number: "1", us_classic_subtype: "endometrioma",
+    us_classic_confidence: "typical", us_classic_endometrioma_exam: "initial", us_size: "8", ...details,
+  });
+  return state;
+}
+
+test("the latest assessment of each lesion controls its own plan when the active number changes", () => {
+  for (const us_size of ["8", "10"]) {
+    const first = select(numberedClassic({ us_size }), confirmationPlan, "interval_us");
+    const second = switchToSimple(first, "2");
+    assert.ok(!second[confirmationPlan]);
+    const report = ORADS.compute(second);
+    category(report, 2);
+    assert.match(report.Management, /no routine imaging/i);
+    assert.ok(!report[selectedPlan]);
+    const earlier = report["Separate lesion follow-up"] ?? "";
+    assert.match(earlier, /lesion #1.*Endometrioma/i);
+    assert.match(earlier, confirmation);
+    assert.match(earlier, /selected confirmation plan: follow-up ultrasound in 2–3 months/i);
+    assert.match(earlier, us_size === "10" ? /gynecologist.*within 6 months/i : /12 months/);
+    assert.doesNotMatch(earlier, us_size === "10" ? /12 months/ : /within 6 months/);
+
+    const linked = select(select(second, "us_peritoneal_nodules", "lesion_attributed"), "us_nodule_target", "1");
+    const escalated = ORADS.compute(linked);
+    assert.match(escalated["Separate lesion referral"], us_size === "10" ? /lesion #1.*oncology referral/i : /specialist.*lesion #1/i);
+    assert.doesNotMatch(JSON.stringify(escalated), /selected confirmation plan|12 months|within 6 months/i);
+    const unresolved = ORADS.compute(select(second, "us_peritoneal_nodules", "uncertain"));
+    assert.doesNotMatch(JSON.stringify(unresolved), /selected confirmation plan/i);
+
+    const corrected = switchToSimple(second, "1", "4");
+    const next = ORADS.compute(switchToSimple(corrected, "2"));
+    assert.doesNotMatch(JSON.stringify(next), /endometrioma|selected confirmation plan|2–3 months/i);
+    assert.match(next["Separate lesion follow-up"], /lesion #1.*simple ovarian cyst 4 cm/i);
+  }
+});
+
+test("separate classic plans retain their subtype, stage and choice only while applicable", () => {
+  for (const [details,expected,excluded] of [
+    [{ us_classic_subtype: "hemorrhagic", us_classic_postmenopause: "early", us_classic_confirmation_plan: "mri" },
+      /hemorrhagic cyst.*selected confirmation plan: MRI/i, /12 months/],
+    [{ us_classic_endometrioma_exam: "confirmed" }, /endometrioma.*12 months/i, /selected confirmation plan|2–3 months/i],
+    [{ us_classic_subtype: "dermoid", us_size: "3" }, /dermoid cyst.*may consider.*12 months/i, /selected confirmation plan/i],
+    [{ us_classic_subtype: "hydrosalpinx" }, /hydrosalpinx.*no imaging follow-up/i, /12 months/],
+  ]) {
+    const second = switchToSimple(numberedClassic(details), "2");
+    const prior = ORADS.compute(second)["Separate lesion follow-up"] ?? "";
+    assert.match(prior, expected);
+    assert.doesNotMatch(prior, excluded);
+  }
+  const second = switchToSimple(select(numberedClassic({}), confirmationPlan, "mri"), "2");
+  const changed = select(second, "us_menopausal", "premenopausal");
+  assert.doesNotMatch(JSON.stringify(ORADS.compute(changed)), /selected confirmation plan|2–3 months/i);
 });
 
 test("a physician may record one confirmation option or leave the choice open", () => {

@@ -10,8 +10,8 @@
  * - ACR O-RADS Resources
  */
 
+import { isClassicUS, menopauseFallbackAt50, positiveNumber } from "./orads-us-inputs.js";
 import {
-  assessClassicBenignUS,
   classicConfirmationField,
   classicFieldIds,
   classicManagementFields,
@@ -23,6 +23,7 @@ import {
 import { confirmedCystTissue } from "./orads-us-cyst-tissue.js";
 import {
   assessReclassifiedUS,
+  canSelectClassicPlan,
   assessSimpleOvarianCyst,
   classicCombinedPeritoneal,
   confirmedSimpleMorphologyCode,
@@ -33,7 +34,6 @@ import {
   hasScopeToReview,
   hasUSExamContext,
   identifyUSLesion,
-  isClassicUS,
   isExpectedUnseenOvary,
   isReclassifiedUS,
   isSimpleFinding,
@@ -41,9 +41,7 @@ import {
   keepsUnnumberedSizeTarget,
   lesionNumber,
   lesionNumberInUse,
-  menopauseFallbackAt50,
   menopauseRule,
-  positiveNumber,
   resolvedScope,
   retainNumberedSizeDecision,
   retainUSExamContext,
@@ -211,7 +209,7 @@ function retainOnStudyChange(vals, next) {
 
 function retainFindingWithContext(vals, context) {
   return vals.study_complete === "yes" && vals.us_finding
-    ? { ...context, [priorLesionFindings]: retainUSLesionFinding(vals, lesionDescription(vals), assessClassicBenignUS(vals)) }
+    ? { ...context, [priorLesionFindings]: retainUSLesionFinding(vals, lesionDescription(vals)) }
     : context;
 }
 
@@ -421,7 +419,13 @@ Key concepts:
     },
 
     scopeReviewContext,
-    simpleApplicability,
+    {
+      ...simpleApplicability,
+      clearOnChange: (vals, next) => [
+        ...simpleApplicability.clearOnChange(vals, next),
+        ...(vals.us_classic_confirmation_plan && vals.us_simple_applicability !== next ? [classicConfirmationField.id] : []),
+      ],
+    },
     technicalScopeResolution,
     {
       ...simpleMorphology,
@@ -639,7 +643,8 @@ Key concepts:
       ...field,
       clearOnChange: (vals, next) => [
         ...(field.clearOnChange?.(vals, next) || []),
-        ...clearClassicConfirmationOnChange(field.id)(vals, next),
+        ...(vals.us_classic_confirmation_plan && !canSelectClassicPlan({ ...vals, [field.id]: next })
+          ? [classicConfirmationField.id] : []),
       ],
     })),
 
@@ -664,7 +669,10 @@ Key concepts:
         { value: "present", label: "Ascites and/or peritoneal nodularity" },
       ],
     },
-    classicConfirmationField,
+    {
+      ...classicConfirmationField,
+      showIf: vals => classicConfirmationField.showIf(vals) && canSelectClassicPlan(vals),
+    },
     {
       id: "us_classic_next_step",
       label: "Management based on the entries so far",
@@ -688,7 +696,7 @@ Key concepts:
 
     if (isClassicUS(vals) && study_complete !== "yes") return { Error: "Please confirm the study is diagnostic." };
     if (isClassicUS(vals) || hasUSExamContext(vals)) {
-      return keepClassicPeritonealReview(vals, assessReclassifiedUS(vals, lesionDescription(vals), assessClassicBenignUS(vals)));
+      return keepClassicPeritonealReview(vals, assessReclassifiedUS(vals, lesionDescription(vals)));
     }
 
     // Category 0: Incomplete

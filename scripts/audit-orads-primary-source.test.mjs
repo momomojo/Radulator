@@ -643,6 +643,44 @@ function checkClassicRuntime(scoring, management, article, peritoneal) {
       }
     }
   }
+  // Governing Concept 3 requires independent recommendations when indicated.
+  // Exercise the actual lesion-number control to establish both targets.
+  for (const diameter of [8, scoring.largeFrom]) {
+    const entered = enter("endometrioma", [postmenopausal, ["us_size", String(diameter)]]);
+    const numbered = setField(entered, "us_lesion_number", "1");
+    const initial = setField(numbered, "us_classic_endometrioma_exam", "initial");
+    const selected = setField(initial, "us_classic_confirmation_plan", "interval_us");
+    const first = ORADS.compute(selected);
+    const large = diameter >= scoring.largeFrom;
+    const interval = large ? article.confirmationInterval : management.endometriomaConfirmationInterval;
+    const surveillance = large
+      ? new RegExp("gynecologist.*within " + scoring.largePlanMonths + " months", "i")
+      : follow(management.endometriomaPostMonths);
+    category(first, large ? scoring.largeGrade : scoring.smallGrade);
+    assert.match(first.Management, confirmation(interval));
+    assert.match(first.Management, surveillance);
+    const separate = selectSimpleCyst(setField(selected, "us_lesion_number", "2"));
+    const second = setField(setField(separate, "us_size", "3"), "us_simple_applicability", "applicable");
+    const report = ORADS.compute(second);
+    category(report, scoring.smallGrade);
+    assert.equal(report["Assessed lesion number"], "2");
+    assert.match(report.Management, noFollowUp);
+    assert.equal(report["Selected confirmation plan"], undefined);
+    const plan = report["Separate lesion follow-up"];
+    assert.match(plan, new RegExp("lesion #1.*endometrioma.*" + diameter + " cm.*independent", "i"));
+    assert.match(plan, confirmation(interval));
+    assert.match(plan, surveillance);
+    assert.ok(plan.includes("Selected confirmation plan: " + first["Selected confirmation plan"]));
+    const followUpMonths = large ? scoring.largePlanMonths : management.endometriomaPostMonths;
+    assert.ok(plan.search(confirmation(interval)) < plan.indexOf(followUpMonths + " months"));
+    const revised = large ? setField(second, "us_ascites", "qualifying_unexplained")
+      : setField(setField(second, "us_peritoneal_nodules", "lesion_attributed"), "us_nodule_target", "1");
+    const changed = ORADS.compute(revised);
+    assert.match(changed["Separate lesion referral"], large
+      ? /lesion #1.*gynecologic oncology referral.*protocol imaging/i : /specialist.*lesion #1/i);
+    assert.doesNotMatch(JSON.stringify(changed), /selected confirmation plan|within 6 months|in 12 months/i);
+  }
+  console.log("Verified independent management after numbered classic-to-simple lesion changes.");
   console.log("Verified executable classic benign subtype, menopause, confirmation, size, and peritoneal source vectors.");
 }
 
