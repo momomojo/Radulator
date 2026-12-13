@@ -307,8 +307,8 @@ test.describe("ACR O-RADS Calculator", () => {
 
     for (const [diameter, category, needsConfirmation, followUp, excludedFollowUp] of [
       ["9.99", 2, true, /once confirmed,.*follow up with ultrasound at 12 months/i, /within 6 months/i],
-      ["10", 3, true, /gynecologist evaluation.*within 6 months/i, /12 months/i],
-      ["10.01", 3, false, /gynecologist evaluation.*within 6 months/i, /12 months/i],
+      ["10", 3, true, /gynecologist evaluation\..*options to confirm.*once confirmed, if not surgically excised, consider follow-up ultrasound within 6 months/i, /12 months/i],
+      ["10.01", 3, false, /gynecologist evaluation\. if not surgically excised, consider follow-up ultrasound within 6 months/i, /12 months/i],
     ]) {
       test(`initial postmenopausal endometrioma at ${diameter} cm reports the correct confirmation and follow-up`, async ({ page, context }) => {
         await choose(page, "us_menopausal-postmenopausal");
@@ -335,7 +335,7 @@ test.describe("ACR O-RADS Calculator", () => {
 
     for (const [diameter, grade, afterConfirmation, oldInterval] of [
       ["8", 2, /once confirmed, if not surgically excised, follow up with ultrasound at 12 months/i, /within 6 months/i],
-      ["10", 3, /once confirmed:\s*gynecologist evaluation.*if not surgically excised, consider follow-up ultrasound within 6 months/i, /12 months/i],
+      ["10", 3, /gynecologist evaluation\..*options to confirm.*once confirmed, if not surgically excised, consider follow-up ultrasound within 6 months/i, /12 months/i],
     ]) {
       test(`a numbered ${diameter} cm endometrioma keeps its confirmation plan for a different lesion and revises it with new findings`, async ({ page, context, browserName }) => {
         test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
@@ -526,6 +526,46 @@ test.describe("ACR O-RADS Calculator", () => {
       await checkReports(page, context, [/O-RADS MRI 1/i], [
         /Documented prior referral:|earlier combined finding review:|Legacy high-risk alert:|gynecologic oncolog/i,
       ]);
+    });
+
+    test("a technical detour preserves unverified combined history without blocking hemorrhagic cyst confirmation", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await recordLegacyCombinedFinding(page);
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_ovarian");
+      const noCurrentOncology = [/Legacy high-risk alert:|O-RADS Category:\s*O-RADS US 5|Management:\s*Referral to (?:a )?gynecologic oncologist/i];
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 0 - Incomplete/i, /Technical target:\s*Ovarian lesion/i,
+        /repeat ultrasound or MRI/i, unverifiedCombinedReview,
+      ], [...noCurrentOncology, /Documented prior referral:/i]);
+
+      await choose(page, "study_complete-yes");
+      await choose(page, "us_menopausal-postmenopausal");
+      await choose(page, "us_finding-classic_benign");
+      await choose(page, "us_classic_subtype-hemorrhagic");
+      await choose(page, "us_classic_confidence-typical");
+      await page.locator("#us_size").fill("8");
+      await choose(page, "us_classic_postmenopause-early");
+      await confirmClassicScope(page);
+      await choose(page, "us_classic_confirmation_plan-interval_us");
+      const currentAssessment = [
+        /O-RADS US 2 - Almost Certainly Benign/i, /Hemorrhagic cyst, 8 cm/i,
+        /no peritoneal fluid seen.*no peritoneal nodules seen/i,
+        /Earlier combined finding review:\s*The earlier combined entry was corrected after separate review/i,
+        /Management:\s*Options to confirm include ultrasound in 2[–-]3 months, evaluation by an ultrasound specialist if available, or MRI with an O-RADS MRI score\./i,
+        /Selected confirmation plan:\s*Follow-up ultrasound in 2[–-]3 months/i,
+      ];
+      await calculate(page);
+      await checkReports(page, context, currentAssessment, [...noCurrentOncology, /Documented prior referral:/i]);
+
+      await choose(page, "us_prior_referral_reason-ascites");
+      await page.locator("#us_prior_referral_target").fill("4");
+      await expect(page.locator("#us_classic_confirmation_plan-interval_us")).toBeChecked();
+      await calculate(page);
+      await checkReports(page, context, [
+        ...currentAssessment, /Documented prior referral:\s*Gynecologic oncology for ascites, lesion #4/i,
+      ], noCurrentOncology);
     });
 
     test("a separate qualifying fluid finding escalates a typical US 3 dermoid even after an unverified combined entry", async ({ page, context, browserName }) => {

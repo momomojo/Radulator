@@ -151,7 +151,8 @@ const premenopausal = vals => vals.us_menopausal === "premenopausal";
 const hemorrhagicFollowUp = size => size <= 5
   ? "No imaging follow-up needed."
   : "Follow up with ultrasound in 2–3 months.";
-const largeOvarianPlan = "If not surgically excised, consider follow-up ultrasound within 6 months.";
+const largeOvarianSurveillance = "not surgically excised, consider follow-up ultrasound within 6 months.";
+const largeOvarianPlan = `If ${largeOvarianSurveillance}`;
 const premenopausalHemorrhagicPlan = size => size >= 10 ? largeOvarianPlan : hemorrhagicFollowUp(size);
 
 function classicImagingPlan(vals, subtype, size) {
@@ -182,7 +183,8 @@ function largeOvarianManagement(vals, size) {
   const initial = postmenopausal(vals) && vals.us_classic_endometrioma_exam === "initial";
   const instruction = initial ? "Confirm the initial postmenopausal diagnosis before surveillance."
     : "Review menopausal status and prior imaging. If first detected after menopause, confirm the diagnosis before surveillance.";
-  return `${instruction} ${confirmationOptions} Separate US 3 management and surveillance once confirmed: ${plan}`;
+  // The clinical recommendation is independent of imaging confirmation.
+  return `Gynecologist evaluation. ${instruction} ${confirmationOptions} Once confirmed, if ${largeOvarianSurveillance}`;
 }
 
 // Keep only inputs. A stored instruction or a prior category cannot authorize

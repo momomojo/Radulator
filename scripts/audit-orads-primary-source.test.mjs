@@ -207,6 +207,7 @@ const [committeeSource, assessmentSource] = await Promise.all([
       14: ["The follow-up interval is decreased to 6 months for unilocular nonsimple smooth cysts >3 cm but <10 cm",
         "regardless of meno- pausal status."],
       15: ["when a suspected endometrioma of ≤10 cm is first detected after menopause"],
+      16: ["with US within 6 months if not surgically excised", "O-RADS US 3 lesions may be managed by gynecol- ogy"],
       21: ["Figure 18:"] },
     (items, page, pageCount) => {
       assert.equal(pageCount, 23);
@@ -599,6 +600,14 @@ function checkClassicRuntime(scoring, management, article, peritoneal) {
   // article retains a separate diagnostic confirmation option at that size.
   assert.equal(management.endometriomaTableConfirmationBelow, scoring.largeFrom);
   assert.equal(article.confirmThrough, scoring.largeFrom);
+  function checkIndependentClinicalCare(text) {
+    const clinical = text.search(/Gynecologist evaluation\./i);
+    const imaging = text.search(confirmation(article.confirmationInterval));
+    const surveillance = text.search(new RegExp(
+      "once confirmed, if not surgically excised, consider follow-up ultrasound within " + scoring.largePlanMonths + " months", "i"));
+    assert.ok(clinical >= 0 && clinical < imaging && imaging < surveillance,
+      "US 3 gynecology evaluation is independent of confirmation and optional surveillance");
+  }
   for (const size of [scoring.largeFrom - 0.01, scoring.largeFrom, scoring.largeFrom + 0.01]) {
     let state = enter("endometrioma", [postmenopausal, ["us_size", String(size)]]);
     if (size <= article.confirmThrough) {
@@ -622,7 +631,8 @@ function checkClassicRuntime(scoring, management, article, peritoneal) {
       assert.ok(report.Management.search(confirmationRule) < report.Management.indexOf(management.endometriomaPostMonths + " months"));
     } else {
       category(report, scoring.largeGrade);
-      assert.match(report.Management, /gynecolog/i);
+      assert.match(report.Management, /^Gynecologist evaluation\./i);
+      if (size === article.confirmThrough) checkIndependentClinicalCare(report.Management);
       assert.match(report.Management, new RegExp(
         "if not (?:surgically )?excised.*within " + scoring.largePlanMonths + " months", "i"));
       assert.doesNotMatch(report.Management, annual);
@@ -656,6 +666,24 @@ function checkClassicRuntime(scoring, management, article, peritoneal) {
   category(elevated, scoring.highGrade);
   assert.match(elevated.Management, peritoneal.upgrade);
   assert.equal(elevated["Documented prior referral"], undefined);
+  const detour = [
+    ["modality", "us"], ["study_complete", "yes"], postmenopausal,
+    ["us_finding", "unilocular"], ["peritoneal", "present"], ["study_complete", "us_simple_technical"],
+    ["us_simple_applicability", "technical_ovarian"], ["study_complete", "yes"],
+    ["us_finding", "classic_benign"], ["us_classic_subtype", "hemorrhagic"],
+    ["us_classic_confidence", "typical"], ["us_size", "8"], ["us_classic_postmenopause", "early"],
+    ["us_simple_applicability", "diagnostic_adnexal"], ["us_ascites", "none"], ["us_peritoneal_nodules", "none"],
+    ["us_classic_confirmation_plan", "interval_us"],
+  ].reduce((state, [id, value]) => setField(state, id, value), {});
+  const resolved = ORADS.compute(detour);
+  category(resolved, scoring.smallGrade);
+  assert.match(resolved.Management, confirmation(management.hemorrhagicInterval));
+  assert.match(resolved["Selected confirmation plan"], follow(management.hemorrhagicInterval));
+  assert.equal(resolved["Documented prior referral"], undefined);
+  const documented = setField(setField(detour, "us_prior_referral_reason", "ascites"), "us_prior_referral_target", "4");
+  const { ["Documented prior referral"]: prior, ...unchanged } = ORADS.compute(documented);
+  assert.match(prior, /ascites.*lesion #4/i);
+  assert.deepEqual(unchanged, resolved);
   console.log("Verified combined observations, documented history and independent current assessment.");
 
   for (const size of [8, scoring.largeFrom]) {
@@ -699,6 +727,7 @@ function checkClassicRuntime(scoring, management, article, peritoneal) {
     assert.match(plan, new RegExp("lesion #1.*endometrioma.*" + diameter + " cm.*independent", "i"));
     assert.match(plan, confirmation(interval));
     assert.match(plan, surveillance);
+    if (large) checkIndependentClinicalCare(plan);
     assert.ok(plan.includes("Selected confirmation plan: " + first["Selected confirmation plan"]));
     const followUpMonths = large ? scoring.largePlanMonths : management.endometriomaPostMonths;
     assert.ok(plan.search(confirmation(interval)) < plan.indexOf(followUpMonths + " months"));

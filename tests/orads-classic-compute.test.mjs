@@ -158,7 +158,9 @@ test("initial postmenopausal confirmation includes 10 cm, independently of the U
         assert.equal(report["Selected confirmation plan"], undefined);
       }
       if (+us_size >= 10) {
-        assert.match(report.Management, /gynecologist.*within 6 months/i);
+        assert.match(report.Management, /^Gynecologist evaluation\./i);
+        if (us_size === "10") assert.match(report.Management, /gynecologist evaluation\..*options to confirm.*once confirmed, if not surgically excised, consider follow-up ultrasound within 6 months/i);
+        else assert.match(report.Management, /if not surgically excised, consider follow-up ultrasound within 6 months/i);
         assert.doesNotMatch(report.Management, /12 months/);
       } else assert.match(report.Management, /12 months/);
     }
@@ -283,7 +285,7 @@ test("the latest assessment of each lesion controls its own plan when the active
     assert.match(earlier, /lesion #1.*Endometrioma/i);
     assert.match(earlier, confirmation);
     assert.match(earlier, /selected confirmation plan: follow-up ultrasound in 2–3 months/i);
-    assert.match(earlier, us_size === "10" ? /gynecologist.*within 6 months/i : /12 months/);
+    assert.match(earlier, us_size === "10" ? /gynecologist evaluation\..*options to confirm.*once confirmed, if not surgically excised, consider follow-up ultrasound within 6 months/i : /12 months/);
     assert.doesNotMatch(earlier, us_size === "10" ? /12 months/ : /within 6 months/);
 
     const linked = select(select(second, "us_peritoneal_nodules", "lesion_attributed"), "us_nodule_target", "1");
@@ -377,7 +379,7 @@ test("stale saved confirmation plans are ignored outside their applicable rows",
     { ...hemorrhagic, us_classic_postmenopause: "late" },
     { ...hemorrhagic, us_classic_confidence: "suggestive" },
     { ...hemorrhagic, ...size("10") },
-    { ...hemorrhagic, peritoneal: "present" },
+    { ...hemorrhagic, peritoneal: "present", us_peritoneal_nodules: "uncertain" },
     { ...endometrioma, us_classic_endometrioma_exam: "confirmed" },
     { ...endometrioma, us_classic_endometrioma_exam: undefined },
     { ...endometrioma, ...size("0") },
@@ -601,6 +603,60 @@ test("a combined positive answer stays provisional when the classic US finding c
     assert.doesNotMatch(report.Lesion ?? "", /8 cm/);
     pendingObservation(report);
     pendingObservation(ORADS.compute(select(revised, "us_finding", "classic_benign")));
+  }
+});
+
+test("a positive combined observation remains reviewable across every entry to scoped ultrasound", () => {
+  const original = select({ ...classic, ...post, us_finding: "unilocular" }, "peritoneal", "present");
+  const limited = select(original, "study_complete", "us_simple_technical");
+  const routes = [original, select(original, "us_finding", "simple_ovarian_cyst"),
+    select(original, "us_finding", "normal")];
+  unverifiedObservation(ORADS.compute(routes[2]));
+  for (const site of ["ovarian", "expected_ovary", "tubal", "paraovarian"]) {
+    const target = select(limited, "us_simple_applicability", "technical_" + site);
+    const report = ORADS.compute(target);
+    category(report, 0);
+    unverifiedObservation(report);
+    routes.push(select(target, "study_complete", "yes"));
+  }
+  for (const start of routes) {
+    const state = [
+      ["us_finding", "classic_benign"], ["us_classic_subtype", "hemorrhagic"],
+      ["us_classic_confidence", "typical"], ["us_size", "8"], ["us_classic_postmenopause", "early"],
+      ["us_simple_applicability", "diagnostic_adnexal"], ["us_ascites", "none"],
+    ].reduce((values, [id, value]) => select(values, id, value), start);
+    pendingObservation(ORADS.compute(state));
+    const cleared = select(state, "us_peritoneal_nodules", "none");
+    const selected = select(cleared, confirmationPlan, "mri");
+    const current = ORADS.compute(selected);
+    category(current, 2);
+    assert.match(current[selectedPlan], /MRI/);
+    assert.match(current["Earlier combined finding review"], /corrected/i);
+    assert.equal(current["Documented prior referral"], undefined);
+    const explicit = select(select(selected, "us_prior_referral_reason", "ascites"), "us_prior_referral_target", "4");
+    const { ["Documented prior referral"]: referral, ...unchanged } = ORADS.compute(explicit);
+    assert.match(referral, /ascites.*lesion #4/i);
+    assert.deepEqual(unchanged, current);
+  }
+});
+
+test("restoring a scoped combined entry requires separate review and preserves an applicable selection", () => {
+  const base = confirmationState("hemorrhagic");
+  for (const entry of [{ peritoneal: "present" }, { peritoneal: "yes" }, { us_peritoneal: "present" },
+    { us_peritoneal: "yes" }, { us_peritoneal: "us_unexplained_ascites_or_nodules" }]) {
+    const restored = { ...base, ...entry };
+    const selected = select(restored, confirmationPlan, "specialist_us");
+    const report = ORADS.compute(selected);
+    category(report, 2);
+    assert.match(report[selectedPlan], /specialist/i);
+    assert.match(report["Earlier combined finding review"], /corrected/i);
+    const documented = select(select(selected, "us_prior_referral_reason", "nodules"), "us_prior_referral_target", "1");
+    assert.match(ORADS.compute(documented)["Documented prior referral"], /nodules.*lesion #1/i);
+    const changed = select(documented, "us_ascites", "qualifying_unexplained");
+    assert.equal(ORADS.compute(changed)[selectedPlan], undefined);
+  }
+  for (const history of ["none", "other_cause"]) {
+    assert.equal(ORADS.compute({ ...base, us_peritoneal: history })["Earlier combined finding review"], undefined);
   }
 });
 

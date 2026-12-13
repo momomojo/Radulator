@@ -26,7 +26,7 @@ import {
   assessReclassifiedUS,
   canSelectClassicPlan,
   assessSimpleOvarianCyst,
-  classicCombinedPeritoneal,
+  retainCombinedObservation,
   confirmedSimpleMorphologyCode,
   currentUSLesionNumber,
   hasConfirmedSimpleAssessment,
@@ -157,12 +157,10 @@ function lesionDescription(vals) {
 
 function retainOnPrimaryChange(vals, next) {
   if (vals.us_finding === next) return;
-  // Preserve the unchecked provenance of a combined observation until separate review.
-  if (next === "classic_benign" && legacyUSDescriptors(vals) && ["unilocular", "multilocular", "solid"].includes(vals.us_finding) &&
-    ["present", "yes"].includes(vals.peritoneal)) return { peritoneal: "", us_peritoneal: classicCombinedPeritoneal };
   if (isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals)) {
     return retainFindingWithContext(vals, retainUSFindingContext(vals, next));
   }
+  if (next === "classic_benign" || next === "normal") return retainCombinedObservation(vals);
 }
 
 function retainOnStudyChange(vals, next) {

@@ -1,17 +1,14 @@
-import { classicCombinedPeritoneal, hasClearFluidAssessment, lesionNumber } from "./orads-simple-ovarian-cyst.js";
+import { combinedObservationResolved, hasCombinedHistory, hasClearFluidAssessment, lesionNumber } from "./orads-simple-ovarian-cyst.js";
 
-const hasCombinedHistory = vals => vals.modality === "us" && vals.us_peritoneal === classicCombinedPeritoneal;
 function resolvedObservation(vals) {
   // The combined answer belongs to the examination, even when a different target is selected.
-  const fluidClear = hasClearFluidAssessment(vals);
-  if (!fluidClear && vals.us_ascites !== "qualifying_unexplained") return "";
+  if (!combinedObservationResolved(vals)) return "";
   const nodules = vals.us_peritoneal_nodules;
   if (nodules === "lesion_attributed") {
     const source = lesionNumber(vals.us_nodule_target);
-    return source ? `The earlier combined entry was clarified. Peritoneal nodules are attributed to lesion #${source}. Arrange specialist clinical and imaging review of the nodules together with that lesion.` : "";
+    return `The earlier combined entry was clarified. Peritoneal nodules are attributed to lesion #${source}. Arrange specialist clinical and imaging review of the nodules together with that lesion.`;
   }
-  if (nodules !== "unexplained" && !["none", "other_cause"].includes(nodules)) return "";
-  return fluidClear && nodules !== "unexplained"
+  return hasClearFluidAssessment(vals) && nodules !== "unexplained"
     ? "The earlier combined entry was corrected after separate review. No unexplained qualifying finding from that entry remains."
     : "The earlier combined entry was clarified. Investigate other causes of the unexplained peritoneal findings and assess each lesion with the current findings.";
 }

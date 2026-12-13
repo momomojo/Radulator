@@ -32,13 +32,13 @@ Typical ovarian lesions below 10 cm are US 2. At 10 cm or greater, the typical o
 
 ### First postmenopausal endometrioma at the 10 cm boundary
 
-The [ACR chart, pp. 1–2](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf) governs both the score and surveillance. Its subtype row stops below 10 cm. The [committee update, p. 15](https://doi.org/10.1148/radiol.230685) explicitly includes 10 cm for **diagnostic confirmation** at first detection after menopause. At that exact boundary the calculator offers confirmation first and uses the chart’s US 3 management for surveillance. Both sources are checked in the executable source audit.
+The [ACR chart, pp. 1–2](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf) governs both the score and surveillance. Its subtype row stops below 10 cm. The [committee update, p. 15](https://doi.org/10.1148/radiol.230685) explicitly includes 10 cm for **diagnostic confirmation** at first detection after menopause. At that exact boundary the clinical recommendation is gynecologist evaluation regardless of the imaging confirmation choice. The [committee update, p. 16](https://doi.org/10.1148/radiol.230685) describes imaging surveillance and clinical care separately. Confirmation and nonexcision qualify the optional imaging follow-up. Both sources are checked in the executable source audit.
 
 | Size | First postmenopausal detection with typical features and no upgrade | Subsequent care if confirmed and managed without excision |
 | --- | --- | --- |
 | 9.99 cm | US 2. Offer US in 2–3 months, specialist US or MRI with an O-RADS MRI score. | US at 12 months from the initial examination. |
-| 10 cm | US 3. Offer the same confirmation options before surveillance. | Gynecologist evaluation. Consider US within 6 months. |
-| 10.01 cm | US 3. The committee’s size-specific confirmation options no longer apply. | Gynecologist evaluation. Consider US within 6 months. |
+| 10 cm | US 3. Recommend gynecologist evaluation. Offer the same imaging confirmation options before surveillance. | Consider US within 6 months. |
+| 10.01 cm | US 3. Recommend gynecologist evaluation. The committee’s size-specific confirmation options no longer apply. | Consider US within 6 months. |
 
 A previous confirmation with unchanged typical morphology avoids a repeat confirmation prompt. Unknown history requires review of prior imaging. For early postmenopausal hemorrhagic cysts below 10 cm and first postmenopausal endometriomas up to and including 10 cm, clinicians can optionally record which confirmation option they plan to use. The report retains the applicable alternatives and records a selection only when the clinician made one. When the assessment changes and the selection no longer applies, the report omits it. [ACR assessment table, p. 2](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf#page=2)
 
@@ -102,6 +102,7 @@ documentation only.
 | 10 cm typical dermoid and current qualifying unexplained ascites | Current US 3 morphology becomes US 5 and requires oncology care independently of any earlier entry. |
 | Reclassified lesion, another lesion or technical reassessment | Keep the observation on the same exam. Keep a documented referral tied to its original target. Never assign that target to a different lesion. |
 | Technically limited follow-up of a numbered lesion with changed nodule attribution | The current report remains US 0. Preserve a previously supported recommendation as historical, separate from today's findings and from any documented referral. Review reassigned or unexplained nodules against the correct target. |
+| Combined answer followed by technical reassessment, a simple cyst or a normal finding, then an 8 cm typical early postmenopausal hemorrhagic cyst | Retain the combined observation for clarification. With both current findings negative and diagnostic eligibility confirmed, report US 2 and offer the applicable imaging confirmation options. Recording a prior referral preserves the clinician’s current selection. |
 | New examination or modality | Clear the observation and the historical referral. |
 
 ### Multiple classic and simple lesions
@@ -111,7 +112,7 @@ Apply [ACR Governing Concept 3](https://edge.sitecorecloud.io/americancoldf5f-ac
 | Earlier lesion #1 | Independent care retained for #1 | Reassessment |
 | --- | --- | --- |
 | 8 cm typical endometrioma, first detected after menopause | Identify the lesion and retain confirmation options, any chosen option and conditional US at 12 months. | Nodules attributed to #1 require specialist reconciliation. Suspend the routine plan. |
-| 10 cm typical endometrioma, first detected after menopause | Retain the diagnostic confirmation step, any chosen option and gynecology care with consideration of US within six months after confirmation if managed without excision. | Otherwise unexplained qualifying ascites requires oncology care for #1. Suppress the previous surveillance plan. |
+| 10 cm typical endometrioma, first detected after menopause | Keep gynecologist evaluation independent of diagnostic confirmation. Retain the selected imaging option. Once confirmed, consider US within six months if managed without excision. | Otherwise unexplained qualifying ascites requires oncology care for #1. Suppress the previous surveillance plan. |
 | Same number subsequently reassessed as a typical 3 cm dermoid | Use its current optional 12-month imaging guidance. | The earlier endometrioma confirmation option must no longer appear. |
 
 Retain structured observations with the lesion. Re-evaluate them against the current examination before presenting care for another lesion. Exclusions, technical limitations and uncertain or conflicting morphology require review before surveillance.

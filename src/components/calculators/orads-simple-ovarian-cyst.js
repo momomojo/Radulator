@@ -11,14 +11,24 @@ export const hasLegacyUSFinding = finding => otherUSFindings.includes(finding);
 export const usesScopedUSExam = vals => isSimpleUS(vals) || (vals.modality === "us" &&
   (vals.study_complete === "us_simple_technical" || vals.study_complete === "no"));
 
-export const classicCombinedPeritoneal = "classic_combined_present";
+const classicCombinedPeritoneal = "classic_combined_present";
+const rawCombined = vals => vals.modality === "us" && ["present", "yes"].includes(vals.peritoneal);
+const positiveHistory = new Set([classicCombinedPeritoneal, "us_unexplained_ascites_or_nodules", "present", "yes"]);
+
+// Once the controls change, the earlier combined answer is only history.
+// Do not interpret an unqualified observation as a documented referral.
+export const retainCombinedObservation = vals => rawCombined(vals)
+  ? { peritoneal: "", us_peritoneal: classicCombinedPeritoneal } : undefined;
 export const hasUSPeritonealFindings = vals => vals.modality === "us" && Boolean(vals.us_ascites || vals.us_peritoneal_nodules);
 export const hasUSExamContext = vals => vals.modality === "us" && Boolean(hasUSPeritonealFindings(vals) ||
+  (vals.us_finding === "normal" && rawCombined(vals)) ||
   vals.us_exam_context === true || vals.us_prior_lesion_findings?.length || vals.us_scope_history?.length || vals.us_simple_applicability || vals.us_simple_morphology || vals.us_peritoneal || vals.us_lesion_number ||
   vals.us_scope_decision_target || vals.us_unilocular_management_row || hasConfirmedTissue(vals) || hasIntralesionalColor(vals));
 export const isReclassifiedUS = vals => vals.study_complete === "yes" &&
   (isClassicUS(vals) || (hasLegacyUSFinding(vals.us_finding) && hasUSExamContext(vals)));
 const showSeparateFindings = vals => usesScopedUSExam(vals) || isClassicUS(vals) || hasUSExamContext(vals);
+export const hasCombinedHistory = vals => showSeparateFindings(vals) &&
+  (rawCombined(vals) || positiveHistory.has(vals.us_peritoneal));
 
 export function lesionNumber(value) {
   if (typeof value !== "number" && (typeof value !== "string" || !/^\d+$/.test(value.trim()))) return null;
@@ -174,7 +184,7 @@ export function retainUSExamContext(vals, changesTarget = false, anatomy = "") {
   const prior = previousLesionFindings(vals);
   const limited = technicalTarget(vals) && !isExpectedUnseenOvary(vals) && scopeAssessment(vals).eligible
     ? prior.findLast(row => sameScopeTarget(row, vals)) : null;
-  return { us_exam_context: true, us_scope_decision_target: "",
+  return { ...retainCombinedObservation(vals), us_exam_context: true, us_scope_decision_target: "",
     ...(limited && { us_prior_lesion_findings: prior.map(row => row === limited ? { ...row, technicallyLimited: true } : row) }),
     ...(changesTarget && { us_unnumbered_context: unnumberedContext(vals) + 1, us_technical_scope_resolution: "", us_technical_target_kind: "" }),
     ...(detachNumber && { us_lesion_number: "", us_first_lesion_number: "", us_first_lesion_action: "" }),
@@ -751,6 +761,13 @@ function separateLesionCare(vals) {
 export const hasClearFluidAssessment = vals =>
   ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(vals.us_ascites);
 
+export function combinedObservationResolved(vals) {
+  if (!hasClearFluidAssessment(vals) && vals.us_ascites !== "qualifying_unexplained") return false;
+  const nodules = vals.us_peritoneal_nodules;
+  return ["none", "other_cause", "unexplained"].includes(nodules) ||
+    (nodules === "lesion_attributed" && Boolean(lesionNumber(vals.us_nodule_target)));
+}
+
 function peritonealFindings(vals) {
   const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
   const fluidLabel = fluid === "cul_de_sac_only" ? "Fluid confined to the cul-de-sac (below the O-RADS ascites threshold)"
@@ -773,11 +790,11 @@ function peritonealFindings(vals) {
   const earlier = [vals.peritoneal, vals.us_peritoneal].filter(Boolean);
   if (earlier.length) {
     if (fluidLabel && noduleLabel) {
-      notes.push(earlier.includes(classicCombinedPeritoneal)
+      notes.push(!combinedObservationResolved(vals)
         ? "The current examination records the fluid and nodule assessments separately from the earlier combined entry"
         : "The current separate assessments supersede the earlier combined entry");
     } else {
-      if (earlier.includes("present") || earlier.includes("yes") || earlier.includes("us_unexplained_ascites_or_nodules") || earlier.includes(classicCombinedPeritoneal)) notes.push("An earlier combined answer recorded ascites or nodules");
+      if (hasCombinedHistory(vals)) notes.push("An earlier combined answer recorded ascites or nodules");
       if (earlier.includes("other_cause")) notes.push("An earlier answer recorded a separate cause without identifying which finding it explained");
       if (earlier.includes("none")) notes.push("An earlier combined negative is historical and is not linked to this ultrasound examination");
       notes.push("Reconfirm ascites and peritoneal nodules separately");
@@ -810,8 +827,9 @@ function peritonealFindings(vals) {
     observation: notes.join(". ") + ".", peritonealCare };
 }
 
-export const canSelectClassicPlan = vals => scopeAssessment(vals).eligible &&
-  !["present", "yes"].includes(vals.peritoneal) && peritonealFindings(vals).clearForCurrentLesion;
+// A resolved historical observation cannot veto the current plan.
+export const canSelectClassicPlan = (vals, scope = scopeAssessment(vals), findings = peritonealFindings(vals)) =>
+  scope.eligible && findings.clearForCurrentLesion;
 
 function excludedReport(vals, outstanding, info, peritonealCare) {
   if (!outstanding.length) return;
@@ -1051,7 +1069,7 @@ export function assessReclassifiedUS(vals, lesion) {
   const { current, qualifying, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare } = peritoneal;
   const scope = scopeAssessment(vals);
   const { eligible, earlier, outstanding } = scope;
-  const classic = assessClassicBenignUS(vals, eligible && clearForCurrentLesion && !["present", "yes"].includes(vals.peritoneal));
+  const classic = assessClassicBenignUS(vals, canSelectClassicPlan(vals, scope, peritoneal));
   const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
   const previous = earlierReferrals(vals, history, qualifying, lesionAssessment(vals, lesion, scope, classic));
   const info = { ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
