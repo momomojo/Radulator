@@ -667,9 +667,20 @@ function technicalPeritonealReview(record, qualifying) {
     : `${review} Investigate other causes and reconcile the findings with this lesion on specialist clinical and imaging review.`;
 }
 
+function priorFindings(vals, row) {
+  return peritonealFindings({ ...vals, study_complete: "yes", us_finding: row.finding, us_lesion_number: row.lesion });
+}
+
+// Report the same morphology, required clarification and conditional plan
+// whether a lesion is currently selected or earlier on this examination.
+function conditionalCare(label, report) {
+  const morphology = report["Morphology assessment"] || report["O-RADS Category"];
+  const plan = report["Conditional lesion plan"] || report["Conditional cyst plan"];
+  return [`${label}, review the peritoneal findings.`, morphology, report.Management, plan].filter(Boolean).join(" ");
+}
+
 function separateClassicCare(vals, row, target, qualifying) {
-  const current = { ...vals, study_complete: "yes", us_finding: row.finding, us_lesion_number: row.lesion };
-  const findings = peritonealFindings(current);
+  const findings = priorFindings(vals, row);
   const assessment = reassessClassicHistory(row, vals, findings.clearForCurrentLesion);
   const label = `For ${target} (${assessment.Lesion || "earlier classic finding"})`;
   if (!assessment.grade) return { referral: `${label}, reassess the prior findings. ${assessment.Management}` };
@@ -679,12 +690,29 @@ function separateClassicCare(vals, row, target, qualifying) {
   if (qualifying.some(observation => observation.cause === "attributed")) {
     return { referral: `Arrange specialist clinical and imaging review for ${target} to reconcile ${assessment.Lesion} with its attributed peritoneal nodules.` };
   }
-  if (!findings.nodulesClearForCurrentLesion || (assessment.grade === 3 && !findings.clearForCurrentLesion)) {
-    return { referral: `${label}, resolve the peritoneal assessment before choosing follow-up. ${findings.peritonealCare}` };
+  if (!findings.clearForCurrentLesion) {
+    const report = gradeUSMorphology(assessment.grade, {}, assessment.Management, findings, true);
+    return { conditional: conditionalCare(label, report) };
   }
   const choice = assessment["Selected confirmation plan"];
   const plan = `${label}, use this plan only if independently managed after evaluating the peritoneal findings. ${assessment.Management}`;
   return { followUp: choice ? `${plan} Selected confirmation plan: ${choice}.` : plan };
+}
+
+function separateSimpleCare(vals, row, target, plan) {
+  // A confirmed attribution or escalation takes precedence over surveillance.
+  if (plan.action && plan.kind !== "gynecology") return;
+  const size = positiveNumber(row.descriptors?.us_size);
+  if (!Number.isFinite(size)) return;
+  const menopause = menopauseAssessment(vals);
+  const report = confirmedSimpleReport(size, menopause, priorFindings(vals, row), {});
+  const label = `For ${target} (${report.Lesion})`;
+  if (report["Conditional cyst plan"] && (report.Assessment || !combinedObservationResolved(vals))) {
+    return { conditional: conditionalCare(label, report) };
+  }
+  if (plan.action) return;
+  const care = report.Assessment ? `${report["Morphology assessment"]} ${report.Management}` : simpleSurveillance(size, menopause);
+  return { followUp: `${label}, use this plan only if independently managed after evaluating the peritoneal findings. ${care.endsWith(".") ? care : care + "."}` };
 }
 
 function separateLesionCare(vals) {
@@ -698,6 +726,7 @@ function separateLesionCare(vals) {
     byTarget.get(target).push(row);
   }
   const referrals = [];
+  const conditional = [];
   const followUp = [];
   for (const [target, history] of byTarget) {
     const { latest, earlier, status } = reviewHistory(history, scopes);
@@ -717,13 +746,18 @@ function separateLesionCare(vals) {
       }
       continue;
     }
-    if (status === "confirmed" && latest.eligible && latest.finding === "classic_benign" && latest.classic) {
-      const care = separateClassicCare(vals, latest, targetLabel, qualifying);
-      if (care.referral) referrals.push(care.referral);
-      if (care.followUp) followUp.push(care.followUp);
-      continue;
-    }
     const plan = status === "confirmed" || (latest.eligible && latest.peritonealEscalationEligible) ? referralPlan(latest, qualifying) : {};
+    if (status === "confirmed" && latest.eligible) {
+      const care = latest.finding === "classic_benign" && latest.classic
+        ? separateClassicCare(vals, latest, targetLabel, qualifying)
+        : hasExplicitSimpleMorphology(latest) && separateSimpleCare(vals, latest, targetLabel, plan);
+      if (care) {
+        if (care.referral) referrals.push(care.referral);
+        if (care.conditional) conditional.push(care.conditional);
+        if (care.followUp) followUp.push(care.followUp);
+        continue;
+      }
+    }
     if (status === "unresolved") {
       const label = latest.lesion ? `The latest assessment of lesion #${latest.lesion}` : priorAssessmentLabel(latest);
       const actions = unresolvedLesionActions(latest, earlier, plan.currentPeritonealEvidence ? [] : qualifying, label);
@@ -732,14 +766,7 @@ function separateLesionCare(vals) {
       if (historical) referrals.push(historical);
     }
     const { action, basis, currentPeritonealEvidence, kind } = plan;
-    if (!action) {
-      const size = positiveNumber(latest.descriptors?.us_size);
-      if (status === "confirmed" && latest.eligible && hasExplicitSimpleMorphology(latest) && size < 10) {
-        const surveillance = simpleSurveillance(size, menopauseAssessment(vals));
-        followUp.push(`For ${targetLabel} (simple ovarian cyst ${size} cm), use this plan only if independently managed after evaluating the peritoneal findings. ${surveillance.endsWith(".") ? surveillance : surveillance + "."}`);
-      }
-      continue;
-    }
+    if (!action) continue;
     if (kind === "reconciliation") {
       referrals.push(action);
       continue;
@@ -754,6 +781,7 @@ function separateLesionCare(vals) {
   }
   return {
     ...(referrals.length && { "Separate lesion referral": referrals.join(" ") }),
+    ...(conditional.length && { "Separate lesion conditional plan": conditional.join(" ") }),
     ...(followUp.length && { "Separate lesion follow-up": followUp.join(" ") }),
   };
 }
@@ -1165,7 +1193,7 @@ function simpleSurveillance(size, { pre, useAge, age, unknown }) {
 
 export function assessSimpleOvarianCyst(vals) {
   const peritoneal = peritonealFindings(vals);
-  const { current, clearForCurrentLesion, observation, peritonealCare } = peritoneal;
+  const { current, observation, peritonealCare } = peritoneal;
   const { earlier, eligible, outstanding, unresolvedUnseenOvary } = scopeAssessment(vals);
   const info = { ...(earlier && { "Earlier target assessment": earlier }), ...(current && { "Assessed lesion number": String(current) }),
     "Peritoneal findings": observation, ...separateLesionCare(vals),
@@ -1208,7 +1236,7 @@ export function assessSimpleOvarianCyst(vals) {
   const size = positiveNumber(vals.us_size);
   if (!Number.isFinite(size)) return pending("Enter a positive largest lesion diameter in cm.");
   const menopause = menopauseAssessment(vals);
-  const { pre, useAge, age, post, unknown } = menopause;
+  const { pre, useAge, age, post } = menopause;
   if (size <= 5) {
     let status = pre ? "Premenopausal status recorded." : post ? "Postmenopausal status recorded." : "Menopausal status is unconfirmed.";
     if (useAge && Number.isFinite(age)) status = age > 50 ? `Age ${age} years meets the ACR postmenopausal fallback.` : `Age ${age} years does not meet the ACR postmenopausal fallback. Confirm menopausal status.`;
@@ -1216,9 +1244,15 @@ export function assessSimpleOvarianCyst(vals) {
       ? menopauseFallbackAt50
       : `${status} ${menopauseRule}`;
   }
+  return confirmedSimpleReport(size, menopause, peritoneal, info);
+}
+
+function confirmedSimpleReport(size, menopause, peritoneal, info) {
+  const { pre, unknown } = menopause;
+  const { clearForCurrentLesion, peritonealCare } = peritoneal;
   if (size <= 3 && unknown) {
     const next = "Confirm menopausal status to distinguish a physiologic follicle from a simple ovarian cyst.";
-    return { ...pending(next), Lesion: `Simple ovarian cyst ${size} cm`,
+    return { Assessment: "Final O-RADS US category pending", ...info, _severity: "warning", Lesion: `Simple ovarian cyst ${size} cm`,
       "Morphology assessment": "US 1 if a premenopausal follicle; US 2 if postmenopausal.",
       ...(clearForCurrentLesion ? { Management: `${next} Neither category requires routine imaging follow-up at this size.`,
         ...(peritonealCare && { "Separate peritoneal care": peritonealCare }) } : peritonealCare && { Management: `${peritonealCare} ${next}`,

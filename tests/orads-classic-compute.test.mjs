@@ -302,6 +302,76 @@ test("the latest assessment of each lesion controls its own plan when the active
   }
 });
 
+test("switching the active lesion preserves a conditional classic plan during peritoneal uncertainty", () => {
+  const uncertain = [
+    ["us_ascites", "uncertain"], ["us_ascites", "qualifying_cause_uncertain"],
+    ["us_peritoneal_nodules", "uncertain"], ["us_peritoneal_nodules", "present_cause_uncertain"],
+    ["us_peritoneal_nodules", "lesion_attributed"],
+  ];
+  for (const details of [
+    { us_size: "10", us_classic_confirmation_plan: "mri" },
+    { us_size: "10.01" }, { us_size: "9.99" },
+    { us_classic_subtype: "dermoid", us_size: "10" }, { us_classic_subtype: "dermoid" },
+    { us_classic_subtype: "hemorrhagic", us_classic_postmenopause: "early" },
+    { us_classic_subtype: "paraovarian" }, { us_classic_subtype: "hydrosalpinx" },
+    { us_classic_subtype: "peritoneal_inclusion" },
+  ]) {
+    const first = numberedClassic(details);
+    const second = switchToSimple(first, "2");
+    for (const [field, value] of uncertain) {
+      const active = ORADS.compute(select(first, field, value));
+      const report = ORADS.compute(select(second, field, value));
+      const plan = report["Separate lesion conditional plan"] ?? "";
+      assert.match(plan, /lesion #1/i);
+      assert.ok(active["Conditional lesion plan"], value);
+      assert.ok(plan.includes(active["Conditional lesion plan"]), value);
+      assert.ok(plan.includes(active.Management), value);
+      if (active["Morphology assessment"]) assert.ok(plan.includes(active["Morphology assessment"]));
+      if (details.us_size === "10" && !details.us_classic_subtype) {
+        assert.match(plan, /US 3 by lesion morphology.*peritoneal assessment confirms US 3/i);
+        assert.match(plan, /gynecologist evaluation\..*options to confirm.*once confirmed, if not surgically excised, consider follow-up ultrasound within 6 months/i);
+      }
+      assert.doesNotMatch(plan, /selected confirmation plan|gynecologic oncology referral/i);
+      assert.equal(report["Separate lesion follow-up"], undefined);
+    }
+  }
+});
+
+test("an earlier confirmed simple target retains its conditional management under uncertainty", () => {
+  for (const [diameter, status] of [
+    ["10", post], ["8", post], ["3", { us_menopausal: "uncertain_or_uterus_absent", us_simple_age: "50" }],
+  ]) {
+    const first = { modality: "us", study_complete: "yes", us_finding: "simple_ovarian_cyst", ...status,
+      us_lesion_number: "1", us_simple_morphology: "confirmed_v2022_no_septa", us_simple_applicability: "applicable",
+      us_size: diameter, us_peritoneal_nodules: "none", us_ascites: "none" };
+    for (const [field, value] of [["us_ascites", "qualifying_cause_uncertain"],
+      ["us_peritoneal_nodules", "uncertain"], ["us_peritoneal_nodules", "lesion_attributed"]]) {
+      const pendingFirst = select(first, field, value);
+      const active = ORADS.compute(pendingFirst);
+      const other = ORADS.compute(switchToSimple(pendingFirst, "2", "8"));
+      const advice = other["Separate lesion conditional plan"] ?? "";
+      assert.match(advice, /lesion #1/i);
+      assert.ok(advice.includes(active["Conditional cyst plan"]), diameter);
+      if (diameter === "10") {
+        assert.match(advice, /US 3 by cyst morphology.*if peritoneal assessment confirms US 3.*gynecologist evaluation/i);
+        assert.doesNotMatch(advice, /supported gynecologist evaluation/i);
+      }
+      if (diameter === "3") {
+        assert.match(advice, /US 1 if a premenopausal follicle.*US 2 if postmenopausal/i);
+        assert.match(advice, /confirm menopausal status/i);
+      }
+    }
+  }
+  const attributed = { modality: "us", study_complete: "yes", us_finding: "simple_ovarian_cyst", ...post,
+    us_lesion_number: "1", us_simple_morphology: "confirmed_v2022_no_septa", us_simple_applicability: "applicable",
+    us_size: "8", us_peritoneal_nodules: "lesion_attributed", us_nodule_target: "1", us_ascites: "none" };
+  const prior = ORADS.compute(switchToSimple(attributed, "2"));
+  assert.match(prior["Separate lesion referral"], /specialist.*lesion #1/i);
+  assert.equal(prior["Separate lesion conditional plan"], undefined);
+  assert.doesNotMatch(JSON.stringify(prior), /12 months/i);
+  assert.equal(prior["Separate lesion follow-up"], undefined);
+});
+
 test("separate classic plans retain their subtype, stage and choice only while applicable", () => {
   for (const [details,expected,excluded] of [
     [{ us_classic_subtype: "hemorrhagic", us_classic_postmenopause: "early", us_classic_confirmation_plan: "mri" },

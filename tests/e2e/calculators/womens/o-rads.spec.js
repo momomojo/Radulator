@@ -386,6 +386,20 @@ test.describe("ACR O-RADS Calculator", () => {
           ...currentCyst, currentCystPlan, retained, confirmation, selected, afterConfirmation,
         ], [oldInterval, /Management:\s*Options to confirm/i]);
 
+        if (diameter === "10") {
+          for (const field of ["us_ascites", "us_peritoneal_nodules"]) {
+            await choose(page, field + "-uncertain");
+            await calculate(page);
+            await checkReports(page, context, [
+              /assessed lesion number:\s*2/i, /simple ovarian cyst 3 cm/i,
+              /separate lesion conditional plan:\s*For lesion #1 \(Endometrioma, 10 cm\).*US 3 by lesion morphology/i,
+              /resolve the outstanding peritoneal assessment before assigning the final category/i,
+              /lesion-specific plan if peritoneal assessment confirms US 3.*gynecologist evaluation/i,
+              confirmation, afterConfirmation,
+            ], [selected, /separate lesion follow-up:|gynecologic oncology referral|12 months/i]);
+            await choose(page, field + "-none");
+          }
+        }
         if (diameter === "8") {
           await choose(page, "us_peritoneal_nodules-lesion_attributed");
           await page.locator("#us_nodule_target").fill("1");

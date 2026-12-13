@@ -731,6 +731,20 @@ function checkClassicRuntime(scoring, management, article, peritoneal) {
     assert.ok(plan.includes("Selected confirmation plan: " + first["Selected confirmation plan"]));
     const followUpMonths = large ? scoring.largePlanMonths : management.endometriomaPostMonths;
     assert.ok(plan.search(confirmation(interval)) < plan.indexOf(followUpMonths + " months"));
+    for (const field of ["us_ascites", "us_peritoneal_nodules"]) {
+      const pendingFirst = ORADS.compute(setField(second, field, "uncertain"));
+      const conditional = pendingFirst["Separate lesion conditional plan"];
+      assert.match(conditional, /lesion #1.*endometrioma.*peritoneal/i);
+      assert.match(conditional, confirmation(interval));
+      assert.match(conditional, surveillance);
+      if (large) {
+        assert.match(conditional, new RegExp("US " + scoring.largeGrade + " by lesion morphology.*before assigning the final category", "i"));
+        assert.match(conditional, /plan if peritoneal assessment confirms US 3/i);
+        checkIndependentClinicalCare(conditional);
+      }
+      assert.doesNotMatch(conditional, /selected confirmation plan|gynecologic oncology referral/i);
+      assert.equal(pendingFirst["Separate lesion follow-up"], undefined);
+    }
     const revised = large ? setField(second, "us_ascites", "qualifying_unexplained")
       : setField(setField(second, "us_peritoneal_nodules", "lesion_attributed"), "us_nodule_target", "1");
     const changed = ORADS.compute(revised);
