@@ -19,18 +19,20 @@ async function checkPdf(file, length, digest, passages, checkLayout) {
   assert.equal(bytes.length, length, file);
   assert.equal(createHash("sha256").update(bytes).digest("hex"), digest, file);
   const task = getDocument({ data: bytes, isEvalSupported: false, useSystemFonts: true, verbosity: VerbosityLevel.ERRORS });
+  const located = {};
   try {
     const pdf = await task.promise;
     for (const [page, claims] of Object.entries(passages)) {
       const { items } = await (await pdf.getPage(Number(page))).getTextContent();
       const text = compact(items.map(item => item.str).join(" "));
       for (const claim of claims) assert.ok(text.includes(compact(claim)), file + " p. " + page + " " + claim);
-      if (checkLayout) checkLayout(items, Number(page), pdf.numPages);
+      if (checkLayout) located[page] = checkLayout(items, Number(page), pdf.numPages);
     }
   } finally {
     await task.destroy();
   }
   console.log(file, "pages", Object.keys(passages).join(", "), "SHA-256", digest);
+  return located;
 }
 
 const simple = { modality: "us", study_complete: "yes", us_finding: "simple_ovarian_cyst" };
@@ -52,6 +54,12 @@ function checkTable(items) {
     return compact(items.filter(({ transform: [, , , , x, y] }) =>
       left <= x && x < right && bottom <= y && y < top).map(item => item.str).join(" "));
   }
+  const classicSmall = cell(149, 403, 493, 511);
+  const classicExtraovarian = cell(149, 403, 474, 491);
+  const classicLarge = cell(149, 403, 460, 470);
+  assert.equal(classicSmall, compact("Typical benign ovarian lesion (see “Classic Benign Lesions” table) <10 cm"));
+  assert.equal(classicExtraovarian, compact("Typical benign extraovarian lesion (see “Classic Benign Lesions” table) Any size"));
+  assert.equal(classicLarge, compact("Typical benign ovarian lesion (see “Classic Benign Lesions” table), ≥10 cm"));
   const pre = (lo, hi) => cell(403, 508, lo, hi);
   const post = (lo, hi) => cell(508, 588, lo, hi);
   assert.equal(pre(675, 697).toLowerCase(), "pre-menopausal");
@@ -131,6 +139,13 @@ function checkTable(items) {
       assert.match(report.Management, /if not (?:surgically )?excised.*within 6 months/i);
     }
   }
+  return {
+    smallGrade: Number(cell(40, 65, 536, 546)),
+    largeGrade: Number(cell(40, 65, 425, 435)),
+    highGrade: Number(cell(40, 65, 240, 250)),
+    largeFrom: Number(classicLarge.match(/≥(\d+)cm$/u)[1]),
+    largePlanMonths: Number(cell(403, 588, 435, 458).match(/within(\d+)months/i)[1]),
+  };
 }
 
 // Separate each p. 2 descriptor and management cell so a nearby row cannot
@@ -141,31 +156,43 @@ function checkClassicTable(items) {
   const check = (region, claims) => {
     const contents = cell(...region);
     for (const claim of claims) assert.ok(contents.includes(compact(claim)), "ACR classic table: " + claim);
+    return contents;
   };
 
   check([120, 330, 665, 700], ["follow-up exam, use other lexicon descriptors"]);
-  check([330, 590, 665, 700], ["overall assessment is uncertain", "consider follow-up US within 3 months"]);
+  const suggestive = check([330, 590, 665, 700], ["overall assessment is uncertain", "consider follow-up US within 3 months"]);
   check([120, 330, 545, 610], ["Unilocular cyst, no internal vascularity", "Reticular pattern", "Retractile clot"]);
-  check([330, 590, 612, 655], ["Premenopausal:", "≤5 cm: None", ">5 cm but <10 cm: Follow-up US in 2–3 months"]);
-  check([330, 590, 556, 612], ["Early postmenopausal (<5 years)", "<10 cm, options to confirm include",
+  const hemorrhagicPre = check([330, 590, 612, 655], ["Premenopausal:", "≤5 cm: None", ">5 cm but <10 cm: Follow-up US in 2–3 months"]);
+  const hemorrhagicEarly = check([330, 590, 556, 612], ["Early postmenopausal (<5 years)", "<10 cm, options to confirm include",
     "Follow-up US in 2–3 months", "US specialist", "MRI"]);
   check([330, 590, 505, 556], ["Late postmenopausal (≥5 years)", "recategorize using other lexicon descriptors"]);
   check([120, 330, 423, 490], ["≤3 locules", "no internal vascularity", "with shadowing",
     "Hyperechoic lines and dots", "Floating echogenic spherical structures"]);
-  check([330, 590, 423, 490], ["≤3 cm: May consider follow-up US in 12 months",
+  const dermoid = check([330, 590, 423, 490], ["≤3 cm: May consider follow-up US in 12 months",
     ">3 cm but <10 cm: If not surgically excised, follow-up US in 12 months"]);
   check([120, 330, 310, 365], ["≤3 locules", "no internal vascularity", "ground glass echoes", "smooth inner walls"]);
-  check([330, 590, 365, 405], ["Premenopausal:", "<10 cm: If not surgically excised, follow-up US in 12 months"]);
-  check([330, 590, 280, 365], ["Postmenopausal:", "<10 cm and initial exam", "Follow–up US in 2–3 months",
+  const endometriomaPre = check([330, 590, 365, 405], ["Premenopausal:", "<10 cm: If not surgically excised, follow-up US in 12 months"]);
+  const endometriomaPost = check([330, 590, 280, 365], ["Postmenopausal:", "<10 cm and initial exam", "Follow–up US in 2–3 months",
     "US specialist", "MRI", "Then, if not surgically excised, recommend follow-up US in 12 months"]);
   check([120, 330, 215, 245], ["Simple cyst separate from the ovary"]);
   check([330, 590, 215, 245], ["Imaging: None", "Clinical: Gynecologist"]);
   check([120, 330, 173, 210], ["ovary at margin or suspended", "conforms to adjacent pelvic organs"]);
   check([120, 330, 116, 160], ["fluid–filled tubular structure", "Incomplete septation(s)", "Endosalpingeal folds"]);
   check([330, 590, 116, 210], ["Imaging: None", "Clinical: Gynecologist"]);
+  return {
+    suggestiveMonths: Number(suggestive.match(/within(\d+)months/i)[1]),
+    hemorrhagicNoFollowupThrough: Number(hemorrhagicPre.match(/≤(\d+)cm:None/u)[1]),
+    hemorrhagicInterval: hemorrhagicEarly.match(/(\d+–\d+)months/)[1],
+    dermoidOptionalThrough: Number(dermoid.match(/≤(\d+)cm/u)[1]),
+    dermoidMonths: Number(dermoid.match(/in(\d+)months/i)[1]),
+    endometriomaPreMonths: Number(endometriomaPre.match(/in(\d+)months/i)[1]),
+    endometriomaPostMonths: Number(endometriomaPost.match(/in(\d+)months/i)[1]),
+    endometriomaTableConfirmationBelow: Number(endometriomaPost.match(/<(\d+)cmandinitialexam/i)[1]),
+    endometriomaConfirmationInterval: endometriomaPost.match(/(\d+–\d+)months/)[1],
+  };
 }
 
-await Promise.all([
+const [committeeSource, assessmentSource] = await Promise.all([
   checkPdf("https://x-ray.ca/wp-content/uploads/2026/02/O-RADS.pdf", 12102440,
     "b13e8a7f75e22a15aff31130a5669bc14b7f6b37c36d2c5f7b388144112beb50",
     { 1: ["O-RADS US v2022: An Update from the American College of Radiology’s Ovarian-Adnexal Reporting and Data System US Committee",
@@ -179,9 +206,17 @@ await Promise.all([
       10: ["Incomplete septations do not contribute to the nomenclature for cyst locularity."],
       14: ["The follow-up interval is decreased to 6 months for unilocular nonsimple smooth cysts >3 cm but <10 cm",
         "regardless of meno- pausal status."],
+      15: ["when a suspected endometrioma of ≤10 cm is first detected after menopause"],
       21: ["Figure 18:"] },
     (items, page, pageCount) => {
       assert.equal(pageCount, 23);
+      if (page === 15) {
+        const confirmation = compact(items.filter(({ transform: [, , , , x, y] }) =>
+          x >= 300 && x < 550 && y >= 195 && y < 236).map(item => item.str).join(" "));
+        const details = confirmation.match(/suspectedendometriomaof≤(\d+)cmisfirstdetectedaftermenopause.*repeatUSin(\d+–\d+)months.*re-evaluationbyaUSspecialist.*MRIexamination.*toconfirmthe/u);
+        assert.ok(details, "committee article p. 15, postmenopausal endometrioma confirmation locator");
+        return { confirmThrough: Number(details[1]), confirmationInterval: details[2] };
+      }
       if (page !== 21) return;
       // Printed Figure 18 caption, in PDF points from the lower-left corner.
       const caption = compact(items.filter(({ transform: [, , , , x, y] }) =>
@@ -192,6 +227,10 @@ await Promise.all([
       assert.match(ascitesRule, /ascites.*notattributabletoanothercause.*coexistentO-RADSUS3–5lesion.*warrantinganO-RADSUS5score/i);
       assert.ok(caption.includes(compact("When either ascites or peritoneal nodules are seen with an O-RADS US 1 or 2 lesion, other causes must be considered.")),
         "Figure 18 explicitly applies the other-cause assessment to each finding with US 1/2");
+      return {
+        investigateOtherCauses: /(?:investigat|evaluat|consider|assess).*other.*caus/i,
+        upgrade: /gynecologic oncologist.*imaging.*oncology protocol/i,
+      };
     }),
   checkPdf("O-RADS--Ultrasound-v2022-Assessment-Categories.pdf", 260436,
     "bf1bb1ef9c181db59357bd0ecb0c0f3c4d65886618ffb49755fafef613df2ddb",
@@ -494,6 +533,121 @@ function setField(state, id, value) {
   return { ...state, ...Object.fromEntries((cleared || []).map(key => [key, ""])),
     ...field.updatesOnChange?.(state, value), [id]: value };
 }
+// The reviewed PDF cells supply the thresholds and intervals used by these
+// executable comparisons. Enter via the actual form eligibility callback.
+function checkClassicRuntime(scoring, management, article, peritoneal) {
+  const enter = (subtype, details = []) => {
+    const state = [
+      ["modality", "us"], ["study_complete", "yes"], ["us_finding", "classic_benign"],
+      ["us_classic_subtype", subtype], ["us_classic_confidence", "typical"], ...details,
+      ["us_ascites", "none"], ["us_peritoneal_nodules", "none"],
+      ["us_simple_applicability", "diagnostic_adnexal"],
+    ].reduce((draft, [field, value]) => setField(draft, field, value), {});
+    assert.equal(state.us_scope_decision_target?.diagnosticEligibility, true);
+    return state;
+  };
+  const follow = months => new RegExp("(?:US|ultrasound).*" + months + " months", "i");
+  const confirmation = interval => new RegExp(
+    interval.replace("–", "[–-]") + " months.*(?:US|ultrasound) specialist.*MRI", "i");
+  const noFollowUp = /no (?:routine )?(?:imaging|follow.up)/i;
+  const premenopausal = ["us_menopausal", "premenopausal"];
+  const postmenopausal = ["us_menopausal", "postmenopausal"];
+
+  for (const [size, action] of [
+    [management.hemorrhagicNoFollowupThrough, noFollowUp],
+    [management.hemorrhagicNoFollowupThrough + 0.01, follow(management.hemorrhagicInterval)],
+  ]) {
+    const report = ORADS.compute(enter("hemorrhagic", [premenopausal, ["us_size", String(size)]]));
+    category(report, scoring.smallGrade);
+    assert.match(report.Management, action);
+  }
+  const early = enter("hemorrhagic", [postmenopausal, ["us_size", "8"], ["us_classic_postmenopause", "early"]]);
+  const selected = ORADS.compute(setField(early, "us_classic_confirmation_plan", "mri"));
+  category(selected, scoring.smallGrade);
+  assert.match(selected.Management, confirmation(management.hemorrhagicInterval));
+  assert.match(selected["Selected confirmation plan"], /MRI with an O-RADS MRI score/i);
+  const late = ORADS.compute(setField(early, "us_classic_postmenopause", "late"));
+  pending(late);
+  assert.match(late.Management, /reassess.*lexicon/i);
+  const suggestive = ORADS.compute(setField(early, "us_classic_confidence", "suggestive"));
+  pending(suggestive);
+  assert.match(suggestive.Management, follow(management.suggestiveMonths));
+
+  for (const menopause of [premenopausal, postmenopausal]) {
+    const dermoid = size => ORADS.compute(enter("dermoid", [menopause, ["us_size", String(size)]]));
+    const optional = dermoid(management.dermoidOptionalThrough);
+    const surveillance = dermoid(management.dermoidOptionalThrough + 0.01);
+    category(optional, scoring.smallGrade);
+    category(surveillance, scoring.smallGrade);
+    assert.match(optional.Management, /may consider/i);
+    assert.match(optional.Management, follow(management.dermoidMonths));
+    assert.match(surveillance.Management, /if not (?:surgically )?excised/i);
+    assert.match(surveillance.Management, follow(management.dermoidMonths));
+  }
+  for (const subtype of ["paraovarian", "peritoneal_inclusion", "hydrosalpinx"]) {
+    const report = ORADS.compute(enter(subtype));
+    category(report, scoring.smallGrade);
+    assert.match(report.Management, noFollowUp);
+  }
+
+  const preEndometrioma = ORADS.compute(enter("endometrioma", [premenopausal, ["us_size", "8"]]));
+  category(preEndometrioma, scoring.smallGrade);
+  assert.match(preEndometrioma.Management, follow(management.endometriomaPreMonths));
+  assert.doesNotMatch(preEndometrioma.Management, confirmation(management.endometriomaConfirmationInterval));
+
+  // The standalone table controls the grade at the cutoff. The committee
+  // article retains a separate diagnostic confirmation option at that size.
+  assert.equal(management.endometriomaTableConfirmationBelow, scoring.largeFrom);
+  assert.equal(article.confirmThrough, scoring.largeFrom);
+  for (const size of [scoring.largeFrom - 0.01, scoring.largeFrom, scoring.largeFrom + 0.01]) {
+    let state = enter("endometrioma", [postmenopausal, ["us_size", String(size)]]);
+    if (size <= article.confirmThrough) {
+      state = setField(state, "us_classic_endometrioma_exam", "initial");
+      state = setField(state, "us_classic_confirmation_plan", "mri");
+    }
+    const report = ORADS.compute(state);
+    const confirmationRule = confirmation(size < scoring.largeFrom
+      ? management.endometriomaConfirmationInterval : article.confirmationInterval);
+    if (size <= article.confirmThrough) {
+      assert.match(report.Management, confirmationRule);
+      assert.match(report["Selected confirmation plan"], /MRI with an O-RADS MRI score/i);
+    } else {
+      assert.doesNotMatch(report.Management, confirmationRule);
+      assert.equal(report["Selected confirmation plan"], undefined);
+    }
+    const annual = follow(management.endometriomaPostMonths);
+    if (size < scoring.largeFrom) {
+      category(report, scoring.smallGrade);
+      assert.match(report.Management, annual);
+      assert.ok(report.Management.search(confirmationRule) < report.Management.indexOf(management.endometriomaPostMonths + " months"));
+    } else {
+      category(report, scoring.largeGrade);
+      assert.match(report.Management, /gynecolog/i);
+      assert.match(report.Management, new RegExp(
+        "if not (?:surgically )?excised.*within " + scoring.largePlanMonths + " months", "i"));
+      assert.doesNotMatch(report.Management, annual);
+    }
+  }
+
+  for (const size of [8, scoring.largeFrom]) {
+    const state = enter("dermoid", [postmenopausal, ["us_size", String(size)]]);
+    for (const fluid of ["none", "nonqualifying", "qualifying_other_cause", "qualifying_unexplained"]) {
+      const report = ORADS.compute(setField(state, "us_ascites", fluid));
+      const escalates = size >= scoring.largeFrom && fluid === "qualifying_unexplained";
+      category(report, escalates ? scoring.highGrade : size >= scoring.largeFrom ? scoring.largeGrade : scoring.smallGrade);
+      const care = [report.Management, report["Separate peritoneal care"]].join(" ");
+      if (escalates) assert.match(care, peritoneal.upgrade);
+      else assert.doesNotMatch(care, /gynecologic oncologist/i);
+      if (size < scoring.largeFrom && fluid === "qualifying_unexplained") {
+        assert.match(care, peritoneal.investigateOtherCauses);
+      }
+    }
+  }
+  console.log("Verified executable classic benign subtype, menopause, confirmation, size, and peritoneal source vectors.");
+}
+
+checkClassicRuntime(assessmentSource[1], assessmentSource[2], committeeSource[15], committeeSource[21]);
+
 function selectSimpleCyst(state) {
   return setField(setField(state, "us_finding", "simple_ovarian_cyst"),
     "us_simple_morphology", "confirmed_v2022_no_septa");

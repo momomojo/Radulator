@@ -6,9 +6,12 @@ const classic = { modality: "us", study_complete: "yes", us_finding: "classic_be
 const pre = { us_menopausal: "premenopausal" };
 const post = { us_menopausal: "postmenopausal" };
 const size = us_size => ({ us_size });
-const evaluate = (us_classic_subtype, details = {}) => ORADS.compute({
+function eligible(state) {
+  return select({ us_ascites: "none", us_peritoneal_nodules: "none", ...state }, "us_simple_applicability", "diagnostic_adnexal");
+}
+const evaluate = (us_classic_subtype, details = {}) => ORADS.compute(eligible({
   ...classic, us_classic_subtype, us_classic_confidence: "typical", ...details,
-});
+}));
 const ultrasound = /(?:ultrasound|\bUS\b)/i;
 const noImaging = /no (?:routine )?(?:imaging|follow.up)/i;
 const confirmation = /2[–-]3 months.*(?:ultrasound|US) specialist.*MRI/i;
@@ -139,6 +142,57 @@ test("typical dermoid and endometrioma retain their distinct surveillance langua
   assert.doesNotMatch(confirmed.Management, /2[–-]3 months|MRI/i);
 });
 
+test("initial postmenopausal confirmation includes 10 cm, independently of the US 3 boundary", () => {
+  for (const stage of [post, { us_menopausal: "uncertain_or_uterus_absent", us_simple_age: "51" }]) {
+    for (const us_size of ["9.99", "10", "10.01"]) {
+      const base = { ...stage, us_size, us_classic_endometrioma_exam: "initial", us_classic_confirmation_plan: "mri" };
+      const report = evaluate("endometrioma", base);
+      category(report, +us_size < 10 ? 2 : 3);
+      if (+us_size <= 10) {
+        assert.match(report.Management, confirmation);
+        assert.match(report["Selected confirmation plan"], /O-RADS MRI/);
+      } else {
+        assert.doesNotMatch(report.Management, confirmation);
+        assert.equal(report["Selected confirmation plan"], undefined);
+      }
+      if (+us_size >= 10) {
+        assert.match(report.Management, /gynecologist.*within 6 months/i);
+        assert.doesNotMatch(report.Management, /12 months/);
+      } else assert.match(report.Management, /12 months/);
+    }
+  }
+  const confirmed = evaluate("endometrioma", { ...post, ...size("10"), us_classic_endometrioma_exam: "confirmed" });
+  assert.doesNotMatch(confirmed.Management, /2[–-]3 months|12 months/);
+  const unknown = evaluate("endometrioma", { ...post, ...size("10") });
+  assert.match(unknown.Management, /confirm.*2[–-]3 months.*within 6 months/i);
+});
+
+test("same-target classic lesions use the separate findings and never infer a referral from a combined answer", () => {
+  const dermoid = { ...classic, us_classic_subtype: "dermoid", us_classic_confidence: "typical", us_size: "8" };
+  const visible = id => ORADS.fields.find(f => f.id === id).showIf(dermoid);
+  assert.ok(!visible("peritoneal"));
+  assert.ok(visible("us_ascites") && visible("us_peritoneal_nodules") && visible("us_simple_applicability"));
+  pending(ORADS.compute(dermoid));
+  pending(ORADS.compute(select(dermoid, "us_simple_applicability", "pid")));
+  for (const fluid of ["none", "nonqualifying", "qualifying_other_cause", "qualifying_unexplained"]) {
+    const state = select(eligible(dermoid), "us_ascites", fluid);
+    const report = ORADS.compute(state);
+    category(report, 2);
+    assert.doesNotMatch(JSON.stringify(report), /US 5|oncolog|legacy high-risk/i);
+    if (fluid === "qualifying_unexplained") assert.match(report.Management, /investigate other causes/i);
+    else assert.match(report.Management, /12 months/);
+    const large = eligible(select(state, "us_size", "10"));
+    category(ORADS.compute(large), fluid === "qualifying_unexplained" ? 5 : 3);
+  }
+  const marked = eligible({ ...dermoid, us_size: "10", us_lesion_number: "1", us_peritoneal_nodules: "lesion_attributed" });
+  pending(ORADS.compute(marked));
+  category(ORADS.compute(select(marked, "us_nodule_target", "2")), 3);
+  const linked = select(marked, "us_nodule_target", "1");
+  category(ORADS.compute(linked), 5);
+  assert.match(JSON.stringify(ORADS.compute(select(linked, "us_finding", "normal"))), /oncolog/i);
+  pending(ORADS.compute(eligible({ ...dermoid, us_peritoneal_nodules: "unexplained" })));
+});
+
 test("typical ovarian subtypes require a valid measurement", () => {
   for (const subtype of ["hemorrhagic", "dermoid", "endometrioma"]) {
     for (const diameter of ["", 0, "-1", "8 cm"]) {
@@ -162,7 +216,7 @@ test("extraovarian subtypes use their own row even when restored with a large di
 test("changing subtype requires a new assessment of typical features", () => {
   let state = select(classic, "us_classic_subtype", "dermoid");
   state = select(state, "us_classic_confidence", "typical");
-  state = select(state, "us_size", "8");
+  state = eligible(select(state, "us_size", "8"));
   category(ORADS.compute(state), 2);
 
   state = select(state, "us_classic_subtype", "endometrioma");
@@ -175,11 +229,16 @@ test("changing subtype requires a new assessment of typical features", () => {
   pending(ORADS.compute(state));
 });
 
-test("untyped classic morphology preserves the pre-existing high-risk and MRI routes", () => {
-  const high = ORADS.compute({ ...classic, peritoneal: "present" });
-  pending(high);
-  assert.match(high["Legacy high-risk alert"], /O-RADS US 5 - High Risk/);
-  assert.match(high.Management, /oncolog/i);
+function fromLegacyExam() {
+  const legacy = select({ ...classic, us_finding: "unilocular" }, "peritoneal", "present");
+  return select(legacy, "us_finding", "classic_benign");
+}
+
+test("a prior legacy referral is distinct from a raw combined observation", () => {
+  legacyPeritonealAlert(ORADS.compute(fromLegacyExam()));
+  const raw = ORADS.compute({ ...classic, peritoneal: "present" });
+  pending(raw);
+  assert.doesNotMatch(JSON.stringify(raw), /oncolog|US 5/i);
   const mri = ORADS.compute({ ...classic, modality: "mri", mri_finding: "normal" });
   const cleanMri = ORADS.compute({ modality: "mri", study_complete: "yes", mri_finding: "normal" });
   assert.match(cleanMri["O-RADS Category"] ?? "", /O-RADS MRI/);
@@ -188,7 +247,7 @@ test("untyped classic morphology preserves the pre-existing high-risk and MRI ro
 
 const confirmationPlan = "us_classic_confirmation_plan";
 const selectedPlan = "Selected confirmation plan";
-const confirmationState = subtype => ({
+const confirmationState = subtype => eligible({
   ...classic, ...post, ...size("8"), us_classic_subtype: subtype, us_classic_confidence: "typical",
   ...(subtype === "hemorrhagic" ? { us_classic_postmenopause: "early" } : { us_classic_endometrioma_exam: "initial" }),
 });
@@ -231,6 +290,8 @@ test("confirmation-plan selection clears when the qualifying assessment changes"
     [endometrioma, "us_classic_endometrioma_exam", "confirmed", "initial"],
     [endometrioma, "us_size", "10", "8"],
     [endometrioma, "us_size", "", "8"],
+    [endometrioma, "us_ascites", "qualifying_unexplained", "none"],
+    [endometrioma, "us_peritoneal_nodules", "uncertain", "none"],
   ]) {
     const changed = select(state, field, next);
     assert.ok(!changed[confirmationPlan], field + " must clear the prior choice");
@@ -272,7 +333,7 @@ function legacyPeritonealAlert(report) {
 
 test("a combined positive answer stays provisional when the classic US finding changes on the same exam", () => {
   const dermoid = { ...classic, ...pre, us_classic_subtype: "dermoid", us_classic_confidence: "typical", us_size: "8" };
-  const observed = select(dermoid, "peritoneal", "present");
+  const observed = { ...fromLegacyExam(), ...dermoid };
   legacyPeritonealAlert(ORADS.compute(observed));
 
   for (const finding of ["normal", "unilocular", "multilocular", "solid"]) {
@@ -308,7 +369,7 @@ test("a fresh legacy US exam keeps its existing risk behavior until the classic 
 });
 
 test("separate reassessment distinguishes an unresolved combined answer from established separate causes", () => {
-  const observed = select(classic, "peritoneal", "present");
+  const observed = fromLegacyExam();
   const revised = select(observed, "us_finding", "normal");
   const otherFluidCause = select(revised, "us_ascites", "qualifying_other_cause");
   const nodulesUncertain = select(otherFluidCause, "us_peritoneal_nodules", "uncertain");
@@ -324,7 +385,7 @@ test("separate reassessment distinguishes an unresolved combined answer from est
 });
 
 test("classic history on a simple cyst requires the usual separate peritoneal assessment", () => {
-  const observed = select(classic, "peritoneal", "present");
+  const observed = fromLegacyExam();
   const simple = select(observed, "us_finding", "simple_ovarian_cyst");
   const confirmed = select(select(select(simple, "us_simple_applicability", "applicable"),
     "us_simple_morphology", "confirmed_v2022_no_septa"), "us_size", "8");
@@ -355,7 +416,7 @@ test("classic history on a simple cyst requires the usual separate peritoneal as
 });
 
 test("technical reassessment retains the same examination's unresolved peritoneal observation", () => {
-  const observed = select(classic, "peritoneal", "present");
+  const observed = fromLegacyExam();
   const limited = select(observed, "study_complete", "us_simple_technical");
   const reopened = select(limited, "study_complete", "yes");
   for (const state of [limited, reopened, select(reopened, "us_finding", "normal")]) {
@@ -370,7 +431,7 @@ test("technical reassessment retains the same examination's unresolved peritonea
 });
 
 test("a modality change starts without the previous US exam alert and new MRI findings retain legacy scoring", () => {
-  const observed = select(classic, "peritoneal", "present");
+  const observed = fromLegacyExam();
   const revised = select(observed, "us_finding", "normal");
   const switched = select(revised, "modality", "mri");
   const assess = select(select(switched, "study_complete", "yes"), "mri_finding", "solid_enhancing");

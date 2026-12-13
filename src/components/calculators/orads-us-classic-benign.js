@@ -1,4 +1,4 @@
-import { hasUSExamContext, menopauseFallbackAt50, positiveNumber } from "./orads-simple-ovarian-cyst.js";
+import { canSelectClassicPlan, isClassicUS, menopauseFallbackAt50, positiveNumber } from "./orads-simple-ovarian-cyst.js";
 
 const subtypes = [
   { value: "hemorrhagic", label: "Hemorrhagic cyst", ovarian: true,
@@ -15,8 +15,7 @@ const subtypes = [
     features: "Anechoic fluid-filled tubular structure, sometimes with incomplete septations or short rounded endosalpingeal folds.", management: "Typical lesions need no imaging follow-up." },
 ];
 
-export const isClassicUS = vals => vals.modality === "us" && vals.us_finding === "classic_benign";
-const classicPath = vals => isClassicUS(vals) && vals.study_complete === "yes" && !hasUSExamContext(vals);
+const classicPath = vals => isClassicUS(vals) && vals.study_complete === "yes";
 const subtypeOf = vals => subtypes.find(({ value }) => value === vals.us_classic_subtype);
 const isTypical = vals => vals.us_classic_confidence === "typical";
 export const showsClassicSize = vals => classicPath(vals) && isTypical(vals) && Boolean(subtypeOf(vals)?.ovarian);
@@ -48,7 +47,7 @@ const suggestiveGuidance = {
 const earlyLateRelevant = vals => classicPath(vals) && vals.us_classic_subtype === "hemorrhagic" &&
   ["typical", "suggestive"].includes(vals.us_classic_confidence) && vals.us_menopausal === "postmenopausal";
 const initialExamRelevant = vals => classicPath(vals) && isTypical(vals) &&
-  vals.us_classic_subtype === "endometrioma" && postmenopausal(vals) && positiveNumber(vals.us_size) < 10;
+  vals.us_classic_subtype === "endometrioma" && postmenopausal(vals) && positiveNumber(vals.us_size) <= 10;
 const classicConfirmationId = "us_classic_confirmation_plan";
 export const classicMenopauseFields = ["us_classic_postmenopause", "us_classic_endometrioma_exam", classicConfirmationId];
 const classicDetails = ["us_classic_confidence", ...classicMenopauseFields];
@@ -61,7 +60,6 @@ export const classicSubtypeFields = [
     type: "derived",
     showIf: vals => isClassicUS(vals) && vals.study_complete === "yes",
     derive: vals => {
-      if (hasUSExamContext(vals)) return "Reassess this lesion with the ACR O-RADS US lexicon. The report retains prior findings and referrals for this examination.";
       if (suggestiveContext(vals) === "late") return suggestiveGuidance.late;
       return "Management depends on the lesion type and its features. For example, a typical 8 cm hemorrhagic cyst before menopause needs ultrasound in 2–3 months. A typical 8 cm dermoid managed without excision needs ultrasound in 12 months.";
     },
@@ -115,7 +113,7 @@ export const classicManagementFields = [
     clearOnChange: clearClassicConfirmationOnChange("us_classic_endometrioma_exam"),
     opts: [
       { value: "initial", label: `Initial examination. ${confirmationOptions}` },
-      { value: "confirmed", label: `Diagnosis previously confirmed and morphology remains typical. ${endometriomaFollowUp}` },
+      { value: "confirmed", label: "Diagnosis previously confirmed and morphology remains typical. Use the size-specific surveillance recommendation." },
       { value: "uncertain", label: "Confirmation history uncertain. Review prior imaging for a confirmed diagnosis or use an option to confirm." },
     ],
   },
@@ -126,9 +124,8 @@ export const classicConfirmationField = {
   label: "Confirmation plan (optional)",
   subLabel: "Choose a plan for this examination. The report includes all ACR options.",
   type: "radio",
-  showIf: vals => classicPath(vals) && isTypical(vals) && positiveNumber(vals.us_size) < 10 &&
-    !["present", "yes"].includes(vals.peritoneal) &&
-    ((vals.us_classic_subtype === "hemorrhagic" && hemorrhagicStage(vals) === "early") ||
+  showIf: vals => classicPath(vals) && isTypical(vals) && canSelectClassicPlan(vals) &&
+    ((vals.us_classic_subtype === "hemorrhagic" && positiveNumber(vals.us_size) < 10 && hemorrhagicStage(vals) === "early") ||
       (initialExamRelevant(vals) && vals.us_classic_endometrioma_exam === "initial")),
   opts: [
     { value: "interval_us", label: "Follow-up ultrasound in 2–3 months" },
@@ -139,7 +136,8 @@ export const classicConfirmationField = {
 
 export function clearClassicConfirmationOnChange(id) {
   return (vals, next) => vals[classicConfirmationId] &&
-    !classicConfirmationField.showIf({ ...vals, [id]: next }) ? [classicConfirmationId] : [];
+    ((id === "us_size" && positiveNumber(vals.us_size) !== positiveNumber(next)) ||
+      !classicConfirmationField.showIf({ ...vals, [id]: next })) ? [classicConfirmationId] : [];
 }
 
 const guideline = {
@@ -173,7 +171,20 @@ function classicImagingPlan(vals, subtype, size) {
   }
 }
 
+// The assessment chart (p. 1) controls the score and surveillance at 10 cm.
+// The committee update (p. 15) includes exactly 10 cm for initial confirmation.
+function largeOvarianManagement(vals, size) {
+  const plan = `Gynecologist evaluation. ${largeOvarianPlan}`;
+  if (vals.us_classic_subtype !== "endometrioma" || size !== 10 || premenopausal(vals) ||
+    (postmenopausal(vals) && vals.us_classic_endometrioma_exam === "confirmed")) return plan;
+  const initial = postmenopausal(vals) && vals.us_classic_endometrioma_exam === "initial";
+  const instruction = initial ? "Confirm the initial postmenopausal diagnosis before surveillance."
+    : "Review menopausal status and prior imaging. If first detected after menopause, confirm the diagnosis before surveillance.";
+  return `${instruction} ${confirmationOptions} Separate US 3 management and surveillance once confirmed: ${plan}`;
+}
+
 export function assessClassicBenignUS(vals) {
+  if (!classicPath(vals)) return;
   const subtype = subtypeOf(vals);
   const size = positiveNumber(vals.us_size);
   const lesion = subtype ? { Lesion: `${subtype.label}${subtype.ovarian && Number.isFinite(size) ? `, ${size} cm` : ""}` } : {};
@@ -211,13 +222,12 @@ export function assessClassicBenignUS(vals) {
 
   const largeOvarian = subtype.ovarian && size >= 10;
   const management = largeOvarian
-    ? `Gynecologist evaluation. ${largeOvarianPlan}`
+    ? largeOvarianManagement(vals, size)
     : `${classicImagingPlan(vals, subtype.value, size)} ${gynecology}`;
   const selectedPlan = classicConfirmationField.showIf(vals) &&
     classicConfirmationField.opts.find(({ value }) => value === vals[classicConfirmationId]);
   return {
-    "O-RADS Category": largeOvarian ? "O-RADS US 3 - Low Risk" : "O-RADS US 2 - Almost Certainly Benign",
-    "Malignancy Risk": largeOvarian ? "1% to <10%" : "<1%",
+    grade: largeOvarian ? 3 : 2,
     ...lesion,
     ...guideline,
     ...(menopauseNote && { "Menopausal assessment": menopauseNote }),
@@ -226,6 +236,5 @@ export function assessClassicBenignUS(vals) {
     ...(subtype.value === "endometrioma" && {
       "Clinical context": "Risk is increased after menopause and in endometriomas that have been present for more than 10 years.",
     }),
-    _severity: largeOvarian ? "warning" : "success",
   };
 }

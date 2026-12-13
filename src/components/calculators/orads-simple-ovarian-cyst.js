@@ -14,8 +14,10 @@ export const hasUSPeritonealFindings = vals => vals.modality === "us" && Boolean
 export const hasUSExamContext = vals => vals.modality === "us" && Boolean(hasUSPeritonealFindings(vals) ||
   vals.us_exam_context === true || vals.us_prior_lesion_findings?.length || vals.us_scope_history?.length || vals.us_simple_applicability || vals.us_simple_morphology || vals.us_peritoneal || vals.us_lesion_number ||
   vals.us_scope_decision_target || vals.us_unilocular_management_row || hasConfirmedTissue(vals) || hasIntralesionalColor(vals));
-export const isReclassifiedUS = vals => vals.study_complete === "yes" && hasLegacyUSFinding(vals.us_finding) && hasUSExamContext(vals);
-const showSeparateFindings = vals => usesScopedUSExam(vals) || hasUSExamContext(vals);
+export const isClassicUS = vals => vals.modality === "us" && vals.us_finding === "classic_benign";
+export const isReclassifiedUS = vals => vals.study_complete === "yes" &&
+  (isClassicUS(vals) || (hasLegacyUSFinding(vals.us_finding) && hasUSExamContext(vals)));
+const showSeparateFindings = vals => usesScopedUSExam(vals) || isClassicUS(vals) || hasUSExamContext(vals);
 
 export function lesionNumber(value) {
   if (typeof value !== "number" && (typeof value !== "string" || !/^\d+$/.test(value.trim()))) return null;
@@ -761,6 +763,9 @@ function peritonealFindings(vals) {
     observation: notes.join(". ") + ".", peritonealCare, separateCare: separateLesionCare(vals) };
 }
 
+export const canSelectClassicPlan = vals => scopeAssessment(vals).eligible &&
+  !["present", "yes"].includes(vals.peritoneal) && peritonealFindings(vals).clearForCurrentLesion;
+
 function excludedReport(vals, outstanding, info, peritonealCare) {
   if (!outstanding.length) return;
   const reasons = outstanding.map(row => scopeReason(row.scope).label).join(". ");
@@ -820,7 +825,7 @@ export function hasConfirmedSimpleAssessment(vals) {
     confirmedSimpleMorphology(vals) && scopeAssessment(vals).eligible;
 }
 
-function morphologyReferralBasis(vals) {
+function morphologyReferralBasis(vals, classic) {
   const tissue = retainedCystTissue(vals);
   const simple = confirmedSimpleMorphology(vals) && positiveNumber(vals.us_size) >= 10;
   const largeUnilocular = hasConfirmedLargeUnilocular(vals);
@@ -829,14 +834,15 @@ function morphologyReferralBasis(vals) {
 
   if (tissue?.confirmedHighRisk) return { oncology: tissue.highRiskFinding, oncologyMorphology: true };
   if (confirmedTissue && tissue.missingDiscriminator) return { peritonealEscalationEligible: true };
+  if (!tissue && classic?.grade === 3) return { gynecology: `the confirmed large classic benign lesion (${classic.Lesion})` };
   return confirmedTissue ? { consultation: tissue.evidence }
     : (simple || largeUnilocular) ? { gynecology: simple ? "the earlier confirmed simple ovarian cyst measuring at least 10 cm"
       : "the confirmed large smooth unilocular cyst without a solid component" } : {};
 }
 
-function lesionAssessment(vals, description, { eligible, outstanding } = scopeAssessment(vals)) {
-  const referral = eligible ? morphologyReferralBasis(vals) : {};
-  const confirmedMorphology = eligible && (confirmedSimpleMorphology(vals) || Boolean(referral.oncology || referral.consultation || referral.gynecology));
+function lesionAssessment(vals, description, { eligible, outstanding } = scopeAssessment(vals), classic) {
+  const referral = eligible ? morphologyReferralBasis(vals, classic) : {};
+  const confirmedMorphology = eligible && (confirmedSimpleMorphology(vals) || Boolean(classic?.grade || referral.oncology || referral.consultation || referral.gynecology));
   const assessmentStatus = outstanding.length ? "excluded" : confirmedMorphology ? "confirmed" : "unresolved";
   const lesion = lesionNumber(vals.us_lesion_number);
   const anatomy = currentTargetAnatomy(vals);
@@ -849,8 +855,8 @@ function lesionAssessment(vals, description, { eligible, outstanding } = scopeAs
     ...(oncology.currentPeritonealEvidence && { oncologyAtAssessment: oncology.basis, oncologyObservations: qualifying }), ...referral };
 }
 
-export function retainUSLesionFinding(vals, description) {
-  const assessment = lesionAssessment(vals, description);
+export function retainUSLesionFinding(vals, description, classic) {
+  const assessment = lesionAssessment(vals, description, undefined, classic);
   const history = previousLesionFindings(vals);
   const sameObservation = row => sameScopeTarget(row, vals) && row.finding === assessment.finding &&
     row.anatomy === assessment.anatomy && row.description === description && row.assessmentStatus === assessment.assessmentStatus && row.eligible === assessment.eligible &&
@@ -995,12 +1001,13 @@ function conditionalReferrals(vals, tissue, qualifyingFindings, clearForCurrentL
   return findings;
 }
 
-export function assessReclassifiedUS(vals, lesion) {
-  const { current, qualifying, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare, separateCare } = peritonealFindings(vals);
+export function assessReclassifiedUS(vals, lesion, classic) {
+  const peritoneal = peritonealFindings(vals);
+  const { current, qualifying, qualifyingFindings, clearForCurrentLesion, observation, peritonealCare, separateCare } = peritoneal;
   const scope = scopeAssessment(vals);
   const { eligible, earlier, outstanding } = scope;
   const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
-  const previous = earlierReferrals(vals, history, qualifying, lesionAssessment(vals, lesion, scope));
+  const previous = earlierReferrals(vals, history, qualifying, lesionAssessment(vals, lesion, scope, classic));
   const info = { ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
     ...(history.length && { "Earlier lesion assessment": describeLesionHistory(history) }),
     ...(earlier && { "Earlier target assessment": earlier }), "Peritoneal findings": observation,
@@ -1011,11 +1018,21 @@ export function assessReclassifiedUS(vals, lesion) {
     const excluded = excludedReport(vals, outstanding, info, peritonealCare);
     const earlierReferral = [previous.gynecology, earlierCare].filter(Boolean).join(" ");
     if (excluded) return { ...excluded, ...(earlierReferral && { "Earlier lesion referral": earlierReferral }) };
-    const next = "Reassess the current finding and confirm its eligibility for O-RADS US malignancy risk assessment.";
+    const next = "Reassess the current finding and confirm its eligibility for O-RADS US malignancy risk assessment." +
+      (classic && !vals.us_classic_subtype ? " Identify the classic benign subtype." : "");
     return { Assessment: "O-RADS US eligibility pending", ...info, ...(earlierReferral && managementContext),
       Management: [next, peritonealCare].filter(Boolean).join(" "),
       ...(previous.gynecology && { "Lesion referral": previous.gynecology }), ...(earlierCare && { "Gynecologic oncology care": earlierCare }),
       _severity: "warning" };
+  }
+  // Keep the reassessment pathway for an untyped handoff from a prior target.
+  if (classic && (vals.us_classic_subtype || !history.length) && !retainedCystTissue(vals)) {
+    const { grade, Management, ...details } = classic;
+    const referral = [previous.gynecology, earlierCare, previous.reconciliation].filter(Boolean).join(" ");
+    const context = { ...info, ...details, ...(referral && { "Earlier lesion referral": referral }),
+      ...(previous.reassess && { "Earlier lesion reassessment": previous.reassess }) };
+    if (!grade) return { ...context, Management: [Management, peritonealCare].filter(Boolean).join(" ") };
+    return gradeUSMorphology(grade, context, Management, peritoneal, true);
   }
   const morphologyReferral = morphologyReferralBasis(vals);
   const { consultation, gynecology } = morphologyReferral;
@@ -1078,8 +1095,8 @@ function simpleSurveillance(size, { pre, useAge, age, unknown }) {
 }
 
 export function assessSimpleOvarianCyst(vals) {
-  const { current, otherLesion, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion,
-    observation, peritonealCare, separateCare } = peritonealFindings(vals);
+  const peritoneal = peritonealFindings(vals);
+  const { current, clearForCurrentLesion, observation, peritonealCare, separateCare } = peritoneal;
   const { earlier, eligible, outstanding, unresolvedUnseenOvary } = scopeAssessment(vals);
   const info = { ...(earlier && { "Earlier target assessment": earlier }), ...(current && { "Assessed lesion number": String(current) }),
     "Peritoneal findings": observation, ...separateCare,
@@ -1139,25 +1156,38 @@ export function assessSimpleOvarianCyst(vals) {
         "Conditional cyst plan": "If the cyst is independently managed after the peritoneal evaluation, neither category requires routine imaging follow-up at this size." }) };
   }
 
-  const grade = size >= 10 ? (qualifyingFindings ? 5 : 3) : (pre && size <= 3 ? 1 : 2);
-  const lesion = grade === 1 ? `Physiologic follicle ${size} cm` : `Simple ovarian cyst ${size} cm`;
-  if (grade === 3 && !clearForCurrentLesion) return { ...pending("Resolve the outstanding peritoneal assessment before assigning the final category."),
-    Lesion: lesion, "Morphology assessment": "O-RADS US 3 by cyst morphology. The final category depends on the peritoneal assessment.",
-    "Conditional cyst plan": `Cyst-specific plan if peritoneal assessment confirms US 3 — ${lowRiskPlan}` };
-  const management = grade === 5 ? highRiskPlan : grade === 3 ? lowRiskPlan : simpleSurveillance(size, menopause);
+  const grade = size >= 10 ? 3 : (pre && size <= 3 ? 1 : 2);
+  const Lesion = grade === 1 ? `Physiologic follicle ${size} cm` : `Simple ovarian cyst ${size} cm`;
+  return gradeUSMorphology(grade, { ...info, Lesion }, grade === 3 ? lowRiskPlan : simpleSurveillance(size, menopause), peritoneal);
+}
+
+// ACR assessment table p. 1, footnote ††. A positive observation is not
+// sufficient for escalation without the corresponding lesion morphology.
+function gradeUSMorphology(morphology, info, plan, peritoneal, classic = false) {
+  const { current, otherLesion, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion, peritonealCare } = peritoneal;
+  const grade = morphology === 3 && qualifyingFindings ? 5 : morphology;
+  const kind = classic ? "lesion" : "cyst";
+  const planKey = `Conditional ${kind} plan`;
+  const prefix = classic ? "Lesion-specific" : "Cyst-specific";
+  if (grade === 3 && !clearForCurrentLesion) return {
+    Assessment: "Final O-RADS US category pending", ...info,
+    Management: `Resolve the outstanding peritoneal assessment before assigning the final category. ${peritonealCare}`,
+    "Morphology assessment": `O-RADS US 3 by ${kind} morphology. The final category depends on the peritoneal assessment.`,
+    [planKey]: `${prefix} plan if peritoneal assessment confirms US 3 — ${plan}`, _severity: "warning" };
+  const management = grade === 5 ? highRiskPlan : plan;
   const [category, risk, severity] = categories[grade];
   const lesionCategory = otherLesion ? `${category} (lesion #${current})` : category;
   const riskLabel = otherLesion ? "Lesion malignancy risk" : (grade <= 2 && peritonealCare ? "Morphology malignancy risk" : "Malignancy Risk");
   if (grade <= 2 && !clearForCurrentLesion) {
-    const conditional = `Cyst-specific plan if the ovarian finding remains independently managed as US ${grade} after the peritoneal evaluation — ${management}`;
+    const conditional = `${prefix} plan if the ${classic ? "lesion" : "ovarian finding"} remains independently managed as US ${grade} after the peritoneal evaluation — ${management}`;
     if (!nodulesClearForCurrentLesion) return {
-      Assessment: "Final O-RADS US category pending", Lesion: lesion,
-      "Morphology assessment": `${category} by ovarian morphology alone. The overall assessment requires review of the peritoneal findings.`,
-      ...info, Management: peritonealCare, "Conditional cyst plan": conditional, _severity: "warning",
+      Assessment: "Final O-RADS US category pending",
+      "Morphology assessment": `${category} by ${classic ? "lesion" : "ovarian"} morphology alone. The overall assessment requires review of the peritoneal findings.`,
+      ...info, Management: peritonealCare, [planKey]: conditional, _severity: "warning",
     };
-    return { "O-RADS Category": lesionCategory, [riskLabel]: risk, Lesion: lesion, ...info,
-      Management: peritonealCare, "Conditional cyst plan": conditional, _severity: "warning" };
+    return { "O-RADS Category": lesionCategory, [riskLabel]: risk, ...info,
+      Management: peritonealCare, [planKey]: conditional, _severity: "warning" };
   }
-  return { "O-RADS Category": lesionCategory, [riskLabel]: risk, Lesion: lesion, ...info, Management: management,
+  return { "O-RADS Category": lesionCategory, [riskLabel]: risk, ...info, Management: management,
     ...(peritonealCare && { "Separate peritoneal care": peritonealCare }), _severity: grade <= 2 && peritonealCare ? "warning" : severity };
 }

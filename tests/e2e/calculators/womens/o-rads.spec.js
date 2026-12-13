@@ -31,6 +31,17 @@ test.describe("ACR O-RADS Calculator", () => {
   const result = page => page.getByRole("status", { name: "Calculator results" });
   const calculate = page => page.getByRole("button", { name: "Calculate", exact: true }).click();
 
+  async function confirmClassicScope(page, fluid = "none", nodules = "none") {
+    await choose(page, "us_simple_applicability-diagnostic_adnexal");
+    await choose(page, `us_ascites-${fluid}`);
+    await choose(page, `us_peritoneal_nodules-${nodules}`);
+  }
+
+  async function recordLegacyCombinedFinding(page) {
+    await choose(page, "us_finding-unilocular");
+    await choose(page, "peritoneal-present");
+  }
+
   async function checkReports(page, context, expected, excluded = []) {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.getByRole("button", { name: /^copy results$/i }).click();
@@ -138,7 +149,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_classic_subtype-dermoid");
       await choose(page, "us_classic_confidence-typical");
       await page.fill('input[id="us_size"]', "4");
-      await page.locator('label[for="peritoneal-none"]').click();
+      await confirmClassicScope(page);
 
       await page.click('button:has-text("Calculate")');
 
@@ -173,16 +184,16 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "modality-us");
       await choose(page, "study_complete-yes");
       await choose(page, "us_menopausal-premenopausal");
-      await choose(page, "us_finding-classic_benign");
-      await choose(page, "peritoneal-none");
     });
 
     test("shows why subtype matters before a choice and carries the selected plan into reports", async ({ page, context }) => {
+      await choose(page, "us_finding-classic_benign");
       const explanation = page.locator("#us_classic_entry_guidance");
       await expect(explanation).toContainText(/hemorrhagic/i);
       await expect(explanation).toContainText(/2[–-]3 months/i);
       await expect(explanation).toContainText(/dermoid/i);
       await expect(explanation).toContainText(/12 months/i);
+      await confirmClassicScope(page);
       await calculate(page);
       await expect(result(page)).toContainText(/subtype/i);
       await expect(result(page)).not.toContainText(/no imaging follow-up needed|O-RADS Category:/i);
@@ -197,18 +208,86 @@ test.describe("ACR O-RADS Calculator", () => {
         await expect(page.locator("#us_classic_confidence-typical")).not.toBeChecked();
         await choose(page, "us_classic_confidence-typical");
         if (subtype !== "paraovarian") await page.locator("#us_size").fill("8");
+        await confirmClassicScope(page);
         await expect(page.locator("#us_classic_next_step")).toContainText(care);
         await calculate(page);
         await checkReports(page, context, [/O-RADS US 2/, new RegExp(subtype, "i"), care]);
       }
     });
 
+    test("a numbered typical dermoid uses separate ascites and nodule findings in each report", async ({ page, context }) => {
+      await choose(page, "us_finding-classic_benign");
+      await expect(page.locator("#peritoneal-present")).toHaveCount(0);
+      await page.locator("#us_first_lesion_number").fill("1");
+      await choose(page, "us_first_lesion_action-assign_current");
+      await choose(page, "us_classic_subtype-dermoid");
+      await choose(page, "us_classic_confidence-typical");
+      await page.locator("#us_size").fill("8");
+      await confirmClassicScope(page, "nonqualifying");
+      await expect(page.locator("#us_classic_confidence-typical")).toBeChecked();
+      const lowRisk = [/O-RADS US 2 - Almost Certainly Benign/i, /Dermoid cyst, 8 cm/i, /assessed lesion number:\s*1/i];
+      const noOncology = [/O-RADS US 5|gynecologic oncolog|earlier combined/i];
+      await calculate(page);
+      await checkReports(page, context, [
+        ...lowRisk, /fluid present below the threshold/i, /no peritoneal nodules seen/i, /follow up with ultrasound in 12 months/i,
+      ], noOncology);
+
+      await choose(page, "us_ascites-qualifying_other_cause");
+      await calculate(page);
+      await checkReports(page, context, [
+        ...lowRisk, /ascites with a confirmed separate cause/i, /management of the confirmed separate cause of the ascites/i,
+        /follow up with ultrasound in 12 months/i,
+      ], noOncology);
+
+      await choose(page, "us_ascites-qualifying_unexplained");
+      await calculate(page);
+      await checkReports(page, context, [...lowRisk, /investigate other causes of the unexplained ascites/i], noOncology);
+
+      await page.locator("#us_size").fill("10");
+      await confirmClassicScope(page, "qualifying_unexplained");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 5 - High Risk/i, /Dermoid cyst, 10 cm/i, /assessed lesion number:\s*1/i,
+        /qualifying ascites with no other identified cause/i, /gynecologic oncologist/i, /imaging per gynecologic oncology protocol/i,
+      ], [/follow up with ultrasound in 12 months|within 6 months|earlier combined/i]);
+    });
+
+    for (const [diameter, category, needsConfirmation, followUp, excludedFollowUp] of [
+      ["9.99", 2, true, /once confirmed,.*follow up with ultrasound at 12 months/i, /within 6 months/i],
+      ["10", 3, true, /gynecologist evaluation.*within 6 months/i, /12 months/i],
+      ["10.01", 3, false, /gynecologist evaluation.*within 6 months/i, /12 months/i],
+    ]) {
+      test(`initial postmenopausal endometrioma at ${diameter} cm reports the correct confirmation and follow-up`, async ({ page, context }) => {
+        await choose(page, "us_menopausal-postmenopausal");
+        await choose(page, "us_finding-classic_benign");
+        await choose(page, "us_classic_subtype-endometrioma");
+        await choose(page, "us_classic_confidence-typical");
+        await page.locator("#us_size").fill(diameter);
+        await confirmClassicScope(page);
+        const confirmation = /options to confirm include ultrasound in 2[–-]3 months.*ultrasound specialist.*MRI/i;
+        const selected = /selected confirmation plan:\s*MRI/i;
+        if (needsConfirmation) {
+          await choose(page, "us_classic_endometrioma_exam-initial");
+          await choose(page, "us_classic_confirmation_plan-mri");
+        } else {
+          await expect(page.locator("#us_classic_endometrioma_exam-initial")).toHaveCount(0);
+          await expect(page.locator("#us_classic_confirmation_plan-mri")).toHaveCount(0);
+        }
+        await calculate(page);
+        await checkReports(page, context, [
+          new RegExp(`O-RADS US ${category} -`), followUp, ...(needsConfirmation ? [confirmation, selected] : []),
+        ], [excludedFollowUp, ...(!needsConfirmation ? [confirmation, selected] : [])]);
+      });
+    }
+
     test("an eligible physician can record a confirmation plan and revising the findings clears it", async ({ page, context }) => {
       await choose(page, "us_menopausal-postmenopausal");
+      await choose(page, "us_finding-classic_benign");
       await choose(page, "us_classic_subtype-hemorrhagic");
       await choose(page, "us_classic_confidence-typical");
       await page.locator("#us_size").fill("8");
       await choose(page, "us_classic_postmenopause-early");
+      await confirmClassicScope(page);
       const options = /2[–-]3 months.*(?:ultrasound|US) specialist.*MRI/i;
       await expect(page.locator("#us_classic_next_step")).toContainText(options);
       await calculate(page);
@@ -216,6 +295,13 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_classic_confirmation_plan-mri");
       await calculate(page);
       await checkReports(page, context, [options, /Selected confirmation plan:\s*MRI/i]);
+      await choose(page, "us_peritoneal_nodules-present_cause_uncertain");
+      await expect(page.locator("#us_classic_confirmation_plan-mri")).toHaveCount(0);
+      await calculate(page);
+      await expect(result(page)).not.toContainText(/Selected confirmation plan/i);
+      await choose(page, "us_peritoneal_nodules-none");
+      await expect(page.locator("#us_classic_confirmation_plan-mri")).not.toBeChecked();
+      await choose(page, "us_classic_confirmation_plan-mri");
       await choose(page, "us_classic_postmenopause-late");
       const suggestive = page.locator('label[for="us_classic_confidence-suggestive"]');
       await expect(suggestive).not.toContainText(/within 3 months/i);
@@ -229,10 +315,13 @@ test.describe("ACR O-RADS Calculator", () => {
     });
 
     test("a prior combined peritoneal alert remains attributable and can be clarified after changing the finding", async ({ page, context }) => {
+      await recordLegacyCombinedFinding(page);
+      await calculate(page);
+      await expect(result(page)).toContainText(/gynecologic oncolog/i);
+      await choose(page, "us_finding-classic_benign");
       await choose(page, "us_classic_subtype-dermoid");
       await choose(page, "us_classic_confidence-typical");
       await page.locator("#us_size").fill("8");
-      await choose(page, "peritoneal-present");
       await choose(page, "us_finding-normal");
 
       const guidance = page.locator("#us_classic_peritoneal_review");
@@ -263,7 +352,8 @@ test.describe("ACR O-RADS Calculator", () => {
     });
 
     test("unresolved peritoneal history limits attribution while the current cyst keeps its morphology grade", async ({ page, context }) => {
-      await choose(page, "peritoneal-present");
+      await recordLegacyCombinedFinding(page);
+      await choose(page, "us_finding-classic_benign");
       await choose(page, "us_finding-simple_ovarian_cyst");
       await choose(page, "us_simple_applicability-applicable");
       await choose(page, "us_simple_morphology-confirmed_v2022_no_septa");
@@ -282,16 +372,20 @@ test.describe("ACR O-RADS Calculator", () => {
     });
 
     test("distinguishes an unanswered field from uncertain and atypical morphology at the decision step", async ({ page, context }) => {
+      await choose(page, "us_finding-classic_benign");
       await choose(page, "us_classic_subtype-dermoid");
+      await confirmClassicScope(page);
       await calculate(page);
       await expect(result(page)).not.toContainText(/within 3 months|O-RADS Category:/i);
 
       await choose(page, "us_classic_confidence-suggestive");
+      await confirmClassicScope(page);
       await expect(page.locator("#us_classic_next_step")).toContainText(/consider.*within 3 months/i);
       await calculate(page);
       await checkReports(page, context, [/consider.*within 3 months/i], [/O-RADS Category:/i]);
 
       await choose(page, "us_classic_confidence-atypical");
+      await confirmClassicScope(page);
       await expect(page.locator("#us_classic_next_step")).toContainText(/lexicon|reassess/i);
       await calculate(page);
       await checkReports(page, context, [/lexicon|reassess/i], [/within 3 months|O-RADS Category:/i]);
@@ -1933,9 +2027,9 @@ test.describe("ACR O-RADS Calculator", () => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await choose(page, "modality-us");
       await choose(page, "study_complete-yes");
-      await choose(page, "us_finding-classic_benign");
       await choose(page, "us_menopausal-premenopausal");
-      await choose(page, "peritoneal-present");
+      await recordLegacyCombinedFinding(page);
+      await choose(page, "us_finding-classic_benign");
       await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-applicable");
       await page.locator("#us_size").fill("8");
@@ -1956,9 +2050,9 @@ test.describe("ACR O-RADS Calculator", () => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await choose(page, "modality-us");
       await choose(page, "study_complete-yes");
-      await choose(page, "us_finding-classic_benign");
       await choose(page, "us_menopausal-premenopausal");
-      await choose(page, "peritoneal-present");
+      await recordLegacyCombinedFinding(page);
+      await choose(page, "us_finding-classic_benign");
       await chooseSimpleCyst(page);
       await choose(page, "us_simple_applicability-applicable");
       await page.locator("#us_size").fill("8");
@@ -2270,7 +2364,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_classic_subtype-dermoid");
       await choose(page, "us_classic_confidence-typical");
       await page.fill('input[id="us_size"]', "11");
-      await page.locator('label[for="peritoneal-none"]').click();
+      await confirmClassicScope(page);
 
       await page.click('button:has-text("Calculate")');
 

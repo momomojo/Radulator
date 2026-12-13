@@ -18,7 +18,6 @@ import {
   classicMenopauseFields,
   classicSubtypeFields,
   clearClassicConfirmationOnChange,
-  isClassicUS,
   showsClassicSize,
 } from "./orads-us-classic-benign.js";
 import { confirmedCystTissue } from "./orads-us-cyst-tissue.js";
@@ -34,6 +33,7 @@ import {
   hasScopeToReview,
   hasUSExamContext,
   identifyUSLesion,
+  isClassicUS,
   isExpectedUnseenOvary,
   isReclassifiedUS,
   isSimpleFinding,
@@ -72,7 +72,6 @@ const classicPeritonealAlert = {
   "Critical Finding": "The legacy combined answer records ascites, peritoneal nodularity, or both. Confirm whether each finding meets ACR criteria, evaluate other causes, and establish attribution before using this observation to assign O-RADS US 5 to a lesion. Assess the current lesion from its documented morphology and findings.",
   Management: "Referral to gynecologic oncologist",
 };
-const rawClassicPeritoneal = vals => isClassicUS(vals) && ["present", "yes"].includes(vals.peritoneal);
 const hasClassicPeritonealHistory = vals => vals.modality === "us" && vals.us_peritoneal === classicCombinedPeritoneal;
 function classicPeritonealReview(vals) {
   // The combined answer belongs to the examination, even when a different target is selected.
@@ -88,8 +87,6 @@ function classicPeritonealReview(vals) {
     ? "The earlier combined entry was corrected after separate review. No unexplained qualifying finding from that entry remains."
     : "The earlier combined entry was clarified. Investigate other causes of the unexplained peritoneal findings and assess each lesion with the current findings.";
 }
-const transferClassicPeritoneal = vals => rawClassicPeritoneal(vals) && !hasUSExamContext(vals)
-  ? { peritoneal: "", us_peritoneal: classicCombinedPeritoneal } : undefined;
 
 function keepClassicPeritonealReview(vals, report) {
   if (!hasClassicPeritonealHistory(vals)) return report;
@@ -106,7 +103,7 @@ function keepClassicPeritonealReview(vals, report) {
 
 const menopauseApplies = vals => isSimpleUS(vals) || isClassicUS(vals);
 const canNumberUSLesion = vals => vals.modality === "us" &&
-  (usesScopedUSExam(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number));
+  (usesScopedUSExam(vals) || isClassicUS(vals) || hasUSExamContext(vals) || Boolean(vals.us_lesion_number));
 const needsFirstLesionAction = vals => canNumberUSLesion(vals) && !currentUSLesionNumber(vals) &&
   Boolean(vals.us_finding || vals.us_simple_applicability ||
     cystDescriptors.some(id => vals[id] !== undefined && vals[id] !== null && vals[id] !== ""));
@@ -196,23 +193,25 @@ function lesionDescription(vals) {
 
 function retainOnPrimaryChange(vals, next) {
   if (vals.us_finding === next) return;
-  const transferred = transferClassicPeritoneal(vals);
-  if (!(isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals))) return transferred;
-  return { ...retainFindingWithContext(vals, retainUSFindingContext(vals, next)), ...transferred };
+  // Only a preceding legacy pathway can have made a combined high-risk referral.
+  if (next === "classic_benign" && legacyUSDescriptors(vals) && ["unilocular", "multilocular", "solid"].includes(vals.us_finding) &&
+    ["present", "yes"].includes(vals.peritoneal)) return { peritoneal: "", us_peritoneal: classicCombinedPeritoneal };
+  if (isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals)) {
+    return retainFindingWithContext(vals, retainUSFindingContext(vals, next));
+  }
 }
 
 function retainOnStudyChange(vals, next) {
   if (vals.modality !== "us" || vals.study_complete === next) return;
-  const transferred = transferClassicPeritoneal(vals);
   if (vals.study_complete !== "no" && vals.study_complete !== "us_simple_technical" &&
-    next !== "us_simple_technical" && !hasUSExamContext(vals) && !isSimpleUS(vals)) return transferred;
-  const context = { ...retainUSStudyContext(vals, next), ...transferred };
+    next !== "us_simple_technical" && !hasUSExamContext(vals) && !isSimpleUS(vals)) return;
+  const context = retainUSStudyContext(vals, next);
   return vals.study_complete === "yes" && next === "us_simple_technical" ? retainFindingWithContext(vals, context) : context;
 }
 
 function retainFindingWithContext(vals, context) {
   return vals.study_complete === "yes" && vals.us_finding
-    ? { ...context, [priorLesionFindings]: retainUSLesionFinding(vals, lesionDescription(vals)) }
+    ? { ...context, [priorLesionFindings]: retainUSLesionFinding(vals, lesionDescription(vals), assessClassicBenignUS(vals)) }
     : context;
 }
 
@@ -259,7 +258,7 @@ Key concepts:
 • US uses color score (1-4) for vascularity assessment
 • MRI uses time-intensity curves (TIC) for solid tissue
 • Solid tissue must be enhancing (not clot, fat, or debris)
-• With simple ovarian cyst morphology, otherwise unexplained ascites or peritoneal nodules upgrade US 3 to US 5. With US 1 or 2 morphology, investigate other causes. Confirm nodule attribution before final grading and obtain specialist review for nodules attributed to a benign-appearing cyst.`,
+• With simple ovarian cyst or typical classic benign morphology, otherwise unexplained ascites or peritoneal nodules upgrade US 3 to US 5. With US 1 or 2 morphology, investigate other causes. Confirm nodule attribution before final grading and obtain specialist review for nodules attributed to a benign-appearing cyst.`,
     link: {
       label: "View ACR O-RADS Resources",
       url: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS",
@@ -352,7 +351,7 @@ Key concepts:
       type: "radio",
       clearOnChange: (vals, next) => vals.us_menopausal !== next && menopauseApplies(vals)
         ? ["us_simple_age", ...classicMenopauseFields] : [],
-      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes" && !isReclassifiedUS(vals),
+      showIf: (vals) => vals.modality === "us" && vals.study_complete === "yes" && (isClassicUS(vals) || !isReclassifiedUS(vals)),
       opts: [
         { value: "premenopausal", label: "Premenopausal" },
         { value: "postmenopausal", label: "Postmenopausal" },
@@ -366,7 +365,7 @@ Key concepts:
       clearOnChange: (vals, next) => (positiveNumber(vals.us_simple_age) > 50) !== (positiveNumber(next) > 50)
         ? classicMenopauseFields : clearClassicConfirmationOnChange("us_simple_age")(vals, next),
       showIf: vals => menopauseApplies(vals) && vals.study_complete === "yes" &&
-        !isReclassifiedUS(vals) && vals.us_menopausal === "uncertain_or_uterus_absent",
+        vals.us_menopausal === "uncertain_or_uterus_absent",
     },
 
     {
@@ -374,7 +373,7 @@ Key concepts:
       label: "How age affects the assessment",
       type: "derived",
       showIf: vals => menopauseApplies(vals) && vals.study_complete === "yes" &&
-        !isReclassifiedUS(vals) && vals.us_menopausal === "uncertain_or_uterus_absent" &&
+        vals.us_menopausal === "uncertain_or_uterus_absent" &&
         Number.isFinite(positiveNumber(vals.us_simple_age)),
       derive: vals => {
         const age = positiveNumber(vals.us_simple_age);
@@ -636,7 +635,13 @@ Key concepts:
       derive: vals => classicPeritonealReview(vals) ||
         `${classicPeritonealAlert["Critical Finding"]} ${classicPeritonealAlert.Management}. Record the fluid and nodule findings separately below to correct or clarify the earlier entry.`,
     },
-    ...simplePeritonealFields,
+    ...simplePeritonealFields.map(field => ({
+      ...field,
+      clearOnChange: (vals, next) => [
+        ...(field.clearOnChange?.(vals, next) || []),
+        ...clearClassicConfirmationOnChange(field.id)(vals, next),
+      ],
+    })),
 
     // ========== COMMON FIELD ==========
     // PERITONEAL FINDINGS
@@ -648,7 +653,7 @@ Key concepts:
       showIf: (vals) =>
         vals.study_complete === "yes" &&
         vals.modality &&
-        ((vals.modality === "us" && !isSimpleUS(vals) && !hasUSExamContext(vals) &&
+        ((legacyUSDescriptors(vals) &&
           vals.us_finding &&
           vals.us_finding !== "normal") ||
           (vals.modality === "mri" &&
@@ -664,11 +669,8 @@ Key concepts:
       id: "us_classic_next_step",
       label: "Management based on the entries so far",
       type: "derived",
-      showIf: vals => isClassicUS(vals) && vals.study_complete === "yes" && !hasUSExamContext(vals) &&
-        Boolean(vals.us_classic_subtype || rawClassicPeritoneal(vals)),
-      derive: vals => rawClassicPeritoneal(vals)
-        ? `${classicPeritonealAlert["Critical Finding"]} ${classicPeritonealAlert.Management}.`
-        : assessClassicBenignUS(vals).Management,
+      showIf: vals => isClassicUS(vals) && vals.study_complete === "yes" && Boolean(vals.us_classic_subtype),
+      derive: vals => ORADS.compute(vals).Management,
     },
   ],
 
@@ -684,9 +686,10 @@ Key concepts:
       return keepClassicPeritonealReview(vals, assessSimpleOvarianCyst(vals));
     }
 
-    if (hasUSExamContext(vals)) return keepClassicPeritonealReview(vals, assessReclassifiedUS(vals, lesionDescription(vals)));
-
-    if (rawClassicPeritoneal(vals)) return { ...classicPeritonealAlert, ...legacyUSScope, _severity: "danger" };
+    if (isClassicUS(vals) && study_complete !== "yes") return { Error: "Please confirm the study is diagnostic." };
+    if (isClassicUS(vals) || hasUSExamContext(vals)) {
+      return keepClassicPeritonealReview(vals, assessReclassifiedUS(vals, lesionDescription(vals), assessClassicBenignUS(vals)));
+    }
 
     // Category 0: Incomplete
     if (study_complete === "no") {
@@ -713,9 +716,6 @@ Key concepts:
 
     // ========== ULTRASOUND SCORING ==========
     if (modality === "us") {
-      if (isClassicUS(vals)) {
-        return study_complete === "yes" ? assessClassicBenignUS(vals) : { Error: "Please confirm the study is diagnostic." };
-      }
       const result = computeORADSUS(vals);
       return result.Error ? result : { ...result, ...legacyUSScope };
     }
