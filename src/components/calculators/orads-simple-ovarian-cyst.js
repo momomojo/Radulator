@@ -544,7 +544,11 @@ function reviewHistory(history, scopes) {
 function referralPlan(row, qualifying) {
   const oncology = oncologyReferral(row, qualifying);
   if (oncology.basis) return { ...oncology, action: "gynecologic oncology referral and protocol imaging", kind: "oncology" };
-  if (row.consultation) return { basis: row.consultation, action: "gynecologic oncology consultation", kind: "consultation" };
+  if (row.consultation) return {
+    basis: row.consultation,
+    action: `evaluation ${intermediateEvaluation}, with imaging options including ${intermediateImagingOptions}`,
+    kind: "consultation",
+  };
   if (row.gynecology) return { basis: row.gynecology, action: "gynecologist evaluation", kind: "gynecology" };
   const attributedNodules = qualifying.find(observation => observation.cause === "attributed");
   if (attributedNodules && row.finding === "simple_ovarian_cyst" && recordedAssessmentStatus(row) === "confirmed" &&
@@ -658,6 +662,9 @@ function separateLesionReferrals(vals) {
   return referrals.join(" ");
 }
 
+export const hasClearFluidAssessment = vals =>
+  ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(vals.us_ascites);
+
 function peritonealFindings(vals) {
   const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
   const fluidLabel = fluid === "cul_de_sac_only" ? "Fluid confined to the cul-de-sac (below the O-RADS ascites threshold)"
@@ -692,7 +699,6 @@ function peritonealFindings(vals) {
   }
   const qualifying = qualifyingPeritonealObservations(vals, linked ? current : null);
   const qualifyingFindings = describePeritonealBasis(qualifying);
-  const clearFluid = ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(fluid);
   const nodulesClearForCurrentLesion = ["none", "other_cause"].includes(nodules) || otherLesion;
   const fluidActions = {
     none: "", nonqualifying: "", cul_de_sac_only: "",
@@ -715,7 +721,7 @@ function peritonealFindings(vals) {
   const noduleCare = Object.hasOwn(noduleActions, nodules) ? noduleActions[nodules] : "Clarify whether peritoneal nodules are present and evaluate their cause if confirmed.";
   const peritonealCare = [fluidCare, noduleCare].filter(Boolean).join(" ");
   const separateReferral = separateLesionReferrals(vals);
-  return { current, otherLesion, qualifying, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion: clearFluid && nodulesClearForCurrentLesion,
+  return { current, otherLesion, qualifying, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion: hasClearFluidAssessment(vals) && nodulesClearForCurrentLesion,
     observation: notes.join(". ") + ".", peritonealCare, ...(separateReferral && { separateReferral }) };
 }
 
@@ -748,8 +754,9 @@ export function positiveNumber(raw) {
 const managementContext = { "Management context": "Initial management guidance is for average-risk patients without acute symptoms." };
 const lowRiskPlan = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
 const intermediateImagingOptions = "specialist ultrasound if available, MRI with an O-RADS MRI score, or imaging per gynecologic oncology protocol";
-const intermediateRiskPlan = `Evaluation by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist. Imaging options include ${intermediateImagingOptions}.`;
-const conditionalIntermediateRiskCare = `arrange evaluation by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist, and consider ${intermediateImagingOptions}.`;
+const intermediateEvaluation = "by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist";
+const intermediateRiskPlan = `Evaluation ${intermediateEvaluation}. Imaging options include ${intermediateImagingOptions}.`;
+const conditionalIntermediateRiskCare = `arrange evaluation ${intermediateEvaluation}, and consider ${intermediateImagingOptions}.`;
 const highRiskPlan = "Referral to gynecologic oncologist. Imaging per gynecologic oncology protocol.";
 const conditionalHighRiskCare = "refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol";
 

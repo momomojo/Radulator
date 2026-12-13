@@ -1929,6 +1929,61 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
+    test("numbered nodule attribution replaces a combined alert only after separate review", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await choose(page, "modality-us");
+      await choose(page, "study_complete-yes");
+      await choose(page, "us_finding-classic_benign");
+      await choose(page, "us_menopausal-premenopausal");
+      await choose(page, "peritoneal-present");
+      await chooseSimpleCyst(page);
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("8");
+      await separateFindings(page, "none", "lesion_attributed");
+      await identifyLesion(page, "1");
+      await calculate(page);
+      await expect(result(page)).toContainText(/retain the earlier referral/i);
+
+      await page.locator("#us_nodule_target").fill("1");
+      await calculate(page);
+      await expect(result(page)).toContainText(/specialist clinical and imaging review/i);
+      await expect(result(page)).not.toContainText(/legacy high-risk alert/i);
+      await identifyLesion(page, "2");
+      await chooseSimpleCyst(page);
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("10");
+      await expect(page.locator("#us_classic_peritoneal_review")).toContainText(/attributed to lesion #1/i);
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 3 - Low Risk \(lesion #2\)/i, /gynecologist evaluation.*within 6 months/i,
+        /arrange specialist clinical and imaging review for lesion #1/i,
+        /earlier combined finding review:.*attributed to lesion #1/i,
+      ], [/legacy high-risk alert|retain the earlier referral|verify the source/i]);
+      await choose(page, "us_ascites-uncertain");
+      await calculate(page);
+      await expect(result(page)).toContainText(/retain the earlier referral/i);
+    });
+
+    test("a restored intermediate-risk lesion keeps its management options when a simple cyst is assessed next", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "8");
+      await identifyLesion(page, "1");
+      await separateFindings(page);
+      await selectReclassified(page, "unilocular");
+      await restoreAssessment(page, { us_solid_component: "papillae_1_3_confirmed" }, true);
+      await calculate(page);
+      await identifyLesion(page, "2");
+      await chooseSimpleCyst(page);
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("8");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 2 -/, /assessed lesion number: 2/i, /follow-up ultrasound in 12 months/i,
+        /separate lesion referral:.*lesion #1.*gynecologist with gynecologic oncology consultation or by a gynecologic oncologist/i,
+        /specialist ultrasound if available, MRI with an O-RADS MRI score, or imaging per gynecologic oncology protocol/i,
+      ]);
+    });
+
     test("a lower-risk second cyst does not replace the exam management plan", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await simple(page, "premenopausal", "10");

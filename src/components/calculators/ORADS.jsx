@@ -28,6 +28,7 @@ import {
   classicCombinedPeritoneal,
   confirmedSimpleMorphologyCode,
   currentUSLesionNumber,
+  hasClearFluidAssessment,
   hasConfirmedSimpleAssessment,
   hasLegacyUSFinding,
   hasScopeToReview,
@@ -73,15 +74,23 @@ const classicPeritonealAlert = {
 };
 const rawClassicPeritoneal = vals => isClassicUS(vals) && ["present", "yes"].includes(vals.peritoneal);
 const hasClassicPeritonealHistory = vals => vals.modality === "us" && vals.us_peritoneal === classicCombinedPeritoneal;
-const classicPeritonealCorrected = vals => ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(vals.us_ascites) &&
-  ["none", "other_cause"].includes(vals.us_peritoneal_nodules);
-const classicPeritonealCorrection = "The earlier combined entry was corrected after separate review. No unexplained qualifying finding from that entry remains.";
+function classicPeritonealReview(vals) {
+  if (!hasClearFluidAssessment(vals)) return "";
+  if (["none", "other_cause"].includes(vals.us_peritoneal_nodules)) {
+    return "The earlier combined entry was corrected after separate review. No unexplained qualifying finding from that entry remains.";
+  }
+  const source = lesionNumber(vals.us_nodule_target);
+  if (vals.us_peritoneal_nodules !== "lesion_attributed" || !source ||
+      !currentUSLesionNumber(vals) || vals.study_complete !== "yes" || !vals.us_finding) return "";
+  return `The earlier combined entry was clarified. Peritoneal nodules are attributed to lesion #${source}. Arrange specialist clinical and imaging review of the nodules together with that lesion.`;
+}
 const transferClassicPeritoneal = vals => rawClassicPeritoneal(vals) && !hasUSExamContext(vals)
   ? { peritoneal: "", us_peritoneal: classicCombinedPeritoneal } : undefined;
 
 function keepClassicPeritonealReview(vals, report) {
   if (!hasClassicPeritonealHistory(vals)) return report;
-  if (classicPeritonealCorrected(vals)) return { ...report, "Earlier combined finding review": classicPeritonealCorrection };
+  const review = classicPeritonealReview(vals);
+  if (review) return { ...report, "Earlier combined finding review": review };
   return {
     ...report,
     "Legacy high-risk alert": classicPeritonealAlert["Legacy high-risk alert"],
@@ -620,8 +629,8 @@ Key concepts:
       label: "Review the earlier combined ascites or nodules entry",
       type: "derived",
       showIf: hasClassicPeritonealHistory,
-      derive: vals => classicPeritonealCorrected(vals) ? classicPeritonealCorrection
-        : `${classicPeritonealAlert["Critical Finding"]} ${classicPeritonealAlert.Management}. Record the fluid and nodule findings separately below to correct or clarify the earlier entry.`,
+      derive: vals => classicPeritonealReview(vals) ||
+        `${classicPeritonealAlert["Critical Finding"]} ${classicPeritonealAlert.Management}. Record the fluid and nodule findings separately below to correct or clarify the earlier entry.`,
     },
     ...simplePeritonealFields,
 
