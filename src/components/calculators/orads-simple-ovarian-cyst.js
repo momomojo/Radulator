@@ -435,8 +435,8 @@ export const simplePeritonealFields = [
   {
     id: "us_nodule_target", label: "Lesion number to which peritoneal nodules are attributed on imaging", type: "number", min: 1, step: 1,
     subLabel: "Enter the source lesion’s number from the imaging assessment, even when it differs from the currently assessed lesion. Leave blank when attribution is unconfirmed.",
-    showIf: vals => vals.modality === "us" && vals.study_complete === "yes" && Boolean(vals.us_finding) &&
-      vals.us_peritoneal_nodules === "lesion_attributed" && Boolean(lesionNumber(vals.us_lesion_number)),
+    showIf: vals => vals.modality === "us" && vals.us_peritoneal_nodules === "lesion_attributed" &&
+      (isTechnicalUS(vals) || (vals.study_complete === "yes" && Boolean(vals.us_finding && currentUSLesionNumber(vals)))),
   },
 ];
 
@@ -649,7 +649,16 @@ function separateLesionReferrals(vals) {
       if (historical) referrals.push(historical);
     }
     const { action, basis, currentPeritonealEvidence, kind } = plan;
-    if (!action) continue;
+    if (!action) {
+      const size = positiveNumber(latest.descriptors?.us_size);
+      if (status === "confirmed" && latest.eligible && hasExplicitSimpleMorphology(latest) && size < 10 &&
+          hasClearFluidAssessment(vals) && clearNodulesFor(vals, lesionNumber(latest.lesion))) {
+        const targetLabel = latest.lesion ? `lesion #${latest.lesion}` : "the earlier unnumbered lesion";
+        const surveillance = simpleSurveillance(size, menopauseAssessment(vals));
+        referrals.push(`For ${targetLabel} (simple ovarian cyst ${size} cm), retain the following plan if managed independently. ${surveillance.endsWith(".") ? surveillance : surveillance + "."}`);
+      }
+      continue;
+    }
     if (kind === "reconciliation") {
       referrals.push(action);
       continue;
@@ -668,6 +677,12 @@ function separateLesionReferrals(vals) {
 
 export const hasClearFluidAssessment = vals =>
   ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(vals.us_ascites);
+
+function clearNodulesFor(vals, lesion) {
+  const source = lesionNumber(vals.us_nodule_target);
+  return ["none", "other_cause"].includes(vals.us_peritoneal_nodules) ||
+    Boolean(vals.us_peritoneal_nodules === "lesion_attributed" && source && lesion && source !== lesion);
+}
 
 function peritonealFindings(vals) {
   const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
@@ -703,7 +718,7 @@ function peritonealFindings(vals) {
   }
   const qualifying = qualifyingPeritonealObservations(vals, linked ? current : null);
   const qualifyingFindings = describePeritonealBasis(qualifying);
-  const nodulesClearForCurrentLesion = ["none", "other_cause"].includes(nodules) || otherLesion;
+  const nodulesClearForCurrentLesion = clearNodulesFor(vals, current);
   const fluidActions = {
     none: "", nonqualifying: "", cul_de_sac_only: "",
     qualifying_unexplained: "Investigate other causes of the unexplained ascites with the interpreting clinician.",
@@ -1015,6 +1030,22 @@ function priorSimpleAssessmentInfo(vals, current) {
   return info;
 }
 
+function menopauseAssessment(vals) {
+  const pre = vals.us_menopausal === "premenopausal";
+  const useAge = vals.us_menopausal === "uncertain_or_uterus_absent";
+  const age = useAge ? positiveNumber(vals.us_simple_age) : NaN;
+  const post = vals.us_menopausal === "postmenopausal" || (useAge && age > 50);
+  const unknown = !pre && !post;
+  return { pre, post, useAge, age, unknown };
+}
+
+function simpleSurveillance(size, { pre, useAge, age, unknown }) {
+  if (size > 3 && size <= 5 && unknown) return useAge && age === 50
+    ? "Confirm menopausal status. If premenopausal, no routine imaging follow-up. If postmenopausal, follow-up ultrasound in 12 months."
+    : "Confirm menopausal status to determine the initial follow-up recommendation.";
+  return size > 5 || (!pre && size > 3) ? "Follow-up ultrasound in 12 months" : "No routine imaging follow-up";
+}
+
 export function assessSimpleOvarianCyst(vals) {
   const { current, otherLesion, qualifyingFindings, nodulesClearForCurrentLesion, clearForCurrentLesion,
     observation, peritonealCare, separateReferral } = peritonealFindings(vals);
@@ -1059,11 +1090,8 @@ export function assessSimpleOvarianCyst(vals) {
   }
   const size = positiveNumber(vals.us_size);
   if (!Number.isFinite(size)) return pending("Enter a positive largest lesion diameter in cm.");
-  const pre = vals.us_menopausal === "premenopausal";
-  const useAge = vals.us_menopausal === "uncertain_or_uterus_absent";
-  const age = useAge ? positiveNumber(vals.us_simple_age) : NaN;
-  const post = vals.us_menopausal === "postmenopausal" || (useAge && age > 50);
-  const unknown = !pre && !post;
+  const menopause = menopauseAssessment(vals);
+  const { pre, useAge, age, post, unknown } = menopause;
   if (size <= 5) {
     let status = pre ? "Premenopausal status recorded." : post ? "Postmenopausal status recorded." : "Menopausal status is unconfirmed.";
     if (useAge && Number.isFinite(age)) status = age > 50 ? `Age ${age} years meets the ACR postmenopausal fallback.` : `Age ${age} years does not meet the ACR postmenopausal fallback. Confirm menopausal status.`;
@@ -1085,14 +1113,7 @@ export function assessSimpleOvarianCyst(vals) {
   if (grade === 3 && !clearForCurrentLesion) return { ...pending("Resolve the outstanding peritoneal assessment before assigning the final category."),
     Lesion: lesion, "Morphology assessment": "O-RADS US 3 by cyst morphology. The final category depends on the peritoneal assessment.",
     "Conditional cyst plan": `Cyst-specific plan if peritoneal assessment confirms US 3 — ${lowRiskPlan}` };
-  let management;
-  if (grade === 5) management = highRiskPlan;
-  else if (grade === 3) management = lowRiskPlan;
-  else if (size > 3 && size <= 5 && unknown) management = useAge && age === 50
-    ? "Confirm menopausal status. If premenopausal, no routine imaging follow-up. If postmenopausal, follow-up ultrasound in 12 months."
-    : "Confirm menopausal status to determine the initial follow-up recommendation.";
-  else if (size > 5 || (!pre && size > 3)) management = "Follow-up ultrasound in 12 months";
-  else management = "No routine imaging follow-up";
+  const management = grade === 5 ? highRiskPlan : grade === 3 ? lowRiskPlan : simpleSurveillance(size, menopause);
   const [category, risk, severity] = categories[grade];
   const lesionCategory = otherLesion ? `${category} (lesion #${current})` : category;
   const riskLabel = otherLesion ? "Lesion malignancy risk" : (grade <= 2 && peritonealCare ? "Morphology malignancy risk" : "Malignancy Risk");

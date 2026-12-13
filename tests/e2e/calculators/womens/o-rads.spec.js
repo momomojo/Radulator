@@ -1990,6 +1990,12 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "study_complete-us_simple_technical");
       await choose(page, "us_simple_applicability-technical_expected_ovary");
       await calculate(page);
+      await expect(result(page)).not.toContainText(/legacy high-risk alert/i);
+      await choose(page, "us_peritoneal_nodules-uncertain");
+      await choose(page, "us_peritoneal_nodules-lesion_attributed");
+      await expect(page.locator("#us_nodule_target")).toBeVisible();
+      await page.locator("#us_nodule_target").fill("1");
+      await calculate(page);
       await checkReports(page, context, [
         /O-RADS US 0 - Incomplete/i, /expected.*ovary/i,
         /nodules attributed on imaging to lesion #1/i, /specialist clinical and imaging review for lesion #1/i,
@@ -2014,6 +2020,29 @@ test.describe("ACR O-RADS Calculator", () => {
         /separate lesion referral:.*lesion #1.*gynecologist with gynecologic oncology consultation or by a gynecologic oncologist/i,
         /specialist ultrasound if available, MRI with an O-RADS MRI score, or imaging per gynecologic oncology protocol/i,
       ]);
+    });
+
+    test("a lower-risk first cyst keeps its own surveillance when a larger cyst is assessed next", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "8");
+      await identifyLesion(page, "1");
+      await separateFindings(page);
+      await calculate(page);
+      await expect(result(page)).toContainText(/12 months/i);
+      await identifyLesion(page, "2");
+      await chooseSimpleCyst(page);
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("10");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 3 -/, /assessed lesion number: 2/i, /gynecologist evaluation.*within 6 months/i,
+        /lesion #1.*8 cm.*independent.*follow-up ultrasound in 12 months/i,
+      ]);
+      await choose(page, "us_peritoneal_nodules-lesion_attributed");
+      await page.locator("#us_nodule_target").fill("1");
+      await calculate(page);
+      await expect(result(page)).toContainText(/specialist clinical and imaging review for lesion #1/i);
+      await expect(result(page)).not.toContainText(/follow-up ultrasound in 12 months/i);
     });
 
     test("a lower-risk second cyst does not replace the exam management plan", async ({ page, context, browserName }) => {
