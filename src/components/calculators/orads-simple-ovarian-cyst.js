@@ -570,7 +570,8 @@ function preservedOncologyBasis(earlier, qualifying) {
   if (!qualifying.length) return "";
   const source = lesionNumber(earlier.lesion);
   const remainsQualifying = observation => qualifying.some(current => observation?.id === current.id &&
-    (observation.cause !== "attributed" || (source && lesionNumber(observation.source) === source)));
+    observation.cause === current.cause &&
+    (observation.cause !== "attributed" || (source && lesionNumber(observation.source) === source && current.source === source)));
   if (Array.isArray(earlier.oncologyObservations)) {
     return describePeritonealBasis(earlier.oncologyObservations.filter(remainsQualifying), true);
   }
@@ -584,6 +585,15 @@ function preservedOncologyBasis(earlier, qualifying) {
   ])].flatMap(label => known.find(observation => label === observation.id ||
     label === describePeritonealBasis([observation], true)) || []);
   return describePeritonealBasis(former.filter(remainsQualifying), true);
+}
+
+// A technical reassessment cannot turn yesterday's attribution into today's.
+function changedOncologyHistory(row, qualifying) {
+  if (!row?.oncologyObservations?.length || !row.oncologyAtAssessment ||
+      preservedOncologyBasis(row, qualifying) === row.oncologyAtAssessment) return "";
+  const target = row.lesion ? "lesion #" + row.lesion : "the earlier unnumbered lesion";
+  const basis = describePeritonealBasis(row.oncologyObservations, true);
+  return `The earlier assessment of ${target} supported gynecologic oncology referral and protocol imaging based on ${basis}. This was a recommendation only. Reconcile it with the changed findings.`;
 }
 
 function historicalReferral(earlier, qualifying) {
@@ -680,7 +690,9 @@ function separateLesionCare(vals) {
     if (latest.technicallyLimited) {
       followUp.push(`For ${targetLabel}, technical limitations prevented reassessment. Repeat ultrasound or MRI.`);
       const historical = historicalReferral(status === "confirmed" ? latest : earlier, qualifying);
-      if (historical.text) referrals.push(`For ${targetLabel}, review the previous referral. ${historical.text}`);
+      if (historical.text) referrals.push(`For ${targetLabel}, review the previous recommendation. ${historical.text}`);
+      const changed = changedOncologyHistory(latest, qualifying);
+      if (changed) referrals.push(`Historical recommendation: ${changed}`);
       if (qualifying.length) {
         referrals.push(`Review ${targetLabel}. ${technicalPeritonealReview(latest, qualifying)}`);
       }
@@ -715,8 +727,8 @@ function separateLesionCare(vals) {
     }
     const label = priorAssessmentLabel(latest);
     referrals.push(currentPeritonealEvidence
-      ? `${label} and the current finding of ${basis} support ${action}. Review this referral promptly and separately.`
-      : `${label} supported ${action} based on ${basis}. Review that documented referral separately.`);
+      ? `${label} and the current finding of ${basis} support ${action}. Review this recommendation promptly and separately.`
+      : `${label} supported ${action} based on ${basis}. Review that recommendation separately.`);
     if (kind === "gynecology") {
       referrals.push(`If ${targetLabel} remains US 3 after reassessment and is not surgically excised, ${lowRiskImaging}`);
     }
@@ -753,7 +765,7 @@ function peritonealFindings(vals) {
   if (earlier.length) {
     if (fluidLabel && noduleLabel) {
       notes.push(earlier.includes(classicCombinedPeritoneal)
-        ? "The current examination records the fluid and nodule assessments separately from the earlier combined alert"
+        ? "The current examination records the fluid and nodule assessments separately from the earlier combined entry"
         : "The current separate assessments supersede the earlier combined entry");
     } else {
       if (earlier.includes("present") || earlier.includes("yes") || earlier.includes("us_unexplained_ascites_or_nodules") || earlier.includes(classicCombinedPeritoneal)) notes.push("An earlier combined answer recorded ascites or nodules");
@@ -901,7 +913,7 @@ function earlierReferrals(vals, history, qualifying, currentAssessment) {
     const retained = preservedOncologyBasis(latest, qualifying);
     const reassess = added.length ? technicalPeritonealReview(latest, added) : "";
     if (retained) return {
-      oncology: `The earlier assessment of this lesion and the current finding of ${retained} support gynecologic oncology referral and protocol imaging. Review this referral promptly with the current findings.`,
+      oncology: `The earlier assessment of this lesion and the current finding of ${retained} support gynecologic oncology referral and protocol imaging. Review this recommendation promptly with the current findings.`,
       reassess,
     };
     const historical = historicalReferral(status === "confirmed" ? latest : earlier, qualifying);
@@ -914,7 +926,7 @@ function earlierReferrals(vals, history, qualifying, currentAssessment) {
     const reassess = !currentAssessment && status === "unresolved"
       ? unresolvedLesionActions(latest, earlier, independent.currentPeritonealEvidence ? [] : qualifying, "The latest earlier assessment of this lesion") : "";
     if (independent.action) {
-      return { oncology: `The earlier assessment of this lesion and the current finding of ${independent.basis} support ${independent.action}. Review this referral promptly with the current findings.`, reassess };
+      return { oncology: `The earlier assessment of this lesion and the current finding of ${independent.basis} support ${independent.action}. Review this recommendation promptly with the current findings.`, reassess };
     }
     return { ...(historical.kind && { [historical.kind]: historical.text }), reassess };
   }
@@ -923,10 +935,10 @@ function earlierReferrals(vals, history, qualifying, currentAssessment) {
   if (!kind) return {};
   if (kind === "reconciliation") return { reconciliation: action };
   if (currentPeritonealEvidence) return {
-    oncology: `The earlier assessment of this lesion and the current finding of ${basis} support ${action}. Review this referral promptly with the current findings.`,
+    oncology: `The earlier assessment of this lesion and the current finding of ${basis} support ${action}. Review this recommendation promptly with the current findings.`,
   };
-  if (kind === "gynecology") return { gynecology: `Gynecologist evaluation was indicated for this lesion based on ${basis}. Review the referral with the reassessed morphology.` };
-  return { [kind]: `The earlier assessment of this lesion supported ${action} based on ${basis}. Review the documented referral with the current findings.` };
+  if (kind === "gynecology") return { gynecology: `Gynecologist evaluation was indicated for this lesion based on ${basis}. Review this recommendation with the reassessed morphology.` };
+  return { [kind]: `The earlier assessment of this lesion supported ${action} based on ${basis}. Review this recommendation with the current findings.` };
 }
 
 function competingSolidContour(vals) {
@@ -1089,11 +1101,16 @@ function priorSimpleAssessmentInfo(vals, current) {
   if (!history.length) return {};
   const info = { "Earlier lesion assessment": describeLesionHistory(history) };
   const currentAssessment = vals.study_complete === "yes" && vals.us_finding ? lesionAssessment(vals, "") : undefined;
-  const previous = earlierReferrals(vals, history, qualifyingPeritonealObservations(vals, current), currentAssessment);
+  const qualifying = qualifyingPeritonealObservations(vals, current);
+  const previous = earlierReferrals(vals, history, qualifying, currentAssessment);
+  if (isTechnicalUS(vals)) {
+    const changed = changedOncologyHistory(history.at(-1), qualifying);
+    if (changed) info["Historical recommendation"] = changed;
+  }
   const referral = previous.oncology || previous.consultation || previous.gynecology || previous.reconciliation;
   if (referral) {
     const context = isTechnicalUS(vals) ? "the current technical limitations" : "the current reassessment";
-    info["Earlier lesion referral"] = `${referral} Reconcile the earlier referral with ${context}.`;
+    info["Earlier lesion referral"] = `${referral} Reconcile the earlier recommendation with ${context}.`;
     const anatomy = currentTargetAnatomy(vals);
     if (!current && anatomy && anatomy !== "lesion" && recordedAnatomy(history.at(-1)) === "lesion") {
       info["Earlier lesion referral"] += " Confirm that the earlier unnumbered finding concerns this lesion before carrying forward its referral.";

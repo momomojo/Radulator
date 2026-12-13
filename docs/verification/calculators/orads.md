@@ -44,7 +44,7 @@ A previous confirmation with unchanged typical morphology avoids a repeat confir
 
 ## Peritoneal findings and separate lesions
 
-Record qualifying ascites and peritoneal nodules separately for the current examination. The lexicon defines qualifying fluid by its extent relative to uterine position and describes nodules on the peritoneal lining or bowel serosa. A confirmed separate cause explains that observation alone. A historical combined ascites/nodules answer requires clarification. The classic form asks separately about eligibility, fluid, nodules and attribution on the same target. Only a genuine earlier legacy referral carries its alert into that assessment. For an 8 cm typical dermoid, nonqualifying fluid or fluid with an established separate cause retains the US 2 plan. With unexplained ascites, investigate other causes and keep lesion surveillance conditional. With typical morphology at 10 cm, otherwise unexplained qualifying ascites changes US 3 to US 5. Verify all of these cases in the screen, clipboard and printed report. [ACR FAQ 216](https://radssupport.acr.org/support/solutions/articles/11000124644-lexicon-descriptors-and-definitions) Revising the ultrasound finding or its technical adequacy on the same examination carries that observation forward for separate review. When the clinician assesses both findings and documents their absence or separate causes, the unresolved combined alert retires. A new assessment or a change of modality clears the prior examination’s combined answer. [ACR lexicon, p. 3](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Lexicon.pdf#page=3) · [ACR report template](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Report-Template.pdf#page=1)
+Record qualifying ascites and peritoneal nodules separately for the current examination. The lexicon defines qualifying fluid by its extent relative to uterine position and describes nodules on the peritoneal lining or bowel serosa. A confirmed separate cause explains that observation alone. A historical combined ascites/nodules answer requires clarification. The classic form asks separately about eligibility, fluid, nodules and attribution on the same target. A prior referral appears separately only when the clinician documents it. For an 8 cm typical dermoid, nonqualifying fluid or fluid with an established separate cause retains the US 2 plan. With unexplained ascites, investigate other causes and keep lesion surveillance conditional. With typical morphology at 10 cm, otherwise unexplained qualifying ascites changes US 3 to US 5. Verify all of these cases in the screen, clipboard and printed report. [ACR FAQ 216](https://radssupport.acr.org/support/solutions/articles/11000124644-lexicon-descriptors-and-definitions) Revising the ultrasound finding or its technical adequacy on the same examination carries that observation forward for separate review. When the clinician assesses both findings and documents their absence or separate causes, the earlier combined entry is marked as reviewed. A new assessment or a change of modality clears the prior examination’s combined answer. [ACR lexicon, p. 3](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Lexicon.pdf#page=3) · [ACR report template](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Report-Template.pdf#page=1)
 
 | Current evidence | Expected report |
 | --- | --- |
@@ -59,6 +59,27 @@ Record qualifying ascites and peritoneal nodules separately for the current exam
 | Lesion #1 has a restored unilocular cyst with 1–3 true papillary projections and no qualifying peritoneal findings, then lesion #2 is an isolated 8 cm premenopausal simple cyst | Keep both gynecologic evaluation pathways and the specialist US, scored MRI and oncology protocol imaging options for #1 on screen and in exports. Keep #2’s 12-month follow-up distinct. |
 
 These examples use the assessment table, the committee’s upgrade algorithm and the report template together. For a lesion with US 1 or 2 morphology, unexplained peritoneal findings require evaluation for other causes. Attribution of a nodule to a different numbered lesion does not supply that lesion’s morphology or score. [ACR assessment table, p. 1](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf#page=1) · [ACR report template](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Report-Template.pdf#page=1) · [ACR committee update, Figure 18](https://doi.org/10.1148/radiol.230685) · [ACR governing concepts](https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Governing-Concepts.pdf#page=1)
+
+### Combined answer and referral history
+
+A combined answer is an observation. Neither entering it nor viewing a calculator
+result documents an actual referral. Ask separately about a referral confirmed
+in the clinical record, its reason and the lesion number. Show it as history to
+reconcile against that source. It cannot assign a current category or alter the
+current plan. The ACR assessment table on p. 1 (footnote ††) and the committee
+update (Figure 18) govern today's assessment. The history fields are for
+documentation only.
+
+| Earlier entry and current findings | Expected result on screen, clipboard and PDF |
+| --- | --- |
+| Combined selection without calculating, 8 cm typical dermoid, nonqualifying or separately explained fluid, uncertain nodules | Clarify the observation and attribution. Withhold the final grade. No inferred US 5 or referral. |
+| Same, with a prior referral confirmed for ascites in lesion 4 | Preserve that reason and target as history only. The current assessment is unchanged. |
+| Reason changed or target missing | Clear the previous target. Request verification without attaching history to the current lesion. |
+| Both observations resolved or separately explained | Retire the clarification request. A separately documented prior referral remains available for reconciliation. |
+| 10 cm typical dermoid and current qualifying unexplained ascites | Current US 3 morphology becomes US 5 and requires oncology care independently of any earlier entry. |
+| Reclassified lesion, another lesion or technical reassessment | Keep the observation on the same exam. Keep a documented referral tied to its original target. Never assign that target to a different lesion. |
+| Technically limited follow-up of a numbered lesion with changed nodule attribution | The current report remains US 0. Preserve a previously supported recommendation as historical, separate from today's findings and from any documented referral. Review reassigned or unexplained nodules against the correct target. |
+| New examination or modality | Clear the observation and the historical referral. |
 
 ### Multiple classic and simple lesions
 

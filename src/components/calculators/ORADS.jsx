@@ -10,6 +10,7 @@
  * - ACR O-RADS Resources
  */
 
+import { combinedHistoryFields, withCombinedHistory } from "./orads-us-history.js";
 import { isClassicUS, menopauseFallbackAt50, positiveNumber } from "./orads-us-inputs.js";
 import {
   classicConfirmationField,
@@ -28,7 +29,6 @@ import {
   classicCombinedPeritoneal,
   confirmedSimpleMorphologyCode,
   currentUSLesionNumber,
-  hasClearFluidAssessment,
   hasConfirmedSimpleAssessment,
   hasLegacyUSFinding,
   hasScopeToReview,
@@ -64,40 +64,6 @@ const genericUnilocularRow = "us_unilocular_management_row";
 const newLesionFields = ["us_finding", "us_simple_applicability", simpleMorphology.id, genericUnilocularRow, ...classicFieldIds, ...cystDescriptors];
 const legacyUSDescriptors = vals => vals.modality === "us" && !isSimpleUS(vals) && !isClassicUS(vals) && !hasUSExamContext(vals);
 const legacyUSScope = { "Ultrasound scope": "Legacy ultrasound pathway. Use the ACR O-RADS US v2022 assessment table to confirm the category and management." };
-const classicPeritonealAlert = {
-  Assessment: "Lesion assessment pending clarification of peritoneal findings",
-  "Legacy high-risk alert": "O-RADS US 5 - High Risk",
-  "Critical Finding": "The legacy combined answer records ascites, peritoneal nodularity, or both. Confirm whether each finding meets ACR criteria, evaluate other causes, and establish attribution before using this observation to assign O-RADS US 5 to a lesion. Assess the current lesion from its documented morphology and findings.",
-  Management: "Referral to gynecologic oncologist",
-};
-const hasClassicPeritonealHistory = vals => vals.modality === "us" && vals.us_peritoneal === classicCombinedPeritoneal;
-function classicPeritonealReview(vals) {
-  // The combined answer belongs to the examination, even when a different target is selected.
-  const fluidClear = hasClearFluidAssessment(vals);
-  if (!fluidClear && vals.us_ascites !== "qualifying_unexplained") return "";
-  const nodules = vals.us_peritoneal_nodules;
-  if (nodules === "lesion_attributed") {
-    const source = lesionNumber(vals.us_nodule_target);
-    return source ? `The earlier combined entry was clarified. Peritoneal nodules are attributed to lesion #${source}. Arrange specialist clinical and imaging review of the nodules together with that lesion.` : "";
-  }
-  if (nodules !== "unexplained" && !["none", "other_cause"].includes(nodules)) return "";
-  return fluidClear && nodules !== "unexplained"
-    ? "The earlier combined entry was corrected after separate review. No unexplained qualifying finding from that entry remains."
-    : "The earlier combined entry was clarified. Investigate other causes of the unexplained peritoneal findings and assess each lesion with the current findings.";
-}
-
-function keepClassicPeritonealReview(vals, report) {
-  if (!hasClassicPeritonealHistory(vals)) return report;
-  const review = classicPeritonealReview(vals);
-  if (review) return { ...report, "Earlier combined finding review": review };
-  return {
-    ...report,
-    "Legacy high-risk alert": classicPeritonealAlert["Legacy high-risk alert"],
-    "Critical Finding": classicPeritonealAlert["Critical Finding"],
-    Management: [report.Management, "Retain the earlier referral to a gynecologic oncologist while the combined finding is clarified. Verify the source before attributing this referral to the currently selected lesion."].filter(Boolean).join(" "),
-    _severity: "danger",
-  };
-}
 
 const menopauseApplies = vals => isSimpleUS(vals) || isClassicUS(vals);
 const canNumberUSLesion = vals => vals.modality === "us" &&
@@ -191,7 +157,7 @@ function lesionDescription(vals) {
 
 function retainOnPrimaryChange(vals, next) {
   if (vals.us_finding === next) return;
-  // Only a preceding legacy pathway can have made a combined high-risk referral.
+  // Preserve the unchecked provenance of a combined observation until separate review.
   if (next === "classic_benign" && legacyUSDescriptors(vals) && ["unilocular", "multilocular", "solid"].includes(vals.us_finding) &&
     ["present", "yes"].includes(vals.peritoneal)) return { peritoneal: "", us_peritoneal: classicCombinedPeritoneal };
   if (isSimpleFinding(vals.us_finding) || isSimpleFinding(next) || hasUSExamContext(vals)) {
@@ -631,14 +597,7 @@ Key concepts:
       ],
     },
 
-    {
-      id: "us_classic_peritoneal_review",
-      label: "Review the earlier combined ascites or nodules entry",
-      type: "derived",
-      showIf: hasClassicPeritonealHistory,
-      derive: vals => classicPeritonealReview(vals) ||
-        `${classicPeritonealAlert["Critical Finding"]} ${classicPeritonealAlert.Management}. Record the fluid and nodule findings separately below to correct or clarify the earlier entry.`,
-    },
+    ...combinedHistoryFields,
     ...simplePeritonealFields.map(field => ({
       ...field,
       clearOnChange: (vals, next) => [
@@ -691,12 +650,12 @@ Key concepts:
 
     const retainedUS = hasUSExamContext(vals) || peritoneal === "present" || peritoneal === "yes";
     if (usesScopedUSExam(vals) || (modality === "us" && !hasLegacyUSFinding(vals.us_finding) && retainedUS)) {
-      return keepClassicPeritonealReview(vals, assessSimpleOvarianCyst(vals));
+      return withCombinedHistory(vals, assessSimpleOvarianCyst(vals));
     }
 
     if (isClassicUS(vals) && study_complete !== "yes") return { Error: "Please confirm the study is diagnostic." };
     if (isClassicUS(vals) || hasUSExamContext(vals)) {
-      return keepClassicPeritonealReview(vals, assessReclassifiedUS(vals, lesionDescription(vals)));
+      return withCombinedHistory(vals, assessReclassifiedUS(vals, lesionDescription(vals)));
     }
 
     // Category 0: Incomplete

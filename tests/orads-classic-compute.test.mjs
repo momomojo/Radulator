@@ -237,7 +237,7 @@ function fromLegacyExam() {
 }
 
 test("a prior legacy referral is distinct from a raw combined observation", () => {
-  legacyPeritonealAlert(ORADS.compute(fromLegacyExam()));
+  pendingObservation(ORADS.compute(fromLegacyExam()));
   const raw = ORADS.compute({ ...classic, peritoneal: "present" });
   pending(raw);
   assert.doesNotMatch(JSON.stringify(raw), /oncolog|US 5/i);
@@ -390,25 +390,111 @@ test("stale saved confirmation plans are ignored outside their applicable rows",
   }
 });
 
-function legacyPeritonealAlert(report) {
-  pending(report);
-  assert.match(report["Legacy high-risk alert"] ?? "", /O-RADS US 5 - High Risk/);
-  assert.match(report["Critical Finding"] ?? "", /confirm.*(?:ascites|finding).*attribution/i);
-  assert.match(report.Management, /oncolog/i);
+test("a technical reassessment separates changed nodule attribution from earlier advice", () => {
+  const first = [
+    ["modality", "us"], ["study_complete", "yes"], ["us_menopausal", "premenopausal"],
+    ["us_finding", "simple_ovarian_cyst"], ["us_simple_morphology", "confirmed_v2022_no_septa"],
+    ["us_simple_applicability", "applicable"], ["us_size", "10"],
+    ["us_first_lesion_number", "1"], ["us_first_lesion_action", "assign_current"], ["us_ascites", "none"],
+  ].reduce((values, [id, value]) => select(values, id, value), {});
+  function nodules(values, source) {
+    const changed = select(values, "us_peritoneal_nodules", source === "1" || source === "2" ? "lesion_attributed" : source);
+    return changed.us_peritoneal_nodules === "lesion_attributed" ? select(changed, "us_nodule_target", source) : changed;
+  }
+  for (const previous of ["1", "unexplained"]) {
+    const assessed = nodules(first, previous);
+    category(ORADS.compute(assessed), 5);
+    const limited = select(select(assessed, "study_complete", "us_simple_technical"), "us_simple_applicability", "technical_ovarian");
+    for (const next of ["unexplained", "1", "2", "none", "other_cause", "uncertain"]) {
+      const report = ORADS.compute(nodules(limited, next));
+      category(report, 0);
+      assert.equal(report["Documented prior referral"], undefined);
+      const prior = previous === "1" ? /nodules attributed on imaging to lesion #1/i : /unexplained peritoneal nodules/i;
+      if (next === previous) {
+        assert.match(report["Earlier lesion referral"], prior);
+        assert.equal(report["Historical recommendation"], undefined);
+        continue;
+      }
+      assert.match(report["Historical recommendation"] ?? "", prior);
+      assert.match(report["Historical recommendation"], /lesion #1.*gynecologic oncology referral/i);
+      assert.doesNotMatch(report["Earlier lesion referral"] ?? "", /current finding of|oncology/i);
+      if (next === "1" || next === "unexplained") {
+        assert.match(report["Earlier lesion reassessment"], next === "1"
+          ? /evaluate peritoneal nodules attributed on imaging to lesion #1/i
+          : /evaluate unexplained peritoneal nodules/i);
+      }
+    }
+  }
+});
+
+function unverifiedObservation(report) {
+  assert.match(report["Earlier combined finding review"] ?? "", /unverified.*clarify.*attribution/i);
+  assert.equal(report["Legacy high-risk alert"], undefined);
+  assert.equal(report["Documented prior referral"], undefined);
+  assert.doesNotMatch(JSON.stringify(report), /US 5|oncolog/i);
 }
+
+function pendingObservation(report) {
+  pending(report);
+  unverifiedObservation(report);
+}
+
+test("uncalculated combined entries and documented referrals have independent evidence", () => {
+  for (const fluid of ["nonqualifying", "qualifying_other_cause"]) {
+    const state = eligible({ ...fromLegacyExam(), ...pre, us_classic_subtype: "dermoid",
+      us_classic_confidence: "typical", us_size: "8", us_ascites: fluid, us_peritoneal_nodules: "uncertain" });
+    const raw = ORADS.compute(state);
+    pendingObservation(raw);
+    const reason = select(state, "us_prior_referral_reason", "ascites");
+    for (const target of ["", "0", "4.5", "not a lesion"]) {
+      const incomplete = ORADS.compute({ ...reason, us_prior_referral_target: target });
+      assert.match(incomplete["Documented prior referral"], /verify.*lesion number/i);
+      assert.doesNotMatch(incomplete["Documented prior referral"], /lesion #/i);
+      assert.equal(incomplete.Management, raw.Management);
+    }
+    const documented = select(reason, "us_prior_referral_target", "4");
+    const history = ORADS.compute(documented);
+    const label = history["Documented prior referral"];
+    assert.match(label, /gynecologic oncolog.*ascites.*lesion #4/i);
+    const { ["Documented prior referral"]: prior, ...current } = history;
+    assert.equal(prior, label);
+    assert.deepEqual(current, raw);
+    const changed = select(documented, "us_prior_referral_reason", "nodules");
+    assert.ok(!changed.us_prior_referral_target);
+    assert.match(ORADS.compute(changed)["Documented prior referral"], /nodules.*verify.*lesion number/i);
+    const corrected = select(documented, "us_peritoneal_nodules", "none");
+    const reviewed = ORADS.compute(corrected);
+    category(reviewed, 2);
+    assert.equal(reviewed["Documented prior referral"], label);
+    assert.doesNotMatch(reviewed.Management, /oncolog/i);
+    const reclassified = select(corrected, "us_finding", "simple_ovarian_cyst");
+    const limited = select(documented, "study_complete", "us_simple_technical");
+    for (const revision of [limited, reclassified, { ...documented, us_lesion_number: "2" }]) {
+      assert.equal(ORADS.compute(revision)["Documented prior referral"], label);
+    }
+    const reset = select(documented, "modality", "mri");
+    assert.ok(!reset.us_prior_referral_reason && !reset.us_prior_referral_target);
+    assert.deepEqual(ORADS.compute(select(documented, "us_prior_referral_reason", "none")), raw);
+    const currentHigh = eligible(select(select(corrected, "us_size", "10"), "us_ascites", "qualifying_unexplained"));
+    const indicated = ORADS.compute(currentHigh);
+    category(indicated, 5);
+    assert.match(indicated.Management, /oncolog/i);
+    assert.equal(indicated["Documented prior referral"], label);
+  }
+});
 
 test("a combined positive answer stays provisional when the classic US finding changes on the same exam", () => {
   const dermoid = { ...classic, ...pre, us_classic_subtype: "dermoid", us_classic_confidence: "typical", us_size: "8" };
   const observed = { ...fromLegacyExam(), ...dermoid };
-  legacyPeritonealAlert(ORADS.compute(observed));
+  pendingObservation(ORADS.compute(observed));
 
   for (const finding of ["normal", "unilocular", "multilocular", "solid"]) {
     const revised = select(observed, "us_finding", finding);
     const report = ORADS.compute(revised);
     assert.equal(revised.us_size, "");
     assert.doesNotMatch(report.Lesion ?? "", /8 cm/);
-    legacyPeritonealAlert(report);
-    legacyPeritonealAlert(ORADS.compute(select(revised, "us_finding", "classic_benign")));
+    pendingObservation(report);
+    pendingObservation(ORADS.compute(select(revised, "us_finding", "classic_benign")));
   }
 });
 
@@ -420,12 +506,12 @@ test("a fresh legacy US exam keeps its existing risk behavior until the classic 
   assert.equal(legacy["Legacy high-risk alert"], undefined);
 
   const enteredClassic = select(fresh, "us_finding", "classic_benign");
-  legacyPeritonealAlert(ORADS.compute(enteredClassic));
+  pendingObservation(ORADS.compute(enteredClassic));
   const returned = select(enteredClassic, "us_finding", "unilocular");
-  legacyPeritonealAlert(ORADS.compute(returned));
+  pendingObservation(ORADS.compute(returned));
 
   const partlyReviewed = select(returned, "us_ascites", "none");
-  legacyPeritonealAlert(ORADS.compute(partlyReviewed));
+  pendingObservation(ORADS.compute(partlyReviewed));
 
   const reviewed = select(partlyReviewed, "us_peritoneal_nodules", "none");
   const corrected = ORADS.compute(reviewed);
@@ -440,7 +526,7 @@ test("separate reassessment distinguishes an unresolved combined answer from est
   const otherFluidCause = select(revised, "us_ascites", "qualifying_other_cause");
   const nodulesUncertain = select(otherFluidCause, "us_peritoneal_nodules", "uncertain");
   const unresolved = ORADS.compute(nodulesUncertain);
-  legacyPeritonealAlert(unresolved);
+  pendingObservation(unresolved);
   assert.doesNotMatch(unresolved["Peritoneal findings"], /supersede|corrected/i);
 
   const separateCauses = select(otherFluidCause, "us_peritoneal_nodules", "other_cause");
@@ -468,9 +554,7 @@ test("classic history on a simple cyst requires the usual separate peritoneal as
   const uncertainFluid = ORADS.compute(select(resolved, "us_ascites", "uncertain"));
   category(uncertainFluid, 2);
   assert.match(uncertainFluid["Conditional cyst plan"], /12 months/i);
-  assert.match(uncertainFluid["Legacy high-risk alert"], /US 5/);
-  assert.match(uncertainFluid["Critical Finding"], /attribution.*before using this observation to assign O-RADS US 5/i);
-  assert.match(uncertainFluid.Management, /retain the earlier referral/i);
+  unverifiedObservation(uncertainFluid);
 
   const large = select(resolved, "us_size", "10");
   const confirmedLarge = select(select(large, "us_simple_applicability", "applicable"),
@@ -486,14 +570,13 @@ test("technical reassessment retains the same examination's unresolved peritonea
   const limited = select(observed, "study_complete", "us_simple_technical");
   const reopened = select(limited, "study_complete", "yes");
   for (const state of [limited, reopened, select(reopened, "us_finding", "normal")]) {
-    legacyPeritonealAlert(ORADS.compute(state));
+    pendingObservation(ORADS.compute(state));
   }
 
   const technicalOvary = select(limited, "us_simple_applicability", "technical_ovarian");
   const incomplete = ORADS.compute(technicalOvary);
   category(incomplete, 0);
-  assert.match(incomplete["Legacy high-risk alert"], /O-RADS US 5 - High Risk/);
-  assert.match(incomplete.Management, /oncolog/i);
+  unverifiedObservation(incomplete);
 });
 
 test("a modality change starts without the previous US exam alert and new MRI findings retain legacy scoring", () => {

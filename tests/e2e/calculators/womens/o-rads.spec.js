@@ -37,6 +37,8 @@ test.describe("ACR O-RADS Calculator", () => {
     await choose(page, `us_peritoneal_nodules-${nodules}`);
   }
 
+  const unverifiedCombinedReview = /Earlier combined finding review:\s*(?=.{0,260}unverified)(?=.{0,260}clarif)(?=.{0,260}attribut)\S/i;
+
   async function recordLegacyCombinedFinding(page) {
     await choose(page, "us_finding-unilocular");
     await choose(page, "peritoneal-present");
@@ -404,61 +406,118 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(page.locator("#us_classic_next_step")).not.toContainText(/within 3 months/i);
     });
 
-    test("a prior combined peritoneal alert remains attributable and can be clarified after changing the finding", async ({ page, context }) => {
+    for (const [fluid, currentFluid] of [
+      ["nonqualifying", /fluid present below the threshold/i],
+      ["qualifying_other_cause", /ascites with a confirmed separate cause/i],
+    ]) {
+      test("an uncalculated combined finding stays unverified for an 8 cm dermoid with " + fluid + " fluid and uncertain nodules", async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        await recordLegacyCombinedFinding(page);
+        await choose(page, "us_finding-classic_benign");
+        await choose(page, "us_classic_subtype-dermoid");
+        await choose(page, "us_classic_confidence-typical");
+        await page.locator("#us_size").fill("8");
+        await confirmClassicScope(page, fluid, "uncertain");
+
+        const guidance = page.locator("#us_classic_peritoneal_review");
+        await expect(guidance).toContainText(/unverified/i);
+        await expect(guidance).toContainText(/clarif/i);
+        await expect(guidance).toContainText(/attribut/i);
+        const noReferral = [/documented prior referral:|legacy high-risk alert:|retain the earlier referral|referral to (?:a )?gynecologic oncologist|O-RADS US 5 - High Risk/i];
+        await calculate(page);
+        await checkReports(page, context, [
+          /final O-RADS US category pending/i, /Morphology assessment:\s*O-RADS US 2/i, /Dermoid cyst, 8 cm/i,
+          currentFluid, /the presence of peritoneal nodules is uncertain/i, unverifiedCombinedReview,
+          /Conditional lesion plan:.*if not surgically excised, follow up with ultrasound in 12 months/i,
+        ], [...noReferral, /O-RADS Category:|earlier combined entry was corrected/i]);
+
+        await choose(page, "us_peritoneal_nodules-none");
+        await calculate(page);
+        await checkReports(page, context, [
+          /O-RADS US 2 - Almost Certainly Benign/i, currentFluid, /no peritoneal nodules seen/i,
+          /earlier combined finding review:.*corrected after separate review/i,
+          /if not surgically excised, follow up with ultrasound in 12 months/i,
+        ], [...noReferral, /earlier combined finding review:.*unverified/i]);
+      });
+    }
+
+    test("an explicitly documented prior oncology referral keeps its reason and lesion number", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await recordLegacyCombinedFinding(page);
-      await calculate(page);
-      await expect(result(page)).toContainText(/gynecologic oncolog/i);
       await choose(page, "us_finding-classic_benign");
+      await page.locator("#us_first_lesion_number").fill("2");
+      await choose(page, "us_first_lesion_action-assign_current");
       await choose(page, "us_classic_subtype-dermoid");
       await choose(page, "us_classic_confidence-typical");
       await page.locator("#us_size").fill("8");
-      await choose(page, "us_finding-normal");
-
-      const guidance = page.locator("#us_classic_peritoneal_review");
-      await expect(guidance).toContainText(/ascites/i);
-      await expect(guidance).toContainText(/nodul/i);
+      await confirmClassicScope(page, "nonqualifying", "uncertain");
+      await choose(page, "us_prior_referral_reason-nodules");
+      await page.locator("#us_prior_referral_target").fill("1");
+      const documented = /Documented prior referral:\s*(?=.{0,220}gynecologic oncolog)(?=.{0,220}peritoneal nodules)(?=.{0,220}lesion #1)\S/i;
+      const noCurrentOncology = [/Legacy high-risk alert:|O-RADS Category:\s*O-RADS US 5|Management:\s*Referral to (?:a )?gynecologic oncologist/i];
       await calculate(page);
-      await checkReports(page, context, [/gynecologic oncolog/i], [
-        /O-RADS Category:\s*O-RADS US 5|Malignancy Risk:\s*≥50%/i, /Normal ovary[^:]*8 cm/i,
-      ]);
+      await checkReports(page, context, [
+        /Assessed lesion number:\s*2/i, /Dermoid cyst, 8 cm/i,
+        /Morphology assessment:\s*O-RADS US 2/i, documented, unverifiedCombinedReview,
+      ], noCurrentOncology);
 
-      await choose(page, "us_ascites-none");
-      await choose(page, "us_peritoneal_nodules-uncertain");
-      await calculate(page);
-      await expect(result(page)).toContainText(/nodul/i);
-      await expect(result(page)).not.toContainText(/supersede|entry was corrected/i);
-      await expect(result(page)).not.toContainText(/O-RADS Category:\s*O-RADS US 5/i);
       await choose(page, "us_peritoneal_nodules-none");
-      await expect(guidance).toContainText(/replac|correct|supersed|clarif/i);
       await calculate(page);
-      await expect(result(page)).not.toContainText(/O-RADS Category:\s*O-RADS US 5|Malignancy Risk:\s*≥50%/i);
+      await checkReports(page, context, [
+        /Assessed lesion number:\s*2/i, /O-RADS US 2 - Almost Certainly Benign/i,
+        /earlier combined finding review:.*corrected after separate review/i, documented,
+      ], noCurrentOncology);
 
       await choose(page, "modality-mri");
       await choose(page, "study_complete-yes");
       await choose(page, "mri_finding-normal");
       await calculate(page);
-      await expect(result(page)).toContainText(/O-RADS MRI 1/i);
-      await expect(result(page)).not.toContainText(/legacy high-risk alert|gynecologic oncolog/i);
+      await checkReports(page, context, [/O-RADS MRI 1/i], [
+        /Documented prior referral:|earlier combined finding review:|Legacy high-risk alert:|gynecologic oncolog/i,
+      ]);
     });
 
-    test("unresolved peritoneal history limits attribution while the current cyst keeps its morphology grade", async ({ page, context }) => {
+    test("a separate qualifying fluid finding escalates a typical US 3 dermoid even after an unverified combined entry", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await recordLegacyCombinedFinding(page);
+      await choose(page, "us_finding-classic_benign");
+      await choose(page, "us_classic_subtype-dermoid");
+      await choose(page, "us_classic_confidence-typical");
+      await page.locator("#us_size").fill("10");
+      await confirmClassicScope(page);
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 3 - Low Risk/i, /Dermoid cyst, 10 cm/i, /gynecologist evaluation.*within 6 months/i,
+      ], [/Documented prior referral:|legacy high-risk alert:|gynecologic oncolog/i]);
+
+      await choose(page, "us_ascites-qualifying_unexplained");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 5 - High Risk/i, /Dermoid cyst, 10 cm/i,
+        /qualifying ascites with no other identified cause/i,
+        /Management:\s*Referral to (?:a )?gynecologic oncologist.*imaging per gynecologic oncology protocol/i,
+      ], [/Documented prior referral:|legacy high-risk alert:|retain the earlier referral|within 6 months/i]);
+    });
+
+    test("clarifying combined history keeps a simple cyst's independent morphology", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await recordLegacyCombinedFinding(page);
       await choose(page, "us_finding-classic_benign");
       await choose(page, "us_finding-simple_ovarian_cyst");
       await choose(page, "us_simple_applicability-applicable");
       await choose(page, "us_simple_morphology-confirmed_v2022_no_septa");
       await page.locator("#us_size").fill("8");
-      await choose(page, "us_ascites-none");
+      await choose(page, "us_ascites-uncertain");
       await choose(page, "us_peritoneal_nodules-none");
       await calculate(page);
-      await expect(result(page)).toContainText(/O-RADS US 2/);
-      await choose(page, "us_ascites-uncertain");
-      await expect(page.locator("#us_classic_peritoneal_review")).toContainText(/attribution.*assign O-RADS US 5/i);
-      await calculate(page);
       await checkReports(page, context, [
-        /O-RADS US 2/, /Conditional cyst plan:.*12 months/i,
-        /Legacy high-risk alert:.*US 5/i, /attribution.*assign O-RADS US 5/i, /retain the earlier referral/i,
-      ], [/before assigning an O-RADS category/i]);
+        /O-RADS US 2 - Almost Certainly Benign/i, /Conditional cyst plan:.*12 months/i, unverifiedCombinedReview,
+      ], [/Documented prior referral:|legacy high-risk alert:|retain the earlier referral|before assigning an O-RADS category/i]);
+
+      await choose(page, "us_ascites-none");
+      await calculate(page);
+      await expect(result(page)).toContainText(/O-RADS US 2/i);
+      await expect(result(page)).toContainText(/earlier combined finding review:.*corrected after separate review/i);
     });
 
     test("distinguishes an unanswered field from uncertain and atypical morphology at the decision step", async ({ page, context }) => {
@@ -1983,6 +2042,26 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [/O-RADS US 5 -|gynecologic oncology referral|protocol imaging/i]);
     });
 
+    test("technical reassessment does not report a prior nodule attribution as current", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await simple(page, "premenopausal", "10");
+      await identifyLesion(page, "1");
+      await separateFindings(page, "none", "lesion_attributed");
+      await matchNodulesToTarget(page);
+      await calculate(page);
+      await expect(result(page)).toContainText("O-RADS US 5 -");
+
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_ovarian");
+      await choose(page, "us_peritoneal_nodules-unexplained");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 0 - Incomplete/i,
+        /Historical recommendation:.{0,100}lesion #1.{0,140}based on peritoneal nodules attributed on imaging to lesion #1/i,
+        /Earlier lesion reassessment:.{0,60}evaluate unexplained peritoneal nodules/i,
+      ], [/current finding of peritoneal nodules attributed on imaging|Documented prior referral:|O-RADS US 5 -/i]);
+    });
+
     for (const target of ["ovarian", "expected_ovary"]) {
       test(`technical ${target} keeps an earlier numbered oncology referral with the right target`, async ({ page, context, browserName }) => {
         test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
@@ -2019,7 +2098,8 @@ test.describe("ACR O-RADS Calculator", () => {
         await checkReports(page, context, [
           ...sameLesion, /nodules with a confirmed separate cause/i,
           /earlier lesion referral:.{0,160}gynecologist evaluation/i,
-        ], [noDiagnosticGrade, /gynecologic oncology referral|protocol imaging/i]);
+          /Historical recommendation:.{0,90}lesion #1.{0,70}gynecologic oncology referral and protocol imaging based on unexplained peritoneal nodules/i,
+        ], [noDiagnosticGrade, /current finding of unexplained peritoneal nodules|documented prior referral:/i]);
       });
     }
 
@@ -2043,7 +2123,7 @@ test.describe("ACR O-RADS Calculator", () => {
         const earlier = target === "ovarian" ? [
           /Earlier lesion assessment:.{0,100}confirmed simple ovarian cyst.{0,40}12 cm/i,
           /Earlier lesion referral:.{0,180}current finding of unexplained qualifying ascites support gynecologic oncology referral and protocol imaging/i,
-          /reconcile the earlier referral with the current technical limitations/i,
+          /reconcile the earlier recommendation with the current technical limitations/i,
         ] : [
           /Separate lesion referral:.{0,90}earlier unnumbered lesion.{0,120}confirmed simple ovarian cyst.{0,40}12 cm/i,
           /current finding of unexplained qualifying ascites support gynecologic oncology referral and protocol imaging/i,
@@ -2136,7 +2216,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await checkReports(page, context, [/O-RADS US 5 - High Risk/, /referral to gynecologic oncologist/i], [/legacy high-risk alert/i]);
     });
 
-    test("numbered nodule attribution replaces a combined alert only after separate review", async ({ page, context, browserName }) => {
+    test("numbered nodule attribution clarifies an unverified combined finding", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await choose(page, "modality-us");
       await choose(page, "study_complete-yes");
@@ -2149,7 +2229,8 @@ test.describe("ACR O-RADS Calculator", () => {
       await separateFindings(page, "none", "lesion_attributed");
       await identifyLesion(page, "1");
       await calculate(page);
-      await expect(result(page)).toContainText(/retain the earlier referral/i);
+      await expect(result(page)).toContainText(unverifiedCombinedReview);
+      await expect(result(page)).not.toContainText(/Documented prior referral:|legacy high-risk alert:|retain the earlier referral/i);
 
       await page.locator("#us_nodule_target").fill("1");
       await calculate(page);
@@ -2165,10 +2246,11 @@ test.describe("ACR O-RADS Calculator", () => {
         /O-RADS US 3 - Low Risk \(lesion #2\)/i, /gynecologist evaluation.*within 6 months/i,
         /arrange specialist clinical and imaging review for lesion #1/i,
         /earlier combined finding review:.*attributed to lesion #1/i,
-      ], [/legacy high-risk alert|retain the earlier referral|verify the source/i]);
+      ], [/Documented prior referral:|legacy high-risk alert|retain the earlier referral/i]);
       await choose(page, "us_ascites-uncertain");
       await calculate(page);
-      await expect(result(page)).toContainText(/retain the earlier referral/i);
+      await expect(result(page)).toContainText(unverifiedCombinedReview);
+      await expect(result(page)).not.toContainText(/Documented prior referral:|legacy high-risk alert:|retain the earlier referral/i);
 
       await choose(page, "us_ascites-none");
       await choose(page, "study_complete-us_simple_technical");
@@ -2183,7 +2265,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await checkReports(page, context, [
         /O-RADS US 0 - Incomplete/i, /expected.*ovary/i,
         /nodules attributed on imaging to lesion #1/i, /specialist clinical and imaging review for lesion #1/i,
-      ], [/legacy high-risk alert|retain the earlier referral|verify the source/i]);
+      ], [/Documented prior referral:|legacy high-risk alert|retain the earlier referral/i]);
     });
 
     test("a restored intermediate-risk lesion keeps its management options when a simple cyst is assessed next", async ({ page, context, browserName }) => {

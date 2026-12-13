@@ -629,6 +629,35 @@ function checkClassicRuntime(scoring, management, article, peritoneal) {
     }
   }
 
+  // Assessment table p. 1 footnote and Figure 18 apply to qualifying findings.
+  // A combined selection alone cannot establish that qualification or a referral.
+  const fromCombined = diameter => [
+    ["modality", "us"], ["study_complete", "yes"], premenopausal,
+    ["us_finding", "unilocular"], ["peritoneal", "present"], ["us_finding", "classic_benign"],
+    ["us_classic_subtype", "dermoid"], ["us_classic_confidence", "typical"], ["us_size", String(diameter)],
+    ["us_simple_applicability", "diagnostic_adnexal"],
+  ].reduce((state, [id, value]) => setField(state, id, value), {});
+  for (const fluid of ["nonqualifying", "qualifying_other_cause"]) {
+    const observed = setField(setField(fromCombined(8), "us_ascites", fluid), "us_peritoneal_nodules", "uncertain");
+    const report = ORADS.compute(observed);
+    pending(report);
+    assert.match(report["Morphology assessment"], new RegExp("O-RADS US " + scoring.smallGrade));
+    assert.match(report["Earlier combined finding review"], /unverified.*clarify.*attribution/i);
+    assert.doesNotMatch(JSON.stringify(report), /oncolog|US 5/i);
+    const referral = setField(setField(observed, "us_prior_referral_reason", "nodules"), "us_prior_referral_target", "1");
+    const { ["Documented prior referral"]: documented, ...current } = ORADS.compute(referral);
+    assert.match(documented, /gynecologic oncology.*peritoneal nodules.*lesion #1/i);
+    assert.deepEqual(current, report);
+    category(ORADS.compute(setField(observed, "us_peritoneal_nodules", "none")), scoring.smallGrade);
+  }
+  const reviewed = setField(setField(fromCombined(scoring.largeFrom), "us_ascites", "none"), "us_peritoneal_nodules", "none");
+  category(ORADS.compute(reviewed), scoring.largeGrade);
+  const elevated = ORADS.compute(setField(reviewed, "us_ascites", "qualifying_unexplained"));
+  category(elevated, scoring.highGrade);
+  assert.match(elevated.Management, peritoneal.upgrade);
+  assert.equal(elevated["Documented prior referral"], undefined);
+  console.log("Verified combined observations, documented history and independent current assessment.");
+
   for (const size of [8, scoring.largeFrom]) {
     const state = enter("dermoid", [postmenopausal, ["us_size", String(size)]]);
     for (const fluid of ["none", "nonqualifying", "qualifying_other_cause", "qualifying_unexplained"]) {
@@ -2045,6 +2074,13 @@ assert.match(restoredUnseenWithNumber["Separate lesion referral"], /lesion #1[^.
 const correctedTechnicalReport = ORADS.compute(setField(qualifiedTechnicalTarget, "us_peritoneal_nodules", "other_cause"));
 category(correctedTechnicalReport, 0);
 assert.doesNotMatch(correctedTechnicalReport["Earlier lesion referral"] ?? "", /oncology|protocol/i);
+assert.match(correctedTechnicalReport["Historical recommendation"], /lesion #1.*oncology referral.*based on unexplained peritoneal nodules/i);
+const changedAttribution = setField(setField(qualifiedTechnicalTarget, "us_peritoneal_nodules", "lesion_attributed"), "us_nodule_target", "1");
+const revisedAttribution = ORADS.compute(changedAttribution);
+category(revisedAttribution, 0);
+assert.match(revisedAttribution["Historical recommendation"], /unexplained peritoneal nodules/i);
+assert.match(revisedAttribution["Earlier lesion reassessment"], /evaluate peritoneal nodules attributed on imaging to lesion #1/i);
+assert.doesNotMatch(revisedAttribution["Earlier lesion referral"] ?? "", /current finding of unexplained peritoneal nodules/i);
 const anotherTechnicalTarget = setField(setField(setField(firstWithNodules, "us_lesion_number", "2"),
   "study_complete", "us_simple_technical"), "us_simple_applicability", "technical_ovarian");
 const distinctTechnicalReport = ORADS.compute(anotherTechnicalTarget);
