@@ -651,11 +651,10 @@ function separateLesionReferrals(vals) {
     const { action, basis, currentPeritonealEvidence, kind } = plan;
     if (!action) {
       const size = positiveNumber(latest.descriptors?.us_size);
-      if (status === "confirmed" && latest.eligible && hasExplicitSimpleMorphology(latest) && size < 10 &&
-          hasClearFluidAssessment(vals) && clearNodulesFor(vals, lesionNumber(latest.lesion))) {
+      if (status === "confirmed" && latest.eligible && hasExplicitSimpleMorphology(latest) && size < 10) {
         const targetLabel = latest.lesion ? `lesion #${latest.lesion}` : "the earlier unnumbered lesion";
         const surveillance = simpleSurveillance(size, menopauseAssessment(vals));
-        referrals.push(`For ${targetLabel} (simple ovarian cyst ${size} cm), retain the following plan if managed independently. ${surveillance.endsWith(".") ? surveillance : surveillance + "."}`);
+        referrals.push(`For ${targetLabel} (simple ovarian cyst ${size} cm), use this plan only if independently managed after evaluating the peritoneal findings. ${surveillance.endsWith(".") ? surveillance : surveillance + "."}`);
       }
       continue;
     }
@@ -677,12 +676,6 @@ function separateLesionReferrals(vals) {
 
 export const hasClearFluidAssessment = vals =>
   ["none", "nonqualifying", "cul_de_sac_only", "qualifying_other_cause"].includes(vals.us_ascites);
-
-function clearNodulesFor(vals, lesion) {
-  const source = lesionNumber(vals.us_nodule_target);
-  return ["none", "other_cause"].includes(vals.us_peritoneal_nodules) ||
-    Boolean(vals.us_peritoneal_nodules === "lesion_attributed" && source && lesion && source !== lesion);
-}
 
 function peritonealFindings(vals) {
   const { us_ascites: fluid, us_peritoneal_nodules: nodules } = vals;
@@ -718,7 +711,7 @@ function peritonealFindings(vals) {
   }
   const qualifying = qualifyingPeritonealObservations(vals, linked ? current : null);
   const qualifyingFindings = describePeritonealBasis(qualifying);
-  const nodulesClearForCurrentLesion = clearNodulesFor(vals, current);
+  const nodulesClearForCurrentLesion = ["none", "other_cause"].includes(nodules) || otherLesion;
   const fluidActions = {
     none: "", nonqualifying: "", cul_de_sac_only: "",
     qualifying_unexplained: "Investigate other causes of the unexplained ascites with the interpreting clinician.",
