@@ -2034,6 +2034,16 @@ test.describe("ACR O-RADS Calculator", () => {
         await choose(page, "us_simple_applicability-technical_ovarian");
         await calculate(page);
         await expect(result(page)).toContainText(/US 0 - Incomplete/i);
+        if (firstSize === "10") {
+          await choose(page, "us_ascites-qualifying_unexplained");
+          await calculate(page);
+          await checkReports(page, context, [
+            /O-RADS US 0 - Incomplete/i, /repeat ultrasound or MRI/i,
+            /gynecologist evaluation.*historical advice/i,
+            /if reassessment confirms.*US 3.*refer.*gynecologic oncologist/i,
+          ], [/support gynecologic oncology referral|within 6 months/i]);
+          await choose(page, "us_ascites-none");
+        }
         await identifyLesion(page, "2");
         await choose(page, "study_complete-yes");
         await chooseSimpleCyst(page);
