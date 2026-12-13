@@ -163,7 +163,13 @@ const canConfirmDistinctTarget = vals => hasRelevantScopeHistory(vals) && Boolea
 export function retainUSExamContext(vals, changesTarget = false, anatomy = "") {
   const history = scopeRecords(vals);
   const detachNumber = anatomy === "expected_ovary" || (vals.us_lesion_number && isExpectedUnseenOvary(vals));
+  // A technical reassessment suspends earlier surveillance for this target.
+  // A new diagnostic record supersedes the limitation when that lesion is reassessed.
+  const prior = previousLesionFindings(vals);
+  const limited = technicalTarget(vals) && !isExpectedUnseenOvary(vals) && scopeAssessment(vals).eligible
+    ? prior.findLast(row => sameScopeTarget(row, vals)) : null;
   return { us_exam_context: true, us_scope_decision_target: "",
+    ...(limited && { us_prior_lesion_findings: prior.map(row => row === limited ? { ...row, technicallyLimited: true } : row) }),
     ...(changesTarget && { us_unnumbered_context: unnumberedContext(vals) + 1, us_technical_scope_resolution: "", us_technical_target_kind: "" }),
     ...(detachNumber && { us_lesion_number: "", us_first_lesion_number: "", us_first_lesion_action: "" }),
     ...(history.length && { us_scope_history: history }) };
@@ -650,10 +656,14 @@ function separateLesionCare(vals) {
       if (historical) referrals.push(historical);
     }
     const { action, basis, currentPeritonealEvidence, kind } = plan;
+    const targetLabel = latest.lesion ? `lesion #${latest.lesion}` : "the earlier unnumbered lesion";
+    if (latest.technicallyLimited) {
+      followUp.push(`For ${targetLabel}, technical limitations prevented reassessment. Repeat ultrasound or MRI. Reconcile earlier referrals with the technical findings before using a surveillance plan.`);
+      if (!action) continue;
+    }
     if (!action) {
       const size = positiveNumber(latest.descriptors?.us_size);
       if (status === "confirmed" && latest.eligible && hasExplicitSimpleMorphology(latest) && size < 10) {
-        const targetLabel = latest.lesion ? `lesion #${latest.lesion}` : "the earlier unnumbered lesion";
         const surveillance = simpleSurveillance(size, menopauseAssessment(vals));
         followUp.push(`For ${targetLabel} (simple ovarian cyst ${size} cm), use this plan only if independently managed after evaluating the peritoneal findings. ${surveillance.endsWith(".") ? surveillance : surveillance + "."}`);
       }
@@ -667,8 +677,7 @@ function separateLesionCare(vals) {
     referrals.push(currentPeritonealEvidence
       ? `${label} and the current finding of ${basis} support ${action}. Review this referral promptly and separately.`
       : `${label} supported ${action} based on ${basis}. Review that documented referral separately.`);
-    if (kind === "gynecology") {
-      const targetLabel = latest.lesion ? `lesion #${latest.lesion}` : "that earlier lesion";
+    if (kind === "gynecology" && !latest.technicallyLimited) {
       referrals.push(`If ${targetLabel} remains US 3 after reassessment and is not surgically excised, ${lowRiskImaging}`);
     }
   }
