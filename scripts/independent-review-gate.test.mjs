@@ -600,16 +600,36 @@ function expectWaiting(reasonCode, options = {}) {
   const older = { ...newer, created_at: "2026-08-23T20:10:00Z" };
   await verify("status", [[older], [status, older]], status);
   await verify("status", [[sameSecond], [status, sameSecond]], status);
+  await verify("status", [[sameSecond], [status], [status, sameSecond]], status);
+  await verify("status", [[sameSecond], [status], [status], [status]], invalid);
+  await verify("status", [[sameSecond], [status], [sameSecond, status]], /superseded/);
+  await verify("status", [[older], [status, older, { ...older, context: "unrelated" }]], invalid);
+  await verify("status", [[{ ...older, context: "unrelated" }], [status]], status);
 
   // A delayed GET can show a newer decision while omitting the ID we posted.
   // Protect the shared authorization context when ordering is still unknown, too.
+  await verify("status", [[older], [status, { ...older, state: "failure" }]], invalid);
+  await verify("status", [[{ ...older, created_at: "1" }]], invalid);
+  await verify("status", [[{ ...older, created_at: "2026-02-30T20:10:00Z" }]], invalid);
+  // The first contradictory response must stop publication even when
+  // a later clean read would include the posted ID and appear to pass.
+  const earlier = { ...older, id: 6998, created_at: "2026-08-23T20:09:59Z" };
   for (const [visible, expectedReads, reason] of [
     [[newer], 1, /superseded/], [[sameSecond], 4, invalid], [[], 4, invalid],
+    [[older, older], 1, /Ambiguous publication history/],
+    [[older, { ...older, context: "other" }], 1, /Ambiguous publication history/],
+    [[{ ...older, context: "other" }, older], 1, /Ambiguous publication history/],
+    [[{ ...older, url: older.url.replace(HEAD, BASE) }], 1, /Ambiguous publication history/],
+    [[earlier, older], 1, /Ambiguous publication history/],
+    [[{ ...older, created_at: "invalid" }], 1, /Ambiguous publication history/],
+    [[{ ...older, id: 0 }], 1, /Ambiguous publication history/],
+    [[older, { ...older, context: older.context.toUpperCase() }], 1, /Ambiguous publication history/],
   ]) {
     const state = gateFixture();
     const writes = [];
     const checkDecisions = [];
     let reads = 0;
+    let waits = 0;
     const outcome = await independentGate.runGateForPullRequest({
       prNumber: state.pr.number, initial: state.pr, runId: 48, runUrl: "https://github.com/test/run/48",
       evaluateGateImpl: () => pass,
@@ -625,8 +645,8 @@ function expectWaiting(reasonCode, options = {}) {
           if (next.state === "success") return independentGate.publishAuthorizationStatus(
             "test", "momomojo", "Radulator", head, next, {
               request: async () => status,
-              list: async () => { reads++; return visible; },
-              wait: async () => {},
+              list: async () => ++reads > expectedReads ? [status] : visible,
+              wait: async () => { waits++; },
             });
         },
       },
@@ -634,8 +654,50 @@ function expectWaiting(reasonCode, options = {}) {
     assert.equal(outcome.result.eligible, false);
     assert.match(outcome.error.message, reason);
     assert.equal(reads, expectedReads);
+    assert.equal(waits, expectedReads - 1);
     assert.deepEqual(writes, ["pending", "success"], "cleanup must leave the shared status untouched");
     assert.deepEqual(checkDecisions, ["success", "failure"], "cleanup must revoke its own check");
+  }
+  // Once our PASS was visible a later evaluator can publish on the same
+  // commit before the final state read fails. Do not overwrite its decision.
+  for (const competing of [true, false]) {
+    const state = gateFixture();
+    const writes = [];
+    const checks = [];
+    const visible = [];
+    let states = 0;
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 49, runUrl: "https://github.com/test/run/49",
+      evaluateGateImpl: () => pass,
+      api: {
+        async loadState() {
+          if (++states < 3) return state;
+          if (competing) visible.unshift(newer);
+          throw transient(503);
+        },
+        createCheck: async () => pending,
+        async completeAndVerify(_started, result) {
+          checks.push(result.conclusion);
+          return { ...check, ...checkCompletionPayload(result) };
+        },
+        async publishStatus(head, next, previous) {
+          return independentGate.publishAuthorizationStatus(null, "momomojo", "Radulator", head, next, {
+            async request() {
+              const row = { ...status, ...next, id: 7100 + writes.length };
+              writes.push(next.state);
+              visible.unshift(row);
+              return row;
+            },
+            list: async () => visible.slice(),
+            wait: async () => assert.fail("a newer status is not propagation lag"),
+          }, previous);
+        },
+      },
+    });
+    assert.equal(outcome.result.eligible, false);
+    assert.deepEqual(checks, ["success", "failure"]);
+    assert.deepEqual(writes, competing ? ["pending", "success"] : ["pending", "success", "failure"]);
+    if (competing) assert.equal(visible[0], newer);
   }
 }
 

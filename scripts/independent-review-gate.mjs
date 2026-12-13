@@ -871,25 +871,47 @@ async function readPublished(read, message, wait = sleep) {
   throw new Error(message);
 }
 
+function statusTime(value) {
+  if (!timestamp(value)) return NaN;
+  const ms = Date.parse(value);
+  const canonical = new Date(ms).toISOString();
+  return value === canonical || value === canonical.replace(".000Z", "Z") ? ms : NaN;
+}
+
+function statusIdentity(row) {
+  return JSON.stringify([row.id, row.url, row.context, row.created_at, row.state, row.description,
+    row.target_url, row.creator?.id, row.creator?.login]);
+}
+
 // GitHub lists statuses newest first. IDs identify records, not their
 // order. Equal-second timestamps must retain the server's order.
 // https://docs.github.com/en/rest/commits/statuses#list-commit-statuses-for-a-reference
-export function latestAuthorizationStatus(statuses) {
+// A valid list can have no authorization yet. A contradictory list is
+// never evidence of propagation lag, even when the new ID is missing.
+function authorizationHistory(statuses, expectedUrl, observed = new Map()) {
   const seen = new Set();
-  let latest = null;
+  const records = [];
   let previous = Infinity;
   for (const row of statuses) {
-    if (row.context?.toLowerCase() !== ENFORCEMENT_CONTEXT.toLowerCase()) continue;
-    const time = Date.parse(row.created_at);
-    if (!positiveInteger(row.id) || seen.has(row.id) || !Number.isFinite(time) || time > previous) return null;
-    latest ??= row;
-    previous = time;
+    if (!positiveInteger(row?.id) || seen.has(row.id) || typeof row.context !== "string") return null;
     seen.add(row.id);
+    const identity = statusIdentity(row);
+    if (observed.has(row.id) && observed.get(row.id) !== identity) return null;
+    observed.set(row.id, identity);
+    if (row.context.toLowerCase() !== ENFORCEMENT_CONTEXT.toLowerCase()) continue;
+    const time = statusTime(row.created_at);
+    if (!Number.isFinite(time) || time > previous || (expectedUrl && row.url !== expectedUrl)) return null;
+    records.push(row);
+    previous = time;
   }
-  return latest;
+  return records;
 }
 
-export async function publishAuthorizationStatus(token, owner, repo, headSha, payload, api = null) {
+export function latestAuthorizationStatus(statuses) {
+  return authorizationHistory(statuses)?.[0] ?? null;
+}
+
+export async function publishAuthorizationStatus(token, owner, repo, headSha, payload, api = null, previous = null) {
   if (!owner || !repo || !sha(headSha)) throw new Error("Authorization status repository/head identity is malformed.");
   if (
     !payload ||
@@ -910,29 +932,47 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
     row.state === payload.state && row.context === payload.context && row.description === payload.description &&
     row.target_url === payload.target_url && row.creator?.id === PUBLISHER_USER_ID &&
     row.creator?.login === "github-actions[bot]";
+  const observed = new Map();
+  const list = () => client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
   try {
+    // A concurrent evaluator may have taken over since our last receipt.
+    // Recheck before terminal or cleanup writes. GitHub provides no atomic
+    // compare-and-set here, so readback and the independent check still apply.
+    if (previous) {
+      const current = authorizationHistory(await list(), `https://api.github.com${path}`, observed)?.[0];
+      if (!current || statusIdentity(current) !== statusIdentity(previous)) {
+        throw new Error("Cannot verify ownership of the latest authorization status.");
+      }
+    }
     const created = await client.request(token, path, { method: "POST", body: JSON.stringify(payload) });
-    if (!positiveInteger(created?.id) || !matchesPublication(created) || !timestamp(created.created_at)) {
+    if (!positiveInteger(created?.id) || !matchesPublication(created) || !Number.isFinite(statusTime(created.created_at))) {
       throw new Error("Authorization status creation returned an invalid receipt.");
     }
     const createdAt = Date.parse(created.created_at);
+    const tied = new Set();
     const message = `Published authorization status ${created.id} failed exact readback verification.`;
     const superseded = message + " A competing status superseded the publication.";
     return await readPublished(async () => {
-      const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
-      const matches = statuses.filter(row => row.id === created.id);
-      const latest = latestAuthorizationStatus(statuses);
-      if (!matches.length) {
+      const statuses = await list();
+      const history = authorizationHistory(statuses, created.url, observed);
+      if (!history) throw new Error(message + " Ambiguous publication history.");
+      const [latest] = history;
+      const row = statuses.find(item => item.id === created.id);
+      if (!row) {
         // A newer status already supersedes our receipt even if this view omits our ID.
         // When timestamps tie, wait for both records so GitHub can resolve their order.
         if (latest && Date.parse(latest.created_at) > createdAt) throw new Error(superseded);
+        for (const item of history) {
+          if (Date.parse(item.created_at) === createdAt) tied.add(item.id);
+        }
         return null;
       }
-      const [row] = matches;
-      if (!latest) throw new Error(message + " Ambiguous publication history.");
+      if (!matchesPublication(row) || Date.parse(row.created_at) !== createdAt) throw new Error(message);
       if (latest !== row) throw new Error(superseded);
-      if (matches.length !== 1 || !matchesPublication(row) || Date.parse(row.created_at) !== createdAt) {
-        throw new Error(message);
+      // A different replica may show only our status. That does not resolve
+      // the order of same-second decisions seen on an earlier read.
+      for (const id of tied) {
+        if (!history.some(item => item.id === id && Date.parse(item.created_at) === createdAt)) return null;
       }
       return row;
     }, message, client.wait);
@@ -963,6 +1003,7 @@ export async function runGateForPullRequest({
     headSha: initial.headSha,
     baseSha: initial.baseSha,
     check: null,
+    status: null,
     passAttempted: false,
     pass: null,
     blockingAttempted: false,
@@ -977,7 +1018,7 @@ export async function runGateForPullRequest({
     active.pass = null;
     active.blockingAttempted = false;
     active.blockingVerified = false;
-    await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
+    active.status = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
     active.check = await api.createCheck(headSha);
     if (!active.check || active.check.head_sha !== headSha || !positiveInteger(active.check.id)) {
       throw new Error("Pending gate check creation returned the wrong head or identity.");
@@ -995,7 +1036,7 @@ export async function runGateForPullRequest({
     const verifiedCheck = await api.completeAndVerify(active.check, result, active.pass);
     if (active.blockingAttempted) active.blockingVerified = true;
     else active.pass = verifiedCheck;
-    await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
+    active.status = await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck), active.status);
     return verifiedCheck;
   }
 
@@ -1061,7 +1102,7 @@ export async function runGateForPullRequest({
       const [check, status] = await Promise.allSettled([
         active.blockingAttempted ? null : api.completeAndVerify(active.check, result, active.pass),
         skipStatus ? null :
-          api.publishStatus(active.headSha, authorizationStatusPayload(result, active.check)),
+          api.publishStatus(active.headSha, authorizationStatusPayload(result, active.check), active.status),
       ]);
       publicationError = check.reason ?? status.reason ?? null;
       // If neither channel confirmed revocation, do not blindly PATCH the
@@ -1146,7 +1187,8 @@ async function run() {
       dryRun,
       api: {
         loadState: () => loadGateState(token, owner, repo, prNumber, config),
-        publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
+        publishStatus: (headSha, payload, previous) =>
+          publishAuthorizationStatus(token, owner, repo, headSha, payload, null, previous),
         createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
         completeAndVerify: (check, result, priorPass) =>
           completeAndVerifyCheck(token, owner, repo, check.id, result, { priorPass }),
