@@ -1929,6 +1929,29 @@ test.describe("ACR O-RADS Calculator", () => {
       });
     }
 
+    test("a clarified combined entry follows the current ascites and morphology assessment", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await choose(page, "modality-us");
+      await choose(page, "study_complete-yes");
+      await choose(page, "us_finding-classic_benign");
+      await choose(page, "us_menopausal-premenopausal");
+      await choose(page, "peritoneal-present");
+      await chooseSimpleCyst(page);
+      await choose(page, "us_simple_applicability-applicable");
+      await page.locator("#us_size").fill("8");
+      await separateFindings(page, "qualifying_unexplained", "none");
+      await calculate(page);
+      await checkReports(page, context, [
+        /US 2 - Almost Certainly Benign/i, /investigate other causes.*ascites/i,
+        /conditional cyst plan:.*12 months/i,
+      ], [/US 5|retain the earlier referral|referral to gynecologic oncologist/i]);
+      await page.locator("#us_size").fill("10");
+      await confirmSimpleMorphology(page);
+      await choose(page, "us_simple_applicability-applicable");
+      await calculate(page);
+      await checkReports(page, context, [/O-RADS US 5 - High Risk/, /referral to gynecologic oncologist/i], [/legacy high-risk alert/i]);
+    });
+
     test("numbered nodule attribution replaces a combined alert only after separate review", async ({ page, context, browserName }) => {
       test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
       await choose(page, "modality-us");
@@ -1962,6 +1985,15 @@ test.describe("ACR O-RADS Calculator", () => {
       await choose(page, "us_ascites-uncertain");
       await calculate(page);
       await expect(result(page)).toContainText(/retain the earlier referral/i);
+
+      await choose(page, "us_ascites-none");
+      await choose(page, "study_complete-us_simple_technical");
+      await choose(page, "us_simple_applicability-technical_expected_ovary");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 0 - Incomplete/i, /expected.*ovary/i,
+        /nodules attributed on imaging to lesion #1/i, /specialist clinical and imaging review for lesion #1/i,
+      ], [/legacy high-risk alert|retain the earlier referral|verify the source/i]);
     });
 
     test("a restored intermediate-risk lesion keeps its management options when a simple cyst is assessed next", async ({ page, context, browserName }) => {
@@ -2003,6 +2035,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await checkReports(page, context, [
         /O-RADS US 2 -/, /Assessed lesion number:\s*2/i, /Simple ovarian cyst 8 cm/i, /follow-up ultrasound in 12 months/i,
         /each eligible lesion.s own score and plan/i, /overall management by the lesion with the highest O-RADS US score/i,
+        /separate lesion referral:.*lesion #1 supported gynecologist evaluation.*if lesion #1 remains US 3 after reassessment and is not surgically excised, consider follow-up ultrasound within 6 months/i,
       ]);
     });
 

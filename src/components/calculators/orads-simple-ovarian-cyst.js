@@ -658,6 +658,10 @@ function separateLesionReferrals(vals) {
     referrals.push(currentPeritonealEvidence
       ? `${label} and the current finding of ${basis} support ${action}. Review this referral promptly and separately.`
       : `${label} supported ${action} based on ${basis}. Review that documented referral separately.`);
+    if (kind === "gynecology") {
+      const targetLabel = latest.lesion ? `lesion #${latest.lesion}` : "that earlier lesion";
+      referrals.push(`If ${targetLabel} remains US 3 after reassessment and is not surgically excised, ${lowRiskImaging}`);
+    }
   }
   return referrals.join(" ");
 }
@@ -752,7 +756,8 @@ export function positiveNumber(raw) {
 }
 
 const managementContext = { "Management context": "Initial management guidance is for average-risk patients without acute symptoms." };
-const lowRiskPlan = "Gynecologist evaluation. If not surgically excised, consider follow-up ultrasound within 6 months.";
+const lowRiskImaging = "consider follow-up ultrasound within 6 months.";
+const lowRiskPlan = `Gynecologist evaluation. If not surgically excised, ${lowRiskImaging}`;
 const intermediateImagingOptions = "specialist ultrasound if available, MRI with an O-RADS MRI score, or imaging per gynecologic oncology protocol";
 const intermediateEvaluation = "by a gynecologist with gynecologic oncology consultation or by a gynecologic oncologist";
 const intermediateRiskPlan = `Evaluation ${intermediateEvaluation}. Imaging options include ${intermediateImagingOptions}.`;
