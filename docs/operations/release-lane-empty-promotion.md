@@ -6,13 +6,19 @@ For a nonempty promotion, Git computes the merge tree without checking out appli
 
 ## Normal handoff
 
-The promoter opens the PR with only the promotion label. The next scheduled check requests review once the current attempt's Smoke Tests pass. A human withdrawal, hold or ambiguous label history stops automatic readiness. After a failed confirmation the promoter can try once more with fresh evidence. The only withdrawal in the timeline must match the receipt for its successful label removal on that PR and head. A second removal or a missing receipt stops the retry. The signed gate still requires the full production suite and a fresh review of the batch. Jev is advisory.
+The promoter opens the PR with only the promotion label. Once Smoke Tests pass, it records the PR, commit, smoke attempt and withdrawal history before applying readiness. On restart it verifies an unfinished request against the same evidence and both protected refs. If smoke or the refs changed, it withdraws its unconfirmed request. It leaves an existing label alone when it has no matching record.
+
+A human withdrawal, hold or ambiguous label history stops automatic readiness. After a failed confirmation the promoter can try once more with fresh evidence. The only withdrawal in the timeline must match the receipt for its successful label removal on that PR and head. A second removal or a missing receipt stops the retry. The signed gate still requires the full production suite and a fresh review of the batch. Jev is advisory.
 
 The gate sets the required status to pending, publishes a completed check and verifies the linked status. A missing receipt allows two short read retries. Conflicting evidence stops the operation. A missed event can be replayed through the same gate. Replaying a rejection or a disputed check cannot approve it.
+
+An old in-progress check can survive a canceled run. Replay can supersede it only when the original workflow's first attempt was canceled before a newer verified PASS on the same commit. The merger checks GitHub's run record, the original pending status, the PR, publisher and timestamps for every unfinished check. An active run, a rerun or missing evidence stops the merge. Never delete old checks or create a replacement status by hand.
 
 ## Live deployment proof
 
 Smoke checks the [serving artifact](https://radulator.com/releases/deployment.json) before and after requesting the home page, known calculator and sitemap. Only a matching SHA, workflow run and attempt can produce a successful receipt. The detailed smoke report is archived per attempt. The authenticated upload step retains the receipt in its name. The controller requires this receipt and the same live artifact before admitting the next change into develop. After a partial retry that reused another attempt's build, require a complete authorized deployment.
+
+The public artifact identifies the run and attempt to verify. An older run can publish last after a rerun. Competing runs for that SHA must have finished before the serving attempt. An active deployment, a later failure or uncertain ordering stops admission.
 
 ## Missed events
 

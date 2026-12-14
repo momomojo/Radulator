@@ -51,6 +51,10 @@ ROLLBACK_RECEIPT_PATH = os.environ.get(
     "RADULATOR_RELEASE_PROMOTER_ROLLBACK_RECEIPT",
     os.path.join(PROFILE_DIR, "release-promoter-rollback.json"),
 )
+READINESS_INTENT_PATH = os.environ.get(
+    "RADULATOR_RELEASE_PROMOTER_READINESS_INTENT",
+    os.path.join(PROFILE_DIR, "release-promoter-readiness.json"),
+)
 E2E_WORKFLOW_ID = 227376261
 E2E_WORKFLOW_PATH = ".github/workflows/e2e-tests.yml"
 CI_APP_ID = 15368
@@ -327,6 +331,43 @@ def _rollback_receipt(number, head, ids):
     return {"repo": REPO, "number": number, "head": head, "label": GATE_LABEL, "event_ids": ids}
 
 
+def _readiness_intent(number, head, ids, attempt):
+    return {
+        "repo": REPO, "number": number, "head": head,
+        "label": GATE_LABEL, "withdrawal_ids": ids,
+        "attempt": list(attempt),
+    }
+
+
+def _read_intent():
+    try:
+        with open(READINESS_INTENT_PATH, encoding="utf-8") as handle:
+            value = json.load(handle)
+        return value if isinstance(value, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _save_receipt(path, record):
+    directory = os.path.dirname(path) or "."
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as handle:
+        try:
+            json.dump(record, handle, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.replace(handle.name, path)
+        finally:
+            if os.path.exists(handle.name):
+                os.unlink(handle.name)
+
+
+def _clear_intent():
+    try:
+        os.unlink(READINESS_INTENT_PATH)
+    except FileNotFoundError:
+        pass
+
+
 def _prior_release_stop(root, number, head):
     ids = _withdrawals(root, number)
     if ids == []:
@@ -357,16 +398,7 @@ def _withdraw_readiness(root, number, head, published):
     after = _withdrawals(root, number)
     if not after or len(after) != 1:
         raise RuntimeError(f"promotion #{number} rollback event could not be proven")
-    directory = os.path.dirname(ROLLBACK_RECEIPT_PATH) or "."
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as handle:
-        try:
-            json.dump(_rollback_receipt(number, head, after), handle)
-            handle.flush()
-            os.fsync(handle.fileno())
-            os.replace(handle.name, ROLLBACK_RECEIPT_PATH)
-        finally:
-            if os.path.exists(handle.name):
-                os.unlink(handle.name)
+    _save_receipt(ROLLBACK_RECEIPT_PATH, _rollback_receipt(number, head, after))
 
 
 def _smoke_evidence(root, number, branch, main_sha, head):
@@ -420,9 +452,16 @@ def ensure_promotion_ready(number, branch, main_sha, develop_sha, tree):
         or not _promotion_pr_matches(received, number, branch, main_sha, head)
     ):
         return False
-    if GATE_LABEL in _labels(received):
-        return False
-
+    recovering = GATE_LABEL in _labels(received)
+    if recovering:
+        intent = _read_intent()
+        if not isinstance(intent, dict) or not isinstance(intent.get("attempt"), list):
+            return False
+        before_attempt = tuple(intent["attempt"])
+        if len(before_attempt) != 6 or before_attempt[3:5] != (head, E2E_WORKFLOW_ID):
+            return False
+        if intent != _readiness_intent(number, head, _withdrawals(root, number), before_attempt):
+            return False
     if _prior_release_stop(root, number, head):
         return False
 
@@ -448,15 +487,25 @@ def ensure_promotion_ready(number, branch, main_sha, develop_sha, tree):
             return None
         return attempt
 
-    before_attempt = readiness(False)
-    if not before_attempt:
-        return False
+    if not recovering:
+        before_attempt = readiness(False)
+        if not before_attempt:
+            return False
+        baseline = _withdrawals(root, number)
+        if baseline is None:
+            return False
+        # The immutable head binds both parent refs and the exact tree above.
+        # A restart must confirm this same smoke attempt before retiring the record.
+        _save_receipt(READINESS_INTENT_PATH, _readiness_intent(number, head, baseline, before_attempt))
 
-    published = verified = False
+    published, verified = recovering, False
     try:
-        run(["gh", "pr", "edit", str(number), "--repo", REPO, "--add-label", GATE_LABEL])
-        published = True
+        if not recovering:
+            run(["gh", "pr", "edit", str(number), "--repo", REPO, "--add-label", GATE_LABEL])
+            published = True
         verified = readiness(True) == before_attempt
+        if verified:
+            _clear_intent()
         return verified
     finally:
         if not verified:
