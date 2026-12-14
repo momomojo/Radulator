@@ -51,8 +51,31 @@ assert.equal(e2e.permissions.contents, "read", "PR-controlled full-suite code ke
 // All automatic events go through the evaluator first. Missed events can be
 // recovered for one PR on protected main, through the exact same gate.
 assert.deepEqual(Object.keys(merge.on), ["workflow_call"]);
-assert.deepEqual(gate.concurrency, { group: "pages", queue: "max", "cancel-in-progress": false });
-assert.deepEqual(gate.concurrency, deploy.concurrency, "deployment and rollback share the gate lock through merge");
+// GitHub permits 100 pending runs with queue: max. Model admission using
+// the actual workflow groups. An open PR can produce many comment events.
+{
+  const pending = new Map();
+  const enqueue = workflow => {
+    const policy = workflow.concurrency;
+    assert.equal(policy["cancel-in-progress"], false);
+    assert.equal(policy.queue, "max");
+    const key = policy.group.toLowerCase();
+    const count = pending.get(key) || 0;
+    if (count >= 100) return false;
+    pending.set(key, count + 1);
+    return true;
+  };
+  for (let n = 0; n < 100; n++) assert.equal(enqueue(gate), true);
+  assert.equal(enqueue(gate), false, "review queue saturated");
+  assert.equal(enqueue(deploy), true, "approved deployment can still queue");
+  assert.equal(enqueue(rollback), true, "rollback selection can still queue");
+  assert.equal(enqueue(deploy), true, "selected rollback can still deploy");
+  assert.equal(enqueue(merge), true, "the already evaluated PR can finish");
+}
+assert.equal(gate.concurrency.group, "radulator-clinical-gate");
+assert.equal(gate.jobs.evaluate.concurrency, undefined, "ordinary evaluation must never acquire Pages");
+assert.equal(deploy.concurrency.group, "pages");
+assert.deepEqual(merge.concurrency, deploy.concurrency, "fresh preflight and the protected write share the Pages lock");
 assert.equal(gate.on.workflow_dispatch.inputs.alignment_guard.required, false);
 assert.equal(gate.jobs.evaluate.env.RADULATOR_ALIGNMENT_GUARD, "${{ github.event.inputs.alignment_guard }}");
 assert.equal(merge.jobs.merge.env.RADULATOR_ALIGNMENT_GUARD, gate.jobs.evaluate.env.RADULATOR_ALIGNMENT_GUARD);

@@ -25,9 +25,10 @@ permissions:
   actions: read
 
 concurrency:
-  # One repository-wide merge lane prevents two independently authorized PRs
-  # from racing the same protected base between final readback and merge.
-  group: radulator-auto-merge
+  # Only a verified PASS can enter here. The serialized caller can admit
+  # at most one merger. Reload the evidence under the same lock as deploy
+  # and rollback and hold it through the protected write and readback.
+  group: pages
   queue: max
   cancel-in-progress: false
 

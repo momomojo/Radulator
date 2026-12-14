@@ -25,9 +25,9 @@ on:
     branches: [develop, main]
 
 concurrency:
-  # Hold the same lock as Pages through authorization and the reusable
-  # merge job. A deploy or rollback can queue but cannot change the live site.
-  group: pages
+  # Serialize receipt publication through merge and any revocation. Busy
+  # PRs and issue comments must never consume the deployment queue.
+  group: radulator-clinical-gate
   queue: max
   cancel-in-progress: false
 
@@ -100,7 +100,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Withdraw any unmerged recovery authorization while still holding the Pages lock
+      - name: Withdraw unmerged recovery authorization before releasing the review queue
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr_number }}

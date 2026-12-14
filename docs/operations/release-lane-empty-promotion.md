@@ -6,7 +6,7 @@ For a nonempty promotion, Git computes the merge tree without checking out appli
 
 ## Missed events
 
-Run `gh workflow run independent-review-gate.yml --ref main -f pr_number=NUMBER` once for the affected PR. A successful gate publication is the only route to the trusted merger. The gate holds the Pages concurrency group through the merge, so deployments and rollbacks wait. The merger retains its independent checks and never runs PR code.
+Run `gh workflow run independent-review-gate.yml --ref main -f pr_number=NUMBER` once for the affected PR after the review queue drains. Only a verified PASS can start the trusted merger. Review events wait in a separate queue with one active caller. At most one such caller can request the Pages lock. The merger acquires that lock before reading fresh evidence and holds it through the protected write and readback. Deployment and rollback requests retain their own capacity even when review events fill their queue. The merger never runs PR code.
 
 ## One-time recovery when develop is strictly behind
 
