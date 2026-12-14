@@ -31,6 +31,7 @@ import time
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROFILE_DIR = os.path.dirname(SCRIPT_DIR)
 REPO = "momomojo/Radulator"
+REPO_ID = 1027532341
 # Keep unattended cron work outside macOS's TCC-protected Documents tree.
 # The scheduler's process-attribution chain can lose Documents access even
 # while an interactive shell still has it. Allow an explicit override for
@@ -45,6 +46,14 @@ PROMO_LABEL = "promotion"
 GATE_LABEL = "ready-for-gate"
 RELEASE_BRANCH_PREFIX = "release/promote"
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+E2E_WORKFLOW_ID = 227376261
+E2E_WORKFLOW_PATH = ".github/workflows/e2e-tests.yml"
+CI_APP_ID = 15368
+SMOKE_JOB = "Smoke Tests"
+HOLD_LABELS = frozenset({
+    "hold", "do-not-merge", "gate-hold", "needs-fix", "changes-requested",
+    "security-hold", "cancelled", "canceled", "blocked", "rejected", "withdrawn",
+})
 
 
 def log(msg):
@@ -233,6 +242,176 @@ def exact_promotion_attempt_exists(branch):
     return bool(json.loads(attempts))
 
 
+def latest_promotion_run(rows, number, branch, head, main_sha):
+    def exact(row):
+        return (
+            all(row.get(key) == value for key, value in {
+                "workflow_id": E2E_WORKFLOW_ID, "path": E2E_WORKFLOW_PATH,
+                "name": "E2E Tests", "event": "pull_request", "head_sha": head,
+                "head_branch": branch,
+            }.items())
+            and (row.get("repository") or {}).get("id") == REPO_ID
+            and (row.get("head_repository") or {}).get("id") == REPO_ID
+            and any(
+                pr.get("number") == number and pr.get("head", {}).get("sha") == head
+                and pr.get("head", {}).get("ref") == branch
+                and (pr.get("head", {}).get("repo") or {}).get("id") == REPO_ID
+                and pr.get("base", {}).get("ref") == "main"
+                and pr.get("base", {}).get("sha") == main_sha
+                and (pr.get("base", {}).get("repo") or {}).get("id") == REPO_ID
+                for pr in row.get("pull_requests", [])
+            )
+        )
+    exact_rows = [row for row in rows if exact(row)]
+    if any(
+        type(row.get(key)) is not int or row[key] <= 0
+        for row in exact_rows
+        for key in ("id", "run_attempt", "check_suite_id")
+    ):
+        return None
+    return max(exact_rows, key=lambda row: (row["id"], row["run_attempt"]), default=None)
+
+
+def complete_rows(path, key):
+    response = _json_command(["gh", "api", path])
+    rows = response.get(key)
+    if not isinstance(rows, list) or response.get("total_count") != len(rows):
+        raise RuntimeError(f"incomplete GitHub {key} readback for promotion")
+    return rows
+
+
+def _labels(pr):
+    return {
+        str(label.get("name", "")).lower()
+        for label in pr.get("labels", [])
+        if isinstance(label, dict)
+    }
+
+
+def _promotion_pr_matches(pr, number, branch, main_sha, head):
+    tip, base = pr.get("head", {}), pr.get("base", {})
+    return all((
+        pr.get("number") == number, pr.get("state") == "open", pr.get("draft") is False,
+        PROMO_LABEL in _labels(pr), tip.get("sha") == head, tip.get("ref") == branch,
+        (tip.get("repo") or {}).get("full_name") == REPO, base.get("ref") == "main",
+        base.get("sha") == main_sha, (base.get("repo") or {}).get("full_name") == REPO,
+        (tip.get("repo") or {}).get("id") == REPO_ID,
+        (base.get("repo") or {}).get("id") == REPO_ID,
+        not _labels(pr).intersection(HOLD_LABELS),
+    ))
+
+
+def _smoke_evidence(root, number, branch, main_sha, head):
+    runs_path = (
+        f"{root}/actions/workflows/{E2E_WORKFLOW_ID}/runs"
+        f"?event=pull_request&head_sha={head}&per_page=100"
+    )
+    latest = latest_promotion_run(complete_rows(runs_path, "workflow_runs"), number, branch, head, main_sha)
+    if not latest or (latest.get("status"), latest.get("conclusion")) not in {
+        ("in_progress", None), ("completed", "success"),
+    }:
+        return None
+    jobs = complete_rows(
+        f"{root}/actions/runs/{latest['id']}/attempts/{latest['run_attempt']}/jobs?per_page=100",
+        "jobs",
+    )
+    checks = complete_rows(f"{root}/check-suites/{latest['check_suite_id']}/check-runs?per_page=100", "check_runs")
+    found_jobs = [job for job in jobs if job.get("name") == SMOKE_JOB]
+    found_checks = [check for check in checks if check.get("name") == SMOKE_JOB]
+    if len(found_jobs) != 1 or len(found_checks) != 1:
+        return None
+    job, check = found_jobs[0], found_checks[0]
+    check_id = check.get("id")
+    if type(check_id) is not int or check_id <= 0 or type(job.get("id")) is not int or job["id"] <= 0:
+        return None
+    if not (
+        job.get("run_id") == latest["id"] and job.get("run_attempt") == latest["run_attempt"]
+        and job.get("workflow_name") == "E2E Tests"
+        and job.get("check_run_url") == f"https://api.github.com/repos/{REPO}/check-runs/{check_id}"
+        and check.get("app", {}).get("id") == CI_APP_ID
+        and check.get("app", {}).get("slug") == "github-actions"
+        and check.get("check_suite", {}).get("id") == latest["check_suite_id"]
+        and all(item.get("head_sha") == head and item.get("status") == "completed"
+                and item.get("conclusion") == "success" for item in (job, check))
+    ):
+        return None
+    return (
+        latest["id"], latest["run_attempt"], latest["check_suite_id"],
+        latest["head_sha"], latest["workflow_id"],
+    )
+
+
+def ensure_promotion_ready(number, branch, main_sha, develop_sha, tree):
+    root = f"repos/{REPO}"
+    pr_path = f"{root}/pulls/{number}"
+    received = _json_command(["gh", "api", pr_path])
+    head = received.get("head", {}).get("sha", "")
+    if (
+        not isinstance(head, str)
+        or not SHA_PATTERN.fullmatch(head)
+        or not _promotion_pr_matches(received, number, branch, main_sha, head)
+    ):
+        return False
+    if GATE_LABEL in _labels(received):
+        return False
+
+    def prior_release_stop():
+        events = _json_command([
+            "gh", "api", f"{root}/issues/{number}/timeline?per_page=100",
+        ])
+        if not isinstance(events, list) or len(events) >= 100:
+            raise RuntimeError("incomplete promotion timeline, inspect before requesting review")
+        return any(
+            (event.get("event") == "unlabeled" and
+             str((event.get("label") or {}).get("name", "")).lower() == GATE_LABEL)
+            or (event.get("event") == "labeled" and
+                str((event.get("label") or {}).get("name", "")).lower() in HOLD_LABELS)
+            for event in events
+        )
+
+    if prior_release_stop():
+        return False
+
+    candidate = _json_command(["gh", "api", f"{root}/git/commits/{head}"])
+    if not all((candidate.get("sha") == head, candidate.get("tree", {}).get("sha") == tree,
+                [parent.get("sha") for parent in candidate.get("parents", [])] == [main_sha, develop_sha],
+                isinstance(tree, str) and SHA_PATTERN.fullmatch(tree))):
+        return False
+
+    def readiness(expected_label):
+        attempt = _smoke_evidence(root, number, branch, main_sha, head)
+        if not attempt:
+            return None
+        for name, sha in (("main", main_sha), ("develop", develop_sha)):
+            ref = _json_command(["gh", "api", f"{root}/git/ref/heads/{name}"])
+            target = ref.get("object", {})
+            if ref.get("ref") != f"refs/heads/{name}" or target.get("type") != "commit" or target.get("sha") != sha:
+                return None
+        pr = _json_command(["gh", "api", pr_path])
+        if (GATE_LABEL in _labels(pr)) != expected_label:
+            return None
+        if not _promotion_pr_matches(pr, number, branch, main_sha, head) or prior_release_stop():
+            return None
+        return attempt
+
+    before_attempt = readiness(False)
+    if not before_attempt:
+        return False
+
+    verified = False
+    label_command = ["gh", "pr", "edit", str(number), "--repo", REPO]
+    try:
+        run([*label_command, "--add-label", GATE_LABEL])
+        verified = readiness(True) == before_attempt
+        return verified
+    finally:
+        if not verified:
+            run([*label_command, "--remove-label", GATE_LABEL])
+            cleanup = _json_command(["gh", "api", pr_path])
+            if GATE_LABEL in _labels(cleanup):
+                raise RuntimeError(f"promotion #{number} ready-for-gate removal could not be verified")
+
+
 def ensure_promotion_branch(main_sha, develop_sha, tree):
     """Publish the exact verified tree, or use the same two-parent commit after interruption."""
     branch = promotion_branch(main_sha, develop_sha)
@@ -284,6 +463,10 @@ def main():
         None,
     )
     if current:
+        if ensure_promotion_ready(
+            current["number"], release_branch, main_sha, develop_sha, tree
+        ):
+            log(f"promotion #{current['number']} is ready for signed review")
         close_superseded_promotions(promotions, release_branch, current)
         return
 
@@ -307,8 +490,8 @@ def main():
     res = run(["gh", "pr", "create", "--repo", REPO, "--base", "main",
                "--head", release_branch,
                "--title", f"release: promote develop to main ({len(commits)} changes)",
-              "--body", body, "--label", f"{PROMO_LABEL},{GATE_LABEL}"],
-              check=False)
+               "--body", body, "--label", PROMO_LABEL],
+               check=False)
     replacement = open_promotion_for_branch(release_branch)
     if replacement is None and res.returncode != 0:
         log(f"ERROR opening promotion PR: {res.stderr.strip()[:300]}")
