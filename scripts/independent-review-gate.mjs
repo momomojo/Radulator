@@ -801,8 +801,8 @@ function sameCheckState(row, expected) {
     row.output?.summary === expected.output.summary && (row.output?.text ?? null) === (expected.output.text ?? null);
 }
 
-export async function createPendingCheck(token, owner, repo, headSha, prNumber, runId, request = githubRequest) {
-  const pending = {
+function pendingCheckPayload(headSha, prNumber, runId) {
+  return {
     name: REQUIRED_CONTEXT,
     head_sha: headSha,
     status: "in_progress",
@@ -812,6 +812,18 @@ export async function createPendingCheck(token, owner, repo, headSha, prNumber, 
       summary: "A fresh exact-state risk and judge evaluation is running.",
     },
   };
+}
+
+export function pendingGateRunId(check, repository, pr) {
+  const [owner, repo] = repository.split("/");
+  const id = Number(/^radulator-clinical-gate\/v1\/pending\/(\d+)\/\d+$/.exec(check.external_id)?.[1]);
+  if (!positiveInteger(id) || !checkIdentity(check, owner, repo, pr.headSha, check.id) ||
+      check.completed_at !== null || !sameCheckState(check, pendingCheckPayload(pr.headSha, pr.number, id))) return null;
+  return id;
+}
+
+export async function createPendingCheck(token, owner, repo, headSha, prNumber, runId, request = githubRequest) {
+  const pending = pendingCheckPayload(headSha, prNumber, runId);
   const row = await request(token, `/repos/${owner}/${repo}/check-runs`, {
     method: "POST", body: JSON.stringify(pending),
   });

@@ -7,7 +7,7 @@ import {
   loadProductionSingleFlightEvidence,
   runAutoMerge,
 } from "./auto-merge.mjs";
-import { checkCompletionPayload, REQUIRED_CONTEXT, runGateForPullRequest } from "./independent-review-gate.mjs";
+import { checkCompletionPayload, createPendingCheck, REQUIRED_CONTEXT, runGateForPullRequest } from "./independent-review-gate.mjs";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -452,14 +452,20 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(dry[0].dryRun, true);
   assert.equal(calls.length, 0);
 
+  let mergeabilityRead = false;
   let checkReads = 0;
   const changed = await runAutoMerge({
     env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
     api: {
       ...api,
+      async getMergeability() {
+        mergeabilityRead = true;
+        return api.getMergeability();
+      },
       async listCheckRuns() {
         const pass = checkFixture();
-        if (++checkReads === 1) return [pass];
+        checkReads++;
+        if (!mergeabilityRead) return [pass];
         return [pass, checkFixture({ id: 5000, conclusion: "failure" })];
       },
     },
@@ -469,6 +475,53 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(checkReads, 2);
   assert.equal(changed[0].reasonCode, "GATE_CHECK_ORDER_UNRESOLVED");
   assert.equal(calls.length, 0, "a blocker first seen at the final read prevents the merge");
+
+  const repo = "momomojo/Radulator";
+  const pass = checkFixture({ started_at: "2026-08-23T20:09:50Z" });
+  const orphan = await createPendingCheck("", "momomojo", "Radulator", HEAD, 123, 71, async (_token, _path, options) => ({
+    ...JSON.parse(options.body), id: 4900, app: pass.app, started_at: "2026-08-23T20:08:30Z",
+    html_url: `https://github.com/${repo}/runs/4900`, url: `https://api.github.com/repos/${repo}/check-runs/4900`,
+    conclusion: null, completed_at: null,
+  }));
+  const cancelled = {
+    id: 71, repository: { full_name: repo }, path: ".github/workflows/independent-review-gate.yml",
+    run_started_at: "2026-08-23T20:08:00Z", updated_at: "2026-08-23T20:09:00Z",
+    status: "completed", conclusion: "cancelled",
+  };
+  const retry = async (getGateRun, pending = orphan, current = pass) => {
+    const [decision] = await runAutoMerge({
+      env: { GITHUB_REPOSITORY: repo, RADULATOR_AUTO_MERGE_ENABLED: "true" },
+      api: { ...api, getGateRun, async listCheckRuns() { return [current, pending]; } },
+      evaluateGateImpl, fingerprintImpl,
+    });
+    return decision;
+  };
+  for (const override of [
+    { status: "in_progress" }, { conclusion: "success" }, { id: 72 },
+    { repository: { full_name: "other/Radulator" } }, { path: ".github/workflows/e2e-tests.yml" },
+    { updated_at: pass.started_at }, { updated_at: pass.completed_at }, { updated_at: null },
+    { run_started_at: "2026-08-23T20:08:59Z" }, { updated_at: "2026-08-23T20:08:10Z" },
+  ]) {
+    assert.equal((await retry(async () => ({ ...cancelled, ...override }))).ok, false);
+  }
+  for (const override of [
+    { external_id: "radulator-clinical-gate/v1/pending/71/999" }, { app: { id: 7 } },
+    { output: { title: "other" } }, { completed_at: pass.completed_at }, { id: pass.id },
+  ]) {
+    assert.equal((await retry(async () => cancelled, { ...orphan, ...override })).ok, false);
+  }
+  assert.equal((await retry(async () => cancelled, orphan, { ...pass, started_at: null })).ok, false);
+  let runReads = 0;
+  const resumed = await retry(async id => {
+    assert.equal(id, cancelled.id);
+    if (++runReads === 1) return cancelled;
+    return { ...cancelled, status: "in_progress" };
+  });
+  assert.equal(resumed.ok, false);
+  assert.equal(calls.length, 0, "the first read cannot authorize an ambiguous final read");
+  assert.equal((await retry(async () => cancelled)).merged, true, "a confirmed cancelled run ended before this new PASS began");
+  assert.equal(calls.length, 1);
+  calls.length = 0;
 
   const live = await runAutoMerge({
     env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
