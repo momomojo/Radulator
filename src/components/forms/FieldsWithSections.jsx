@@ -14,18 +14,18 @@ function FieldsWithSections({ fields, vals, onFieldChange, onBatchUpdate }) {
         ? field.clearOnChange(vals, value)
         : field.clearOnChange;
 
-    if (!clearOnChange?.length || !onBatchUpdate) {
+    const retained = field.updatesOnChange?.(vals, value);
+    if (!onBatchUpdate || (!clearOnChange?.length && !retained)) {
       onFieldChange(field.id, value);
       return;
     }
 
     const updates = Object.fromEntries(
-      clearOnChange
+      (clearOnChange || [])
         .filter((fieldId) => fieldId !== field.id)
         .map((fieldId) => [fieldId, ""]),
     );
-    updates[field.id] = value;
-    onBatchUpdate(updates);
+    onBatchUpdate({ ...updates, ...retained, [field.id]: value });
   };
 
   // Filter visible fields

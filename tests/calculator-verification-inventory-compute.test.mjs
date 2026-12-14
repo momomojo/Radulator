@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import process from "node:process";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import {
   buildInventory,
   collectInventory,
@@ -158,8 +158,14 @@ test("collectInventory reflects the checked-out source, registry, fixtures, and 
   assert.equal(inventory.excluded[0].id, "feedback-form");
   assert.equal(inventory.summary.registry.verified, 10);
   assert.equal(inventory.summary.registry.seedUnverified, 32);
-  assert.equal(inventory.summary.compute.fixtureFiles, 12);
-  assert.equal(inventory.summary.compute.cases, 313);
+  const fixtureDirectory = "tests/fixtures/compute";
+  const fixtureFiles = readdirSync(fixtureDirectory).filter((name) => name.endsWith(".json"));
+  const caseCount = fixtureFiles.reduce((total, name) => {
+    const fixture = JSON.parse(readFileSync(`${fixtureDirectory}/${name}`, "utf8"));
+    return total + fixture.cases.length;
+  }, 0);
+  assert.equal(inventory.summary.compute.fixtureFiles, fixtureFiles.length);
+  assert.equal(inventory.summary.compute.cases, caseCount);
   const dedicatedFiles = readdirSync("tests/e2e/calculators", { recursive: true })
     .filter(path => path.endsWith(".spec.js") && path.includes("/"));
   assert.equal(inventory.summary.browser.calculatorSpecificSpecFiles, dedicatedFiles.length);
