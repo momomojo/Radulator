@@ -1308,6 +1308,7 @@ expectWaiting("MISSING_JUDGE_ROLE", { reviews: [] });
   const readChecks = (rows, suites = [suite]) => independentGate.listHeadChecks("test", "momomojo", "Radulator", HEAD,
     async (_auth, path) => {
       if (path.includes("/check-suites?")) return { total_count: suites.length, check_suites: suites };
+      if (path.includes("/check-suites/")) return { total_count: 0, check_runs: [] };
       assert.equal(path, checkRunsPath("momomojo", "Radulator", HEAD) + "&per_page=100&page=1");
       return { total_count: 2, check_runs: rows };
     });
@@ -1327,6 +1328,9 @@ expectWaiting("MISSING_JUDGE_ROLE", { reviews: [] });
       const offset = (page - 1) * 100;
       const check_runs = Array.from({ length: Math.min(100, count - offset) }, (_, i) => ({
         ...pass, id: offset + i + 1, name: independentGate.REQUIRED_CONTEXT,
+        app: { id: CI_APP_ID, slug: "github-actions" },
+        url: `https://api.github.com/repos/${REPOSITORY}/check-runs/${offset + i + 1}`,
+        html_url: `https://github.com/${REPOSITORY}/runs/${offset + i + 1}`,
       }));
       return { total_count: count, check_runs };
     });

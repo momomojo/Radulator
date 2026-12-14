@@ -35,6 +35,10 @@ function blocked(reasonCode, summary) {
   return { ok: false, reasonCode, summary };
 }
 
+const CHECK_CONCLUSIONS = new Set([
+  "action_required", "cancelled", "failure", "neutral", "success", "skipped", "stale", "timed_out",
+]);
+
 // A replacement blocker can finish in the same second as a PASS it
 // revokes. Check IDs and response order do not prove supersession.
 // Only the check's own terminal state can clear a pending publication.
@@ -45,7 +49,7 @@ function latestCompletedCheck(checks) {
   const seen = new Set();
   for (const check of checks) {
     const completed = publicationTime(check.completed_at);
-    if (check.status !== "completed" || !Number.isFinite(completed) ||
+    if (check.status !== "completed" || !CHECK_CONCLUSIONS.has(check.conclusion) || !Number.isFinite(completed) ||
         !Number.isSafeInteger(check.id) || check.id <= 0 || seen.has(check.id)) return null;
     seen.add(check.id);
     if (completed > time) {
@@ -184,7 +188,7 @@ async function requestBaseRefresh(client, prNumber, headSha, extras = {}) {
   };
 }
 
-export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, branchRules, expectedGateAppId }) {
+function gateBlocker(pr, gateResult) {
   if (pr?.merged) return blocked("ALREADY_MERGED", "Pull request is already merged.");
   if (!pr || pr.state !== "open" || pr.draft) return blocked("PR_NOT_OPEN_READY", "Pull request is not open and ready.");
   if (!ALLOWED_BASE_REFS.has(pr.baseRef)) return blocked("UNSUPPORTED_BASE", "Pull request base is outside develop/main.");
@@ -194,6 +198,12 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
   if (gateResult.headSha !== pr.headSha || gateResult.baseSha !== pr.baseSha) {
     return blocked("GATE_STATE_MISMATCH", "Gate result does not bind the current pull request head/base.");
   }
+  return null;
+}
+
+export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, branchRules, expectedGateAppId }) {
+  const blocker = gateBlocker(pr, gateResult);
+  if (blocker) return blocker;
   const strictGateRule = (branchRules || []).find((rule) =>
     rule?.type === "required_status_checks" &&
     rule.parameters?.strict_required_status_checks_policy === true &&
@@ -344,6 +354,11 @@ export async function runAutoMerge({
     }
 
     const gateResult = evaluateGateImpl(current);
+    const blocker = gateBlocker(current.pr, gateResult);
+    if (blocker) {
+      results.push(blocker);
+      continue;
+    }
     const [checks, statuses, branchRules] = await Promise.all([
       client.listCheckRuns(current.pr.headSha),
       client.listCommitStatuses(current.pr.headSha),

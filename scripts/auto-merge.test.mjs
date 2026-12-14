@@ -452,6 +452,17 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(dry[0].dryRun, true);
   assert.equal(calls.length, 0);
 
+  // A rejected gate cannot authorize a merge. Avoid a per-suite scan for
+  // every held PR when a repository-wide event wakes the controller.
+  const [held] = await runAutoMerge({
+    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+    api: { ...api, async listCheckRuns() { assert.fail("must not scan history for an ineligible PR"); } },
+    evaluateGateImpl: () => gateFixture({ eligible: false, reasonCode: "MISSING_JUDGE_ROLE" }),
+    fingerprintImpl,
+  });
+  assert.equal(held.reasonCode, "LIVE_GATE_NOT_PASSING");
+  assert.equal(calls.length, 0);
+
   let mergeabilityRead = false;
   let checkReads = 0;
   const changed = await runAutoMerge({
@@ -518,13 +529,20 @@ console.log("approval-bound automatic merge tests passed");
 
   // The ref response may be internally consistent while omitting an old
   // suite that contains a pending gate. Exercise both real preflight reads.
-  const suiteCheck = { ...pass, check_suite: { id: 1 } };
-  const coverage = (suiteTotals) => {
+  const suiteCheck = { ...pass, check_suite: { id: 1 },
+    url: `https://api.github.com/repos/${repo}/check-runs/${pass.id}` };
+  const coverage = (suiteTotals, bySuite = []) => {
     let read = 0;
     return () => {
       const total = suiteTotals[read++];
       return listHeadChecks("test", "momomojo", "Radulator", HEAD, async (_auth, path) => {
         const { pathname, searchParams } = new URL(path, "https://api.github.com");
+        if (pathname.includes("/check-suites/")) {
+          assert.equal(searchParams.get("filter"), "all");
+          assert.equal(searchParams.get("check_name"), REQUIRED_CONTEXT);
+          const scoped = pathname.endsWith("/1/check-runs") ? bySuite[read - 1] ?? [suiteCheck] : [];
+          return { total_count: scoped.length, check_runs: scoped };
+        }
         if (pathname.endsWith("/check-runs")) return { total_count: 1, check_runs: [suiteCheck] };
         assert.equal(pathname, `/repos/momomojo/Radulator/commits/${HEAD}/check-suites`);
         const offset = (Number(searchParams.get("page")) - 1) * 100;
@@ -539,6 +557,19 @@ console.log("approval-bound automatic merge tests passed");
     await assert.rejects(rerun(coverage(counts)), /suite coverage/);
     assert.equal(calls.length, 0);
   }
+  for (const rows of [
+    [suiteCheck, { ...orphan, check_suite: { id: 1 } }], [], [suiteCheck, suiteCheck],
+    [{ ...suiteCheck, id: 99 }], [{ ...suiteCheck, check_suite: { id: 2 } }],
+    [{ ...suiteCheck, head_sha: BASE }], [{ ...suiteCheck, conclusion: "failure" }],
+    [{ ...suiteCheck, url: `https://api.github.com/repos/${repo}/check-runs/5002` }],
+    [{ ...suiteCheck, html_url: `https://github.com/${repo}/runs/5002` }],
+    [{ ...suiteCheck, status: "in_progress", conclusion: null, completed_at: null }],
+  ]) {
+    for (const bySuite of [[rows], [[suiteCheck], rows]]) {
+      await assert.rejects(rerun(coverage([1, 1], bySuite)), /gate history/i);
+      assert.equal(calls.length, 0);
+    }
+  }
   assert.equal((await rerun(coverage([999, 999]))).merged, true);
   assert.equal(calls.length, 1);
   calls.length = 0;
@@ -546,6 +577,15 @@ console.log("approval-bound automatic merge tests passed");
   // Here the check itself is terminal on the same head. A newer, separately
   // authorized publication can succeed in either list order after a rerun.
   const terminal = { ...orphan, status: "completed", conclusion: "cancelled", completed_at: "2026-08-23T20:09:00Z" };
+  for (const conclusion of [undefined, null, "", "pending", "SUCCESS", "unknown"]) {
+    for (const failAt of [1, 2]) {
+      let read = 0;
+      const malformed = { ...terminal, conclusion };
+      const result = await rerun(async () => ++read === failAt ? [malformed, pass] : [pass, terminal]);
+      assert.equal(result.reasonCode, "GATE_CHECK_ORDER_UNRESOLVED");
+      assert.equal(calls.length, 0, "a newer PASS cannot hide a malformed terminal gate");
+    }
+  }
   let reads = 0;
   const recovered = await rerun(async () => ++reads === 1 ? [pass, terminal] : [terminal, pass]);
   assert.equal(recovered.merged, true);

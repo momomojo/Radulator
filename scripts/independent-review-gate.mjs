@@ -663,7 +663,7 @@ export function checkRunsPath(owner, repo, headSha) {
 // GitHub can omit entire suites from an otherwise complete ref response.
 // Stay below the 1,000-suite ceiling and the same-name retention limit.
 // https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference
-export async function listHeadChecks(token, owner, repo, headSha, request = githubRequest) {
+async function headCheckInventory(token, owner, repo, headSha, request = githubRequest) {
   const rows = await countedPaged(token, checkRunsPath(owner, repo, headSha), "check_runs", request);
   const suites = await countedPaged(token, `/repos/${owner}/${repo}/commits/${headSha}/check-suites`, "check_suites", request);
   if (suites.length >= 1000) throw new Error("Cannot establish check suite coverage at the GitHub limit.");
@@ -691,6 +691,30 @@ export async function listHeadChecks(token, owner, repo, headSha, request = gith
   for (const { latest, total } of counts.values()) {
     if (total < latest) throw new Error("Check suite is missing reported runs.");
   }
+  return { rows, suites };
+}
+
+// The gate checks CI by job ID. Only the merger needs to order previous gate
+// publications. For that decision reconcile both histories, even on the final read.
+export async function listHeadChecks(token, owner, repo, headSha, request = githubRequest) {
+  const { rows, suites } = await headCheckInventory(token, owner, repo, headSha, request);
+  const expected = new Map(rows.filter(row => row.name === REQUIRED_CONTEXT).map(row => [row.id, row]));
+  for (const suite of suites) {
+    const path = `/repos/${owner}/${repo}/check-suites/${suite.id}/check-runs?filter=all&check_name=${encodeURIComponent(REQUIRED_CONTEXT)}`;
+    const history = await countedPaged(token, path, "check_runs", request);
+    if (history.length >= 1000) throw new Error("Cannot establish gate history at the GitHub retention limit.");
+    for (const row of history) {
+      const ref = expected.get(row?.id);
+      if (!ref || row.check_suite?.id !== suite.id || ref.check_suite.id !== suite.id ||
+          !checkIdentity(row, owner, repo, headSha, row.id) || !checkIdentity(ref, owner, repo, headSha, row.id) ||
+          ["status", "conclusion", "completed_at", "external_id"]
+            .some(field => row[field] !== ref[field])) {
+        throw new Error("Gate history differs between the suite and commit.");
+      }
+      expected.delete(row.id);
+    }
+  }
+  if (expected.size) throw new Error("Gate history is missing a commit check in its suite.");
   return rows;
 }
 
@@ -756,11 +780,11 @@ function normalizeFile(file) {
 export async function loadGateState(token, owner, repo, prNumber, config) {
   const prData = await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`);
   const basePr = normalizePr(prData);
-  const [comments, timeline, workflowRuns, checkRuns, files] = await Promise.all([
+  const [comments, timeline, workflowRuns, { rows: checkRuns }, files] = await Promise.all([
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/comments`),
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/timeline`),
     paged(token, `/repos/${owner}/${repo}/actions/workflows/${E2E_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${basePr.headSha}`, "workflow_runs"),
-    listHeadChecks(token, owner, repo, basePr.headSha),
+    headCheckInventory(token, owner, repo, basePr.headSha),
     paged(token, `/repos/${owner}/${repo}/pulls/${prNumber}/files`),
   ]);
   const stateEpoch = deriveStateEpoch(timeline, basePr.createdAt);
