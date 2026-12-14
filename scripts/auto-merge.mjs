@@ -139,9 +139,26 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
 // The old publisher opened a check before evaluation. Cancellation could
 // strand that check forever. Require both a later, independently valid PASS
 // and proof of cancellation for every unfinished check on the same commit.
-async function evaluatePublishedGate(client, input) {
+const LEGACY_PENDING = /^radulator-clinical-gate\/v1\/pending\/([1-9]\d*)\/([1-9]\d*)$/;
+
+async function loadLegacyRuns(client, pr, checks) {
+  const runs = new Map();
+  if (!client.getGateRun) return runs;
+  for (const check of checks) {
+    if (check.name !== REQUIRED_CONTEXT || check.head_sha !== pr.headSha ||
+        check.status !== "in_progress" || check.app?.id !== ACTIONS_APP_ID) continue;
+    const match = LEGACY_PENDING.exec(check.external_id);
+    const id = Number(match?.[1]);
+    if (Number.isSafeInteger(id) && match[2] === String(pr.number) && !runs.has(id)) {
+      runs.set(id, await client.getGateRun(id));
+    }
+  }
+  return runs;
+}
+
+function evaluatePublishedGate(runs, input) {
   const decision = evaluateAutoMerge(input);
-  if (decision.reasonCode !== "GATE_CHECK_UNFINISHED" || !client.getGateRun) return decision;
+  if (decision.reasonCode !== "GATE_CHECK_UNFINISHED" || !runs.size) return decision;
   const { pr, checkRuns, commitStatuses } = input;
   if (pr.repositoryId !== 1027532341 || pr.repositoryFullName !== "momomojo/Radulator") return decision;
   const exact = checkRuns.filter(check => check.name === REQUIRED_CONTEXT && check.head_sha === pr.headSha);
@@ -152,7 +169,7 @@ async function evaluatePublishedGate(client, input) {
   const seen = new Set();
   for (const check of exact) {
     if (check.status === "completed") continue;
-    const match = /^radulator-clinical-gate\/v1\/pending\/([1-9]\d*)\/([1-9]\d*)$/.exec(check.external_id);
+    const match = LEGACY_PENDING.exec(check.external_id);
     const id = Number(match?.[1]);
     if (!Number.isSafeInteger(id) || seen.has(id) || match[2] !== String(pr.number) ||
         check.status !== "in_progress" || check.conclusion !== null || check.completed_at !== null ||
@@ -164,7 +181,7 @@ async function evaluatePublishedGate(client, input) {
     const prior = commitStatuses.filter(s => s.context === expected.context && s.target_url === url);
     if (prior.length !== 1 || prior[0].state !== expected.state || prior[0].description !== expected.description ||
         prior[0].creator?.id !== ACTIONS_BOT_ID || prior[0].creator?.login !== "github-actions[bot]") return decision;
-    const run = await client.getGateRun(id);
+    const run = runs.get(id);
     if (run?.id !== id || run.workflow_id !== 325360961 || run.path !== ".github/workflows/independent-review-gate.yml" ||
         run.repository?.id !== pr.repositoryId || run.repository.full_name !== pr.repositoryFullName ||
         run.run_attempt !== 1 || run.status !== "completed" || run.conclusion !== "cancelled" ||
@@ -263,7 +280,8 @@ export async function runAutoMerge({
       client.listCommitStatuses(current.pr.headSha),
       client.getBranchRules(current.pr.baseRef),
     ]);
-    let decision = await evaluatePublishedGate(client, {
+    const legacyRuns = await loadLegacyRuns(client, current.pr, checks);
+    let decision = evaluatePublishedGate(legacyRuns, {
       pr: current.pr,
       gateResult,
       checkRuns: checks,
@@ -300,8 +318,9 @@ export async function runAutoMerge({
       client.getBranchRules(current.pr.baseRef),
       client.listCheckRuns(current.pr.headSha),
     ]);
-    // Fetch signed comments, the label epoch and CI again after slow live
-    // checks. A queued review event cannot revoke the old status until we exit.
+    // Complete every legacy lookup before the decisive reads. From those
+    // reads through the protected write, all evaluation must be synchronous.
+    const finalLegacyRuns = await loadLegacyRuns(client, current.pr, finalChecks);
     const finalState = await client.loadGateState(prNumber);
     if (fingerprintImpl(finalState) !== currentFingerprint) {
       results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Gate state changed immediately before merge."));
@@ -313,7 +332,7 @@ export async function runAutoMerge({
     const [mergeability, finalStatuses] = await Promise.all([
       client.getMergeability(prNumber), client.listCommitStatuses(finalState.pr.headSha),
     ]);
-    decision = await evaluatePublishedGate(client, {
+    decision = evaluatePublishedGate(finalLegacyRuns, {
       pr: finalState.pr,
       gateResult: finalGate,
       checkRuns: finalChecks,

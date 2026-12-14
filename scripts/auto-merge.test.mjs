@@ -542,6 +542,22 @@ console.log("approval-bound automatic merge tests passed");
     const newer = statusFixture({ state, id: 6002, created_at: "2026-08-23T20:10:02Z" });
     assert.equal((await replay(cancelled, abandoned, pending, [newer])).ok, false, "later revocation wins");
   }
+  let cancellations = 0;
+  const [legacyRace] = await runAutoMerge({
+    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+    evaluateGateImpl: snapshot => snapshot.bothSigned ? gateFixture() : gateFixture({ eligible: false }),
+    fingerprintImpl: snapshot => String(snapshot.bothSigned),
+    api: {
+      ...api, listCheckRuns: async () => [abandoned, checkFixture()],
+      listCommitStatuses: async () => [pending, statusFixture()],
+      getGateRun: async () => { cancellations++; return cancelled; },
+      loadGateState: async () => ({ ...state, bothSigned: cancellations < 2 }),
+    },
+  });
+  assert.equal(cancellations, 2);
+  assert.equal(legacyRace.reasonCode, "CONCURRENT_GATE_STATE_CHANGE",
+    "signature withdrawal during the last canceled-run lookup prevents the merge");
+  assert.equal(calls.length, 1);
   let proofs = 0;
   let approvals = "both";
   const [revoked] = await runAutoMerge({
