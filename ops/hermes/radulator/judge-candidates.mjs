@@ -457,10 +457,6 @@ function candidate(repository, role, state, risk, riskDetails, exact, now) {
   // for a verified chain without the promotion-full-review label, otherwise "full". Other PRs: null.
   // The mode comes from the exact state's review binding, which the attestation signs.
   const promotion = isPromotionPr(state.pr);
-  // The develop reviewer looks up the source-audit receipt in supplementalEvidence.
-  // For verified alignments the same job is required and already bound in exact.ci.
-  const alignmentAudit = risk.alignment && exact.ci.find(row => row.name === "Clinical Source Audits (exact head)");
-  const ci = state.ci;
   return {
     schema: CANDIDATE_SCHEMA,
     candidateId,
@@ -479,10 +475,7 @@ function candidate(repository, role, state, risk, riskDetails, exact, now) {
     riskDetails,
     exactState: exact,
     files: state.files,
-    ci: alignmentAudit ? {
-      ...ci,
-      supplementalEvidence: [...ci.supplementalEvidence.filter(row => row.name !== alignmentAudit.name), alignmentAudit],
-    } : ci,
+    ci: state.ci,
     reviewMode: promotion ? exact.review.mode : null,
     promotionChain: promotion ? state.promotionChain ?? null : null,
   };
@@ -523,7 +516,6 @@ export async function collectCandidates({
     const state = await api.loadGateState(pr.number);
     if (!state.ci?.ok || !completeFileList(state.pr, state.files)) continue;
     const sourceFiles = state.files;
-    let reviewFiles = sourceFiles;
     assertUniqueChangedFiles(sourceFiles, `PR #${state.pr.number} changed-file`);
     const hydration = sourceFiles.map((file) => needsHydration(file));
     const sourceIdentityKeys = sourceFiles.map(fileIdentityKey);
@@ -531,31 +523,27 @@ export async function collectCandidates({
       if (typeof api.hydrateReviewEvidence !== "function") {
         throw new Error(`Incomplete or malformed patches for PR #${state.pr.number} require exact Git object evidence.`);
       }
-      reviewFiles = await api.hydrateReviewEvidence(state.pr, sourceFiles);
-      assertUniqueChangedFiles(reviewFiles, `PR #${state.pr.number} hydrated changed-file`);
-      if (!sameFileIdentities(sourceIdentityKeys, reviewFiles)) {
+      state.files = await api.hydrateReviewEvidence(state.pr, sourceFiles);
+      assertUniqueChangedFiles(state.files, `PR #${state.pr.number} hydrated changed-file`);
+      if (!sameFileIdentities(sourceIdentityKeys, state.files)) {
         throw new Error(`Exact hydration changed the changed-file identity for PR #${state.pr.number}.`);
       }
-      if (!completeFileList(state.pr, reviewFiles)) {
+      if (!completeFileList(state.pr, state.files)) {
         throw new Error(`Exact hydration returned an incomplete file list for PR #${state.pr.number}.`);
       }
-      reviewFiles.forEach((file, index) => {
+      state.files.forEach((file, index) => {
         if (hydration[index] && (file.patch !== null || file.reviewEvidence === undefined)) {
           throw new Error(`Exact hydration returned incomplete evidence for ${file.filename}.`);
         }
       });
     }
-    completeReviewEvidence(reviewFiles, state.pr.headSha, state.pr.baseSha);
-    // Hash the original API response exactly as the signer and gate do.
-    // Hydration supplies missing source to reviewers without mutating that response.
-    const policy = validateCiPolicy(state);
-    if (!policy.ok) continue;
-    const { risk } = policy;
-    const { details: riskDetails } = analyzeRisk(sourceFiles, state.pr);
+    completeReviewEvidence(state.files, state.pr.headSha, state.pr.baseSha);
+    if (!validateCiPolicy(state).ok) continue;
+    const { risk, details: riskDetails } = analyzeRisk(state.files, state.pr);
     const exact = exactState(state, risk, { batchReview: promotionBatchReview });
     const existing = newestByRole(state, publicKeys, exact);
     if (shouldReview(role, risk, existing)) {
-      candidates.push(candidate(repository, role, { ...state, files: reviewFiles }, risk, riskDetails, exact, now));
+      candidates.push(candidate(repository, role, state, risk, riskDetails, exact, now));
     }
   }
   const developHead = candidates.length > 1 ? await currentDevelopHead(api) : null;

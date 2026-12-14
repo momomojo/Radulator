@@ -9,10 +9,6 @@ on:
         description: Re-evaluate one pull request after a missed event
         required: true
         type: number
-      alignment_guard:
-        description: Owner-only protected branch recovery receipt (leave empty for ordinary PRs)
-        required: false
-        type: string
   pull_request_target:
     branches: [develop, main]
     types: [opened, reopened, closed, synchronize, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
@@ -50,8 +46,6 @@ jobs:
       actions: read
     env:
       GITHUB_TOKEN: ${{ github.token }}
-      RADULATOR_ALIGNMENT_GUARD: ${{ github.event.inputs.alignment_guard }}
-      RADULATOR_AUTO_MERGE_ENABLED: ${{ vars.RADULATOR_AUTO_MERGE_ENABLED }}
       RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
       RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
       RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
@@ -79,26 +73,3 @@ jobs:
       statuses: read
       actions: read
     uses: ./.github/workflows/auto-merge.yml
-
-  close-recovery:
-    needs: [evaluate, reconcile-merge]
-    if: >-
-      always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      github.actor_id == '35302851' && github.triggering_actor == 'momomojo' && inputs.alignment_guard != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions:
-      contents: read
-      pull-requests: read
-      statuses: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Withdraw unmerged recovery authorization before releasing the review queue
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ inputs.pr_number }}
-          RADULATOR_ALIGNMENT_GUARD: ${{ inputs.alignment_guard }}
-        run: node scripts/independent-review-gate.mjs --close-recovery

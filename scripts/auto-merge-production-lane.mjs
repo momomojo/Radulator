@@ -12,23 +12,6 @@ import {
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const RELEASE_MARKER_SCHEMA = "radulator-release/v1";
 const PRODUCTION_BASE_URL = "https://radulator.com";
-const alignmentProofs = new WeakSet();
-const ACTIVE_WORKFLOW_STATUSES = ["requested", "waiting", "pending", "queued", "in_progress"];
-export const ENFORCEMENT_CONTEXT = "Radulator Clinical Release Authorization";
-export const PUBLISHER_APP_ID = 15368;
-
-export function requiresStrictAuthorization(rules, appId) {
-  return appId === PUBLISHER_APP_ID && Array.isArray(rules) && rules.some(rule =>
-    rule?.type === "required_status_checks" &&
-    rule.parameters?.strict_required_status_checks_policy === true &&
-    Array.isArray(rule.parameters.required_status_checks) &&
-    rule.parameters.required_status_checks.some(check =>
-      check?.context === ENFORCEMENT_CONTEXT && check.integration_id === appId));
-}
-
-export function isDevelopAlignment(pr) {
-  return pr?.baseRef === "develop" && /^release\/align-develop-[0-9a-f]{40}$/.test(pr.headRef || "");
-}
 
 function blocked(reasonCode, summary) {
   return { ok: false, reasonCode, summary };
@@ -52,20 +35,15 @@ function identicalProtectedTrees(mainRef, developRef, mainCommit, developCommit)
     SHA_PATTERN.test(mainCommit.tree?.sha || "") && mainCommit.tree.sha === developCommit.tree?.sha;
 }
 
-function verifiedAttempt(jobs, run) {
-  if (!Array.isArray(jobs) || jobs.some(job => job.run_id !== run.id ||
-      job.run_attempt !== run.run_attempt || job.head_sha !== run.head_sha)) return false;
-  const succeeded = (name, verify) => {
-    const matches = jobs.filter(job => job.name === name);
-    return matches.length === 1 && matches[0].status === "completed" &&
-      matches[0].conclusion === "success" && verify(matches);
-  };
-  return succeeded("authorize", deploymentAuthorizationSucceeded) && succeeded("deploy", liveSmokePassed);
+function verifiedJob(jobs, name, verify) {
+  const matches = jobs.filter(job => job.name === name);
+  return matches.length === 1 && matches[0].status === "completed" &&
+    matches[0].conclusion === "success" && verify(matches);
 }
 
 // Run creation order cannot identify the current Pages artifact. An older
 // run can finish republishing this same SHA and then fail its smoke check.
-export function servingAttemptMatches(marker, sha, runId, attempt) {
+function servingAttemptMatches(marker, sha, runId, attempt) {
   return marker?.ok === true && marker.status === 200 && marker.data?.schema === "radulator-pages/v1" &&
     marker.data.sha === sha && marker.data.runId === runId && marker.data.attempt === attempt;
 }
@@ -79,8 +57,6 @@ export function evaluateProductionSingleFlight({
   developCommit,
   deployWorkflow,
   deployRun,
-  latestDeploy,
-  deploymentIdle,
   deployJobs,
   marker,
   serving,
@@ -121,28 +97,22 @@ export function evaluateProductionSingleFlight({
   if (deployRun.status !== "completed") {
     return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_COMPLETE", "The newest exact-main deployment attempt is not complete.");
   }
-  const alignment = isDevelopAlignment(pr);
-  if (alignment && (mainRef.ref !== "refs/heads/main" || developRef.ref !== "refs/heads/develop" ||
-      mainRef.object.type !== "commit" || developRef.object.type !== "commit")) {
-    return blocked("PRODUCTION_REF_MALFORMED", "Alignment requires the two protected commit references.");
+  if (deployRun.conclusion !== "success" || !Number.isSafeInteger(deployRun.id) || deployRun.id < 1 ||
+      !Number.isSafeInteger(deployRun.run_attempt) || deployRun.run_attempt < 1) {
+    return blocked("MAIN_DEPLOYMENT_UNVERIFIED", "The exact production run and attempt must be successful.");
   }
-  if (alignment && (deployRun.conclusion !== "success" || deploymentIdle !== true || latestDeploy?.id !== deployRun.id || !Number.isSafeInteger(deployRun.run_attempt) ||
-      deployRun.run_attempt < 1 || latestDeploy.run_attempt !== deployRun.run_attempt ||
-      !isTrustedDeploymentRun(latestDeploy, deployWorkflow.id) || deploymentSourceRef(latestDeploy) !== mainSha ||
-      latestDeploy.status !== "completed" || latestDeploy.conclusion !== "success")) {
-    return blocked("MAIN_DEPLOYMENT_SUPERSEDED", "The most recent production deployment must serve this protected main.");
-  }
-  if (alignment && !verifiedAttempt(deployJobs, deployRun)) {
+  if (!Array.isArray(deployJobs) || deployJobs.some(job => job.run_id !== deployRun.id ||
+      job.run_attempt !== deployRun.run_attempt || job.head_sha !== mainSha)) {
     return blocked("DEPLOYMENT_ATTEMPT_MISMATCH", "Deployment jobs must bind the reviewed main, run and attempt.");
   }
-  if (alignment && !servingAttemptMatches(serving, mainSha, deployRun.id, deployRun.run_attempt)) {
-    return blocked("SERVING_ATTEMPT_MISMATCH", "The live Pages artifact must identify the same authorized deployment attempt.");
-  }
-  if (!deploymentAuthorizationSucceeded(deployJobs)) {
+  if (!verifiedJob(deployJobs, "authorize", deploymentAuthorizationSucceeded)) {
     return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_AUTHORIZED", "The newest exact-main deployment lacks successful authorization.");
   }
-  if (!liveSmokePassed(deployJobs)) {
+  if (!verifiedJob(deployJobs, "deploy", liveSmokePassed)) {
     return blocked("CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING", "The newest exact-main deployment lacks successful Pages and live smoke proof.");
+  }
+  if (!servingAttemptMatches(serving, mainSha, deployRun.id, deployRun.run_attempt)) {
+    return blocked("SERVING_ATTEMPT_MISMATCH", "The live artifact must identify the same authorized deployment attempt.");
   }
   if (
     marker?.ok !== true || marker.status !== 200 ||
@@ -175,11 +145,11 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
       comparison: null, deployRun: null, deployJobs: [], marker: null,
     };
   }
-  const alignment = isDevelopAlignment(pr);
-  const [comparison, deployRuns, marker] = await Promise.all([
+  const [comparison, deployRuns, marker, serving] = await Promise.all([
     api.compare(developSha, mainSha),
     api.listDeployRuns(mainSha),
     api.getReleaseMarker(mainSha),
+    api.getReleaseMarker("deployment"),
   ]);
   const trustedRuns = (deployRuns || []).filter((run) =>
     isTrustedDeploymentRun(run, deployWorkflow?.id) &&
@@ -187,14 +157,11 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
   const deployRun = trustedRuns[0] || null;
   const compareTrees = needsTreeComparison(comparison) && !pr.labels?.includes("release-remediation");
   const [deployJobs, mainCommit, developCommit] = await Promise.all([
-    deployRun && (!alignment || Number.isSafeInteger(deployRun.run_attempt) && deployRun.run_attempt > 0)
-      ? api.getRunJobs(deployRun.id, alignment ? deployRun.run_attempt : undefined) : [],
+    Number.isSafeInteger(deployRun?.run_attempt) && deployRun.run_attempt > 0
+      ? api.getRunJobs(deployRun.id, deployRun.run_attempt) : [],
     compareTrees ? api.getCommit(mainSha) : null,
     compareTrees ? api.getCommit(developSha) : null,
   ]);
-  const [latestDeploy, deploymentIdle, serving] = alignment ? await Promise.all([
-    api.getLatestDeployment(), api.noActiveDeployments(), api.getReleaseMarker("deployment"),
-  ]) : [];
   return {
     pr,
     mainRef,
@@ -204,95 +171,24 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     developCommit,
     deployWorkflow,
     deployRun,
-    latestDeploy,
-    deploymentIdle,
     deployJobs,
     marker,
     serving,
   };
 }
 
-export async function loadDevelopAlignment(api, pr) {
-  if (!isDevelopAlignment(pr) || pr.repositoryFullName !== "momomojo/Radulator" ||
-      pr.repositoryFullName !== pr.headRepoFullName) return null;
-  const evidence = await loadProductionSingleFlightEvidence(api, pr);
-  const lane = evaluateProductionSingleFlight(evidence);
-  const { comparison } = evidence;
-  if (!lane.ok || !Number.isSafeInteger(lane.deployRunId) || lane.deployRunId <= 0 ||
-      comparison?.status !== "ahead" || comparison.behind_by !== 0 || !Number.isSafeInteger(comparison.ahead_by) ||
-      comparison.ahead_by < 1 || comparison.merge_base_commit?.sha !== pr.baseSha ||
-      pr.headRef !== `release/align-develop-${lane.mainSha}` || pr.headSha === lane.mainSha) return null;
-  const [topic, production] = await Promise.all([api.getCommit(pr.headSha), api.getCommit(lane.mainSha)]);
-  // There must be no intervening commit that could advance develop while
-  // remaining an ancestor of the reviewed head. Strict up-to-date protection
-  // then rejects a changed base at GitHub's write boundary.
-  if (topic?.sha !== pr.headSha || topic.parents?.length !== 1 || topic.parents[0]?.sha !== pr.baseSha ||
-      production?.sha !== lane.mainSha || !SHA_PATTERN.test(production.tree?.sha || "") ||
-      topic.tree?.sha !== production.tree.sha) return null;
-  const proof = Object.freeze({
-    repository: pr.repositoryFullName, pr: pr.number, head: pr.headSha, base: pr.baseSha,
-    main: lane.mainSha, tree: production.tree.sha, deploymentRun: lane.deployRunId, deploymentAttempt: evidence.deployRun.run_attempt,
-  });
-  alignmentProofs.add(proof);
-  return proof;
-}
-
-export function alignmentMatches(pr, proof) {
-  return alignmentProofs.has(proof) && isDevelopAlignment(pr) &&
-    proof.repository === pr.repositoryFullName && proof.repository === pr.headRepoFullName &&
-    proof.pr === pr.number && proof.base === pr.baseSha && proof.head === pr.headSha &&
-    pr.headRef === `release/align-develop-${proof.main}`;
-}
-
-// Only the owner may dispatch a recovery after inspecting the two complete
-// no-bypass rulesets. GitHub hides bypass_actors from read-only clients.
-// Pin both server-side revisions so a subsequent edit invalidates the receipt.
-export async function alignmentGuarded(api, env, proof) {
-  if (env.RADULATOR_AUTO_MERGE_ENABLED !== "true" ||
-      env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REF !== "refs/heads/main" ||
-      env.GITHUB_REPOSITORY !== "momomojo/Radulator" || env.GITHUB_ACTOR_ID !== "35302851" ||
-      env.GITHUB_TRIGGERING_ACTOR !== "momomojo" || env.GITHUB_RUN_ATTEMPT !== "1" ||
-      env.PR_NUMBER !== String(proof.pr)) return false;
-  const parts = (env.RADULATOR_ALIGNMENT_GUARD || "").split(":");
-  if (parts.length !== 5 || parts[0] !== proof.head || !parts.slice(1).every(x => /^[1-9]\d*$/.test(x))) return false;
-  const protectedBy = async (branch, id, version, types) => {
-    const rule = await api.getRuleset(id);
-    const refs = rule?.conditions?.ref_name;
-    return rule?.id === Number(id) && rule.source_type === "Repository" && rule.source === proof.repository &&
-      rule.target === "branch" && rule.enforcement === "active" && Date.parse(rule.updated_at) === Number(version) &&
-      refs?.include?.length === 1 && refs.include[0] === "refs/heads/" + branch && refs.exclude?.length === 0 &&
-      (!Object.hasOwn(rule, "bypass_actors") || (Array.isArray(rule.bypass_actors) && rule.bypass_actors.length === 0)) &&
-      rule.current_user_can_bypass === "never" && Array.isArray(rule.rules) &&
-      types.every(type => rule.rules.some(row => row?.type === type)) &&
-      // It must be this pinned revision, even if another effective rule is strict.
-      (branch !== "develop" || requiresStrictAuthorization(rule.rules, PUBLISHER_APP_ID));
-  };
-  const [main, develop] = await Promise.all([
-    protectedBy("main", parts[1], parts[2], ["update", "deletion"]),
-    protectedBy("develop", parts[3], parts[4], ["pull_request", "non_fast_forward", "deletion"]),
-  ]);
-  return main && develop;
-}
-
 export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch) {
   return {
-    getRuleset: id => request(`/repos/${owner}/${repo}/rulesets/${id}`),
     getCommit: (sha) => request(`/repos/${owner}/${repo}/git/commits/${sha}`),
     getRef: (branch) => request(`/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`),
     compare: (baseSha, headSha) => request(`/repos/${owner}/${repo}/compare/${baseSha}...${headSha}`),
     getDeployWorkflow: () => request(`/repos/${owner}/${repo}/actions/workflows/deploy.yml`),
-    getLatestDeployment: async () => (await request(`/repos/${owner}/${repo}/actions/workflows/deploy.yml/runs?per_page=1`)).workflow_runs?.[0],
-    noActiveDeployments: async () => {
-      const lists = await Promise.all(ACTIVE_WORKFLOW_STATUSES.map(status =>
-        request(`/repos/${owner}/${repo}/actions/workflows/deploy.yml/runs?status=${status}&per_page=1`)));
-      return lists.every(list => list?.total_count === 0 && Array.isArray(list.workflow_runs) && list.workflow_runs.length === 0);
-    },
     listDeployRuns: (headSha) => paged(
       `/repos/${owner}/${repo}/actions/workflows/deploy.yml/runs?head_sha=${headSha}`,
       "workflow_runs",
     ),
     getRunJobs: (runId, attempt) => paged(
-      `/repos/${owner}/${repo}/actions/runs/${runId}${attempt === undefined ? "" : `/attempts/${attempt}`}/jobs`, "jobs"),
+      `/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs`, "jobs"),
     getReleaseMarker: async (name) => {
       try {
         const url = new URL(`/releases/${name}.json`, PRODUCTION_BASE_URL);

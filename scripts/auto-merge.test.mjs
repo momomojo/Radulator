@@ -8,7 +8,7 @@ import {
   readGateChecks,
   runAutoMerge,
 } from "./auto-merge.mjs";
-import { closeRecovery, relevantLabelsDigest, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
+import { relevantLabelsDigest, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -23,6 +23,7 @@ function prFixture(overrides = {}) {
   return {
     number: 123,
     title: "Reviewed change",
+    updatedAt: "2026-08-23T20:00:00Z",
     body: "",
     repositoryId: 1027532341,
     repositoryFullName: "momomojo/Radulator",
@@ -42,7 +43,7 @@ function prFixture(overrides = {}) {
 function currentPr(pr, overrides = {}) {
   const repo = { id: pr.repositoryId, full_name: pr.repositoryFullName };
   return {
-    number: pr.number, state: pr.state, draft: pr.draft, title: pr.title, body: pr.body, labels: [{ name: "ready-for-gate" }],
+    number: pr.number, updated_at: pr.updatedAt, state: pr.state, draft: pr.draft, title: pr.title, body: pr.body, labels: [{ name: "ready-for-gate" }],
     mergeable: true, mergeable_state: "clean", head: { ref: pr.headRef, sha: pr.headSha, repo },
     base: { ref: pr.baseRef, sha: pr.baseSha, repo },
     ...overrides,
@@ -124,7 +125,7 @@ function productionLaneFixture(overrides = {}) {
       state: "active",
     },
     deployRun: {
-      id: 8001,
+      id: 8001, run_attempt: 1,
       workflow_id: DEPLOY_WORKFLOW_ID,
       path: ".github/workflows/deploy.yml",
       event: "push",
@@ -133,13 +134,14 @@ function productionLaneFixture(overrides = {}) {
       status: "completed",
       conclusion: "success",
     },
-    deployJobs: [{
-      steps: [
-        { name: "Authorize immutable deployment source", conclusion: "success" },
+    deployJobs: [
+      { name: "authorize", steps: [{ name: "Authorize immutable deployment source", conclusion: "success" }] },
+      { name: "deploy", steps: [
         { name: "Deploy to GitHub Pages", conclusion: "success" },
         { name: "Verify deployed site", conclusion: "success" },
-      ],
-    }],
+      ] },
+    ].map(job => ({ ...job, run_id: 8001, run_attempt: 1, head_sha: MAIN, status: "completed", conclusion: "success" })),
+    serving: { ok: true, status: 200, data: { schema: "radulator-pages/v1", sha: MAIN, runId: 8001, attempt: 1 } },
     marker: {
       ok: true,
       status: 200,
@@ -198,8 +200,8 @@ function productionLaneApi(overrides = {}) {
     },
     async getDeployWorkflow() { return lane.deployWorkflow; },
     async listDeployRuns() { return [lane.deployRun]; },
-    async getReleaseMarker() { return lane.marker; },
-    async getRunJobs() { return lane.deployJobs; },
+    async getReleaseMarker(name) { return name === "deployment" ? lane.serving : lane.marker; },
+    async getRunJobs(id, attempt) { assert.equal(id, 8001); assert.equal(attempt, 1); return lane.deployJobs; },
   };
   const sameTree = await loadProductionSingleFlightEvidence(api, lane.pr);
   const remediation = await loadProductionSingleFlightEvidence({
@@ -234,8 +236,15 @@ function productionLaneApi(overrides = {}) {
   assert.equal(result({ deployRun: null }), "CURRENT_MAIN_DEPLOYMENT_MISSING");
   assert.equal(result({ pr: prFixture({ baseSha: MAIN }) }), "DEVELOP_BASE_DRIFT");
 
+  // A previous run can finish republishing the same SHA and fail smoke.
+  // Creation ordering still reports the other run and all its successful jobs.
+  for (const change of [{ runId: 8000, attempt: 2 }, { attempt: 2 }, { sha: BASE }]) {
+    assert.equal(result({ serving: { ...lane.serving, data: { ...lane.serving.data, ...change } } }), "SERVING_ATTEMPT_MISMATCH");
+  }
+  assert.equal(result({ serving: null }), "SERVING_ATTEMPT_MISMATCH");
+  assert.equal(result({ deployJobs: lane.deployJobs.map(job => ({ ...job, run_attempt: 2 })) }), "DEPLOYMENT_ATTEMPT_MISMATCH");
+  assert.equal(result({ deployJobs: [...lane.deployJobs, lane.deployJobs[1]] }), "CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING");
   const open = evaluateProductionSingleFlight(productionLaneFixture());
-  assert.equal(evaluateAutoMerge(decisionFixture({ gateResult: { risk: { alignment: { tree } } } })).payload.merge_method, "merge");
   assert.deepEqual(open, {
     ok: true,
     reasonCode: "PRODUCTION_LANE_OPEN",
@@ -271,11 +280,9 @@ function productionLaneApi(overrides = {}) {
     },
   })).reasonCode, "CURRENT_MAIN_DEPLOYMENT_NOT_COMPLETE");
   assert.equal(evaluateProductionSingleFlight(productionLaneFixture({
-    deployJobs: [{ steps: [
-      { name: "Authorize immutable deployment source", conclusion: "success" },
-      { name: "Deploy to GitHub Pages", conclusion: "success" },
-      { name: "Verify deployed site", conclusion: "failure" },
-    ] }],
+    deployJobs: productionLaneFixture().deployJobs.map(job => ({
+      ...job, steps: job.steps.map(step => step.name === "Verify deployed site" ? { ...step, conclusion: "failure" } : step),
+    })),
   })).reasonCode, "CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING");
   assert.equal(evaluateProductionSingleFlight(productionLaneFixture({
     marker: {
@@ -496,16 +503,26 @@ console.log("approval-bound automatic merge tests passed");
   assert.ok(statusHeadShas.length >= 3);
   assert.ok(statusHeadShas.every((headSha) => headSha === HEAD), "every status query must be scoped to the exact current head");
 
-  const tree = "f".repeat(40);
-  const mergeSha = "e".repeat(40);
   const repo = { id: 1027532341, full_name: "momomojo/Radulator" };
-  const alignedPr = {
-    ...state.pr, headRef: `release/align-develop-${MAIN}`, repositoryId: repo.id, repositoryFullName: repo.full_name,
-    labelsDigest: relevantLabelsDigest(["ready-for-gate"]).sha256, title: "Align develop", body: "",
-  };
-  const latest = currentPr(alignedPr);
+  let proofs = 0;
+  let approvals = "both";
+  const [revoked] = await runAutoMerge({
+    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+    evaluateGateImpl: snapshot => snapshot.approvals === "both" ? gateFixture() :
+      gateFixture({ eligible: false, reasonCode: "MISSING_JUDGE_ROLE" }),
+    fingerprintImpl: snapshot => snapshot.approvals,
+    api: {
+      ...api, loadGateState: async () => ({ ...state, approvals }),
+      loadProductionSingleFlightEvidence: async () => {
+        if (++proofs === 2) approvals = "withdrawn";
+        return productionLaneFixture();
+      },
+    },
+  });
+  assert.equal(revoked.reasonCode, "CONCURRENT_GATE_STATE_CHANGE", "withdrawal during live checks prevents merge");
+  assert.equal(calls.length, 1, "no second protected write on a stale approval");
   for (const changed of [
-    { draft: true }, { body: "New scope" }, { labels: [{ name: "gate-hold" }] },
+    { updated_at: "2026-08-23T20:03:00Z" }, { draft: true }, { body: "New scope" }, { labels: [{ name: "gate-hold" }] },
     { base: { ref: "main", sha: BASE, repo } },
   ]) {
     const [result] = await runAutoMerge({
@@ -515,137 +532,7 @@ console.log("approval-bound automatic merge tests passed");
     assert.equal(result.reasonCode, "CONCURRENT_GATE_STATE_CHANGE");
   }
   assert.equal(calls.length, 1, "late changes must prevent ordinary merges too");
-  const deployRun = { ...productionLaneFixture().deployRun, run_attempt: 1 };
-  const receipt = { sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }] };
-  const alignment = { repository: repo.full_name, pr: alignedPr.number, head: HEAD, main: MAIN, tree,
-    deploymentRun: deployRun.id, deploymentAttempt: 1 };
-  const owner = {
-    GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY: repo.full_name,
-    GITHUB_ACTOR_ID: "35302851", GITHUB_TRIGGERING_ACTOR: "momomojo", GITHUB_RUN_ATTEMPT: "1", PR_NUMBER: "123",
-    RADULATOR_ALIGNMENT_GUARD: HEAD + ":11:1796083200000:22:1796083200000",
-  };
-  const guard = id => ({
-    id: Number(id), updated_at: new Date(1796083200000).toISOString(), source_type: "Repository", source: repo.full_name,
-    target: "branch", enforcement: "active", bypass_actors: [], current_user_can_bypass: "never",
-    conditions: { ref_name: { include: [id === "11" ? "refs/heads/main" : "refs/heads/develop"], exclude: [] } },
-    rules: id === "11" ? [{ type: "update" }, { type: "deletion" }] : [
-      { type: "pull_request" }, { type: "non_fast_forward" }, { type: "deletion" },
-      ...decisionFixture().branchRules,
-    ],
-  });
-  const runAlignment = (overrides = {}, environment = {}) => runAutoMerge({
-    env: { ...owner, RADULATOR_AUTO_MERGE_ENABLED: "true", ...environment }, fingerprintImpl,
-    evaluateGateImpl: () => gateFixture({ risk: { alignment } }),
-    api: {
-      ...api, loadGateState: async () => ({ ...state, pr: alignedPr }),
-      getRef: async name => ({ ref: "refs/heads/" + name, object: { type: "commit", sha: name === "main" ? MAIN : BASE } }),
-      getLatestDeployment: async () => deployRun,
-      getReleaseMarker: async name => {
-        assert.equal(name, "deployment");
-        return { ok: true, status: 200, data: { schema: "radulator-pages/v1", sha: MAIN, runId: deployRun.id, attempt: 1 } };
-      },
-      getRuleset: async id => guard(id),
-      noActiveDeployments: async () => true,
-      getMergeability: async () => latest,
-      getCommit: async () => receipt, ...overrides,
-    },
-  });
-  const [aligned] = await runAlignment();
-  assert.equal(aligned.merged, true);
-  assert.equal(aligned.deploymentDispatched, false);
-  assert.equal(calls.at(-1).payload.merge_method, "merge");
-  const priorMerges = calls.length;
-  const pending = [];
-  const withdraw = pr => closeRecovery({ ...owner, GITHUB_RUN_ID: "88" }, async () => pr,
-    async (head, payload) => pending.push([head, payload.state]));
-  await withdraw({ ...latest, merged: true });
-  assert.equal(pending.length, 0);
-  await withdraw(latest);
-  await withdraw({ ...latest, head: { sha: MAIN } });
-  assert.deepEqual(pending, [[HEAD, "pending"], [HEAD, "pending"]]);
-  for (const drift of [
-    { GITHUB_EVENT_NAME: "issue_comment" }, { GITHUB_REF: "refs/heads/develop" }, { GITHUB_ACTOR_ID: "1" },
-    { GITHUB_TRIGGERING_ACTOR: "other" }, { PR_NUMBER: "456" }, { GITHUB_RUN_ATTEMPT: "2" },
-    { RADULATOR_ALIGNMENT_GUARD: "" }, { RADULATOR_ALIGNMENT_GUARD: owner.RADULATOR_ALIGNMENT_GUARD.replace(HEAD, BASE) },
-  ]) assert.equal((await runAlignment({}, drift))[0].reasonCode, "ALIGNMENT_NOT_GUARDED");
-  for (const change of [
-    { updated_at: new Date(1796083200001).toISOString() }, { enforcement: "disabled" }, { bypass_actors: [{}] },
-    { current_user_can_bypass: "always" }, { source: "fork/Radulator" }, { conditions: {} },
-  ]) assert.equal((await runAlignment({ getRuleset: async id => ({ ...guard(id), ...change }) }))[0].reasonCode,
-    "ALIGNMENT_NOT_GUARDED");
-  // The ordinary effective rules still report strict checks. They cannot
-  // substitute for the exact no-bypass rule the owner pinned for develop.
-  for (const missing of ["update", "deletion", "non_fast_forward", "pull_request", "required_status_checks"]) {
-    const [result] = await runAlignment({ getRuleset: async id => {
-      const rule = guard(id);
-      rule.rules = rule.rules.filter(row => row.type !== missing);
-      return rule;
-    } });
-    assert.equal(result.reasonCode, "ALIGNMENT_NOT_GUARDED");
-  }
-  for (const mutate of [
-    rule => { delete rule.current_user_can_bypass; },
-    rule => { rule.current_user_can_bypass = "pull_requests_only"; },
-    rule => { rule.bypass_actors = [{ actor_type: "Integration", actor_id: ACTIONS_APP_ID }]; },
-    (_, params) => { params.strict_required_status_checks_policy = false; },
-    (_, params) => { delete params.strict_required_status_checks_policy; },
-    (_, params) => { params.required_status_checks = []; },
-    (_, params) => { params.required_status_checks[0].context = "Smoke Tests"; },
-    (_, params) => { params.required_status_checks[0].integration_id = 123; },
-    (_, params) => { delete params.required_status_checks[0].integration_id; },
-  ]) {
-    const [result] = await runAlignment({ getRuleset: async id => {
-      const rule = guard(id);
-      if (id === "22") mutate(rule, rule.rules.at(-1).parameters);
-      return rule;
-    } });
-    assert.equal(result.reasonCode, "ALIGNMENT_NOT_GUARDED");
-    assert.equal(calls.length, priorMerges, "no merge request without pinned strict protection");
-  }
-  let protectedWrites = 0;
-  await assert.rejects(runAlignment({ merge: async () => {
-    // Simulate GitHub's strict check during the actual write, after all GETs.
-    throw Object.assign(new Error("Branch is no longer up to date"), { status: 405 });
-  }, updateBranch: async () => { protectedWrites++; } }), /up to date/);
-  assert.equal(protectedWrites, 0, "alignment must never refresh or retry a refused protected merge");
-  for (const change of ["new check", "status revoked"]) {
-    let reads = 0;
-    let revoked = false;
-    const [result] = await runAlignment({
-      async listCheckRuns() {
-        const checks = [checkFixture()];
-        if (++reads === 2) {
-          await Promise.resolve();
-          if (change === "new check") checks.push(checkFixture({ id: 5002, status: "queued", completed_at: null }));
-          else revoked = true;
-        }
-        return checks;
-      },
-      async listCommitStatuses() { return [statusFixture({ state: revoked ? "failure" : "success" })]; },
-    });
-    assert.equal(result.ok, false, change);
-  }
-  for (const change of [
-    { mergeable_state: "behind" }, { base: { ...latest.base, sha: MAIN } }, { base: { ...latest.base, ref: "main" } },
-    { draft: true }, { state: "closed" }, { body: "Changed scope" }, { head: { ...latest.head, ref: "unrelated" } },
-    { head: { ...latest.head, repo: { ...repo, id: 200 } } }, { labels: [] },
-    { labels: [...latest.labels, { name: "gate-hold" }] },
-  ]) {
-    const [result] = await runAlignment({ getMergeability: async () => ({ ...latest, ...change }) });
-    assert.equal(result.reasonCode, "ALIGNMENT_BASE_DRIFT", JSON.stringify(change));
-  }
-  for (const drift of [
-    { getRef: async () => ({ object: { sha: HEAD } }) },
-    { getLatestDeployment: async () => ({ ...deployRun, run_attempt: 2 }) },
-    { getReleaseMarker: async () => null },
-    { getReleaseMarker: async () => ({ ok: true, status: 200, data: {
-      schema: "radulator-pages/v1", sha: MAIN, runId: deployRun.id - 1, attempt: 2,
-    } }) },
-    { noActiveDeployments: async () => false },
-  ]) assert.equal((await runAlignment(drift))[0].reasonCode, "ALIGNMENT_BASE_DRIFT");
-  assert.equal(calls.length, priorMerges, "a late hold or stale production proof must stop before merge");
-  await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, parents: [{ sha: BASE }] }) }), /exact parents/);
-  await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, tree: { sha: BASE } }) }), /deployed tree/);
+
 }
 
 {

@@ -76,14 +76,8 @@ assert.equal(gate.concurrency.group, "radulator-clinical-gate");
 assert.equal(gate.jobs.evaluate.concurrency, undefined, "ordinary evaluation must never acquire Pages");
 assert.equal(deploy.concurrency.group, "pages");
 assert.deepEqual(merge.concurrency, deploy.concurrency, "fresh preflight and the protected write share the Pages lock");
-assert.equal(gate.on.workflow_dispatch.inputs.alignment_guard.required, false);
-assert.equal(gate.jobs.evaluate.env.RADULATOR_ALIGNMENT_GUARD, "${{ github.event.inputs.alignment_guard }}");
-assert.equal(merge.jobs.merge.env.RADULATOR_ALIGNMENT_GUARD, gate.jobs.evaluate.env.RADULATOR_ALIGNMENT_GUARD);
-const cleanup = gate.jobs["close-recovery"];
-assert.deepEqual(cleanup.needs, ["evaluate", "reconcile-merge"]);
-assert.match(cleanup.if, /^always\(\)/);
-assert.equal(cleanup.permissions.statuses, "write");
-assert.equal(cleanup.permissions.contents, "read");
+assert.deepEqual(Object.keys(gate.on.workflow_dispatch.inputs), ["pr_number"]);
+assert.deepEqual(Object.keys(gate.jobs), ["evaluate", "reconcile-merge"]);
 assert.notEqual(gate.concurrency.group, merge.concurrency.group);
 assert.deepEqual(gate.on.workflow_dispatch.inputs.pr_number, {
   description: "Re-evaluate one pull request after a missed event",

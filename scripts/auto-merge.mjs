@@ -2,7 +2,7 @@
 import { fileURLToPath } from "node:url";
 
 import {
-  checkRunsPath,
+  readCommitChecks,
   countedPaged,
   configuredPublicKeys,
   ENFORCEMENT_CONTEXT,
@@ -16,17 +16,24 @@ import {
   REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 import {
-  alignmentGuarded,
   evaluateProductionSingleFlight,
   loadProductionSingleFlightEvidence,
   productionLaneApi,
-  requiresStrictAuthorization,
-  servingAttemptMatches,
 } from "./auto-merge-production-lane.mjs";
 export { evaluateProductionSingleFlight, loadProductionSingleFlightEvidence } from "./auto-merge-production-lane.mjs";
 
 const ALLOWED_BASE_REFS = new Set(["develop", "main"]);
+const ACTIONS_APP_ID = 15368;
 const ACTIONS_BOT_ID = 41898282;
+
+function requiresStrictAuthorization(rules, appId) {
+  return appId === ACTIONS_APP_ID && Array.isArray(rules) && rules.some(rule =>
+    rule?.type === "required_status_checks" &&
+    rule.parameters?.strict_required_status_checks_policy === true &&
+    Array.isArray(rule.parameters.required_status_checks) &&
+    rule.parameters.required_status_checks.some(check =>
+      check?.context === ENFORCEMENT_CONTEXT && check.integration_id === appId));
+}
 
 function blocked(reasonCode, summary) {
   return { ok: false, reasonCode, summary };
@@ -42,18 +49,8 @@ function statusSort(left, right) {
   return time || (right.id || 0) - (left.id || 0);
 }
 
-export async function readGateChecks(token, owner, repo, head, request = githubRequest) {
-  const path = checkRunsPath(owner, repo, head) + "&check_name=" + encodeURIComponent(REQUIRED_CONTEXT);
-  const checks = await countedPaged(token, path, "check_runs", request);
-  // GitHub only returns runs from the most recent 1,000 suites for a ref.
-  // Reject an incomplete view instead of scanning or modifying old suites.
-  const suites = await request(token, `/repos/${owner}/${repo}/commits/${head}/check-suites?per_page=1`);
-  if (!Number.isSafeInteger(suites?.total_count) || suites.total_count < 1 || suites.total_count > 1000 ||
-      suites.check_suites?.[0]?.head_sha !== head || new Set(checks.map(c => c.id)).size !== checks.length ||
-      checks.some(c => c.name !== REQUIRED_CONTEXT || c.head_sha !== head || !Number.isSafeInteger(c.id) || c.id <= 0)) {
-    throw new Error("Clinical gate check inventory is incomplete or inconsistent.");
-  }
-  return checks;
+export function readGateChecks(token, owner, repo, head, request = githubRequest) {
+  return readCommitChecks(token, owner, repo, head, REQUIRED_CONTEXT, request);
 }
 
 async function requestBaseRefresh(client, prNumber, headSha, extras = {}) {
@@ -132,7 +129,7 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
       // A production promotion must retain the exact develop head as a parent
       // of main. Squashing disconnects the branch histories and makes every
       // later promotion appear to require an unsafe back-merge.
-      merge_method: pr.baseRef === "main" || gateResult.risk?.alignment ? "merge" : "squash",
+      merge_method: pr.baseRef === "main" ? "merge" : "squash",
       commit_title: `PR #${pr.number}: exact-head clinical gate passed`,
     },
   };
@@ -167,7 +164,7 @@ function defaultApi(env) {
       return { accepted: true, response };
     },
     getPr: (prNumber) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`),
-    ...productionLaneApi(owner, repo, (path) => githubRequest(token, path), (path, key) => paged(token, path, key)),
+    ...productionLaneApi(owner, repo, (path) => githubRequest(token, path), (path, key) => countedPaged(token, path, key)),
     dispatchDeployment: async (payload) => {
       await githubRequest(token, `/repos/${owner}/${repo}/dispatches`, {
         method: "POST",
@@ -180,24 +177,10 @@ function defaultApi(env) {
   return api;
 }
 
-// The full proof is reloaded in each gate snapshot. Recheck mutable inputs at
-// the last read with the required authorization, without another history scan.
-async function alignmentStillCurrent(client, pr, proof) {
-  const [main, develop, run, idle, serving] = await Promise.all([
-    client.getRef("main"), client.getRef("develop"), client.getLatestDeployment(), client.noActiveDeployments(),
-    client.getReleaseMarker("deployment"),
-  ]);
-  return main?.ref === "refs/heads/main" && main.object?.type === "commit" && main.object.sha === proof.main &&
-    develop?.ref === "refs/heads/develop" && develop.object?.type === "commit" && develop.object.sha === pr.baseSha &&
-    servingAttemptMatches(serving, proof.main, proof.deploymentRun, proof.deploymentAttempt) &&
-    idle === true && run?.id === proof.deploymentRun && run.run_attempt === proof.deploymentAttempt &&
-    run.head_sha === proof.main && run.status === "completed" && run.conclusion === "success";
-}
-
-function sameReviewedPr(pr, fresh, alignment) {
+function sameReviewedPr(pr, fresh) {
   const sameRepo = ref => ref?.repo?.id === pr.repositoryId && ref.repo.full_name === pr.repositoryFullName;
   return fresh?.number === pr.number && fresh.state === "open" && fresh.draft === false &&
-    (!alignment || (fresh.mergeable === true && fresh.mergeable_state !== "behind" && sameRepo(fresh.head))) &&
+    Number.isFinite(Date.parse(pr.updatedAt)) && fresh.updated_at === pr.updatedAt &&
     fresh.title === pr.title && (fresh.body || "") === pr.body &&
     fresh.head?.repo?.full_name === pr.headRepoFullName && sameRepo(fresh.base) &&
     fresh.head.ref === pr.headRef && fresh.head.sha === pr.headSha &&
@@ -244,13 +227,13 @@ export async function runAutoMerge({
       checkRuns: checks,
       commitStatuses: statuses,
       branchRules,
-      expectedGateAppId: Number(env.RADULATOR_CI_APP_ID || 15368),
+      expectedGateAppId: Number(env.RADULATOR_CI_APP_ID || ACTIONS_APP_ID),
     });
     if (!decision.ok) {
       results.push(decision);
       continue;
     }
-    if (current.pr.baseRef === "develop" && !gateResult.risk?.alignment) {
+    if (current.pr.baseRef === "develop") {
       const lane = evaluateProductionSingleFlight(
         await client.loadProductionSingleFlightEvidence(current.pr),
       );
@@ -264,30 +247,25 @@ export async function runAutoMerge({
       continue;
     }
 
+    if (current.pr.baseRef === "develop") {
+      const lane = evaluateProductionSingleFlight(await client.loadProductionSingleFlightEvidence(current.pr));
+      if (!lane.ok) {
+        results.push(lane);
+        continue;
+      }
+    }
+    const [finalBranchRules, finalChecks] = await Promise.all([
+      client.getBranchRules(current.pr.baseRef),
+      client.listCheckRuns(current.pr.headSha),
+    ]);
+    // Fetch signed comments, the label epoch and CI again after slow live
+    // checks. A queued review event cannot revoke the old status until we exit.
     const finalState = await client.loadGateState(prNumber);
     if (fingerprintImpl(finalState) !== currentFingerprint) {
       results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Gate state changed immediately before merge."));
       continue;
     }
     const finalGate = evaluateGateImpl(finalState);
-    const alignment = finalGate.risk?.alignment;
-    if (finalState.pr.baseRef === "develop" && !alignment) {
-      const lane = evaluateProductionSingleFlight(await client.loadProductionSingleFlightEvidence(finalState.pr));
-      if (!lane.ok) {
-        results.push(lane);
-        continue;
-      }
-    }
-    const [finalBranchRules, productionCurrent, finalChecks, guarded] = await Promise.all([
-      client.getBranchRules(finalState.pr.baseRef),
-      alignment ? alignmentStillCurrent(client, finalState.pr, alignment) : true,
-      client.listCheckRuns(finalState.pr.headSha),
-      alignment ? alignmentGuarded(client, env, alignment) : true,
-    ]);
-    if (!guarded) {
-      results.push(blocked("ALIGNMENT_NOT_GUARDED", "Automatic alignment is disabled outside protected owner recovery."));
-      continue;
-    }
     // The sole publisher marks this status pending before writing any
     // check. Read it last. GitHub also enforces it on the merge request.
     const [mergeability, finalStatuses] = await Promise.all([
@@ -299,15 +277,15 @@ export async function runAutoMerge({
       checkRuns: finalChecks,
       commitStatuses: finalStatuses,
       branchRules: finalBranchRules,
-      expectedGateAppId: Number(env.RADULATOR_CI_APP_ID || 15368),
+      expectedGateAppId: Number(env.RADULATOR_CI_APP_ID || ACTIONS_APP_ID),
     });
     if (!decision.ok) {
       results.push(decision);
       continue;
     }
-    if (!productionCurrent || !sameReviewedPr(finalState.pr, mergeability, alignment)) {
-      results.push(blocked(alignment ? "ALIGNMENT_BASE_DRIFT" : "CONCURRENT_GATE_STATE_CHANGE",
-        "Pull request or deployment changed during mergeability preflight."));
+    if (!sameReviewedPr(finalState.pr, mergeability)) {
+      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE",
+        "Pull request changed during mergeability preflight."));
       continue;
     }
     if (mergeability.mergeable_state === "behind") {
@@ -321,15 +299,11 @@ export async function runAutoMerge({
     } catch (error) {
       if (error?.status !== 405) throw error;
       const afterRefusal = await client.getMergeability(prNumber);
-      if (!sameReviewedPr(finalState.pr, afterRefusal, false)) {
+      if (!sameReviewedPr(finalState.pr, afterRefusal)) {
         results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Pull request changed after protected merge refusal."));
         continue;
       }
       if (afterRefusal.mergeable_state !== "behind") throw error;
-      if (alignment) {
-        results.push(blocked("ALIGNMENT_BASE_DRIFT", "A new protected base requires a new alignment and fresh review."));
-        continue;
-      }
       results.push(await requestBaseRefresh(client, prNumber, finalState.pr.headSha, {
         mergeRefusalRecovered: true,
       }));
@@ -341,14 +315,6 @@ export async function runAutoMerge({
     const readback = await client.getPr(prNumber);
     if (!readback?.merged || readback.state !== "closed" || readback.merge_commit_sha !== merged.sha) {
       throw new Error(`Merged PR #${prNumber} failed authoritative readback verification.`);
-    }
-    if (alignment) {
-      const receipt = await client.getCommit(merged.sha);
-      if (receipt?.sha !== merged.sha || receipt.tree?.sha !== alignment.tree ||
-          receipt.parents?.length !== 2 || receipt.parents[0]?.sha !== finalState.pr.baseSha ||
-          receipt.parents[1]?.sha !== finalState.pr.headSha) {
-        throw new Error(`Develop alignment PR #${prNumber} did not return the exact parents and deployed tree.`);
-      }
     }
     let deploymentDispatched = false;
     if (finalState.pr.baseRef === "main") {

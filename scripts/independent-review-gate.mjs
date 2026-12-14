@@ -2,10 +2,6 @@
 import { appendFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import {
-  alignmentGuarded, alignmentMatches, ENFORCEMENT_CONTEXT, isDevelopAlignment,
-  loadDevelopAlignment, productionLaneApi, PUBLISHER_APP_ID,
-} from "./auto-merge-production-lane.mjs";
 
 import {
   isPromotionPr,
@@ -25,7 +21,7 @@ import {
 } from "./release-policy.mjs";
 
 export const REQUIRED_CONTEXT = "Radulator Clinical Release Gate (exact head)";
-export { ENFORCEMENT_CONTEXT };
+export const ENFORCEMENT_CONTEXT = "Radulator Clinical Release Authorization";
 export const MAX_PR_FILES = 3000;
 export const RECORD_SCHEMA = "radulator-clinical-gate-result/v1";
 export const ATTESTATION_MARKER = "<!-- radulator-clinical-attestation/v1 -->";
@@ -39,6 +35,7 @@ export const PROMOTION_CHAIN_ENFORCEMENT = "report";
 const E2E_WORKFLOW_PATH = ".github/workflows/e2e-tests.yml";
 const E2E_WORKFLOW_FILE = "e2e-tests.yml";
 const E2E_WORKFLOW_NAME = "E2E Tests";
+const PUBLISHER_APP_ID = 15368;
 const PUBLISHER_USER_ID = 41898282;
 const ALLOWED_BASE_REFS = new Set(["develop", "main"]);
 const HOLD_LABELS = new Set([
@@ -142,7 +139,6 @@ export function requiredCiForBase(baseRef) {
 }
 
 export function requiredCiForPullRequest(pr, files) {
-  if (isDevelopAlignment(pr)) return [...requiredCiForBase("main"), "Hermes Release Control Tests", "Clinical Source Audits (exact head)"];
   const required = requiredCiForBase(pr?.baseRef);
   if (pr?.baseRef !== "develop") return required;
   if (!Array.isArray(files) || files.length === 0) return required;
@@ -151,7 +147,7 @@ export function requiredCiForPullRequest(pr, files) {
     : required;
 }
 
-export function validateCiPolicy({ pr, files, requiredCi, ci, alignment }) {
+export function validateCiPolicy({ pr, files, requiredCi, ci }) {
   let risk;
   let policyRequiredCi;
   try {
@@ -166,13 +162,7 @@ export function validateCiPolicy({ pr, files, requiredCi, ci, alignment }) {
       requiredCi: [],
     };
   }
-  if (isDevelopAlignment(pr)) {
-    if (!alignmentMatches(pr, alignment)) return {
-      ok: false, reasonCode: "PRODUCTION_ALIGNMENT_UNVERIFIED", risk, requiredCi: policyRequiredCi,
-      summary: "Develop alignment requires an unchanged tree from the exact live main and a strictly contained develop base.",
-    };
-    risk = { ...risk, tier: "high", alignment };
-  } else if (
+  if (
     risk.reasonCodes.includes("RELEASE_CONTROL_CHANGE") &&
     risk.reasonCodes.some((code) => code.startsWith("CLINICAL_"))
   ) {
@@ -464,7 +454,7 @@ function newestRequiredRecords(records, roles, state, publicKeys) {
   return selected;
 }
 
-export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain, alignment }) {
+export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain }) {
   return digest({
     pr: {
       repositoryId: pr.repositoryId,
@@ -484,7 +474,6 @@ export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain, a
       labelsDigest: pr.labelsDigest,
     },
     promotionChain: promotionChain?.digest ?? null,
-    ...(alignment && { alignment }),
     ci,
     files: (files || []).map((file) => ({
       filename: file.filename,
@@ -540,7 +529,7 @@ export function evaluateGate(state, {
   return isPromotionPr(state?.pr) ? withPromotionChain(result, state.promotionChain, promotionChainEnforcement) : result;
 }
 
-function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain, alignment }, promotionChainEnforcement, promotionBatchReview) {
+function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain }, promotionChainEnforcement, promotionBatchReview) {
   if (!pr || !positiveInteger(pr.repositoryId) || !positiveInteger(pr.number) || !sha(pr.headSha) || !sha(pr.baseSha)) {
     return failure(pr?.headSha || "", pr?.baseSha || "", "Malformed PR/repository identity or head/base SHA; refusing PASS.", "MALFORMED_PR");
   }
@@ -565,7 +554,7 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
 
   if (!labels.has("ready-for-gate")) return waiting(pr.headSha, pr.baseSha, "ready-for-gate is absent.", "READY_LABEL_MISSING");
 
-  const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci, alignment });
+  const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci });
   if (!ciPolicy.ok) {
     const blocked = ciPolicy.pending === true ? waiting : failure;
     return blocked(pr.headSha, pr.baseSha, ciPolicy.summary, ciPolicy.reasonCode, ciPolicy.risk ? { risk: ciPolicy.risk } : {});
@@ -648,6 +637,7 @@ export async function paged(token, path, key = null) {
 export async function countedPaged(token, path, key, request = githubRequest) {
   if (typeof key !== "string" || !key) throw new Error("Counted pagination key is malformed.");
   const result = [];
+  const ids = new Set();
   let expectedCount = null;
   for (let page = 1; ; page += 1) {
     const data = await request(token, `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
@@ -658,7 +648,11 @@ export async function countedPaged(token, path, key, request = githubRequest) {
     }
     if (expectedCount === null) expectedCount = data.total_count;
     if (data.total_count !== expectedCount) throw new Error(`Count changed during pagination at ${path}.`);
-    result.push(...data[key]);
+    for (const row of data[key]) {
+      if (!positiveInteger(row?.id) || ids.has(row.id)) throw new Error(`Duplicate or invalid ID in ${key} inventory.`);
+      ids.add(row.id);
+      result.push(row);
+    }
     if (result.length > expectedCount) throw new Error(`Counted pagination exceeded total_count at ${path}.`);
     if (data[key].length < 100) {
       if (result.length !== expectedCount) throw new Error(`Counted pagination did not match total_count at ${path}.`);
@@ -670,6 +664,20 @@ export async function countedPaged(token, path, key, request = githubRequest) {
 export function checkRunsPath(owner, repo, headSha) {
   if (!owner || !repo || !sha(headSha)) throw new Error("Check-run query identity is malformed.");
   return `/repos/${owner}/${repo}/commits/${headSha}/check-runs?filter=all`;
+}
+
+// GitHub limits commit check runs to the most recent 1,000 suites. Even
+// matching page counts cannot vouch for an older history beyond that limit.
+export async function readCommitChecks(token, owner, repo, head, name = null, request = githubRequest) {
+  const path = checkRunsPath(owner, repo, head) + (name ? "&check_name=" + encodeURIComponent(name) : "");
+  const checks = await countedPaged(token, path, "check_runs", request);
+  const suites = await request(token, `/repos/${owner}/${repo}/commits/${head}/check-suites?per_page=1`);
+  if (!Number.isSafeInteger(suites?.total_count) || suites.total_count < 1 || suites.total_count > 1000 ||
+      suites.check_suites?.[0]?.head_sha !== head ||
+      checks.some(check => (name && check.name !== name) || check.head_sha !== head)) {
+    throw new Error("Check inventory is incomplete or inconsistent.");
+  }
+  return checks;
 }
 
 export function attemptJobsPath(owner, repo, runId, runAttempt) {
@@ -692,6 +700,7 @@ function normalizePr(data, stateEpoch = null) {
     state: data.state,
     draft: data.draft,
     createdAt: data.created_at,
+    updatedAt: data.updated_at,
     headSha: data.head.sha,
     baseSha: data.base.sha,
     baseRef: data.base.ref,
@@ -737,8 +746,8 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
   const [comments, timeline, workflowRuns, checkRuns, files] = await Promise.all([
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/comments`),
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/timeline`),
-    paged(token, `/repos/${owner}/${repo}/actions/workflows/${E2E_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${basePr.headSha}`, "workflow_runs"),
-    paged(token, checkRunsPath(owner, repo, basePr.headSha), "check_runs"),
+    countedPaged(token, `/repos/${owner}/${repo}/actions/workflows/${E2E_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${basePr.headSha}`, "workflow_runs"),
+    readCommitChecks(token, owner, repo, basePr.headSha),
     paged(token, `/repos/${owner}/${repo}/pulls/${prNumber}/files`),
   ]);
   const stateEpoch = deriveStateEpoch(timeline, basePr.createdAt);
@@ -775,11 +784,6 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
     reviews: comments.map(normalizeComment),
     publicKeys: config.publicKeys,
   };
-  if (isDevelopAlignment(pr) && pr.state === "open" && !pr.draft && pr.labels.includes("ready-for-gate") &&
-      !pr.labels.some(label => HOLD_LABELS.has(label))) {
-    state.alignment = await loadDevelopAlignment(productionLaneApi(owner, repo,
-      (path) => githubRequest(token, path), (path, key) => paged(token, path, key)), pr);
-  }
   if (isPromotionPr(pr)) {
     // Memoized per process: the before/after/post loads of one run see the same chain. A loading
     // error becomes a not-ok chain (CHAIN_EVIDENCE_UNAVAILABLE), never an evaluation error.
@@ -984,10 +988,6 @@ export async function runGateForPullRequest({
       ? evaluateGateImpl(after)
       : failure(after.pr.headSha, after.pr.baseSha, "Concurrent PR/judge/CI/file state change detected; refusing PASS.", "CONCURRENT_STATE_CHANGE");
 
-    if (result.eligible && result.risk?.alignment && !(await api.alignmentGuarded?.(result.risk.alignment))) {
-      result = waiting(result.headSha, result.baseSha, "Both signatures verified. Awaiting guarded owner recovery.",
-        "AWAITING_ALIGNMENT_GUARD", { risk: result.risk });
-    }
     if (!dryRun && active.headSha !== result.headSha) {
       const oldResult = failure(
         active.headSha,
@@ -1058,21 +1058,6 @@ export async function findPullNumbers(token, owner, repo, env = process.env) {
   return [...new Set(pulls.filter((pr) => pr.state === "open" && ALLOWED_BASE_REFS.has(pr.base.ref)).map((pr) => pr.number))];
 }
 
-export async function closeRecovery(env, getPr, publish) {
-  const number = Number(env.PR_NUMBER);
-  const head = env.RADULATOR_ALIGNMENT_GUARD?.split(":")[0];
-  if (!positiveInteger(number) || !sha(head || "") || env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
-      env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_ACTOR_ID !== "35302851" ||
-      env.GITHUB_TRIGGERING_ACTOR !== "momomojo" || env.GITHUB_REPOSITORY !== "momomojo/Radulator") {
-    throw new Error("Invalid recovery identity.");
-  }
-  const pr = await getPr(number);
-  if (pr?.number === number && pr.merged && pr.head?.sha === head && pr.base?.ref === "develop") return;
-  await publish(head, pendingAuthorizationStatusPayload(
-    `https://github.com/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`, number, env.GITHUB_RUN_ID,
-  ));
-}
-
 async function run() {
   const token = process.env.GITHUB_TOKEN;
   const repository = process.env.GITHUB_REPOSITORY || "";
@@ -1084,11 +1069,6 @@ async function run() {
   };
   const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
   const [owner, repo] = repository.split("/");
-  if (process.argv[2] === "--close-recovery") {
-    return closeRecovery(process.env,
-      number => githubRequest(token, `/repos/${owner}/${repo}/pulls/${number}`),
-      (head, payload) => publishAuthorizationStatus(token, owner, repo, head, payload));
-  }
   const prNumbers = await findPullNumbers(token, owner, repo, process.env);
   const runId = process.env.GITHUB_RUN_ID || "manual";
   const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
@@ -1104,8 +1084,6 @@ async function run() {
       dryRun,
       api: {
         loadState: () => loadGateState(token, owner, repo, prNumber, config),
-        alignmentGuarded: proof => alignmentGuarded(productionLaneApi(owner, repo,
-          path => githubRequest(token, path)), process.env, proof),
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
         publishCheck: (result) => publishTerminalCheck(token, owner, repo, result),
       },
