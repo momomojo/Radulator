@@ -20,6 +20,7 @@ import {
   loadProductionSingleFlightEvidence,
   productionLaneApi,
   requiresStrictAuthorization,
+  servingAttemptMatches,
 } from "./auto-merge-production-lane.mjs";
 export { evaluateProductionSingleFlight, loadProductionSingleFlightEvidence } from "./auto-merge-production-lane.mjs";
 
@@ -164,11 +165,13 @@ function defaultApi(env) {
 // The full proof is reloaded in each gate snapshot. Recheck mutable inputs at
 // the last read with the required authorization, without another history scan.
 async function alignmentStillCurrent(client, pr, proof) {
-  const [main, develop, run, idle] = await Promise.all([
+  const [main, develop, run, idle, serving] = await Promise.all([
     client.getRef("main"), client.getRef("develop"), client.getLatestDeployment(), client.noActiveDeployments(),
+    client.getReleaseMarker("deployment"),
   ]);
   return main?.ref === "refs/heads/main" && main.object?.type === "commit" && main.object.sha === proof.main &&
     develop?.ref === "refs/heads/develop" && develop.object?.type === "commit" && develop.object.sha === pr.baseSha &&
+    servingAttemptMatches(serving, proof.main, proof.deploymentRun, proof.deploymentAttempt) &&
     idle === true && run?.id === proof.deploymentRun && run.run_attempt === proof.deploymentAttempt &&
     run.head_sha === proof.main && run.status === "completed" && run.conclusion === "success";
 }

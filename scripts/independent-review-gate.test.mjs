@@ -306,11 +306,14 @@ const TARGET = { html_url: "https://github.com/momomojo/Radulator/runs/5001" };
     deployJob("deploy", "Deploy to GitHub Pages", "Verify deployed site"),
   ];
   const commits = { [main]: { sha: main, tree: { sha: tree } }, [HEAD]: { sha: HEAD, parents: [{ sha: BASE }], tree: { sha: tree } } };
+  const markers = run => async name => ({ ok: true, status: 200, data: name === "deployment"
+    ? { schema: "radulator-pages/v1", sha: main, runId: run.id, attempt: run.run_attempt }
+    : { schema: "radulator-release/v1", sha: main } });
   const api = { getRef: async name => ({ ref: "refs/heads/" + name, object: { type: "commit", sha: name === "main" ? main : BASE } }), getLatestDeployment: async () => deployments[0],
     noActiveDeployments: async () => true,
     compare: async () => ancestor, getDeployWorkflow: async () => workflow, listDeployRuns: async () => deployments,
     getRunJobs: async (id, attempt) => { assert.equal(id, 54); assert.equal(attempt, 1); return jobs; }, getCommit: async sha => commits[sha],
-    getReleaseMarker: async () => ({ ok: true, status: 200, data: { schema: "radulator-release/v1", sha: main } }) };
+    getReleaseMarker: markers(deployments[0]) };
   const proof = await loadDevelopAlignment(api, pr);
   assert.equal(proof?.main, main);
   const base = { ...gateFixture({ pr, files }), alignment: proof, reviews: [] };
@@ -400,14 +403,26 @@ const TARGET = { html_url: "https://github.com/momomojo/Radulator/runs/5001" };
   ]) assert.equal(await loadDevelopAlignment({ ...api, ...alteredApi }, pr), null);
   const fresh = { ...deployments[0], id: 55 };
   const freshDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [fresh],
+    getReleaseMarker: markers(fresh),
     getLatestDeployment: async () => fresh, getRunJobs: async () => jobs.map(job => ({ ...job, run_id: fresh.id })) }, pr);
   assert.ok(freshDeployment);
   assert.equal(evaluateGate({ ...base, alignment: freshDeployment, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
   const retried = { ...deployments[0], run_attempt: 2 };
   const retriedDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [retried],
+    getReleaseMarker: markers(retried),
     getLatestDeployment: async () => retried, getRunJobs: async () => jobs.map(job => ({ ...job, run_attempt: 2 })) }, pr);
   assert.ok(retriedDeployment);
   assert.equal(evaluateGate({ ...base, alignment: retriedDeployment, reviews }).reasonCode, "MISSING_JUDGE_ROLE");
+  // Run 40 was created first but its rerun published last. The SHA, run 54's
+  // successful smoke, the newest-created run and the idle check all still agree.
+  for (const conclusion of ["failure", "success"]) {
+    const older = { ...deployments[0], id: 40, run_attempt: 2, conclusion };
+    assert.equal(await loadDevelopAlignment({ ...api, listDeployRuns: async () => [deployments[0], older],
+      getReleaseMarker: markers(older) }, pr), null, "completed older publication superseded the signed run");
+  }
+  assert.equal(await loadDevelopAlignment({ ...api, getReleaseMarker: markers(retried) }, pr), null);
+  assert.equal(await loadDevelopAlignment({ ...api, getReleaseMarker: () => api.getReleaseMarker(main) }, pr), null,
+    "a SHA-only site is insufficient even if every job is green");
   let latest = deployments[0];
   const racing = { ...api, getLatestDeployment: async () => latest, getRunJobs: async (id, attempt) => {
     assert.equal(attempt, 1); latest = { ...retried, status: "in_progress" }; return jobs;

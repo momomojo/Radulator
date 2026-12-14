@@ -499,6 +499,10 @@ console.log("approval-bound automatic merge tests passed");
       ...api, loadGateState: async () => ({ ...state, pr: alignedPr }),
       getRef: async name => ({ ref: "refs/heads/" + name, object: { type: "commit", sha: name === "main" ? MAIN : BASE } }),
       getLatestDeployment: async () => deployRun,
+      getReleaseMarker: async name => {
+        assert.equal(name, "deployment");
+        return { ok: true, status: 200, data: { schema: "radulator-pages/v1", sha: MAIN, runId: deployRun.id, attempt: 1 } };
+      },
       getRuleset: async id => guard(id),
       noActiveDeployments: async () => true,
       getMergeability: async () => latest,
@@ -575,6 +579,10 @@ console.log("approval-bound automatic merge tests passed");
   for (const drift of [
     { getRef: async () => ({ object: { sha: HEAD } }) },
     { getLatestDeployment: async () => ({ ...deployRun, run_attempt: 2 }) },
+    { getReleaseMarker: async () => null },
+    { getReleaseMarker: async () => ({ ok: true, status: 200, data: {
+      schema: "radulator-pages/v1", sha: MAIN, runId: deployRun.id - 1, attempt: 2,
+    } }) },
     { noActiveDeployments: async () => false },
   ]) assert.equal((await runAlignment(drift))[0].reasonCode, "ALIGNMENT_BASE_DRIFT");
   assert.equal(calls.length, priorMerges, "a late hold or stale production proof must stop before merge");

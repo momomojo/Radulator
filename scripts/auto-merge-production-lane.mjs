@@ -63,6 +63,13 @@ function verifiedAttempt(jobs, run) {
   return succeeded("authorize", deploymentAuthorizationSucceeded) && succeeded("deploy", liveSmokePassed);
 }
 
+// Run creation order cannot identify the current Pages artifact. An older
+// run can finish republishing this same SHA and then fail its smoke check.
+export function servingAttemptMatches(marker, sha, runId, attempt) {
+  return marker?.ok === true && marker.status === 200 && marker.data?.schema === "radulator-pages/v1" &&
+    marker.data.sha === sha && marker.data.runId === runId && marker.data.attempt === attempt;
+}
+
 export function evaluateProductionSingleFlight({
   pr,
   mainRef,
@@ -76,6 +83,7 @@ export function evaluateProductionSingleFlight({
   deploymentIdle,
   deployJobs,
   marker,
+  serving,
 }) {
   const mainSha = mainRef?.object?.sha;
   const developSha = developRef?.object?.sha;
@@ -126,6 +134,9 @@ export function evaluateProductionSingleFlight({
   }
   if (alignment && !verifiedAttempt(deployJobs, deployRun)) {
     return blocked("DEPLOYMENT_ATTEMPT_MISMATCH", "Deployment jobs must bind the reviewed main, run and attempt.");
+  }
+  if (alignment && !servingAttemptMatches(serving, mainSha, deployRun.id, deployRun.run_attempt)) {
+    return blocked("SERVING_ATTEMPT_MISMATCH", "The live Pages artifact must identify the same authorized deployment attempt.");
   }
   if (!deploymentAuthorizationSucceeded(deployJobs)) {
     return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_AUTHORIZED", "The newest exact-main deployment lacks successful authorization.");
@@ -181,11 +192,9 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     compareTrees ? api.getCommit(mainSha) : null,
     compareTrees ? api.getCommit(developSha) : null,
   ]);
-  // A rerun keeps its original creation date and can be active behind the
-  // newest-created run. Read both views after collecting the attempt's jobs.
-  const [latestDeploy, deploymentIdle] = alignment ? await Promise.all([
-    api.getLatestDeployment(), api.noActiveDeployments(),
-  ]) : [null, null];
+  const [latestDeploy, deploymentIdle, serving] = alignment ? await Promise.all([
+    api.getLatestDeployment(), api.noActiveDeployments(), api.getReleaseMarker("deployment"),
+  ]) : [];
   return {
     pr,
     mainRef,
@@ -199,6 +208,7 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     deploymentIdle,
     deployJobs,
     marker,
+    serving,
   };
 }
 
@@ -283,9 +293,9 @@ export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch
     ),
     getRunJobs: (runId, attempt) => paged(
       `/repos/${owner}/${repo}/actions/runs/${runId}${attempt === undefined ? "" : `/attempts/${attempt}`}/jobs`, "jobs"),
-    getReleaseMarker: async (sha) => {
+    getReleaseMarker: async (name) => {
       try {
-        const url = new URL(`/releases/${sha}.json`, PRODUCTION_BASE_URL);
+        const url = new URL(`/releases/${name}.json`, PRODUCTION_BASE_URL);
         // An obsolete immutable marker can still be cached after a rollback.
         url.searchParams.set("check", randomUUID());
         const response = await fetchImpl(url, {
