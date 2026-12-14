@@ -55,7 +55,7 @@ jobs:
       RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
       RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
       RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
-      PR_NUMBER: ${{ inputs.pr_number || github.event.pull_request.number || github.event.issue.number || 0 }}
+      PR_NUMBER: ${{ github.event.inputs.pr_number || github.event.pull_request.number || github.event.issue.number || 0 }}
       BASE_REF: ${{ github.event_name == 'push' && github.ref_name || '' }}
       CHECK_SUITE_HEAD_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
     steps:
@@ -79,10 +79,6 @@ jobs:
       statuses: read
       actions: read
     uses: ./.github/workflows/auto-merge.yml
-    with:
-      pr_number: ${{ inputs.pr_number || github.event.pull_request.number || github.event.issue.number || 0 }}
-      base_ref: ${{ github.event_name == 'push' && github.ref_name || '' }}
-      check_suite_head_sha: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
 
   close-recovery:
     needs: [evaluate, reconcile-merge]

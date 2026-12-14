@@ -94,7 +94,14 @@ assert.match(gate.jobs.evaluate.env.PR_NUMBER, /inputs.pr_number/);
 const reconcile = gate.jobs["reconcile-merge"];
 assert.equal(reconcile.needs, "evaluate");
 assert.equal(reconcile.uses, "./.github/workflows/auto-merge.yml");
-assert.equal(reconcile.with.pr_number, gate.jobs.evaluate.env.PR_NUMBER);
+// Dispatch can deliver a numeric PR as text. The reusable workflow receives
+// the original event and lets findPullNumbers parse it for both jobs.
+assert.equal(reconcile.with, undefined);
+assert.equal(merge.on.workflow_call?.inputs, undefined);
+assert.match(gate.jobs.evaluate.env.PR_NUMBER, /github\.event\.inputs\.pr_number/);
+for (const key of ["PR_NUMBER", "BASE_REF", "CHECK_SUITE_HEAD_SHA"]) {
+  assert.equal(merge.jobs.merge.env[key], gate.jobs.evaluate.env[key]);
+}
 assert.equal(reconcile.if, "needs.evaluate.result == 'success' && needs.evaluate.outputs.authorized == 'true'");
 assert.equal(gate.jobs.evaluate.steps.find(step => step.id === "gate").run, "node scripts/independent-review-gate.mjs");
 assert.equal(gate.jobs.evaluate.outputs.authorized, "${{ steps.gate.outputs.authorized }}");
