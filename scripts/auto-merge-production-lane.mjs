@@ -111,6 +111,12 @@ export function evaluateProductionSingleFlight({
   if (!verifiedJob(deployJobs, "deploy", liveSmokePassed)) {
     return blocked("CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING", "The newest exact-main deployment lacks successful Pages and live smoke proof.");
   }
+  const receipt = `Record production smoke ${mainSha}/${deployRun.id}/${deployRun.run_attempt}`;
+  const recorded = deployJobs.find(job => job.name === "deploy").steps.filter(step =>
+    step.name?.startsWith("Record production smoke "));
+  if (recorded.length !== 1 || recorded[0].name !== receipt || recorded[0].conclusion !== "success") {
+    return blocked("SMOKE_RECEIPT_MISMATCH", "Smoke must have observed this exact Pages publication.");
+  }
   if (!servingAttemptMatches(serving, mainSha, deployRun.id, deployRun.run_attempt)) {
     return blocked("SERVING_ATTEMPT_MISMATCH", "The live artifact must identify the same authorized deployment attempt.");
   }

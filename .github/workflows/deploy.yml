@@ -112,15 +112,17 @@ jobs:
 
       - name: Verify deployed site
         id: smoke
-        run: node scripts/post-deploy-smoke.mjs --base-url https://radulator.com --expected-sha ${{ needs.build.outputs.ref }} --attempts 12 --delay-ms 10000 --output production-smoke.json
+        run: node scripts/post-deploy-smoke.mjs --base-url https://radulator.com --expected-sha ${{ needs.build.outputs.ref }} --run-id ${{ github.run_id }} --run-attempt ${{ github.run_attempt }} --attempts 12 --delay-ms 10000 --output production-smoke.json
 
-      - name: Upload production smoke evidence
+      # Keep the successful smoke identity on the authenticated attempt job
+      # even after the detailed artifact expires.
+      - name: Record production smoke ${{ steps.smoke.outputs.receipt || 'failure' }}
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: production-smoke-${{ github.run_id }}
+          name: production-smoke-${{ github.run_id }}-${{ github.run_attempt }}
           path: production-smoke.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
 
       - name: Classify rollback requirement

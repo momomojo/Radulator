@@ -139,6 +139,7 @@ function productionLaneFixture(overrides = {}) {
       { name: "deploy", steps: [
         { name: "Deploy to GitHub Pages", conclusion: "success" },
         { name: "Verify deployed site", conclusion: "success" },
+        { name: `Record production smoke ${MAIN}/8001/1`, conclusion: "success" },
       ] },
     ].map(job => ({ ...job, run_id: 8001, run_attempt: 1, head_sha: MAIN, status: "completed", conclusion: "success" })),
     serving: { ok: true, status: 200, data: { schema: "radulator-pages/v1", sha: MAIN, runId: 8001, attempt: 1 } },
@@ -242,6 +243,13 @@ function productionLaneApi(overrides = {}) {
     assert.equal(result({ serving: { ...lane.serving, data: { ...lane.serving.data, ...change } } }), "SERVING_ATTEMPT_MISMATCH");
   }
   assert.equal(result({ serving: null }), "SERVING_ATTEMPT_MISMATCH");
+  for (const receipt of [null, `${MAIN}/8000/1`, `${MAIN}/8001/2`, `${BASE}/8001/1`, "failure"]) {
+    const jobs = structuredClone(lane.deployJobs);
+    const steps = jobs[1].steps;
+    if (receipt) steps.at(-1).name = "Record production smoke " + receipt;
+    else steps.pop();
+    assert.equal(result({ deployJobs: jobs }), "SMOKE_RECEIPT_MISMATCH");
+  }
   assert.equal(result({ deployJobs: lane.deployJobs.map(job => ({ ...job, run_attempt: 2 })) }), "DEPLOYMENT_ATTEMPT_MISMATCH");
   assert.equal(result({ deployJobs: [...lane.deployJobs, lane.deployJobs[1]] }), "CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING");
   const open = evaluateProductionSingleFlight(productionLaneFixture());

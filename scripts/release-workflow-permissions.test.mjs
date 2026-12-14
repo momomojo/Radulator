@@ -147,6 +147,12 @@ const rollbackClassification = deploy.jobs.deploy.steps.find((step) => step.id =
 assert.equal(rollbackClassification.if, "always()");
 assert.equal(rollbackClassification.run, "node scripts/rollback-request.mjs");
 assert.equal(rollbackClassification.env.DEPLOYMENT_MODE, "${{ needs.authorize.outputs.mode }}");
+const smoke = deploy.jobs.deploy.steps.find(step => step.id === "smoke");
+assert.ok(smoke.run.includes("--expected-sha ${{ needs.build.outputs.ref }} --run-id ${{ github.run_id }} --run-attempt ${{ github.run_attempt }}"));
+const receipt = deploy.jobs.deploy.steps.find(step => step.with?.path === "production-smoke.json");
+assert.equal(receipt.name, "Record production smoke ${{ steps.smoke.outputs.receipt || 'failure' }}");
+assert.equal(receipt.with.name, "production-smoke-${{ github.run_id }}-${{ github.run_attempt }}");
+assert.equal(receipt.with["if-no-files-found"], "error");
 const requestRollback = deploy.jobs["request-rollback"];
 assert.equal(requestRollback.permissions.contents, "write", "only the rollback-request job can emit repository_dispatch");
 assert.deepEqual(requestRollback.needs, ["authorize", "deploy"]);
