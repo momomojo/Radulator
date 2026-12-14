@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { appendFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   alignmentGuarded, alignmentMatches, ENFORCEMENT_CONTEXT, isDevelopAlignment,
@@ -804,20 +805,15 @@ export function configuredPublicKeys(env = process.env) {
   return parsed;
 }
 
-async function createPendingCheck(token, owner, repo, headSha, prNumber) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs`, {
-    method: "POST",
-    body: JSON.stringify({
-      name: REQUIRED_CONTEXT,
-      head_sha: headSha,
-      status: "in_progress",
-      external_id: `radulator-clinical-gate/v1/pending/${process.env.GITHUB_RUN_ID || "manual"}/${prNumber}`,
-      output: {
-        title: "Clinical release evaluation in progress",
-        summary: "A fresh exact-state risk and judge evaluation is running.",
-      },
-    }),
-  });
+// Retry an absent record only. A conflicting identity or result must never
+// become a PASS by waiting for a different answer, or by repeating a write.
+async function readPublished(read, wait = sleep) {
+  for (const delay of [0, 400, 1200]) {
+    if (delay) await wait(delay);
+    const receipt = await read();
+    if (receipt !== null) return receipt;
+  }
+  throw new Error("Published evidence did not become visible during bounded readback.");
 }
 
 export function checkCompletionPayload(result) {
@@ -888,18 +884,54 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
     body: JSON.stringify(payload),
   });
   if (!positiveInteger(created?.id)) throw new Error("Authorization status creation returned a malformed identity.");
-  const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
-  const readback = statuses.find((status) => status.id === created.id);
-  if (
-    !readback ||
-    readback.state !== payload.state ||
-    readback.context !== payload.context ||
-    readback.description !== payload.description ||
-    readback.target_url !== payload.target_url ||
-    readback.creator?.id !== PUBLISHER_USER_ID ||
-    readback.creator?.login !== "github-actions[bot]"
-  ) throw new Error(`Published authorization status ${created.id} failed exact readback verification.`);
-  return readback;
+  const path = `/repos/${owner}/${repo}/commits/${headSha}/statuses`;
+  const verified = row => row?.state === payload.state && row.context === payload.context &&
+    row.description === payload.description && row.target_url === payload.target_url &&
+    row.creator?.id === PUBLISHER_USER_ID && row.creator.login === "github-actions[bot]";
+  const invalid = () => new Error(`Published authorization status ${created.id} failed exact readback verification.`);
+  if (!verified(created)) throw invalid();
+  return readPublished(async () => {
+    const statuses = await client.list(token, path);
+    const latest = statuses.find(row => row.context === payload.context);
+    // A newer writer has already superseded our receipt, even if our own
+    // record is still absent from this replica.
+    if (latest?.id > created.id) throw invalid();
+    const matches = statuses.filter(row => row.id === created.id);
+    if (!matches.length) return null;
+    // The statuses API returns newest first. A superseded PASS is not active.
+    if (matches.length !== 1 || !verified(matches[0]) || latest?.id !== created.id) throw invalid();
+    return matches[0];
+  }, client.sleep);
+}
+
+// GitHub's required commit status holds the branch pending. Publish the
+// informational check already complete. A crash cannot leave an orphan in
+// progress and revocation never edits any earlier publisher's check.
+export async function publishTerminalCheck(token, owner, repo, result, request = githubRequest, wait = sleep) {
+  const path = `/repos/${owner}/${repo}/check-runs`;
+  const body = { ...checkCompletionPayload(result), head_sha: result.headSha };
+  const created = await request(token, path, { method: "POST", body: JSON.stringify(body) });
+  const id = created?.id;
+  function verify(check) {
+    if (!positiveInteger(id) || check?.id !== id || check.name !== REQUIRED_CONTEXT ||
+        check.app?.id !== PUBLISHER_APP_ID || check.app.slug !== "github-actions" ||
+        check.url !== `https://api.github.com${path}/${id}` ||
+        check.html_url !== `https://github.com/${owner}/${repo}/runs/${id}` ||
+        check.head_sha !== body.head_sha || check.status !== "completed" ||
+        check.conclusion !== body.conclusion || check.external_id !== body.external_id) {
+      throw new Error("Published clinical check failed exact readback verification.");
+    }
+    return check;
+  }
+  verify(created);
+  return readPublished(async () => {
+    try {
+      return verify(await request(token, `${path}/${id}`));
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+  }, wait);
 }
 
 export async function runGateForPullRequest({
@@ -915,33 +947,31 @@ export async function runGateForPullRequest({
   if (!positiveInteger(prNumber) || !sha(initial?.headSha || "") || !sha(initial?.baseSha || "")) {
     throw new Error("Gate lifecycle initial PR state is malformed.");
   }
-  if (!api?.loadState || !api?.publishStatus || !api?.createCheck || !api?.completeAndVerify) {
+  if (!api?.loadState || !api?.publishStatus || !api?.publishCheck) {
     throw new Error("Gate lifecycle API is incomplete.");
   }
-  const active = {
-    headSha: initial.headSha,
-    baseSha: initial.baseSha,
-    check: null,
-  };
+  let active = initial;
+  let mayHavePublishedPass = false;
 
   async function beginPublication(headSha, baseSha) {
-    active.headSha = headSha;
-    active.baseSha = baseSha;
-    active.check = null;
+    active = { headSha, baseSha };
     await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
-    active.check = await api.createCheck(headSha);
-    if (!active.check || active.check.head_sha !== headSha || !positiveInteger(active.check.id)) {
-      throw new Error("Pending gate check creation returned the wrong head or identity.");
-    }
+    mayHavePublishedPass = false;
   }
 
   async function completePublication(result) {
-    if (!active.check || result.headSha !== active.headSha || result.baseSha !== active.baseSha) {
+    if (result.headSha !== active.headSha || result.baseSha !== active.baseSha) {
       throw new Error("Terminal gate publication does not match the active head/base.");
     }
-    const verifiedCheck = await api.completeAndVerify(active.check, result);
-    await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
-    return verifiedCheck;
+    // Invalidate an ambiguous or subsequently revoked PASS before any
+    // further check I/O, even if the next check publication itself fails.
+    if (mayHavePublishedPass) await beginPublication(active.headSha, active.baseSha);
+    const check = await api.publishCheck(result);
+    if (check?.head_sha !== active.headSha || !positiveInteger(check.id)) {
+      throw new Error("Published gate check returned the wrong head or identity.");
+    }
+    mayHavePublishedPass = result.conclusion === "success";
+    await api.publishStatus(result.headSha, authorizationStatusPayload(result, check));
   }
 
   try {
@@ -1003,7 +1033,7 @@ export async function runGateForPullRequest({
       "EVALUATION_ERROR",
     );
     let publicationError = null;
-    if (!dryRun && active.check) {
+    if (!dryRun) {
       try {
         await completePublication(result);
       } catch (publishError) {
@@ -1012,26 +1042,6 @@ export async function runGateForPullRequest({
     }
     return { result, error, publicationError };
   }
-}
-
-async function completeCheck(token, owner, repo, checkId, result) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`, {
-    method: "PATCH",
-    body: JSON.stringify(checkCompletionPayload(result)),
-  });
-}
-
-async function verifyCheck(token, owner, repo, checkId, result) {
-  const check = await githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`);
-  if (
-    check.name !== REQUIRED_CONTEXT ||
-    check.head_sha !== result.headSha ||
-    check.app?.id !== PUBLISHER_APP_ID ||
-    check.status !== "completed" ||
-    check.conclusion !== result.conclusion ||
-    check.external_id !== `radulator-clinical-gate/v1/${result.fingerprint}`
-  ) throw new Error(`Published check ${checkId} failed exact readback verification.`);
-  return check;
 }
 
 export async function findPullNumbers(token, owner, repo, env = process.env) {
@@ -1097,11 +1107,7 @@ async function run() {
         alignmentGuarded: proof => alignmentGuarded(productionLaneApi(owner, repo,
           path => githubRequest(token, path)), process.env, proof),
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
-        createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
-        completeAndVerify: async (check, result) => {
-          await completeCheck(token, owner, repo, check.id, result);
-          return verifyCheck(token, owner, repo, check.id, result);
-        },
+        publishCheck: (result) => publishTerminalCheck(token, owner, repo, result),
       },
     });
     const { result } = outcome;

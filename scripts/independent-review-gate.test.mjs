@@ -376,7 +376,7 @@ const TARGET = { html_url: "https://github.com/momomojo/Radulator/runs/5001" };
   const signed = { ...base, reviews };
   const closed = await independentGate.runGateForPullRequest({
     prNumber: pr.number, initial: pr, dryRun: true,
-    api: { loadState: async () => signed, publishStatus() {}, createCheck() {}, completeAndVerify() {} },
+    api: { loadState: async () => signed, publishStatus() {}, publishCheck() {} },
   });
   assert.equal(closed.result.reasonCode, "AWAITING_ALIGNMENT_GUARD");
   assert.equal(closed.result.eligible, false);
@@ -523,6 +523,27 @@ function expectWaiting(reasonCode, options = {}) {
   assert.equal(calls[0].options.method, "POST");
   assert.deepEqual(JSON.parse(calls[0].options.body), payload);
   assert.equal(calls[1].path, `/repos/momomojo/Radulator/commits/${HEAD}/statuses`);
+
+  const publish = async snapshots => {
+    let posts = 0, reads = 0;
+    try {
+      return await independentGate.publishAuthorizationStatus(null, "momomojo", "Radulator", HEAD, payload, {
+        async request() { posts++; return created; },
+        async list() { return snapshots[Math.min(reads++, snapshots.length - 1)]; },
+        sleep: async () => {},
+      });
+    } finally {
+      assert.equal(posts, 1, "only retry the read");
+      assert.ok(reads <= 3, "readback is bounded");
+    }
+  };
+  const older = { ...created, id: 6999 };
+  assert.deepEqual(await publish([[older], [created, older]]), created);
+  for (const invalid of [
+    [[]], [[{ ...created, state: "pending" }], [created]], [[created, created]],
+    [[{ ...created, id: 7002, state: "failure" }, created]],
+    [[{ ...created, id: 7002, state: "failure" }], [created]],
+  ]) await assert.rejects(publish(invalid), /readback/);
 }
 
 {
@@ -555,6 +576,69 @@ function expectWaiting(reasonCode, options = {}) {
 }
 
 {
+  const result = evaluateGate(gateFixture());
+  const check = {
+    ...checkCompletionPayload(result), id: 8032, head_sha: HEAD, app: { id: CI_APP_ID, slug: "github-actions" },
+    url: "https://api.github.com/repos/momomojo/Radulator/check-runs/8032",
+    html_url: "https://github.com/momomojo/Radulator/runs/8032",
+  };
+  async function publish(sequence) {
+    const operations = [];
+    try {
+      return await independentGate.publishTerminalCheck(null, "momomojo", "Radulator", result, async (_, path, options) => {
+        operations.push(options?.method || "GET");
+        if (options?.method === "POST") {
+          assert.deepEqual(JSON.parse(options.body), { ...checkCompletionPayload(result), head_sha: HEAD });
+          return check;
+        }
+        assert.equal(path, "/repos/momomojo/Radulator/check-runs/8032");
+        const value = sequence.shift();
+        if (!value) throw Object.assign(new Error("indexing"), { status: 404 });
+        return value;
+      }, async () => {});
+    } finally {
+      assert.equal(operations[0], "POST");
+      assert.ok(operations.slice(1).every(op => op === "GET"));
+      assert.ok(operations.length <= 4);
+    }
+  }
+  assert.equal(await publish([null, check]), check);
+  await assert.rejects(publish([]), /readback/);
+  for (const bad of [
+    { id: 5 }, { name: "other" }, { head_sha: BASE }, { status: "in_progress" }, { app: { id: 42 } },
+    { url: check.url + "1" }, { html_url: check.html_url + "1" }, { external_id: "another" }, { conclusion: "failure" },
+  ]) await assert.rejects(publish([{ ...check, ...bad }, check]), /readback/);
+}
+
+{
+  // The server applied PASS but the response was lost. Revocation must
+  // succeed independently of check publication, which fails in this case.
+  const writes = [];
+  const state = gateFixture();
+  const outcome = await independentGate.runGateForPullRequest({
+    prNumber: state.pr.number, initial: state.pr, runId: "45003",
+    runUrl: "https://github.com/momomojo/Radulator/actions/runs/45003", dryRun: false,
+    api: {
+      loadState: async () => state,
+      async publishStatus(head, payload) {
+        assert.equal(head, HEAD);
+        writes.push(payload.state);
+        if (payload.state === "success") throw new Error("readback unavailable");
+      },
+      async publishCheck(result) {
+        writes.push("check-" + result.conclusion);
+        if (!result.eligible) throw new Error("checks unavailable");
+        return { id: 8033, head_sha: HEAD, html_url: "https://github.com/momomojo/Radulator/runs/8033" };
+      },
+    },
+  });
+  assert.deepEqual(writes, ["pending", "check-success", "success", "pending", "check-failure"]);
+  assert.equal(outcome.result.eligible, false);
+  assert.match(outcome.error.message, /readback unavailable/);
+  assert.match(outcome.publicationError.message, /checks unavailable/);
+}
+
+{
   const nextHead = "d".repeat(40);
   const states = [
     { pr: { headSha: HEAD, baseSha: BASE }, snapshot: "stable" },
@@ -574,14 +658,11 @@ function expectWaiting(reasonCode, options = {}) {
       async publishStatus(headSha, payload) {
         log.push({ operation: "status", headSha, state: payload.state, description: payload.description });
       },
-      async createCheck(headSha) {
+      async publishCheck(result) {
+        const headSha = result.headSha;
         checkId += 1;
-        log.push({ operation: "create-check", headSha });
+        log.push({ operation: "complete-check", headSha, conclusion: result.conclusion, reasonCode: result.reasonCode });
         return { id: checkId, head_sha: headSha, html_url: `https://github.com/momomojo/Radulator/runs/${checkId}` };
-      },
-      async completeAndVerify(check, result) {
-        log.push({ operation: "complete-check", headSha: check.head_sha, conclusion: result.conclusion, reasonCode: result.reasonCode });
-        return check;
       },
     },
     evaluateGateImpl: () => ({
@@ -601,13 +682,12 @@ function expectWaiting(reasonCode, options = {}) {
     log.map(({ operation, headSha, state, conclusion, reasonCode }) => ({ operation, headSha, state, conclusion, reasonCode })),
     [
       { operation: "status", headSha: HEAD, state: "pending", conclusion: undefined, reasonCode: undefined },
-      { operation: "create-check", headSha: HEAD, state: undefined, conclusion: undefined, reasonCode: undefined },
       { operation: "complete-check", headSha: HEAD, state: undefined, conclusion: "success", reasonCode: "PASS" },
       { operation: "status", headSha: HEAD, state: "success", conclusion: undefined, reasonCode: undefined },
+      { operation: "status", headSha: HEAD, state: "pending", conclusion: undefined, reasonCode: undefined },
       { operation: "complete-check", headSha: HEAD, state: undefined, conclusion: "failure", reasonCode: "POST_PUBLISH_STATE_CHANGE" },
       { operation: "status", headSha: HEAD, state: "failure", conclusion: undefined, reasonCode: undefined },
       { operation: "status", headSha: nextHead, state: "pending", conclusion: undefined, reasonCode: undefined },
-      { operation: "create-check", headSha: nextHead, state: undefined, conclusion: undefined, reasonCode: undefined },
       { operation: "complete-check", headSha: nextHead, state: undefined, conclusion: "failure", reasonCode: "POST_PUBLISH_STATE_CHANGE" },
       { operation: "status", headSha: nextHead, state: "failure", conclusion: undefined, reasonCode: undefined },
     ],
@@ -639,14 +719,11 @@ function expectWaiting(reasonCode, options = {}) {
           throw new Error("injected current-head terminal status failure");
         }
       },
-      async createCheck(headSha) {
+      async publishCheck(result) {
+        const headSha = result.headSha;
         checkId += 1;
-        log.push({ operation: "create-check", headSha });
+        log.push({ operation: "complete-check", headSha, conclusion: result.conclusion, reasonCode: result.reasonCode });
         return { id: checkId, head_sha: headSha, html_url: `https://github.com/momomojo/Radulator/runs/${checkId}` };
-      },
-      async completeAndVerify(check, result) {
-        log.push({ operation: "complete-check", headSha: check.head_sha, conclusion: result.conclusion, reasonCode: result.reasonCode });
-        return check;
       },
     },
     evaluateGateImpl: () => ({

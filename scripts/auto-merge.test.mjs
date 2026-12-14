@@ -5,6 +5,7 @@ import {
   evaluateAutoMerge,
   evaluateProductionSingleFlight,
   loadProductionSingleFlightEvidence,
+  readGateChecks,
   runAutoMerge,
 } from "./auto-merge.mjs";
 import { closeRecovery, relevantLabelsDigest, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
@@ -21,12 +22,29 @@ const DEPLOY_WORKFLOW_ID = 7001;
 function prFixture(overrides = {}) {
   return {
     number: 123,
+    title: "Reviewed change",
+    body: "",
+    repositoryId: 1027532341,
+    repositoryFullName: "momomojo/Radulator",
+    headRepoFullName: "momomojo/Radulator",
+    headRef: "codex/change",
+    labelsDigest: relevantLabelsDigest(["ready-for-gate"]).sha256,
     state: "open",
     draft: false,
     merged: false,
     headSha: HEAD,
     baseSha: BASE,
     baseRef: "develop",
+    ...overrides,
+  };
+}
+
+function currentPr(pr, overrides = {}) {
+  const repo = { id: pr.repositoryId, full_name: pr.repositoryFullName };
+  return {
+    number: pr.number, state: pr.state, draft: pr.draft, title: pr.title, body: pr.body, labels: [{ name: "ready-for-gate" }],
+    mergeable: true, mergeable_state: "clean", head: { ref: pr.headRef, sha: pr.headSha, repo },
+    base: { ref: pr.baseRef, sha: pr.baseSha, repo },
     ...overrides,
   };
 }
@@ -378,11 +396,27 @@ assert.equal(evaluateAutoMerge(decisionFixture({
 })).reasonCode, "GATE_CHECK_FINGERPRINT_MISMATCH");
 
 {
+  const read = (count, checks = [checkFixture()]) => readGateChecks(null, "momomojo", "Radulator", HEAD, async (_, path) => {
+    if (path.endsWith("/check-suites?per_page=1")) return { total_count: count, check_suites: [{ head_sha: HEAD }] };
+    assert.ok(path.includes("filter=all&check_name=" + encodeURIComponent(REQUIRED_CONTEXT)));
+    return { total_count: checks.length, check_runs: checks };
+  });
+  assert.deepEqual(await read(1000), [checkFixture()]);
+  for (const invalid of [null, 0, 1001]) await assert.rejects(read(invalid), /inventory/);
+  await assert.rejects(read(2, [checkFixture(), checkFixture()]), /inventory/);
+  await assert.rejects(read(2, [checkFixture({ head_sha: MAIN })]), /inventory/);
+}
+
+{
   const olderSuccess = checkFixture({ id: 5000, completed_at: "2026-08-23T20:09:00Z" });
   const newerFailure = checkFixture({ id: 5002, conclusion: "failure", completed_at: "2026-08-23T20:11:00Z" });
   assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns: [olderSuccess, newerFailure] })).reasonCode, "GATE_CHECK_NOT_SUCCESS");
   const newestSuccess = checkFixture({ id: 5003, completed_at: "2026-08-23T20:12:00Z" });
   assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns: [newerFailure, newestSuccess] })).ok, true);
+  for (const id of [4999, 5004]) {
+    const unfinished = checkFixture({ id, status: "in_progress", conclusion: null, completed_at: null });
+    assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns: [unfinished, checkFixture()] })).ok, false);
+  }
 }
 
 {
@@ -436,7 +470,7 @@ console.log("approval-bound automatic merge tests passed");
       calls.push({ number, payload });
       return { merged: true, sha: "e".repeat(40), message: "merged" };
     },
-    async getMergeability() { return { mergeable: true, mergeable_state: "clean", head: { sha: HEAD } }; },
+    async getMergeability() { return currentPr(state.pr); },
     async getPr() { return { merged: true, state: "closed", merge_commit_sha: "e".repeat(40) }; },
   };
   const evaluateGateImpl = () => gateFixture();
@@ -469,11 +503,18 @@ console.log("approval-bound automatic merge tests passed");
     ...state.pr, headRef: `release/align-develop-${MAIN}`, repositoryId: repo.id, repositoryFullName: repo.full_name,
     labelsDigest: relevantLabelsDigest(["ready-for-gate"]).sha256, title: "Align develop", body: "",
   };
-  const latest = {
-    number: alignedPr.number, state: "open", draft: false, title: alignedPr.title, body: "", labels: [{ name: "ready-for-gate" }],
-    mergeable: true, mergeable_state: "clean", head: { ref: alignedPr.headRef, sha: HEAD, repo },
-    base: { ref: "develop", sha: BASE, repo },
-  };
+  const latest = currentPr(alignedPr);
+  for (const changed of [
+    { draft: true }, { body: "New scope" }, { labels: [{ name: "gate-hold" }] },
+    { base: { ref: "main", sha: BASE, repo } },
+  ]) {
+    const [result] = await runAutoMerge({
+      env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, evaluateGateImpl, fingerprintImpl,
+      api: { ...api, getMergeability: async () => currentPr(state.pr, changed) },
+    });
+    assert.equal(result.reasonCode, "CONCURRENT_GATE_STATE_CHANGE");
+  }
+  assert.equal(calls.length, 1, "late changes must prevent ordinary merges too");
   const deployRun = { ...productionLaneFixture().deployRun, run_attempt: 1 };
   const receipt = { sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }] };
   const alignment = { repository: repo.full_name, pr: alignedPr.number, head: HEAD, main: MAIN, tree,
@@ -567,6 +608,23 @@ console.log("approval-bound automatic merge tests passed");
     throw Object.assign(new Error("Branch is no longer up to date"), { status: 405 });
   }, updateBranch: async () => { protectedWrites++; } }), /up to date/);
   assert.equal(protectedWrites, 0, "alignment must never refresh or retry a refused protected merge");
+  for (const change of ["new check", "status revoked"]) {
+    let reads = 0;
+    let revoked = false;
+    const [result] = await runAlignment({
+      async listCheckRuns() {
+        const checks = [checkFixture()];
+        if (++reads === 2) {
+          await Promise.resolve();
+          if (change === "new check") checks.push(checkFixture({ id: 5002, status: "queued", completed_at: null }));
+          else revoked = true;
+        }
+        return checks;
+      },
+      async listCommitStatuses() { return [statusFixture({ state: revoked ? "failure" : "success" })]; },
+    });
+    assert.equal(result.ok, false, change);
+  }
   for (const change of [
     { mergeable_state: "behind" }, { base: { ...latest.base, sha: MAIN } }, { base: { ...latest.base, ref: "main" } },
     { draft: true }, { state: "closed" }, { body: "Changed scope" }, { head: { ...latest.head, ref: "unrelated" } },
@@ -611,7 +669,7 @@ console.log("approval-bound automatic merge tests passed");
       async listCheckRuns() { return [checkFixture()]; },
       async listCommitStatuses() { return [statusFixture()]; },
       async merge() { return { merged: true, sha: mergeSha }; },
-      async getMergeability() { return { mergeable: true, mergeable_state: "clean", head: { sha: HEAD } }; },
+      async getMergeability() { return currentPr(state.pr); },
       async getPr() { return { merged: true, state: "closed", merge_commit_sha: mergeSha }; },
       async dispatchDeployment(payload) {
         deploymentDispatches.push(payload);
@@ -669,7 +727,7 @@ console.log("approval-bound automatic merge tests passed");
       async listCheckRuns() { return [checkFixture()]; },
       async listCommitStatuses() { return [statusFixture()]; },
       async getMergeability() {
-        return { mergeable: true, mergeable_state: "behind", head: { sha: HEAD } };
+        return currentPr(state.pr, { mergeable_state: "behind" });
       },
       async updateBranch(number, payload) {
         updates.push({ number, payload });
@@ -710,11 +768,7 @@ console.log("approval-bound automatic merge tests passed");
       async listCommitStatuses() { return [statusFixture()]; },
       async getMergeability() {
         mergeabilityReads += 1;
-        return {
-          mergeable: true,
-          mergeable_state: mergeabilityReads === 1 ? "clean" : "behind",
-          head: { sha: HEAD },
-        };
+        return currentPr(state.pr, { mergeable_state: mergeabilityReads === 1 ? "clean" : "behind" });
       },
       async updateBranch(number, payload) {
         updates.push({ number, payload });
