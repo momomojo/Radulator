@@ -322,7 +322,7 @@ def _smoke_evidence(root, number, branch, main_sha, head):
         return None
     job, check = found_jobs[0], found_checks[0]
     check_id = check.get("id")
-    if type(check_id) is not int or check_id <= 0 or type(job.get("id")) is not int or job["id"] <= 0:
+    if type(check_id) is not int or check_id <= 0 or type(job.get("id")) is not int or job["id"] != check_id:
         return None
     if not (
         job.get("run_id") == latest["id"] and job.get("run_attempt") == latest["run_attempt"]
@@ -337,7 +337,7 @@ def _smoke_evidence(root, number, branch, main_sha, head):
         return None
     return (
         latest["id"], latest["run_attempt"], latest["check_suite_id"],
-        latest["head_sha"], latest["workflow_id"],
+        latest["head_sha"], latest["workflow_id"], check_id,
     )
 
 

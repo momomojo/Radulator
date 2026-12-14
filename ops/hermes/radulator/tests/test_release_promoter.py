@@ -303,7 +303,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             }],
         }
         jobs = [{
-            "id": 1, "name": promoter.SMOKE_JOB, "run_id": 10, "run_attempt": 2,
+            "id": 101, "name": promoter.SMOKE_JOB, "run_id": 10, "run_attempt": 2,
             "head_sha": head, "workflow_name": "E2E Tests", "status": "completed",
             "conclusion": "success",
             "check_run_url": f"https://api.github.com/repos/{promoter.REPO}/check-runs/101",
@@ -372,6 +372,17 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
                     ))
                 commands.assert_not_called()
 
+    def test_smoke_job_id_must_equal_the_linked_check_id(self):
+        head, _pr, _candidate, workflow, jobs, checks, _refs = self.readiness_fixture()
+        jobs[0]["id"] = 102
+        with mock.patch.object(promoter, "_json_command", side_effect=[
+            {"workflow_runs": [workflow], "total_count": 1},
+            {"jobs": jobs, "total_count": len(jobs)},
+            {"check_runs": checks, "total_count": len(checks)},
+        ]):
+            self.assertIsNone(promoter._smoke_evidence(
+                "repos/" + promoter.REPO, self.replacement["number"], self.desired_branch, self.main_sha, head))
+
     def test_smoke_success_is_sufficient_while_other_jobs_are_in_progress(self):
         head, _pr, _candidate, workflow, jobs, checks, _refs = self.readiness_fixture()
         workflow = {**workflow, "status": "in_progress", "conclusion": None}
@@ -383,7 +394,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             self.assertEqual(
                 promoter._smoke_evidence("repos/" + promoter.REPO, self.replacement["number"],
                                          self.desired_branch, self.main_sha, head),
-                (10, 2, 20, head, promoter.E2E_WORKFLOW_ID),
+                (10, 2, 20, head, promoter.E2E_WORKFLOW_ID, 101),
             )
 
     def test_failed_completed_run_never_grants_readiness(self):
