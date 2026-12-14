@@ -17,6 +17,7 @@ import {
   latestAuthorizationStatus,
   loadGateState,
   paged,
+  publicationTime,
   REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 import {
@@ -34,9 +35,25 @@ function blocked(reasonCode, summary) {
   return { ok: false, reasonCode, summary };
 }
 
-function checkSort(left, right) {
-  const time = Date.parse(right.completed_at || 0) - Date.parse(left.completed_at || 0);
-  return time || (right.id || 0) - (left.id || 0);
+// A replacement blocker can finish in the same second as a PASS it
+// revokes. Check IDs and response order do not prove supersession.
+function latestCompletedCheck(checks) {
+  let latest;
+  let time = -Infinity;
+  const seen = new Set();
+  for (const check of checks) {
+    const completed = publicationTime(check.completed_at);
+    if (check.status !== "completed" || !Number.isFinite(completed) ||
+        !Number.isSafeInteger(check.id) || check.id <= 0 || seen.has(check.id)) return null;
+    seen.add(check.id);
+    if (completed > time) {
+      latest = check;
+      time = completed;
+    } else if (completed === time) {
+      latest = null;
+    }
+  }
+  return latest;
 }
 
 function deploymentRunSort(left, right) {
@@ -188,11 +205,10 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
     );
   }
 
-  const exactChecks = (checkRuns || [])
-    .filter((check) => check.name === REQUIRED_CONTEXT && check.head_sha === pr.headSha)
-    .sort(checkSort);
-  const current = exactChecks[0];
-  if (!current) return blocked("MISSING_GATE_CHECK", "No published clinical gate check exists on the exact head.");
+  const exactChecks = (checkRuns || []).filter(check => check.name === REQUIRED_CONTEXT && check.head_sha === pr.headSha);
+  if (!exactChecks.length) return blocked("MISSING_GATE_CHECK", "No published clinical gate check exists on the exact head.");
+  const current = latestCompletedCheck(exactChecks);
+  if (!current) return blocked("GATE_CHECK_ORDER_UNRESOLVED", "Cannot establish one latest completed clinical gate check.");
   if (current.app?.id !== expectedGateAppId || current.app?.slug !== "github-actions") {
     return blocked("GATE_CHECK_IDENTITY_MISMATCH", "Current gate check has the wrong publisher identity.");
   }

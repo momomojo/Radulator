@@ -889,7 +889,7 @@ async function readPublished(read, message, wait = sleep, { afterWrite = true } 
   throw new Error(message);
 }
 
-function statusTime(value) {
+export function publicationTime(value) {
   if (!timestamp(value)) return NaN;
   const ms = Date.parse(value);
   const canonical = new Date(ms).toISOString();
@@ -917,7 +917,7 @@ function authorizationHistory(statuses, expectedUrl, observed = new Map()) {
     if (observed.has(row.id) && observed.get(row.id) !== identity) return null;
     observed.set(row.id, identity);
     if (row.context.toLowerCase() !== ENFORCEMENT_CONTEXT.toLowerCase()) continue;
-    const time = statusTime(row.created_at);
+    const time = publicationTime(row.created_at);
     if (!Number.isFinite(time) || time > previous || (expectedUrl && row.url !== expectedUrl)) return null;
     records.push(row);
     previous = time;
@@ -965,7 +965,7 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
       }, ownershipError, client.wait, { afterWrite: false });
     }
     const created = await client.request(token, path, { method: "POST", body: JSON.stringify(payload) });
-    if (!positiveInteger(created?.id) || !matchesPublication(created) || !Number.isFinite(statusTime(created.created_at))) {
+    if (!positiveInteger(created?.id) || !matchesPublication(created) || !Number.isFinite(publicationTime(created.created_at))) {
       throw new Error("Authorization status creation returned an invalid receipt.");
     }
     const createdAt = Date.parse(created.created_at);

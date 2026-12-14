@@ -7,7 +7,7 @@ import {
   loadProductionSingleFlightEvidence,
   runAutoMerge,
 } from "./auto-merge.mjs";
-import { REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
+import { checkCompletionPayload, REQUIRED_CONTEXT, runGateForPullRequest } from "./independent-review-gate.mjs";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -323,12 +323,69 @@ assert.equal(evaluateAutoMerge(decisionFixture({
   checkRuns: [checkFixture({ external_id: "wrong" })],
 })).reasonCode, "GATE_CHECK_FINGERPRINT_MISMATCH");
 
+// A successful publication can become stale immediately after the write.
+// Both attempts to revoke that PASS are lost, leaving its success status
+// visible. Feed the replacement check to the real merge decision.
+for (const replacement of [5000, 5002]) {
+  const pr = prFixture({ baseRef: "main" });
+  const checks = [];
+  const statuses = [];
+  const ids = [5001, replacement];
+  let reads = 0;
+  const outcome = await runGateForPullRequest({
+    prNumber: pr.number, initial: pr, runId: 54, runUrl: "https://github.com/test/run/54",
+    evaluateGateImpl: () => gateFixture(), fingerprintImpl: state => state.epoch,
+    api: {
+      loadState: async () => ({ pr, epoch: ++reads < 3 ? "stable" : "changed" }),
+      createCheck: async () => ({ id: ids.shift(), head_sha: HEAD }),
+      async completeAndVerify({ id }, result) {
+        if (id === 5001 && !result.eligible) throw new Error("original check revocation failed");
+        const check = checkFixture({ ...checkCompletionPayload(result), id,
+          html_url: `https://github.com/momomojo/Radulator/runs/${id}` });
+        checks.push(check);
+        return check;
+      },
+      async publishStatus(_head, payload) {
+        if (payload.state === "failure") throw new Error("status revocation failed");
+        const receipt = statusFixture({ ...payload, id: 6000 + statuses.length });
+        statuses.unshift(receipt);
+        return receipt;
+      },
+    },
+  });
+  assert.equal(outcome.result.eligible, false);
+  assert.deepEqual(checks.map(check => check.conclusion), ["success", "failure"]);
+  assert.equal(statuses[0].state, "success");
+  const decide = checkRuns => evaluateAutoMerge(decisionFixture({ pr, checkRuns, commitStatuses: statuses }));
+  assert.equal(decide([checks[0]]).ok, true, "the stale PASS alone would have allowed merging");
+  for (const rows of [checks, [...checks].reverse()]) {
+    assert.equal(decide(rows).ok, false, "a simultaneous blocker must prevent a merge for either ID ordering");
+  }
+}
+
 {
+  const pass = checkFixture();
+  const uncertain = [
+    { completed_at: "2026-08-23T20:10:00.000Z", conclusion: "neutral" },
+    { completed_at: null, status: "in_progress", conclusion: null },
+    { completed_at: "not-a-time" }, { completed_at: "2026-02-30T20:10:00Z" },
+    { id: pass.id, completed_at: "2026-08-23T20:09:59Z" },
+  ];
+  for (const override of uncertain) {
+    const row = checkFixture({ id: 5000, ...override });
+    for (const checkRuns of [[pass, row], [row, pass]]) {
+      assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns })).reasonCode, "GATE_CHECK_ORDER_UNRESOLVED");
+    }
+  }
   const olderSuccess = checkFixture({ id: 5000, completed_at: "2026-08-23T20:09:00Z" });
   const newerFailure = checkFixture({ id: 5002, conclusion: "failure", completed_at: "2026-08-23T20:11:00Z" });
   assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns: [olderSuccess, newerFailure] })).reasonCode, "GATE_CHECK_NOT_SUCCESS");
   const newestSuccess = checkFixture({ id: 5003, completed_at: "2026-08-23T20:12:00Z" });
   assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns: [newerFailure, newestSuccess] })).ok, true);
+  const sameTimeFailure = checkFixture({ id: 5004, conclusion: "failure", completed_at: olderSuccess.completed_at });
+  for (const checkRuns of [[olderSuccess, sameTimeFailure, pass], [pass, olderSuccess, sameTimeFailure]]) {
+    assert.equal(evaluateAutoMerge(decisionFixture({ checkRuns })).ok, true, "a strictly later receipt resolves an old tie");
+  }
 }
 
 {
@@ -394,6 +451,24 @@ console.log("approval-bound automatic merge tests passed");
   });
   assert.equal(dry[0].dryRun, true);
   assert.equal(calls.length, 0);
+
+  let checkReads = 0;
+  const changed = await runAutoMerge({
+    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+    api: {
+      ...api,
+      async listCheckRuns() {
+        const pass = checkFixture();
+        if (++checkReads === 1) return [pass];
+        return [pass, checkFixture({ id: 5000, conclusion: "failure" })];
+      },
+    },
+    evaluateGateImpl,
+    fingerprintImpl,
+  });
+  assert.equal(checkReads, 2);
+  assert.equal(changed[0].reasonCode, "GATE_CHECK_ORDER_UNRESOLVED");
+  assert.equal(calls.length, 0, "a blocker first seen at the final read prevents the merge");
 
   const live = await runAutoMerge({
     env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
