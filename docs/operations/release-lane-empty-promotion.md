@@ -1,26 +1,15 @@
-# Release lane: empty promotion
+# Keeping the promotion queue moving
 
-## Symptom
+The promoter compares the complete trees of the protected heads. When they match it leaves production alone. Before admitting another PR the merge controller still verifies the deployment of current main, authorization, live smoke and public release marker. A tree match never approves a PR.
 
-- A promotion PR (`release/promote-<main>-<develop>`) changes no files: merging develop into main gives main's own tree.
-- The clinical gate refuses any PR without changed files (`INCOMPLETE_FILE_LIST`), so that promotion can never merge.
-- Develop's head therefore never becomes part of main. The merge controller holds every develop PR without the `release-remediation` label (`UNRELEASED_DEVELOP_HEAD`), and the release queue stops.
+For a nonempty promotion, Git computes the merge tree without checking out application code. The promoter creates or reuses only a commit with that tree and exactly two parents, main then develop. A conflict stops publication. If the branches differ but their merge would add nothing to main, use one real, reviewed `release-remediation` change on develop. The ordinary gate and production review still apply. Never create a dummy change to satisfy the gate.
 
-## Cause
+## Catching up after production hotfixes
 
-The same change landed on main and on develop, for example a hotfix to main and its develop counterpart, so the develop commit adds nothing main lacks.
+When develop is strictly behind main and older tooling blocks both halves of an update, bring back only the exact deployed production tree. First confirm that the protected default controller and the installed judges and promoter all include this protocol.
 
-On 2026-10-03 this happened with the `braces` advisory fix:
-- it went to main as #334 and to develop as #335, with an identical lockfile so the two would not conflict;
-- the promotion carrying #335, #336, was empty.
-
-## Recovery
-
-1. Merge one `release-remediation` PR into develop that carries a real, low-risk change. This runbook was that change. The label lets it merge past `UNRELEASED_DEVELOP_HEAD`.
-2. The promoter replaces the empty promotion with one that carries the stuck develop commit plus that change. Its diff is not empty, so it goes through the gate and judges as usual.
-3. Once that promotion merges, develop's head is part of main and the lane reopens for every develop PR.
-
-## Prevention
-
-- **Pair the counterpart with real content.** A develop PR whose content main already has must not be the only unreleased develop change. Put real content in the same PR. Or give the counterpart the `release-remediation` label and merge it while another develop change is still unreleased. Without the label, the controller holds it as `UNRELEASED_DEVELOP_HEAD` as soon as that other change has merged. Either way, the promotion that carries it is not empty.
-- **Code fix (follow-up).** The controller could treat develop as released when the promotion of develop's exact head has main's tree. Until then, use the recovery above.
+1. Fetch both protected branches. Verify that develop is an ancestor of current main and that the latest authorized deployment and live smoke succeeded for that main commit.
+2. From that exact main commit create `release/align-develop-<full-main-sha>` with one empty commit as its only child on the topic. This gives CI and the signatures a distinct identity. Never modify a file or merge another branch onto this topic.
+3. Open the PR against develop. Include the deployment evidence and the `<!-- radulator-risk: high -->` marker in the body. Add `ready-for-gate` only after exact smoke succeeds. The trusted default-branch workflow handles E2E completion and signed review events while the older develop controller still rejects mixed work.
+4. Both judges must sign the exact PR, base, tree, deployment attempt and five successful CI jobs. A changed branch, tree or deployed version requires fresh evidence. All other mixed changes remain blocked. Only the trusted merge controller may merge. It checks that the resulting commit preserves both parents and the complete production tree.
+5. Confirm that no empty promotion opens and that the next ordinary improvement reaches main through the normal full production review, deployment and live check. Jev remains advisory.

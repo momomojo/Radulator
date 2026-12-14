@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -37,6 +38,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         return mock.patch.multiple(
             promoter,
             fetch_refs=mock.DEFAULT,
+            promotion_tree=mock.DEFAULT,
             rev_parse=mock.DEFAULT,
             open_promotions=mock.DEFAULT,
             ensure_promotion_branch=mock.DEFAULT,
@@ -46,11 +48,74 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
 
     def configure(self, patched, open_prs):
         patched["fetch_refs"].return_value = None
+        patched["promotion_tree"].return_value = "e" * 40
         patched["rev_parse"].side_effect = [self.main_sha, self.develop_sha]
         patched["open_promotions"].return_value = open_prs
         patched["ensure_promotion_branch"].return_value = self.desired_branch
         patched["exact_promotion_attempt_exists"].return_value = False
         patched["open_promotion_for_branch"].return_value = self.replacement
+
+    def test_history_only_alignment_opens_no_promotion(self):
+        with self.common_patches([]) as patched, mock.patch.object(promoter, "run",
+                return_value=completed(["git"], stdout=f"{int(time.time())} abc123 alignment\n")):
+            self.configure(patched, [])
+            patched["promotion_tree"].return_value = None
+            promoter.main()
+        patched["promotion_tree"].assert_called_once_with(self.main_sha, self.develop_sha)
+        patched["open_promotions"].assert_not_called()
+        patched["ensure_promotion_branch"].assert_not_called()
+
+    def test_next_documentation_change_promotes_after_alignment_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=tmp, text=True).strip()
+            git("init", "-q")
+            git("config", "user.name", "Release fixture")
+            git("config", "user.email", "release@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            git("commit", "--allow-empty", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            Path(tmp, "calculator").write_text("deployed result\n")
+            git("add", "calculator")
+            git("commit", "-qm", "already deployed fix")
+            main = git("rev-parse", "HEAD")
+            git("commit", "--allow-empty", "-qm", "alignment topic")
+            topic = git("rev-parse", "HEAD")
+            git("switch", "--detach", "-q", base)
+            git("merge", "--no-ff", "-qm", "approved alignment", topic)
+            aligned = git("rev-parse", "HEAD")
+            self.assertEqual(git("show", "-s", "--format=%P", aligned).split(), [base, topic])
+            self.assertEqual(git("rev-parse", aligned + "^{tree}"), git("rev-parse", main + "^{tree}"))
+            self.assertEqual(git("merge-base", main, aligned), main)
+            git("init", "-q", "--bare", "remote.git")
+            git("remote", "add", "origin", str(Path(tmp, "remote.git")))
+
+            def run_in_fixture(args, **kwargs):
+                return subprocess.run(args, cwd=tmp, capture_output=True, text=True, check=True, **kwargs)
+            with mock.patch.object(promoter, "run", side_effect=run_in_fixture):
+                self.assertIsNone(promoter.promotion_tree(main, aligned))
+                Path(tmp, "verification.md").write_text("Verified the deployed calculator.\n")
+                git("add", "verification.md")
+                git("commit", "-qm", "record the release outcome")
+                feature = git("rev-parse", "HEAD")
+                tree = promoter.promotion_tree(main, feature)
+                self.assertEqual(tree, git("rev-parse", feature + "^{tree}"))
+                branch = promoter.ensure_promotion_branch(main, feature, tree)
+                tip = git("rev-parse", "origin/" + branch)
+                self.assertEqual(git("show", "-s", "--format=%P", tip).split(), [main, feature])
+                self.assertEqual(git("diff", "--name-only", main, tip), "verification.md")
+                self.assertEqual(git("rev-parse", "HEAD"), feature)
+                self.assertEqual(promoter.ensure_promotion_branch(main, feature, tree), branch)
+                self.assertEqual(git("rev-parse", "origin/" + branch), tip)
+                with self.assertRaisesRegex(RuntimeError, "exact promotion tree"):
+                    promoter.ensure_promotion_branch(main, feature, git("rev-parse", main + "^{tree}"))
+                # A later hotfix already includes the change, plus additional production content.
+                git("switch", "--detach", "-q", tip)
+                Path(tmp, "hotfix").write_text("production only\n")
+                git("add", "hotfix")
+                git("commit", "-qm", "another fix")
+                with self.assertRaisesRegex(RuntimeError, "No nonempty promotion"):
+                    promoter.promotion_tree(git("rev-parse", "HEAD"), feature)
 
     def cleanup_runner(
         self,
@@ -127,7 +192,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             promoter.main()
 
         patched["ensure_promotion_branch"].assert_called_once_with(
-            self.main_sha, self.develop_sha
+            self.main_sha, self.develop_sha, "e" * 40
         )
         create_index = next(i for i, c in enumerate(calls) if c[:3] == ["gh", "pr", "create"])
         close_index = next(i for i, c in enumerate(calls) if c[:3] == ["gh", "pr", "close"])

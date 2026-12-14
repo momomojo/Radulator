@@ -7,7 +7,7 @@ import {
   loadProductionSingleFlightEvidence,
   runAutoMerge,
 } from "./auto-merge.mjs";
-import { REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
+import { relevantLabelsDigest, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -163,7 +163,61 @@ function productionLaneApi(overrides = {}) {
 }
 
 {
+  // A protected develop commit can contain exactly the deployed bytes without
+  // being an ancestor of main, for example after backporting a production fix.
+  const lane = productionLaneFixture();
+  const comparison = { status: "diverged", behind_by: 1, ahead_by: 1 };
+  const tree = "d".repeat(40);
+  const commitReads = [];
+  const api = {
+    async getRef(branch) {
+      return { ref: "refs/heads/" + branch, object: { type: "commit", sha: branch === "main" ? MAIN : BASE } };
+    },
+    async compare() { return comparison; },
+    async getCommit(sha) {
+      commitReads.push(sha);
+      return { sha, tree: { sha: tree } };
+    },
+    async getDeployWorkflow() { return lane.deployWorkflow; },
+    async listDeployRuns() { return [lane.deployRun]; },
+    async getReleaseMarker() { return lane.marker; },
+    async getRunJobs() { return lane.deployJobs; },
+  };
+  const sameTree = await loadProductionSingleFlightEvidence(api, lane.pr);
+  const remediation = await loadProductionSingleFlightEvidence({
+    ...api,
+    async getCommit() { assert.fail("remediation does not depend on tree equality"); },
+  }, prFixture({ labels: ["ready-for-gate", "release-remediation"] }));
+  assert.equal(evaluateProductionSingleFlight(remediation).reasonCode, "PRODUCTION_REMEDIATION_LANE_OPEN");
+  assert.equal(evaluateProductionSingleFlight({ ...remediation, marker: null }).reasonCode, "CURRENT_MAIN_MARKER_MISMATCH");
+  const result = overrides => evaluateProductionSingleFlight({ ...sameTree, ...overrides }).reasonCode;
+  assert.equal(result({}), "PRODUCTION_LANE_OPEN");
+  assert.deepEqual(commitReads.sort(), [MAIN, BASE].sort());
+  assert.equal(result({ comparison: { ...comparison, status: "behind" } }), "PRODUCTION_LANE_OPEN");
+  for (const invalid of [
+    { developCommit: null },
+    { developCommit: { sha: BASE, tree: { sha: "9".repeat(40) } } },
+    { mainCommit: { sha: BASE, tree: { sha: tree } } },
+    { mainCommit: { sha: MAIN }, developCommit: { sha: BASE } },
+    { comparison: null },
+    { mainRef: { ...sameTree.mainRef, ref: "refs/heads/other" } },
+  ]) assert.equal(result(invalid), "UNRELEASED_DEVELOP_HEAD");
+  // A later main-only hotfix cannot reuse an earlier tree match, even after
+  // its own deployment succeeds. A genuinely empty merge then needs remediation.
+  const hotfix = "7".repeat(40);
+  assert.equal(result({
+    mainRef: { ref: "refs/heads/main", object: { type: "commit", sha: hotfix } },
+    mainCommit: { sha: hotfix, tree: { sha: "e".repeat(40) } },
+    deployRun: { ...lane.deployRun, head_sha: hotfix },
+    marker: { ...lane.marker, data: { ...lane.marker.data, sha: hotfix } },
+  }), "UNRELEASED_DEVELOP_HEAD");
+  assert.equal(result({ deployJobs: [] }), "CURRENT_MAIN_DEPLOYMENT_NOT_AUTHORIZED");
+  assert.equal(result({ marker: null }), "CURRENT_MAIN_MARKER_MISMATCH");
+  assert.equal(result({ deployRun: null }), "CURRENT_MAIN_DEPLOYMENT_MISSING");
+  assert.equal(result({ pr: prFixture({ baseSha: MAIN }) }), "DEVELOP_BASE_DRIFT");
+
   const open = evaluateProductionSingleFlight(productionLaneFixture());
+  assert.equal(evaluateAutoMerge(decisionFixture({ gateResult: { risk: { alignment: { tree } } } })).payload.merge_method, "merge");
   assert.deepEqual(open, {
     ok: true,
     reasonCode: "PRODUCTION_LANE_OPEN",
@@ -342,6 +396,19 @@ assert.equal(evaluateAutoMerge(decisionFixture({
   assert.equal(evaluateAutoMerge(decisionFixture({ commitStatuses: [newerPending, newestSuccess] })).ok, true);
 }
 
+{
+  let snapshots = 0;
+  const [waiting] = await runAutoMerge({
+    api: {
+      findPullNumbers: async () => [123],
+      loadGateState: async () => { snapshots++; return { pr: prFixture() }; },
+    },
+    evaluateGateImpl: () => gateFixture({ eligible: false, conclusion: "neutral", reasonCode: "MISSING_JUDGE_ROLE" }),
+  });
+  assert.equal(waiting.reasonCode, "LIVE_GATE_NOT_PASSING");
+  assert.equal(snapshots, 1);
+}
+
 console.log("approval-bound automatic merge tests passed");
 
 {
@@ -394,6 +461,56 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(calls[0].payload.sha, HEAD);
   assert.ok(statusHeadShas.length >= 3);
   assert.ok(statusHeadShas.every((headSha) => headSha === HEAD), "every status query must be scoped to the exact current head");
+
+  const tree = "f".repeat(40);
+  const mergeSha = "e".repeat(40);
+  const repo = { id: 1027532341, full_name: "momomojo/Radulator" };
+  const alignedPr = {
+    ...state.pr, headRef: `release/align-develop-${MAIN}`, repositoryId: repo.id, repositoryFullName: repo.full_name,
+    labelsDigest: relevantLabelsDigest(["ready-for-gate"]).sha256, title: "Align develop", body: "",
+  };
+  const latest = {
+    number: alignedPr.number, state: "open", draft: false, title: alignedPr.title, body: "", labels: [{ name: "ready-for-gate" }],
+    mergeable: true, mergeable_state: "clean", head: { ref: alignedPr.headRef, sha: HEAD, repo },
+    base: { ref: "develop", sha: BASE, repo },
+  };
+  const deployRun = { ...productionLaneFixture().deployRun, run_attempt: 1 };
+  const receipt = { sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }] };
+  const alignment = { main: MAIN, tree, deploymentRun: deployRun.id, deploymentAttempt: 1 };
+  const runAlignment = (overrides = {}) => runAutoMerge({
+    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, fingerprintImpl,
+    evaluateGateImpl: () => gateFixture({ risk: { alignment } }),
+    api: {
+      ...api, loadGateState: async () => ({ ...state, pr: alignedPr }),
+      getRef: async name => ({ ref: "refs/heads/" + name, object: { type: "commit", sha: name === "main" ? MAIN : BASE } }),
+      getLatestDeployment: async () => deployRun,
+      noActiveDeployments: async () => true,
+      getMergeability: async () => latest,
+      getCommit: async () => receipt, ...overrides,
+    },
+  });
+  const [aligned] = await runAlignment();
+  assert.equal(aligned.merged, true);
+  assert.equal(aligned.deploymentDispatched, false);
+  assert.equal(calls.at(-1).payload.merge_method, "merge");
+  const priorMerges = calls.length;
+  for (const change of [
+    { mergeable_state: "behind" }, { base: { ...latest.base, sha: MAIN } }, { base: { ...latest.base, ref: "main" } },
+    { draft: true }, { state: "closed" }, { body: "Changed scope" }, { head: { ...latest.head, ref: "unrelated" } },
+    { head: { ...latest.head, repo: { ...repo, id: 200 } } }, { labels: [] },
+    { labels: [...latest.labels, { name: "gate-hold" }] },
+  ]) {
+    const [result] = await runAlignment({ getMergeability: async () => ({ ...latest, ...change }) });
+    assert.equal(result.reasonCode, "ALIGNMENT_BASE_DRIFT", JSON.stringify(change));
+  }
+  for (const drift of [
+    { getRef: async () => ({ object: { sha: HEAD } }) },
+    { getLatestDeployment: async () => ({ ...deployRun, run_attempt: 2 }) },
+    { noActiveDeployments: async () => false },
+  ]) assert.equal((await runAlignment(drift))[0].reasonCode, "ALIGNMENT_BASE_DRIFT");
+  assert.equal(calls.length, priorMerges, "a late hold or stale production proof must stop before merge");
+  await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, parents: [{ sha: BASE }] }) }), /exact parents/);
+  await assert.rejects(runAlignment({ getCommit: async () => ({ ...receipt, tree: { sha: BASE } }) }), /deployed tree/);
 }
 
 {

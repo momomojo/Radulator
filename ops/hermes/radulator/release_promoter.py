@@ -26,7 +26,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -84,6 +83,17 @@ def rev_parse(ref):
 
 def promotion_branch(main_sha, develop_sha):
     return f"{RELEASE_BRANCH_PREFIX}-{main_sha[:12]}-{develop_sha[:12]}"
+
+
+def promotion_tree(main_sha, develop_sha):
+    """Compute exactly what would ship, without checking out or executing either branch."""
+    main_tree = rev_parse(f"{main_sha}^{{tree}}")
+    if rev_parse(f"{develop_sha}^{{tree}}") == main_tree:
+        return None
+    tree = run(["git", "merge-tree", "--write-tree", main_sha, develop_sha]).stdout.strip()
+    if not SHA_PATTERN.fullmatch(tree) or tree == main_tree:
+        raise RuntimeError("No nonempty promotion. See docs/operations/release-lane-empty-promotion.md")
+    return tree
 
 
 def open_promotions():
@@ -217,36 +227,25 @@ def exact_promotion_attempt_exists(branch):
     return bool(json.loads(attempts))
 
 
-def ensure_promotion_branch(main_sha, develop_sha):
-    """Return a remote branch whose tip directly joins exact main/develop."""
+def ensure_promotion_branch(main_sha, develop_sha, tree):
+    """Publish the exact verified tree, or use the same two-parent commit after interruption."""
     branch = promotion_branch(main_sha, develop_sha)
-    remote_ref = f"refs/remotes/origin/{branch}"
-    remote = run(["git", "ls-remote", "--heads", "origin",
-                  f"refs/heads/{branch}"]).stdout.strip()
+    ref = f"refs/heads/{branch}"
+    remote = run(["git", "ls-remote", "--heads", "origin", ref]).stdout.strip()
     if remote:
         run(["git", "fetch", "-q", "origin", branch])
-        tip = rev_parse(remote_ref)
-        parents = run(["git", "show", "-s", "--format=%P", tip]).stdout.split()
-        if parents[:2] != [main_sha, develop_sha]:
-            raise RuntimeError(f"existing {branch} does not bind the current exact heads")
-        return branch
-
-    with tempfile.TemporaryDirectory(prefix="radulator-promotion-") as worktree:
-        run(["git", "worktree", "add", "--detach", worktree, main_sha])
-        try:
-            run(["git", "-c", "user.name=Radulator Release Promoter",
-                 "-c", "user.email=actions@users.noreply.github.com",
-                 "merge", "--no-ff", "--no-edit", develop_sha], cwd=worktree)
-            tip = run(["git", "rev-parse", "HEAD"], cwd=worktree).stdout.strip()
-            parents = run(["git", "show", "-s", "--format=%P", tip],
-                          cwd=worktree).stdout.split()
-            if parents[:2] != [main_sha, develop_sha]:
-                raise RuntimeError("promotion commit does not bind exact main/develop heads")
-            run(["git", "push", "-q", "origin",
-                 f"HEAD:refs/heads/{branch}"], cwd=worktree)
-        finally:
-            run(["git", "worktree", "remove", "--force", worktree],
-                check=False)
+        tip = rev_parse(f"refs/remotes/origin/{branch}")
+    else:
+        tip = run(["git", "-c", "user.name=Radulator Release Promoter",
+                   "-c", "user.email=actions@users.noreply.github.com", "commit-tree", tree,
+                   "-p", main_sha, "-p", develop_sha, "-m", f"release: promote {develop_sha}"]).stdout.strip()
+    if not SHA_PATTERN.fullmatch(tip):
+        raise RuntimeError("Invalid promotion commit")
+    identity = run(["git", "show", "-s", "--format=%T %P", tip]).stdout.split()
+    if identity != [tree, main_sha, develop_sha]:
+        raise RuntimeError(f"{branch} does not bind the exact promotion tree and parents")
+    if not remote:
+        run(["git", "push", "-q", "origin", f"{tip}:{ref}"])
     return branch
 
 
@@ -257,9 +256,12 @@ def main():
     develop_sha = rev_parse("origin/develop")
 
     ahead_raw = run(["git", "rev-list", "--format=%ct %h %s", "--no-merges",
-                     "origin/main..origin/develop"]).stdout
+                     f"{main_sha}..{develop_sha}"]).stdout
     commits = [l for l in ahead_raw.splitlines() if not l.startswith("commit ")]
     if not commits:
+        return
+    tree = promotion_tree(main_sha, develop_sha)
+    if tree is None:
         return
 
     oldest_ts = min(int(l.split()[0]) for l in commits)
@@ -282,7 +284,7 @@ def main():
     if exact_promotion_attempt_exists(release_branch):
         return
 
-    bound_branch = ensure_promotion_branch(main_sha, develop_sha)
+    bound_branch = ensure_promotion_branch(main_sha, develop_sha, tree)
     if bound_branch != release_branch:
         raise RuntimeError("promotion branch does not match desired exact heads")
 
