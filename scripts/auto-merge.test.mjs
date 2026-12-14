@@ -488,62 +488,41 @@ console.log("approval-bound automatic merge tests passed");
     run_started_at: "2026-08-23T20:08:00Z", updated_at: "2026-08-23T20:09:00Z",
     status: "completed", conclusion: "cancelled",
   };
-  const retry = async (getGateRunAttempt, pending = orphan, current = pass) => {
+  // The workflow's terminal state cannot attest to the exact check that it
+  // published. Even a matching run ID and attempt leave the pending check live.
+  const rerun = async (checks, attempt = cancelled) => {
     const [decision] = await runAutoMerge({
       env: { GITHUB_REPOSITORY: repo, RADULATOR_AUTO_MERGE_ENABLED: "true" },
-      api: { ...api, getGateRunAttempt, async listCheckRuns() { return [current, pending]; } },
+      api: { ...api, async getGateRunAttempt() { return attempt; }, listCheckRuns: checks },
       evaluateGateImpl, fingerprintImpl,
     });
     return decision;
   };
-  const otherAttempt = { ...cancelled, run_attempt: 2 };
-  assert.equal((await retry(async () => otherAttempt)).ok, false, "another attempt of the same run cannot retire this check");
-  for (const override of [
-    { status: "in_progress" }, { conclusion: "success" }, { id: 72 }, { run_attempt: undefined },
-    { run_attempt: "1" }, { run_attempt: 0 },
-    { repository: { full_name: "other/Radulator" } }, { path: ".github/workflows/e2e-tests.yml" },
-    { updated_at: pass.started_at }, { updated_at: pass.completed_at }, { updated_at: null },
-    { run_started_at: "2026-08-23T20:08:59Z" }, { updated_at: "2026-08-23T20:08:10Z" },
+  for (const proof of [
+    {}, { check_id: 4901 }, { pr_number: 999 }, { target_head: BASE },
+    { run_attempt: 2, conclusion: "success" }, { updated_at: pass.started_at },
   ]) {
-    assert.equal((await retry(async () => ({ ...cancelled, ...override }))).ok, false);
+    const result = await rerun(async () => [pass, orphan], { ...cancelled, ...proof });
+    assert.equal(result.reasonCode, "GATE_CHECK_ORDER_UNRESOLVED",
+      "a terminal workflow attempt cannot clear an unresolved check");
   }
-  for (const override of [
-    { external_id: "radulator-clinical-gate/v1/pending/71/123" },
-    { external_id: "radulator-clinical-gate/v2/pending/71/1/999" },
-    { external_id: "radulator-clinical-gate/v2/pending/71/0/123" },
-    { external_id: "radulator-clinical-gate/v2/pending/71/2/123" }, { app: { id: 7 } },
-    { output: { title: "other" } }, { completed_at: pass.completed_at }, { id: pass.id },
+  for (const pending of [
+    orphan, { ...orphan, external_id: "radulator-clinical-gate/v1/pending/71/123" },
+    { ...orphan, status: "queued" }, { ...orphan, completed_at: pass.completed_at },
   ]) {
-    assert.equal((await retry(async () => cancelled, { ...orphan, ...override })).ok, false);
+    let read = 0;
+    const result = await rerun(async () => ++read === 1 ? [pass] : [pending, pass]);
+    assert.equal(result.reasonCode, "GATE_CHECK_ORDER_UNRESOLVED", "a pending check at the final read blocks merge");
   }
-  assert.equal((await retry(async () => cancelled, orphan, { ...pass, started_at: null })).ok, false);
-  let runReads = 0;
-  const resumed = await retry(async (id, attempt) => {
-    assert.equal(id, cancelled.id);
-    assert.equal(attempt, 1);
-    if (++runReads === 1) return cancelled;
-    return { ...cancelled, status: "in_progress" };
-  });
-  assert.equal(resumed.ok, false);
-  assert.equal(calls.length, 0, "the first read cannot authorize an ambiguous final read");
-  let attemptReads = 0;
-  const contradictory = await retry(async () => {
-    if (++attemptReads === 1) return cancelled;
-    return { ...cancelled, conclusion: "failure", updated_at: "2026-08-23T20:09:01Z" };
-  });
-  assert.equal(contradictory.ok, false, "a terminal receipt cannot change during merge preflight");
   assert.equal(calls.length, 0);
-  const completedRerun = { ...otherAttempt, run_started_at: pass.started_at, updated_at: pass.completed_at, conclusion: "success" };
-  assert.equal((await retry(async () => null)).ok, false, "missing attempt evidence blocks the merge");
-  const unreadable = await retry(async () => { throw new Error("attempt unavailable"); });
-  assert.equal(unreadable.reasonCode, "GATE_CHECK_ORDER_UNRESOLVED");
-  const rerunReads = [];
-  const recovered = await retry(async (id, attempt) => {
-    rerunReads.push([id, attempt]);
-    return attempt === 1 ? cancelled : completedRerun;
-  });
-  assert.equal(recovered.merged, true, "only the original interrupted attempt can retire the check");
-  assert.deepEqual(rerunReads, [[71, 1], [71, 1]], "both preflights request the publishing attempt, never the latest attempt");
+
+  // Here the check itself is terminal on the same head. A newer, separately
+  // authorized publication can succeed in either list order after a rerun.
+  const terminal = { ...orphan, status: "completed", conclusion: "cancelled", completed_at: "2026-08-23T20:09:00Z" };
+  let reads = 0;
+  const recovered = await rerun(async () => ++reads === 1 ? [pass, terminal] : [terminal, pass]);
+  assert.equal(recovered.merged, true);
+  assert.equal(reads, 2);
   assert.equal(calls.length, 1);
   calls.length = 0;
 

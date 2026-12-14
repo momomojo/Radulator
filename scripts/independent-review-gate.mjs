@@ -660,15 +660,24 @@ export function checkRunsPath(owner, repo, headSha) {
   return `/repos/${owner}/${repo}/commits/${headSha}/check-runs?filter=all`;
 }
 
-export function workflowAttemptPath(owner, repo, runId, runAttempt) {
-  if (!owner || !repo || !positiveInteger(runId) || !positiveInteger(runAttempt)) {
-    throw new Error("Workflow-attempt jobs query identity is malformed.");
+// A truncated page or repeated row can hide a still-pending gate check.
+export async function listHeadChecks(token, owner, repo, headSha, request = githubRequest) {
+  const rows = await countedPaged(token, checkRunsPath(owner, repo, headSha), "check_runs", request);
+  const seen = new Set();
+  for (const row of rows) {
+    if (row?.head_sha !== headSha || !positiveInteger(row.id) || seen.has(row.id)) {
+      throw new Error("Check list has a missing, mismatched or duplicate identity.");
+    }
+    seen.add(row.id);
   }
-  return `/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${runAttempt}`;
+  return rows;
 }
 
 export function attemptJobsPath(owner, repo, runId, runAttempt) {
-  return workflowAttemptPath(owner, repo, runId, runAttempt) + "/jobs";
+  if (!owner || !repo || !positiveInteger(runId) || !positiveInteger(runAttempt)) {
+    throw new Error("Workflow-attempt jobs query identity is malformed.");
+  }
+  return `/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${runAttempt}/jobs`;
 }
 
 function normalizePr(data, stateEpoch = null) {
@@ -730,7 +739,7 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/comments`),
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/timeline`),
     paged(token, `/repos/${owner}/${repo}/actions/workflows/${E2E_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${basePr.headSha}`, "workflow_runs"),
-    paged(token, checkRunsPath(owner, repo, basePr.headSha), "check_runs"),
+    listHeadChecks(token, owner, repo, basePr.headSha),
     paged(token, `/repos/${owner}/${repo}/pulls/${prNumber}/files`),
   ]);
   const stateEpoch = deriveStateEpoch(timeline, basePr.createdAt);
@@ -819,18 +828,6 @@ function pendingCheckPayload(headSha, prNumber, runId, runAttempt) {
   };
 }
 
-export function pendingGateAttempt(check, repository, pr) {
-  // A v1 pending check cannot establish which attempt published it.
-  const [owner, repo] = repository.split("/");
-  const match = /^radulator-clinical-gate\/v2\/pending\/(\d+)\/(\d+)\/\d+$/.exec(check.external_id);
-  if (!match || !checkIdentity(check, owner, repo, pr.headSha, check.id) || check.completed_at !== null) return null;
-  const runId = Number(match[1]);
-  const runAttempt = Number(match[2]);
-  if (![runId, runAttempt, pr.number].every(positiveInteger) ||
-      !sameCheckState(check, pendingCheckPayload(pr.headSha, pr.number, runId, runAttempt))) return null;
-  return { runId, runAttempt };
-}
-
 export async function createPendingCheck(token, owner, repo, headSha, prNumber, runId, runAttempt, request = githubRequest) {
   const pending = pendingCheckPayload(headSha, prNumber, runId, runAttempt);
   const row = await request(token, `/repos/${owner}/${repo}/check-runs`, {
@@ -908,17 +905,6 @@ async function readPublished(read, message, wait = sleep, { afterWrite = true } 
     }
   }
   throw new Error(message);
-}
-
-// This is an existing publication, so a missing attempt cannot be assumed
-// to be a lagging write. Retry only a transient transport or server error.
-export async function readGateRunAttempt(token, owner, repo, runId, runAttempt, { request = githubRequest, wait } = {}) {
-  const path = workflowAttemptPath(owner, repo, runId, runAttempt);
-  return readPublished(async () => {
-    const run = await request(token, path);
-    if (!run) throw new Error("Missing gate workflow attempt.");
-    return run;
-  }, "Could not read the gate workflow attempt.", wait, { afterWrite: false });
 }
 
 export function publicationTime(value) {

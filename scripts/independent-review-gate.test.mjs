@@ -1301,25 +1301,18 @@ expectWaiting("MISSING_JUDGE_ROLE", { reviews: [] });
     `/repos/momomojo/Radulator/commits/${HEAD}/check-runs?filter=all`,
   );
   assert.throws(() => checkRunsPath("momomojo", "Radulator", "not-a-sha"), /malformed/);
-  const attemptReceipt = { id: 33534334936, run_attempt: 2 };
-  for (const [status, errors, expected] of [[503, 1, 2], [503, 4, 4], [404, 1, 1], [403, 1, 1], [429, 1, 1]]) {
-    const calls = [];
-    const read = independentGate.readGateRunAttempt("test", "momomojo", "Radulator", 33534334936, 2, {
-      wait: async () => {},
-      request: async (_auth, path) => {
-        calls.push(path);
-        if (calls.length <= errors) throw Object.assign(new Error("attempt unavailable"), { status });
-        return attemptReceipt;
-      },
+
+  const pass = { id: 9, head_sha: HEAD, status: "completed", conclusion: "success" };
+  const pending = { id: 8, head_sha: HEAD, status: "in_progress", conclusion: null };
+  const readChecks = (rows) => independentGate.listHeadChecks("test", "momomojo", "Radulator", HEAD,
+    async (_auth, path) => {
+      assert.equal(path, checkRunsPath("momomojo", "Radulator", HEAD) + "&per_page=100&page=1");
+      return { total_count: 2, check_runs: rows };
     });
-    if (expected > errors) assert.deepEqual(await read, attemptReceipt);
-    else await assert.rejects(read, /attempt/);
-    assert.deepEqual(calls, Array(expected).fill("/repos/momomojo/Radulator/actions/runs/33534334936/attempts/2"));
-  }
-  assert.equal(
-    independentGate.workflowAttemptPath("momomojo", "Radulator", 33534334936, 2),
-    "/repos/momomojo/Radulator/actions/runs/33534334936/attempts/2",
-  );
+  assert.deepEqual(await readChecks([pass, pending]), [pass, pending]);
+  await assert.rejects(readChecks([pass]), /total_count/);
+  await assert.rejects(readChecks([pass, pass]), /identity/);
+  await assert.rejects(readChecks([pass, { ...pending, head_sha: BASE }]), /identity/);
   assert.equal(
     independentGate.attemptJobsPath("momomojo", "Radulator", 33534334936, 2),
     "/repos/momomojo/Radulator/actions/runs/33534334936/attempts/2/jobs",
@@ -1854,7 +1847,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     if (routes.has(parsed.pathname)) return new Response(JSON.stringify(routes.get(parsed.pathname)), { status: 200 });
     if (/\/(comments|timeline|files)$/.test(parsed.pathname)) return new Response("[]", { status: 200 });
     if (parsed.pathname.endsWith("/runs")) return new Response(JSON.stringify({ workflow_runs: [] }), { status: 200 });
-    if (parsed.pathname.endsWith("/check-runs")) return new Response(JSON.stringify({ check_runs: [] }), { status: 200 });
+    if (parsed.pathname.endsWith("/check-runs")) return new Response(JSON.stringify({ total_count: 0, check_runs: [] }), { status: 200 });
     return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
   };
   try {
