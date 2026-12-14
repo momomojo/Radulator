@@ -26,6 +26,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -46,6 +47,10 @@ PROMO_LABEL = "promotion"
 GATE_LABEL = "ready-for-gate"
 RELEASE_BRANCH_PREFIX = "release/promote"
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+ROLLBACK_RECEIPT_PATH = os.environ.get(
+    "RADULATOR_RELEASE_PROMOTER_ROLLBACK_RECEIPT",
+    os.path.join(PROFILE_DIR, "release-promoter-rollback.json"),
+)
 E2E_WORKFLOW_ID = 227376261
 E2E_WORKFLOW_PATH = ".github/workflows/e2e-tests.yml"
 CI_APP_ID = 15368
@@ -301,6 +306,69 @@ def _promotion_pr_matches(pr, number, branch, main_sha, head):
     ))
 
 
+def _withdrawals(root, number):
+    """Return exact withdrawal IDs. A hold or an ambiguous event stops the release."""
+    events = _json_command(["gh", "api", f"{root}/issues/{number}/timeline?per_page=100"])
+    if not isinstance(events, list) or len(events) >= 100:
+        raise RuntimeError("incomplete promotion timeline, inspect before requesting review")
+    ids = []
+    for event in events:
+        label = str((event.get("label") or {}).get("name", "")).lower()
+        if event.get("event") == "labeled" and label in HOLD_LABELS:
+            return None
+        if event.get("event") == "unlabeled" and label == GATE_LABEL:
+            if type(event.get("id")) is not int or event["id"] <= 0:
+                return None
+            ids.append(event["id"])
+    return ids
+
+
+def _rollback_receipt(number, head, ids):
+    return {"repo": REPO, "number": number, "head": head, "label": GATE_LABEL, "event_ids": ids}
+
+
+def _prior_release_stop(root, number, head):
+    ids = _withdrawals(root, number)
+    if ids == []:
+        return False
+    if not ids or len(ids) != 1:
+        return True
+    try:
+        with open(ROLLBACK_RECEIPT_PATH, encoding="utf-8") as handle:
+            return json.load(handle) != _rollback_receipt(number, head, ids)
+    except (OSError, ValueError):
+        return True
+
+
+def _withdraw_readiness(root, number, head, published):
+    # An absent label must not count as our removal. A direct DELETE returns
+    # an error in that case. Always attempt removal even if the timeline fails.
+    try:
+        before = _withdrawals(root, number)
+    finally:
+        run(["gh", "api", "--method", "DELETE", f"{root}/issues/{number}/labels/{GATE_LABEL}"])
+        pr = _json_command(["gh", "api", f"{root}/pulls/{number}"])
+        if pr.get("number") != number or pr.get("head", {}).get("sha") != head or GATE_LABEL in _labels(pr):
+            raise RuntimeError(f"promotion #{number} ready-for-gate removal could not be verified")
+    # Only one transition from zero to one confirmed removal is retryable.
+    # Actor names alone cannot distinguish the operator from the scheduler.
+    if not published or before != []:
+        return
+    after = _withdrawals(root, number)
+    if not after or len(after) != 1:
+        raise RuntimeError(f"promotion #{number} rollback event could not be proven")
+    directory = os.path.dirname(ROLLBACK_RECEIPT_PATH) or "."
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as handle:
+        try:
+            json.dump(_rollback_receipt(number, head, after), handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.replace(handle.name, ROLLBACK_RECEIPT_PATH)
+        finally:
+            if os.path.exists(handle.name):
+                os.unlink(handle.name)
+
+
 def _smoke_evidence(root, number, branch, main_sha, head):
     runs_path = (
         f"{root}/actions/workflows/{E2E_WORKFLOW_ID}/runs"
@@ -355,21 +423,7 @@ def ensure_promotion_ready(number, branch, main_sha, develop_sha, tree):
     if GATE_LABEL in _labels(received):
         return False
 
-    def prior_release_stop():
-        events = _json_command([
-            "gh", "api", f"{root}/issues/{number}/timeline?per_page=100",
-        ])
-        if not isinstance(events, list) or len(events) >= 100:
-            raise RuntimeError("incomplete promotion timeline, inspect before requesting review")
-        return any(
-            (event.get("event") == "unlabeled" and
-             str((event.get("label") or {}).get("name", "")).lower() == GATE_LABEL)
-            or (event.get("event") == "labeled" and
-                str((event.get("label") or {}).get("name", "")).lower() in HOLD_LABELS)
-            for event in events
-        )
-
-    if prior_release_stop():
+    if _prior_release_stop(root, number, head):
         return False
 
     candidate = _json_command(["gh", "api", f"{root}/git/commits/{head}"])
@@ -390,7 +444,7 @@ def ensure_promotion_ready(number, branch, main_sha, develop_sha, tree):
         pr = _json_command(["gh", "api", pr_path])
         if (GATE_LABEL in _labels(pr)) != expected_label:
             return None
-        if not _promotion_pr_matches(pr, number, branch, main_sha, head) or prior_release_stop():
+        if not _promotion_pr_matches(pr, number, branch, main_sha, head) or _prior_release_stop(root, number, head):
             return None
         return attempt
 
@@ -398,18 +452,15 @@ def ensure_promotion_ready(number, branch, main_sha, develop_sha, tree):
     if not before_attempt:
         return False
 
-    verified = False
-    label_command = ["gh", "pr", "edit", str(number), "--repo", REPO]
+    published = verified = False
     try:
-        run([*label_command, "--add-label", GATE_LABEL])
+        run(["gh", "pr", "edit", str(number), "--repo", REPO, "--add-label", GATE_LABEL])
+        published = True
         verified = readiness(True) == before_attempt
         return verified
     finally:
         if not verified:
-            run([*label_command, "--remove-label", GATE_LABEL])
-            cleanup = _json_command(["gh", "api", pr_path])
-            if GATE_LABEL in _labels(cleanup):
-                raise RuntimeError(f"promotion #{number} ready-for-gate removal could not be verified")
+            _withdraw_readiness(root, number, head, published)
 
 
 def ensure_promotion_branch(main_sha, develop_sha, tree):

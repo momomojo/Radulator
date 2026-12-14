@@ -6,9 +6,13 @@ For a nonempty promotion, Git computes the merge tree without checking out appli
 
 ## Normal handoff
 
-The promoter opens the PR with only the promotion label. The next scheduled check requests review once the current attempt's Smoke Tests pass. A hold or withdrawal stops automatic readiness. The signed gate still requires the full production suite and a fresh review of the batch. Jev is advisory.
+The promoter opens the PR with only the promotion label. The next scheduled check requests review once the current attempt's Smoke Tests pass. A human withdrawal, hold or ambiguous label history stops automatic readiness. After a failed confirmation the promoter can try once more with fresh evidence. The only withdrawal in the timeline must match the receipt for its successful label removal on that PR and head. A second removal or a missing receipt stops the retry. The signed gate still requires the full production suite and a fresh review of the batch. Jev is advisory.
 
 The gate sets the required status to pending, publishes a completed check and verifies the linked status. A missing receipt allows two short read retries. Conflicting evidence stops the operation. A missed event can be replayed through the same gate. Replaying a rejection or a disputed check cannot approve it.
+
+## Live deployment proof
+
+Smoke checks the [serving artifact](https://radulator.com/releases/deployment.json) before and after requesting the home page, known calculator and sitemap. Only a matching SHA, workflow run and attempt can produce a successful receipt. The detailed smoke report is archived per attempt. The authenticated upload step retains the receipt in its name. The controller requires this receipt and the same live artifact before admitting the next change into develop. After a partial retry that reused another attempt's build, require a complete authorized deployment.
 
 ## Missed events
 
