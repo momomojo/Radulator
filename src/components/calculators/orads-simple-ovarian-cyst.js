@@ -122,6 +122,8 @@ const sameScopeTarget = (row, vals) => {
   const current = currentUSLesionNumber(vals);
   if (current) return lesionNumber(row.lesion) === current;
   if (!matchingUnnumberedContext(row, vals)) return false;
+  // Revising a proposed diagnosis does not establish a second lesion.
+  if (isClassicUS(vals) && row.classicRevision) return true;
   // Older saved records may share a context across anatomically distinct targets.
   const earlier = recordedAnatomy(row) || historicalContextAnatomy(vals);
   return compatibleAnatomy(earlier, currentTargetAnatomy(vals));
@@ -197,10 +199,31 @@ export function retainUSExamContext(vals, changesTarget = false, anatomy = "") {
   const limited = retainTechnicalAssessment(vals);
   return { ...retainCombinedObservation(vals), us_exam_context: true, us_scope_decision_target: "",
     ...(limited && { us_prior_lesion_findings: limited }),
-    ...(changesTarget && { us_unnumbered_context: unnumberedContext(vals) + 1, us_technical_scope_resolution: "", us_technical_target_kind: "" }),
+    ...(changesTarget && { us_unnumbered_context: unnumberedContext(vals) + 1, us_technical_scope_resolution: "", us_technical_target_kind: "",
+      us_expected_ovary_context: "", us_expected_ovary_link: "" }),
     ...(detachNumber && { us_lesion_number: "", us_first_lesion_number: "", us_first_lesion_action: "" }),
     ...(history.length && { us_scope_history: history }) };
 }
+
+// Only the immediately preceding eligible unseen ovary is available for
+// identification. Selecting another target breaks that link.
+function earlierUnseenOvary(vals) {
+  const context = lesionNumber(vals.us_expected_ovary_context);
+  if (vals.modality !== "us" || vals.study_complete !== "yes" || !context ||
+      unnumberedContext(vals) !== context + 1) return;
+  return previousLesionFindings(vals).findLast(row => row.finding === "technical" && row.technicallyLimited &&
+    row.anatomy === "expected_ovary" && row.lesion === null && row.context === context);
+}
+
+export const expectedOvaryLink = {
+  id: "us_expected_ovary_link", label: "Is this the previously unseen ovary?",
+  type: "radio", showIf: vals => Boolean(earlierUnseenOvary(vals)),
+  subLabel: "Keep the earlier imaging plan until the same ovary is identified and adequately characterized.",
+  opts: [
+    { value: "same_ovary", label: "I confirm this is the same ovary, now visualized." },
+    { value: "different_target", label: "This is a different target or the relationship is uncertain." },
+  ],
+};
 
 export function retainUSStudyContext(vals, next) {
   const becomingTechnical = vals.study_complete === "yes" && next === "us_simple_technical";
@@ -209,7 +232,9 @@ export function retainUSStudyContext(vals, next) {
   const existingDiagnosticTarget = becomingTechnical && !lesionNumber(vals.us_lesion_number) &&
     (vals.us_finding || vals.us_simple_applicability || previousScopes(vals).some(row => matchingUnnumberedContext(row, vals)));
   // Imaging adequacy alone does not select a different lesion.
-  return { ...retainUSExamContext(vals, !becomingTechnical && !becomingDiagnostic),
+  const context = retainUSExamContext(vals, !becomingTechnical && !becomingDiagnostic);
+  const unseen = next === "yes" && isExpectedUnseenOvary(vals) && context.us_prior_lesion_findings;
+  return { ...context, us_expected_ovary_link: "", us_expected_ovary_context: unseen ? unnumberedContext(vals) : "",
     us_technical_scope_resolution: "", us_technical_target_kind: existingDiagnosticTarget ? (anatomy || "lesion") : becomingDiagnostic ? anatomy : "" };
 }
 
@@ -234,7 +259,9 @@ export function identifyUSLesion(vals, next, action) {
   const number = lesionNumber(next);
   if (previous === number) return;
   if (action === "assign_current" && (!number || isExpectedUnseenOvary(vals) || lesionNumberInUse(vals, number))) return;
-  if (previous || action === "new_target") return retainUSExamContext(vals, true);
+  if (previous || action === "new_target" || (action !== "assign_current" && earlierUnseenOvary(vals))) {
+    return retainUSExamContext(vals, true);
+  }
   if (number && action === "assign_current") {
     const history = scopeRecords(vals).map(row => sameScopeTarget(row, vals) ? { ...row, lesion: number } : row);
     const findings = previousLesionFindings(vals).map(row => sameScopeTarget(row, vals) ? { ...row, lesion: number } : row);
@@ -737,16 +764,26 @@ function separateSimpleCare(vals, row, target, plan) {
 // resolves only its own target. An unseen ovary has no lesion number.
 function incompleteTargets(vals, current, scopes) {
   const pending = new Map();
+  const latest = new Map();
   for (const row of [...previousLesionFindings(vals), current]) {
     if (!row) continue;
     const key = referralTarget(row);
     if (!key) continue;
+    latest.set(key, row);
     if (row.technicallyLimited) {
       pending.set(key, row);
-    } else if (row.eligible && recordedAssessmentStatus(row) === "confirmed" &&
-        pending.has(key) && compatibleAnatomy(recordedAnatomy(pending.get(key)), recordedAnatomy(row))) {
-      pending.delete(key);
+    } else if (row.eligible && recordedAssessmentStatus(row) === "confirmed") {
+      const site = recordedAnatomy(row);
+      if (pending.has(key) && compatibleAnatomy(recordedAnatomy(pending.get(key)), site)) pending.delete(key);
     }
+  }
+  // Only the most recent assessment can confirm the link. A correction or
+  // pending edit must not reuse a superseded visualization of the ovary.
+  for (const row of latest.values()) {
+    if (!row.resolvedOvaryContext || !row.eligible || recordedAssessmentStatus(row) !== "confirmed" ||
+        recordedAnatomy(row) !== "ovarian") continue;
+    const ovary = referralTarget({ lesion: null, context: row.resolvedOvaryContext });
+    if (pending.get(ovary)?.anatomy === "expected_ovary") pending.delete(ovary);
   }
   for (const scope of scopes.filter(excludesTarget)) {
     const key = referralTarget(scope);
@@ -994,7 +1031,9 @@ function lesionAssessment(vals, description, { eligible, outstanding } = scopeAs
   const anatomy = currentTargetAnatomy(vals);
   const qualifying = qualifyingPeritonealObservations(vals, lesion);
   const oncology = oncologyReferral(referral, qualifying);
-  return { lesion, ...(!lesion && { context: unnumberedContext(vals), ...(anatomy && { anatomy }) }), finding: vals.us_finding, description, assessmentStatus,
+  const resolved = confirmedMorphology && anatomy === "ovarian" && vals.us_expected_ovary_link === "same_ovary"
+    ? earlierUnseenOvary(vals) : null;
+  return { lesion, ...(resolved && { resolvedOvaryContext: resolved.context }), ...(!lesion && { context: unnumberedContext(vals), ...(anatomy && { anatomy }) }), finding: vals.us_finding, description, assessmentStatus,
     eligible, descriptors: targetIdentity(vals).descriptors,
     ...(eligible && classic?.grade && !retainedCystTissue(vals) && { classic: classicHistory(vals, classic) }),
     ...(isSimpleUS(vals) && vals.us_simple_morphology && { simpleMorphology: vals.us_simple_morphology }),
@@ -1002,16 +1041,20 @@ function lesionAssessment(vals, description, { eligible, outstanding } = scopeAs
     ...(oncology.currentPeritonealEvidence && { oncologyAtAssessment: oncology.basis, oncologyObservations: qualifying }), ...referral };
 }
 
-export function retainUSLesionFinding(vals, description) {
+export function retainUSLesionFinding(vals, description, { classicRevision = false } = {}) {
   const classic = isClassicUS(vals) ? assessClassicBenignUS(vals, canSelectClassicPlan(vals)) : undefined;
   const assessment = lesionAssessment(vals, description, scopeAssessment(vals), classic);
   const history = previousLesionFindings(vals);
+  if (classicRevision && assessment.classic) {
+    assessment.classicRevision = true;
+    assessment.description = classic.Lesion;
+  }
   const sameObservation = row => sameScopeTarget(row, vals) && row.finding === assessment.finding &&
-    row.anatomy === assessment.anatomy && row.description === description && row.assessmentStatus === assessment.assessmentStatus && row.eligible === assessment.eligible &&
+    row.anatomy === assessment.anatomy && row.description === assessment.description && row.assessmentStatus === assessment.assessmentStatus && row.eligible === assessment.eligible &&
     JSON.stringify(row.descriptors) === JSON.stringify(assessment.descriptors) && JSON.stringify(row.exclusions) === JSON.stringify(assessment.exclusions) &&
     JSON.stringify(row.oncologyObservations) === JSON.stringify(assessment.oncologyObservations) &&
     JSON.stringify(row.classic) === JSON.stringify(assessment.classic) &&
-    ["simpleMorphology", "oncology", "oncologyAtAssessment", "consultation", "gynecology", "peritonealEscalationEligible"].every(key => row[key] === assessment[key]);
+    ["resolvedOvaryContext", "simpleMorphology", "oncology", "oncologyAtAssessment", "consultation", "gynecology", "peritonealEscalationEligible"].every(key => row[key] === assessment[key]);
   return [...history.filter(row => !sameObservation(row)), assessment];
 }
 
@@ -1165,6 +1208,10 @@ export function assessReclassifiedUS(vals, lesion) {
     ...separateLesionCare(vals, assessment),
     Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
   const earlierCare = [previous.oncology, previous.consultation].filter(Boolean).join(" ");
+  const urgent = classic && qualifyingFindings && [
+    "Promptly reassess the lesion and reconcile the peritoneal findings with the interpreting clinician.",
+    ...conditionalReferrals(vals, null, qualifyingFindings, clearForCurrentLesion),
+  ].join(" ");
   if (!eligible) {
     const excluded = excludedReport(vals, outstanding, info, peritonealCare);
     const earlierReferral = [previous.gynecology, earlierCare].filter(Boolean).join(" ");
@@ -1172,17 +1219,30 @@ export function assessReclassifiedUS(vals, lesion) {
     const next = "Reassess the current finding and confirm its eligibility for O-RADS US malignancy risk assessment." +
       (classic && !vals.us_classic_subtype ? " Identify the classic benign subtype." : "");
     return { Assessment: "O-RADS US eligibility pending", ...info, ...(earlierReferral && managementContext),
-      Management: [next, peritonealCare].filter(Boolean).join(" "),
-      ...(previous.gynecology && { "Lesion referral": previous.gynecology }), ...(earlierCare && { "Gynecologic oncology care": earlierCare }),
+      Management: [next, earlierReferral && urgent, peritonealCare].filter(Boolean).join(" "),
+      ...(classic && earlierReferral ? { "Earlier lesion referral": earlierReferral } : {
+        ...(previous.gynecology && { "Lesion referral": previous.gynecology }),
+        ...(earlierCare && { "Gynecologic oncology care": earlierCare }),
+      }),
       _severity: "warning" };
   }
   // Keep the reassessment pathway for an untyped handoff from a prior target.
   if (classic && (vals.us_classic_subtype || !history.length) && !retainedCystTissue(vals)) {
-    const { grade, Management, ...details } = classic;
-    const referral = [previous.gynecology, earlierCare, previous.reconciliation].filter(Boolean).join(" ");
+    const { grade, Assessment, Management, ...details } = classic;
+    // A second subtype edit can otherwise hide the reason for the earlier
+    // escalation. Only the current morphology can trigger a new referral.
+    const revised = !earlierCare && !assessment.oncologyAtAssessment &&
+      history.findLast(row => !row.classicRevision || row.oncologyAtAssessment);
+    const prior = revised?.classicRevision && historicalReferral(revised, qualifying);
+    const referral = [previous.gynecology, earlierCare || (prior?.kind === "oncology" && prior.text),
+      previous.reconciliation].filter(Boolean).join(" ");
     const context = { ...info, ...details, ...(referral && { "Earlier lesion referral": referral }),
       ...(previous.reassess && { "Earlier lesion reassessment": previous.reassess }) };
-    if (!grade) return { ...context, Management: [Management, peritonealCare].filter(Boolean).join(" ") };
+    if (!grade) {
+      const next = urgent && vals.us_classic_confidence === "suggestive"
+        ? "Defer routine follow-up until higher-risk morphology has been excluded." : Management;
+      return { Assessment, ...context, Management: [urgent, next, peritonealCare].filter(Boolean).join(" ") };
+    }
     return gradeUSMorphology(grade, context, Management, peritoneal, true);
   }
   const morphologyReferral = morphologyReferralBasis(vals);
@@ -1256,7 +1316,7 @@ export function assessSimpleOvarianCyst(vals) {
   const { earlier, eligible, outstanding, unresolvedUnseenOvary } = scopeAssessment(vals);
   const info = { ...(earlier && { "Earlier target assessment": earlier }), ...(current && { "Assessed lesion number": String(current) }),
     "Peritoneal findings": observation,
-    ...separateLesionCare(vals, eligible && confirmedSimpleMorphology(vals) ? lesionAssessment(vals, "") : null),
+    ...separateLesionCare(vals, isSimpleUS(vals) ? lesionAssessment(vals, "") : null),
     Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
   const anatomy = technicalTarget(vals);
   if (anatomy) info["Technical target"] = anatomy.label;

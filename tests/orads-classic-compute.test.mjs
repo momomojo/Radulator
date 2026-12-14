@@ -617,6 +617,88 @@ test("a retained technical number cannot be assigned to another lesion", () => {
   assert.match(ORADS.compute(other)["Separate lesion follow-up"] ?? "", /lesion #1.*repeat ultrasound or MRI/i);
 });
 
+test("only confirmed diagnostic visualization of the identified ovary resolves that US 0", () => {
+  const unseen = enterUS({}, { modality: "us", ...technicalStudy, us_simple_applicability: "technical_expected_ovary", ...clearExam });
+  const diagnostic = select(unseen, "study_complete", "yes");
+  for (const linked of ["", "different_target", "same_ovary"]) {
+    const chosen = linked ? select(diagnostic, "us_expected_ovary_link", linked) : diagnostic;
+    const draft = select(chosen, "us_finding", "simple_ovarian_cyst");
+    assert.match(JSON.stringify(ORADS.compute(draft)), repeatImaging);
+    const complete = enterUS(chosen, ovarianCyst);
+    for (const state of [complete, numberCurrent(complete, "1")]) {
+      const report = ORADS.compute(state);
+      category(report, 2);
+      assert.match(report.Management, noImaging);
+      const next = enterUS(state, state.us_lesion_number ? { us_lesion_number: "2" }
+        : { us_first_lesion_number: "2", us_first_lesion_action: "new_target" });
+      for (const result of [report, ORADS.compute(JSON.parse(JSON.stringify(next)))]) {
+        assert.equal(repeatImaging.test(JSON.stringify(result)), linked !== "same_ovary");
+      }
+    }
+  }
+  const confirmedSame = select(diagnostic, "us_expected_ovary_link", "same_ovary");
+  const reassessed = enterUS(confirmedSame, ovarianCyst);
+  const resized = select(reassessed, "us_size", "4");
+  assert.match(JSON.stringify(ORADS.compute(resized)), repeatImaging);
+  const relinked = select(resized, "us_simple_morphology", "confirmed_v2022_no_septa");
+  assert.doesNotMatch(JSON.stringify(ORADS.compute(relinked)), repeatImaging);
+  const corrected = select(relinked, "us_expected_ovary_link", "different_target");
+  const switched = enterUS(corrected, { us_first_lesion_number: "2", us_first_lesion_action: "new_target" });
+  for (const state of [corrected, switched]) assert.match(JSON.stringify(ORADS.compute(state)), repeatImaging);
+  const changed = enterUS(confirmedSame, { us_finding: "classic_benign", us_classic_subtype: "hydrosalpinx",
+    us_classic_confidence: "typical", us_simple_applicability: "diagnostic_adnexal" });
+  assert.match(JSON.stringify(ORADS.compute(changed)), repeatImaging);
+  const other = enterUS(confirmedSame, { us_finding: "simple_ovarian_cyst", us_first_lesion_number: "2", us_first_lesion_action: "new_target" });
+  assert.match(JSON.stringify(ORADS.compute(enterUS(other, ovarianCyst))), repeatImaging);
+});
+
+test("editing the classic finding preserves the reason for prior high-risk advice while current grading is pending", () => {
+  for (const subtype of ["hemorrhagic", "dermoid", "endometrioma"]) {
+    const original = classicWithAscites(subtype, true);
+    for (const state of [original, numberCurrent(original, "1")]) {
+      for (const findings of [
+        { us_ascites: "qualifying_unexplained", us_peritoneal_nodules: "none" },
+        { us_ascites: "none", us_peritoneal_nodules: "unexplained" },
+      ]) {
+        const source = { ...state, ...findings };
+        category(ORADS.compute(source), 5);
+        for (const [id, value] of [
+          ["us_classic_confidence", "suggestive"], ["us_classic_confidence", "atypical"],
+          ["us_classic_subtype", subtype === "dermoid" ? "endometrioma" : "dermoid"],
+          ["us_size", ""],
+        ]) {
+          const edited = select(source, id, value);
+          const report = ORADS.compute(edited);
+          pending(report);
+          assert.equal(report["Documented prior referral"], undefined);
+          const earlier = report["Earlier lesion referral"] ?? "";
+          assert.match(earlier, /oncology referral and protocol imaging.*historical advice/i, id);
+          assert.match(earlier, findings.us_ascites === "none" ? /nodules/i : /ascites/i);
+          assert.match(report.Management, /promptly.*if reassessment confirms O-RADS US 3–5 morphology.*refer.*oncology protocol/i);
+          const clear = ORADS.compute({ ...edited, ...clearExam });
+          assert.doesNotMatch(clear.Management, /oncology protocol/i);
+          if (!state.us_lesion_number) continue;
+          const other = ORADS.compute(select(edited, "us_lesion_number", "2"));
+          assert.match(other["Separate lesion referral"] ?? "", /lesion #1.*oncology referral and protocol imaging.*historical advice/i);
+        }
+      }
+    }
+  }
+});
+
+test("changing a classic subtype is not evidence of a separate lesion", () => {
+  const first = classicWithAscites("dermoid", true);
+  for (const subtype of ["hydrosalpinx", "paraovarian", "peritoneal_inclusion"]) {
+    const corrected = enterUS(first, { us_classic_subtype: subtype, us_classic_confidence: "typical" });
+    const atypical = select(corrected, "us_classic_confidence", "atypical");
+    for (const state of [corrected, atypical]) {
+      const result = ORADS.compute(state);
+      assert.equal(result["Separate lesion referral"], undefined, subtype);
+      assert.match(result["Earlier lesion referral"] ?? "", /oncology referral and protocol imaging.*historical advice/i, subtype);
+    }
+  }
+});
+
 function classicWithAscites(subtype, ovarian) {
   const values = [
     ["modality", "us"], ["study_complete", "yes"], ["us_menopausal", "premenopausal"],

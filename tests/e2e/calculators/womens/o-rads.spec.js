@@ -625,6 +625,37 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result(page)).toContainText(/earlier combined finding review:.*corrected after separate review/i);
     });
 
+    test("same target revision keeps the earlier ascites-based oncology recommendation as history", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      await choose(page, "us_finding-classic_benign");
+      await page.locator("#us_first_lesion_number").fill("1");
+      await choose(page, "us_first_lesion_action-assign_current");
+      await choose(page, "us_classic_subtype-dermoid");
+      await choose(page, "us_classic_confidence-typical");
+      await page.locator("#us_size").fill("10");
+      await confirmClassicScope(page, "qualifying_unexplained");
+      await calculate(page);
+      await checkReports(page, context, [
+        /O-RADS US 5 - High Risk/i, /Assessed lesion number:\s*1/i,
+        /Dermoid cyst, 10 cm/i, /qualifying ascites with no other identified cause/i,
+        /Management:\s*Referral to (?:a )?gynecologic oncologist.*imaging per gynecologic oncology protocol/i,
+      ], [/Documented prior referral:/i]);
+
+      const historical = /Earlier lesion referral:\s*.{0,160}supported gynecologic oncology referral and protocol imaging based on unexplained qualifying ascites\. This is historical advice\./i;
+      const currentConditional = /if reassessment confirms O-RADS US 3[–-]5 morphology with unexplained qualifying ascites, refer to a gynecologic oncologist and obtain imaging per gynecologic oncology protocol/i;
+      for (const intervention of [
+        "us_classic_confidence-suggestive", "us_classic_confidence-atypical", "us_classic_subtype-endometrioma",
+      ]) {
+        await choose(page, intervention);
+        await confirmClassicScope(page, "qualifying_unexplained");
+        await calculate(page);
+        await checkReports(page, context, [
+          /Assessed lesion number:\s*1/i, historical, currentConditional,
+          /(?:Management|Earlier lesion reassessment):\s*.{0,220}(?:reassess|recharacterize|clarify|confirm)/i,
+        ], [/O-RADS Category:|O-RADS US [1-5] -|Documented prior referral:|Management:\s*Referral to (?:a )?gynecologic oncologist/i]);
+      }
+    });
+
     test("distinguishes an unanswered field from uncertain and atypical morphology at the decision step", async ({ page, context }) => {
       await choose(page, "us_finding-classic_benign");
       await choose(page, "us_classic_subtype-dermoid");
@@ -2473,6 +2504,50 @@ test.describe("ACR O-RADS Calculator", () => {
         }
       });
     }
+
+    test("same target revision clears the expected unseen ovary repeat plan only after diagnostic confirmation", async ({ page, context, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+      const repeat = /repeat ultrasound or MRI/i;
+      const confirmedCyst = [
+        /O-RADS US 2 - Almost Certainly Benign/i, /Simple ovarian cyst 3 cm/i,
+        /Management:\s*No routine imaging follow-up/i,
+      ];
+
+      async function beginExpectedOvaryReassessment(reportPage, link) {
+        await choose(reportPage, "modality-us");
+        await choose(reportPage, "study_complete-us_simple_technical");
+        await choose(reportPage, "us_simple_applicability-technical_expected_ovary");
+        await separateFindings(reportPage);
+        await calculate(reportPage);
+        await checkReports(reportPage, context, [
+          /O-RADS US 0 - Incomplete/i, /Technical target:\s*An ovary expected/i, repeat,
+        ], [/Assessed lesion number:|Malignancy Risk:/i]);
+
+        await choose(reportPage, "study_complete-yes");
+        await choose(reportPage, "us_expected_ovary_link-" + link);
+        await chooseSimpleCyst(reportPage, "");
+        await choose(reportPage, "us_menopausal-postmenopausal");
+        await reportPage.locator("#us_size").fill("3");
+        await choose(reportPage, "us_simple_applicability-applicable");
+      }
+
+      await beginExpectedOvaryReassessment(page, "same_ovary");
+      await calculate(page);
+      await checkReports(page, context, [/category pending/i, repeat], [/O-RADS Category:|Malignancy Risk:/i]);
+      await confirmSimpleMorphology(page);
+      await calculate(page);
+      await checkReports(page, context, confirmedCyst, [repeat, /Technical target:|O-RADS Category:\s*O-RADS US 0/i]);
+
+      const different = await context.newPage();
+      await navigateToCalculator(different, "ACR O-RADS");
+      await beginExpectedOvaryReassessment(different, "different_target");
+      await confirmSimpleMorphology(different);
+      await calculate(different);
+      await checkReports(different, context, [
+        ...confirmedCyst,
+        /Separate lesion follow-up:\s*(?=.{0,240}earlier expected unseen ovary)(?=.{0,240}O-RADS US 0\b)(?=.{0,240}repeat ultrasound or MRI)\S/i,
+      ], [/O-RADS Category:\s*O-RADS US 0|Technical target:|Management:\s*Technical limitations/i]);
+    });
 
     for (const firstSize of ["8", "10"]) {
       test(`technical reassessment of a ${firstSize} cm cyst suspends its plan when moving to a second lesion`, async ({ page, context, browserName }) => {

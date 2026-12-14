@@ -29,6 +29,7 @@ import {
   retainCombinedObservation,
   confirmedSimpleMorphologyCode,
   currentUSLesionNumber,
+  expectedOvaryLink,
   hasConfirmedSimpleAssessment,
   hasLegacyUSFinding,
   hasScopeToReview,
@@ -177,6 +178,14 @@ function retainFindingWithContext(vals, context) {
     : context;
 }
 
+// An edit can invalidate an otherwise complete classic assessment before
+// the replacement morphology is known. Save its advice with the original target.
+const retainClassicOnChange = id => (vals, next) => {
+  if (vals[id] === next || !isClassicUS(vals) || vals.us_classic_confidence !== "typical") return;
+  const history = retainUSLesionFinding(vals, lesionDescription(vals), { classicRevision: true });
+  if (history.at(-1)?.classic) return { [priorLesionFindings]: history };
+};
+
 function changeUSLesionNumber(vals, next, action) {
   const updates = identifyUSLesion(vals, next, action);
   if (!updates || action === "assign_current") return updates;
@@ -235,7 +244,7 @@ Key concepts:
       type: "radio",
       clearOnChange: (vals, next) => {
         if (vals.modality === next) return [];
-        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || hasUSExamContext(vals) || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_exam_context || vals.us_scope_history || vals.us_scope_decision_target || vals.us_unnumbered_context || vals[priorLesionFindings]) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_exam_context", "us_scope_history", "us_scope_decision_target", "us_unnumbered_context", "us_technical_target_kind", priorLesionFindings, genericUnilocularRow];
+        if (isSimpleFinding(vals.us_finding) || usesScopedUSExam(vals) || hasUSExamContext(vals) || vals.us_ascites || vals.us_peritoneal_nodules || vals.us_nodule_target || vals.us_exam_context || vals.us_scope_history || vals.us_scope_decision_target || vals.us_unnumbered_context || vals[priorLesionFindings]) return [...ORADS.fields.map(({ id }) => id), "us_peritoneal", "us_exam_context", "us_scope_history", "us_scope_decision_target", "us_unnumbered_context", "us_technical_target_kind", "us_expected_ovary_context", priorLesionFindings, genericUnilocularRow];
         if (isClassicUS(vals)) return ["us_finding", "us_size", "us_simple_age", ...classicFieldIds, "peritoneal", "us_peritoneal"];
         return vals.peritoneal || vals.us_peritoneal ? ["peritoneal", "us_peritoneal"] : [];
       },
@@ -266,6 +275,7 @@ Key concepts:
     },
 
     // ========== ULTRASOUND FIELDS ==========
+    expectedOvaryLink,
     {
       updatesOnChange: (vals, next) => changeUSLesionNumber(vals, next, needsFirstLesionAction(vals) ? "new_target" : undefined),
       id: "us_lesion_number", label: "Lesion number on this ultrasound examination", type: "number", min: 1, step: 1,
@@ -309,6 +319,7 @@ Key concepts:
     // MENOPAUSAL STATUS
     {
       id: "us_menopausal",
+      updatesOnChange: retainClassicOnChange("us_menopausal"),
       label: "Menopausal Status",
       type: "radio",
       clearOnChange: (vals, next) => vals.us_menopausal !== next && menopauseApplies(vals)
@@ -322,6 +333,7 @@ Key concepts:
     },
 
     {
+      updatesOnChange: retainClassicOnChange("us_simple_age"),
       id: "us_simple_age", label: "Age in years for the ACR menopause criterion", type: "number", min: 0, step: "any",
       subLabel: "Use the patient's age at this examination.",
       clearOnChange: (vals, next) => (positiveNumber(vals.us_simple_age) > 50) !== (positiveNumber(next) > 50)
@@ -397,13 +409,15 @@ Key concepts:
         ? retainFindingWithContext(vals, {}) : undefined,
     },
 
-    ...classicSubtypeFields,
+    ...classicSubtypeFields.map(field => field.type === "derived" ? field
+      : { ...field, updatesOnChange: retainClassicOnChange(field.id) }),
 
     // US CYST SIZE
     {
       id: "us_size",
       updatesOnChange: (vals, next) => {
-        const history = keepDescriptorHistory("us_size")(vals, next);
+        const history = isClassicUS(vals) && !Number.isFinite(positiveNumber(next))
+          ? retainClassicOnChange("us_size")(vals, next) : keepDescriptorHistory("us_size")(vals, next);
         if (!descriptorChanged(vals, "us_size", next)) return history;
         const stamp = retainNumberedSizeDecision(vals, next);
         return stamp ? { ...history, us_scope_decision_target: stamp } : history;
@@ -421,7 +435,7 @@ Key concepts:
         (legacyUSDescriptors(vals) && vals.us_finding && vals.us_finding !== "normal"),
     },
 
-    ...classicManagementFields,
+    ...classicManagementFields.map(field => ({ ...field, updatesOnChange: retainClassicOnChange(field.id) })),
 
     // US INNER WALL (for cystic lesions)
     {
