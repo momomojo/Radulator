@@ -302,39 +302,37 @@ function productionLaneApi(overrides = {}) {
 }
 
 {
-  const older = {
-    ...productionLaneFixture().deployRun,
-    id: 8000,
-    created_at: "2026-08-23T20:00:00Z",
-  };
-  const newer = {
-    ...productionLaneFixture().deployRun,
-    id: 8002,
-    created_at: "2026-08-23T20:05:00Z",
-    status: "in_progress",
-    conclusion: null,
-  };
-  const jobReads = [];
-  const evidence = await loadProductionSingleFlightEvidence({
-    async getRef(branch) {
-      return branch === "main" ? { object: { sha: MAIN } } : { object: { sha: BASE } };
-    },
-    async getDeployWorkflow() { return productionLaneFixture().deployWorkflow; },
-    async compare() { return productionLaneFixture().comparison; },
-    async listDeployRuns() { return [older, newer]; },
-    async getReleaseMarker() { return productionLaneFixture().marker; },
-    async getRunJobs(runId) {
-      jobReads.push(runId);
-      return productionLaneFixture().deployJobs;
-    },
-  }, prFixture());
-  assert.equal(evidence.deployRun.id, 8002, "the newest exact-main attempt owns the lane state");
-  assert.deepEqual(jobReads, [8002]);
-  assert.equal(
-    evaluateProductionSingleFlight(evidence).reasonCode,
-    "CURRENT_MAIN_DEPLOYMENT_NOT_COMPLETE",
-    "an older success cannot hide a newer incomplete deployment",
-  );
+  const lane = productionLaneFixture();
+  const served = { ...lane.deployRun, created_at: "2026-08-23T19:00:00Z",
+    updated_at: "2026-08-23T20:00:00Z", run_attempt: 2 };
+  const other = { ...lane.deployRun, id: 8002, created_at: "2026-08-23T19:05:00Z",
+    updated_at: "2026-08-23T19:15:00Z" };
+  const load = (competing = other, selected = served, marker = { runId: 8001, attempt: 2 }) =>
+    loadProductionSingleFlightEvidence({
+      async getRef(name) { return name === "main" ? lane.mainRef : lane.developRef; },
+      async getDeployWorkflow() { return lane.deployWorkflow; },
+      async compare() { return lane.comparison; },
+      async listDeployRuns() { return [competing, selected]; },
+      async getReleaseMarker(name) {
+        return name === "deployment" ? { ...lane.serving, data: { ...lane.serving.data, ...marker } } : lane.marker;
+      },
+      async getRunJobs(id, attempt) {
+        return lane.deployJobs.map(job => ({ ...job, run_id: id, run_attempt: attempt,
+          steps: job.steps.map(step => ({ ...step, name: step.name.replace("8001/1", `${id}/${attempt}`) })) }));
+      },
+    }, lane.pr);
+  const evidence = await load();
+  assert.equal(evidence.deployRun.id, 8001, "a completed rerun can publish after a newer-created run");
+  assert.equal(evaluateProductionSingleFlight(evidence).ok, true);
+  for (const change of [
+    { status: "in_progress", conclusion: null }, { status: "waiting", conclusion: null },
+    { conclusion: "failure", updated_at: "2026-08-23T20:10:00Z" },
+    { updated_at: "2026-08-23T20:10:00Z" }, { updated_at: null },
+  ]) assert.equal(evaluateProductionSingleFlight(await load({ ...other, ...change })).ok, false);
+  assert.equal(evaluateProductionSingleFlight(await load({ ...other, conclusion: "failure" })).ok, true);
+  assert.equal(evaluateProductionSingleFlight(await load(other, { ...served, conclusion: "failure" })).ok, false);
+  assert.equal(evaluateProductionSingleFlight(await load(other, served, { attempt: 1 })).ok, false);
+  assert.equal(evaluateProductionSingleFlight(await load(other, served, { runId: 8999 })).ok, false);
 }
 assert.equal(evaluateAutoMerge(decisionFixture({ pr: { merged: true, state: "closed" } })).reasonCode, "ALREADY_MERGED");
 assert.equal(evaluateAutoMerge(decisionFixture({ pr: { state: "closed" } })).reasonCode, "PR_NOT_OPEN_READY");
@@ -512,6 +510,38 @@ console.log("approval-bound automatic merge tests passed");
   assert.ok(statusHeadShas.every((headSha) => headSha === HEAD), "every status query must be scoped to the exact current head");
 
   const repo = { id: 1027532341, full_name: "momomojo/Radulator" };
+  const abandoned = checkFixture({ id: 4999, status: "in_progress", conclusion: null, completed_at: null,
+    external_id: "radulator-clinical-gate/v1/pending/901/123", started_at: "2026-08-23T19:55:02Z" });
+  const pending = statusFixture({ id: 5999, state: "pending", description: "Evaluating exact state for PR #123 in run 901",
+    target_url: "https://github.com/momomojo/Radulator/actions/runs/901", created_at: "2026-08-23T19:55:01Z" });
+  const cancelled = { id: 901, workflow_id: 325360961, path: ".github/workflows/independent-review-gate.yml",
+    repository: { id: 1027532341, full_name: "momomojo/Radulator" }, run_attempt: 1,
+    status: "completed", conclusion: "cancelled", created_at: "2026-08-23T19:55:00Z", updated_at: "2026-08-23T20:01:00Z" };
+  const replay = async (run = cancelled, oldCheck = abandoned, prior = pending, extras = []) => {
+    const [result] = await runAutoMerge({
+      env: { RADULATOR_AUTO_MERGE_ENABLED: "false" }, evaluateGateImpl, fingerprintImpl,
+      api: { ...api, listCheckRuns: async () => [oldCheck, checkFixture()],
+        listCommitStatuses: async () => [prior, statusFixture(), ...extras], getGateRun: async id => {
+          assert.equal(id, 901); return run;
+        } },
+    });
+    return result;
+  };
+  assert.equal((await replay()).dryRun, true, "a later authenticated PASS supersedes a proven canceled legacy run");
+  for (const change of [
+    { status: "in_progress" }, { conclusion: "success" }, { run_attempt: 2 }, { id: 902 }, { workflow_id: 11 },
+    { repository: { ...cancelled.repository, id: 4 } }, { updated_at: "2026-08-23T20:10:01Z" },
+  ]) assert.equal((await replay({ ...cancelled, ...change })).ok, false);
+  assert.equal((await replay(cancelled, { ...abandoned, app: { id: 123 } })).ok, false);
+  assert.equal((await replay(cancelled, abandoned, { ...pending, description: "unexpected" })).ok, false);
+  assert.equal((await replay(cancelled, abandoned, { ...pending, creator: { id: 1 } })).ok, false);
+  assert.equal((await replay(cancelled, abandoned, pending, [{ ...pending, id: 5998 }])).ok, false);
+  assert.equal((await replay(cancelled, { ...abandoned, external_id: "radulator-clinical-gate/v1/pending/901/124" })).ok, false);
+  assert.equal((await replay(cancelled, { ...abandoned, started_at: null })).ok, false);
+  for (const state of ["pending", "failure"]) {
+    const newer = statusFixture({ state, id: 6002, created_at: "2026-08-23T20:10:02Z" });
+    assert.equal((await replay(cancelled, abandoned, pending, [newer])).ok, false, "later revocation wins");
+  }
   let proofs = 0;
   let approvals = "both";
   const [revoked] = await runAutoMerge({

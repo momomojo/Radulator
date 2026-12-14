@@ -17,11 +17,6 @@ function blocked(reasonCode, summary) {
   return { ok: false, reasonCode, summary };
 }
 
-function deploymentRunSort(left, right) {
-  const time = Date.parse(right.created_at || 0) - Date.parse(left.created_at || 0);
-  return time || (right.id || 0) - (left.id || 0);
-}
-
 function needsTreeComparison(comparison) {
   return ["behind", "diverged"].includes(comparison?.status) && comparison.behind_by > 0;
 }
@@ -57,6 +52,7 @@ export function evaluateProductionSingleFlight({
   developCommit,
   deployWorkflow,
   deployRun,
+  competingRuns = [],
   deployJobs,
   marker,
   serving,
@@ -94,22 +90,28 @@ export function evaluateProductionSingleFlight({
   ) {
     return blocked("CURRENT_MAIN_DEPLOYMENT_MISSING", "No trusted deployment attempt binds the exact current main SHA.");
   }
-  if (deployRun.status !== "completed") {
-    return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_COMPLETE", "The newest exact-main deployment attempt is not complete.");
+  if (deployRun.status !== "completed" || competingRuns.some(run => run.status !== "completed")) {
+    return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_COMPLETE", "A deployment attempt for current main is still active.");
   }
   if (deployRun.conclusion !== "success" || !Number.isSafeInteger(deployRun.id) || deployRun.id < 1 ||
       !Number.isSafeInteger(deployRun.run_attempt) || deployRun.run_attempt < 1) {
     return blocked("MAIN_DEPLOYMENT_UNVERIFIED", "The exact production run and attempt must be successful.");
+  }
+  // A stale cache or an unresolved later failure cannot establish what is
+  // live. Creation dates stay unchanged across reruns. Require other runs
+  // to have finished strictly before the serving attempt or stop on doubt.
+  if (competingRuns.some(run => !run.conclusion || !(Date.parse(run.updated_at) < Date.parse(deployRun.updated_at)))) {
+    return blocked("AMBIGUOUS_MAIN_DEPLOYMENT", "A competing deployment may have superseded the serving attempt.");
   }
   if (!Array.isArray(deployJobs) || deployJobs.some(job => job.run_id !== deployRun.id ||
       job.run_attempt !== deployRun.run_attempt || job.head_sha !== mainSha)) {
     return blocked("DEPLOYMENT_ATTEMPT_MISMATCH", "Deployment jobs must bind the reviewed main, run and attempt.");
   }
   if (!verifiedJob(deployJobs, "authorize", deploymentAuthorizationSucceeded)) {
-    return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_AUTHORIZED", "The newest exact-main deployment lacks successful authorization.");
+    return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_AUTHORIZED", "The serving deployment lacks successful authorization.");
   }
   if (!verifiedJob(deployJobs, "deploy", liveSmokePassed)) {
-    return blocked("CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING", "The newest exact-main deployment lacks successful Pages and live smoke proof.");
+    return blocked("CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING", "The serving deployment lacks successful Pages and live smoke proof.");
   }
   const receipt = `Record production smoke ${mainSha}/${deployRun.id}/${deployRun.run_attempt}`;
   const recorded = deployJobs.find(job => job.name === "deploy").steps.filter(step =>
@@ -159,8 +161,9 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
   ]);
   const trustedRuns = (deployRuns || []).filter((run) =>
     isTrustedDeploymentRun(run, deployWorkflow?.id) &&
-    deploymentSourceRef(run) === mainSha).sort(deploymentRunSort);
-  const deployRun = trustedRuns[0] || null;
+    deploymentSourceRef(run) === mainSha);
+  const deployRun = trustedRuns.find(run =>
+    servingAttemptMatches(serving, mainSha, run.id, run.run_attempt)) || null;
   const compareTrees = needsTreeComparison(comparison) && !pr.labels?.includes("release-remediation");
   const [deployJobs, mainCommit, developCommit] = await Promise.all([
     Number.isSafeInteger(deployRun?.run_attempt) && deployRun.run_attempt > 0
@@ -177,6 +180,7 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     developCommit,
     deployWorkflow,
     deployRun,
+    competingRuns: trustedRuns.filter(run => run !== deployRun),
     deployJobs,
     marker,
     serving,

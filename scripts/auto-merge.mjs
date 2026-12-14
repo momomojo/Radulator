@@ -12,6 +12,7 @@ import {
   githubRequest,
   loadGateState,
   paged,
+  pendingAuthorizationStatusPayload,
   relevantLabelsDigest,
   REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
@@ -135,6 +136,46 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
   };
 }
 
+// The old publisher opened a check before evaluation. Cancellation could
+// strand that check forever. Require both a later, independently valid PASS
+// and proof of cancellation for every unfinished check on the same commit.
+async function evaluatePublishedGate(client, input) {
+  const decision = evaluateAutoMerge(input);
+  if (decision.reasonCode !== "GATE_CHECK_UNFINISHED" || !client.getGateRun) return decision;
+  const { pr, checkRuns, commitStatuses } = input;
+  if (pr.repositoryId !== 1027532341 || pr.repositoryFullName !== "momomojo/Radulator") return decision;
+  const exact = checkRuns.filter(check => check.name === REQUIRED_CONTEXT && check.head_sha === pr.headSha);
+  const completed = exact.filter(check => check.status === "completed").sort(checkSort);
+  const replay = evaluateAutoMerge({ ...input, checkRuns: completed });
+  if (!replay.ok) return decision;
+  const [current] = completed;
+  const seen = new Set();
+  for (const check of exact) {
+    if (check.status === "completed") continue;
+    const match = /^radulator-clinical-gate\/v1\/pending\/([1-9]\d*)\/([1-9]\d*)$/.exec(check.external_id);
+    const id = Number(match?.[1]);
+    if (!Number.isSafeInteger(id) || seen.has(id) || match[2] !== String(pr.number) ||
+        check.status !== "in_progress" || check.conclusion !== null || check.completed_at !== null ||
+        check.app?.id !== ACTIONS_APP_ID || check.app?.slug !== "github-actions" ||
+        !Number.isSafeInteger(check.id) || check.id < 1 || !(check.id < current.id)) return decision;
+    seen.add(id);
+    const url = `https://github.com/${pr.repositoryFullName}/actions/runs/${id}`;
+    const expected = pendingAuthorizationStatusPayload(url, pr.number, id);
+    const prior = commitStatuses.filter(s => s.context === expected.context && s.target_url === url);
+    if (prior.length !== 1 || prior[0].state !== expected.state || prior[0].description !== expected.description ||
+        prior[0].creator?.id !== ACTIONS_BOT_ID || prior[0].creator?.login !== "github-actions[bot]") return decision;
+    const run = await client.getGateRun(id);
+    if (run?.id !== id || run.workflow_id !== 325360961 || run.path !== ".github/workflows/independent-review-gate.yml" ||
+        run.repository?.id !== pr.repositoryId || run.repository.full_name !== pr.repositoryFullName ||
+        run.run_attempt !== 1 || run.status !== "completed" || run.conclusion !== "cancelled" ||
+        !(Date.parse(run.created_at) <= Date.parse(prior[0].created_at) &&
+          Date.parse(prior[0].created_at) <= Date.parse(check.started_at) &&
+          Date.parse(check.started_at) <= Date.parse(run.updated_at) &&
+          Date.parse(run.updated_at) < Date.parse(current.completed_at))) return decision;
+  }
+  return replay;
+}
+
 function defaultApi(env) {
   const token = env.GITHUB_TOKEN || "";
   const repository = env.GITHUB_REPOSITORY || "";
@@ -149,6 +190,7 @@ function defaultApi(env) {
     findPullNumbers: () => findPullNumbers(token, owner, repo, env),
     loadGateState: (prNumber) => loadGateState(token, owner, repo, prNumber, config),
     listCheckRuns: (headSha) => readGateChecks(token, owner, repo, headSha),
+    getGateRun: (id) => githubRequest(token, `/repos/${owner}/${repo}/actions/runs/${id}`),
     listCommitStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
     getBranchRules: (baseRef) => paged(token, `/repos/${owner}/${repo}/rules/branches/${encodeURIComponent(baseRef)}`),
     merge: (prNumber, payload) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}/merge`, {
@@ -221,7 +263,7 @@ export async function runAutoMerge({
       client.listCommitStatuses(current.pr.headSha),
       client.getBranchRules(current.pr.baseRef),
     ]);
-    let decision = evaluateAutoMerge({
+    let decision = await evaluatePublishedGate(client, {
       pr: current.pr,
       gateResult,
       checkRuns: checks,
@@ -271,7 +313,7 @@ export async function runAutoMerge({
     const [mergeability, finalStatuses] = await Promise.all([
       client.getMergeability(prNumber), client.listCommitStatuses(finalState.pr.headSha),
     ]);
-    decision = evaluateAutoMerge({
+    decision = await evaluatePublishedGate(client, {
       pr: finalState.pr,
       gateResult: finalGate,
       checkRuns: finalChecks,
