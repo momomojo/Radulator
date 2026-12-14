@@ -88,8 +88,14 @@ def promotion_branch(main_sha, develop_sha):
 def promotion_tree(main_sha, develop_sha):
     """Compute exactly what would ship, without checking out or executing either branch."""
     main_tree = rev_parse(f"{main_sha}^{{tree}}")
-    if rev_parse(f"{develop_sha}^{{tree}}") == main_tree:
+    develop_tree = rev_parse(f"{develop_sha}^{{tree}}")
+    if develop_tree == main_tree:
         return None
+    # Immediately after an alignment, main and the parent of a reviewed
+    # change have identical content but different ancestry. The reviewed
+    # tree applies exactly, even when it edits the same line as a hotfix.
+    if rev_parse(f"{develop_sha}^1^{{tree}}") == main_tree:
+        return develop_tree
     tree = run(["git", "merge-tree", "--write-tree", main_sha, develop_sha]).stdout.strip()
     if not SHA_PATTERN.fullmatch(tree) or tree == main_tree:
         raise RuntimeError("No nonempty promotion. See docs/operations/release-lane-empty-promotion.md")

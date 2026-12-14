@@ -48,6 +48,34 @@ assert.equal(
 );
 assert.equal(e2e.permissions.contents, "read", "PR-controlled full-suite code keeps a read-only token");
 
+// All automatic events go through the evaluator first. Missed events can be
+// recovered for one PR on protected main, through the exact same gate.
+assert.deepEqual(Object.keys(merge.on), ["workflow_call"]);
+assert.deepEqual(gate.concurrency, { group: "pages", queue: "max", "cancel-in-progress": false });
+assert.deepEqual(gate.concurrency, deploy.concurrency, "deployment and rollback share the gate lock through merge");
+assert.equal(gate.on.workflow_dispatch.inputs.alignment_guard.required, false);
+assert.equal(gate.jobs.evaluate.env.RADULATOR_ALIGNMENT_GUARD, "${{ github.event.inputs.alignment_guard }}");
+assert.equal(merge.jobs.merge.env.RADULATOR_ALIGNMENT_GUARD, gate.jobs.evaluate.env.RADULATOR_ALIGNMENT_GUARD);
+const cleanup = gate.jobs["close-recovery"];
+assert.deepEqual(cleanup.needs, ["evaluate", "reconcile-merge"]);
+assert.match(cleanup.if, /^always\(\)/);
+assert.equal(cleanup.permissions.statuses, "write");
+assert.equal(cleanup.permissions.contents, "read");
+assert.notEqual(gate.concurrency.group, merge.concurrency.group);
+assert.deepEqual(gate.on.workflow_dispatch.inputs.pr_number, {
+  description: "Re-evaluate one pull request after a missed event",
+  required: true, type: "number",
+});
+assert.match(gate.jobs.evaluate.if, /github.ref == 'refs\/heads\/main'/);
+assert.match(gate.jobs.evaluate.env.PR_NUMBER, /inputs.pr_number/);
+const reconcile = gate.jobs["reconcile-merge"];
+assert.equal(reconcile.needs, "evaluate");
+assert.equal(reconcile.uses, "./.github/workflows/auto-merge.yml");
+assert.equal(reconcile.with.pr_number, gate.jobs.evaluate.env.PR_NUMBER);
+assert.equal(reconcile.if, "needs.evaluate.result == 'success' && needs.evaluate.outputs.authorized == 'true'");
+assert.equal(gate.jobs.evaluate.steps.find(step => step.id === "gate").run, "node scripts/independent-review-gate.mjs");
+assert.equal(gate.jobs.evaluate.outputs.authorized, "${{ steps.gate.outputs.authorized }}");
+assert.equal(merge.jobs.merge.steps[0].with.ref, gate.jobs.evaluate.steps[0].with.ref);
 assert.equal(gate.jobs.evaluate.permissions.statuses, "write");
 assert.equal(
   gate.jobs["reconcile-merge"].permissions.statuses,

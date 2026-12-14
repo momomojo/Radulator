@@ -1,6 +1,7 @@
 #!/usr/bin/env node
+import { appendFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { alignmentMatches, isDevelopAlignment, loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
+import { alignmentGuarded, alignmentMatches, isDevelopAlignment, loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
 
 import {
   isPromotionPr,
@@ -951,6 +952,10 @@ export async function runGateForPullRequest({
       ? evaluateGateImpl(after)
       : failure(after.pr.headSha, after.pr.baseSha, "Concurrent PR/judge/CI/file state change detected; refusing PASS.", "CONCURRENT_STATE_CHANGE");
 
+    if (result.eligible && result.risk?.alignment && !(await api.alignmentGuarded?.(result.risk.alignment))) {
+      result = waiting(result.headSha, result.baseSha, "Both signatures verified. Awaiting guarded owner recovery.",
+        "AWAITING_ALIGNMENT_GUARD", { risk: result.risk });
+    }
     if (!dryRun && active.headSha !== result.headSha) {
       const oldResult = failure(
         active.headSha,
@@ -1041,6 +1046,21 @@ export async function findPullNumbers(token, owner, repo, env = process.env) {
   return [...new Set(pulls.filter((pr) => pr.state === "open" && ALLOWED_BASE_REFS.has(pr.base.ref)).map((pr) => pr.number))];
 }
 
+export async function closeRecovery(env, getPr, publish) {
+  const number = Number(env.PR_NUMBER);
+  const head = env.RADULATOR_ALIGNMENT_GUARD?.split(":")[0];
+  if (!positiveInteger(number) || !sha(head || "") || env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
+      env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_ACTOR_ID !== "35302851" ||
+      env.GITHUB_TRIGGERING_ACTOR !== "momomojo" || env.GITHUB_REPOSITORY !== "momomojo/Radulator") {
+    throw new Error("Invalid recovery identity.");
+  }
+  const pr = await getPr(number);
+  if (pr?.number === number && pr.merged && pr.head?.sha === head && pr.base?.ref === "develop") return;
+  await publish(head, pendingAuthorizationStatusPayload(
+    `https://github.com/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`, number, env.GITHUB_RUN_ID,
+  ));
+}
+
 async function run() {
   const token = process.env.GITHUB_TOKEN;
   const repository = process.env.GITHUB_REPOSITORY || "";
@@ -1052,10 +1072,16 @@ async function run() {
   };
   const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
   const [owner, repo] = repository.split("/");
+  if (process.argv[2] === "--close-recovery") {
+    return closeRecovery(process.env,
+      number => githubRequest(token, `/repos/${owner}/${repo}/pulls/${number}`),
+      (head, payload) => publishAuthorizationStatus(token, owner, repo, head, payload));
+  }
   const prNumbers = await findPullNumbers(token, owner, repo, process.env);
   const runId = process.env.GITHUB_RUN_ID || "manual";
   const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
 
+  let authorized = false;
   for (const prNumber of prNumbers) {
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
     const outcome = await runGateForPullRequest({
@@ -1066,6 +1092,8 @@ async function run() {
       dryRun,
       api: {
         loadState: () => loadGateState(token, owner, repo, prNumber, config),
+        alignmentGuarded: proof => alignmentGuarded(productionLaneApi(owner, repo,
+          path => githubRequest(token, path)), process.env, proof),
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
         createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
         completeAndVerify: async (check, result) => {
@@ -1094,7 +1122,13 @@ async function run() {
       process.exitCode = 1;
     } else {
       console.log(JSON.stringify(output));
+      if (!dryRun && result.eligible && result.reasonCode === "PASS") authorized = true;
     }
+  }
+  // The flag saves a second runner on neutral or rejected evaluations. The
+  // merger always reloads the PR, evidence, signed quorum and protections.
+  if (authorized && !process.exitCode && process.env.GITHUB_OUTPUT) {
+    await appendFile(process.env.GITHUB_OUTPUT, "authorized=true\n");
   }
 }
 

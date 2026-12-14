@@ -202,7 +202,10 @@ export async function loadDevelopAlignment(api, pr) {
       comparison.ahead_by < 1 || comparison.merge_base_commit?.sha !== pr.baseSha ||
       pr.headRef !== `release/align-develop-${lane.mainSha}` || pr.headSha === lane.mainSha) return null;
   const [topic, production] = await Promise.all([api.getCommit(pr.headSha), api.getCommit(lane.mainSha)]);
-  if (topic?.sha !== pr.headSha || topic.parents?.length !== 1 || topic.parents[0]?.sha !== lane.mainSha ||
+  // There must be no intervening commit that could advance develop while
+  // remaining an ancestor of the reviewed head. Strict up-to-date protection
+  // then rejects a changed base at GitHub's write boundary.
+  if (topic?.sha !== pr.headSha || topic.parents?.length !== 1 || topic.parents[0]?.sha !== pr.baseSha ||
       production?.sha !== lane.mainSha || !SHA_PATTERN.test(production.tree?.sha || "") ||
       topic.tree?.sha !== production.tree.sha) return null;
   const proof = Object.freeze({
@@ -220,8 +223,37 @@ export function alignmentMatches(pr, proof) {
     pr.headRef === `release/align-develop-${proof.main}`;
 }
 
+// Only the owner may dispatch a recovery after inspecting the two complete
+// no-bypass rulesets. GitHub hides bypass_actors from read-only clients.
+// Pin both server-side revisions so a subsequent edit invalidates the receipt.
+export async function alignmentGuarded(api, env, proof) {
+  if (env.RADULATOR_AUTO_MERGE_ENABLED !== "true" ||
+      env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REF !== "refs/heads/main" ||
+      env.GITHUB_REPOSITORY !== "momomojo/Radulator" || env.GITHUB_ACTOR_ID !== "35302851" ||
+      env.GITHUB_TRIGGERING_ACTOR !== "momomojo" || env.GITHUB_RUN_ATTEMPT !== "1" ||
+      env.PR_NUMBER !== String(proof.pr)) return false;
+  const parts = (env.RADULATOR_ALIGNMENT_GUARD || "").split(":");
+  if (parts.length !== 5 || parts[0] !== proof.head || !parts.slice(1).every(x => /^[1-9]\d*$/.test(x))) return false;
+  const protectedBy = async (branch, id, version, types) => {
+    const rule = await api.getRuleset(id);
+    const refs = rule?.conditions?.ref_name;
+    return rule?.id === Number(id) && rule.source_type === "Repository" && rule.source === proof.repository &&
+      rule.target === "branch" && rule.enforcement === "active" && Date.parse(rule.updated_at) === Number(version) &&
+      refs?.include?.length === 1 && refs.include[0] === "refs/heads/" + branch && refs.exclude?.length === 0 &&
+      (!Object.hasOwn(rule, "bypass_actors") || (Array.isArray(rule.bypass_actors) && rule.bypass_actors.length === 0)) &&
+      (!Object.hasOwn(rule, "current_user_can_bypass") || rule.current_user_can_bypass === "never") &&
+      types.every(type => rule.rules.some(row => row.type === type));
+  };
+  const [main, develop] = await Promise.all([
+    protectedBy("main", parts[1], parts[2], ["update", "deletion"]),
+    protectedBy("develop", parts[3], parts[4], ["pull_request", "non_fast_forward", "deletion"]),
+  ]);
+  return main && develop;
+}
+
 export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch) {
   return {
+    getRuleset: id => request(`/repos/${owner}/${repo}/rulesets/${id}`),
     getCommit: (sha) => request(`/repos/${owner}/${repo}/git/commits/${sha}`),
     getRef: (branch) => request(`/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`),
     compare: (baseSha, headSha) => request(`/repos/${owner}/${repo}/compare/${baseSha}...${headSha}`),

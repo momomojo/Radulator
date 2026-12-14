@@ -7,7 +7,7 @@ import {
   loadProductionSingleFlightEvidence,
   runAutoMerge,
 } from "./auto-merge.mjs";
-import { relevantLabelsDigest, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
+import { closeRecovery, relevantLabelsDigest, REQUIRED_CONTEXT } from "./independent-review-gate.mjs";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -476,14 +476,27 @@ console.log("approval-bound automatic merge tests passed");
   };
   const deployRun = { ...productionLaneFixture().deployRun, run_attempt: 1 };
   const receipt = { sha: mergeSha, tree: { sha: tree }, parents: [{ sha: BASE }, { sha: HEAD }] };
-  const alignment = { main: MAIN, tree, deploymentRun: deployRun.id, deploymentAttempt: 1 };
-  const runAlignment = (overrides = {}) => runAutoMerge({
-    env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, fingerprintImpl,
+  const alignment = { repository: repo.full_name, pr: alignedPr.number, head: HEAD, main: MAIN, tree,
+    deploymentRun: deployRun.id, deploymentAttempt: 1 };
+  const owner = {
+    GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY: repo.full_name,
+    GITHUB_ACTOR_ID: "35302851", GITHUB_TRIGGERING_ACTOR: "momomojo", GITHUB_RUN_ATTEMPT: "1", PR_NUMBER: "123",
+    RADULATOR_ALIGNMENT_GUARD: HEAD + ":11:1796083200000:22:1796083200000",
+  };
+  const guard = id => ({
+    id: Number(id), updated_at: new Date(1796083200000).toISOString(), source_type: "Repository", source: repo.full_name,
+    target: "branch", enforcement: "active", bypass_actors: [], current_user_can_bypass: "never",
+    conditions: { ref_name: { include: [id === "11" ? "refs/heads/main" : "refs/heads/develop"], exclude: [] } },
+    rules: (id === "11" ? ["update", "deletion"] : ["pull_request", "non_fast_forward", "deletion"]).map(type => ({ type })),
+  });
+  const runAlignment = (overrides = {}, environment = {}) => runAutoMerge({
+    env: { ...owner, RADULATOR_AUTO_MERGE_ENABLED: "true", ...environment }, fingerprintImpl,
     evaluateGateImpl: () => gateFixture({ risk: { alignment } }),
     api: {
       ...api, loadGateState: async () => ({ ...state, pr: alignedPr }),
       getRef: async name => ({ ref: "refs/heads/" + name, object: { type: "commit", sha: name === "main" ? MAIN : BASE } }),
       getLatestDeployment: async () => deployRun,
+      getRuleset: async id => guard(id),
       noActiveDeployments: async () => true,
       getMergeability: async () => latest,
       getCommit: async () => receipt, ...overrides,
@@ -494,6 +507,38 @@ console.log("approval-bound automatic merge tests passed");
   assert.equal(aligned.deploymentDispatched, false);
   assert.equal(calls.at(-1).payload.merge_method, "merge");
   const priorMerges = calls.length;
+  const pending = [];
+  const withdraw = pr => closeRecovery({ ...owner, GITHUB_RUN_ID: "88" }, async () => pr,
+    async (head, payload) => pending.push([head, payload.state]));
+  await withdraw({ ...latest, merged: true });
+  assert.equal(pending.length, 0);
+  await withdraw(latest);
+  await withdraw({ ...latest, head: { sha: MAIN } });
+  assert.deepEqual(pending, [[HEAD, "pending"], [HEAD, "pending"]]);
+  for (const drift of [
+    { GITHUB_EVENT_NAME: "issue_comment" }, { GITHUB_REF: "refs/heads/develop" }, { GITHUB_ACTOR_ID: "1" },
+    { GITHUB_TRIGGERING_ACTOR: "other" }, { PR_NUMBER: "456" }, { GITHUB_RUN_ATTEMPT: "2" },
+    { RADULATOR_ALIGNMENT_GUARD: "" }, { RADULATOR_ALIGNMENT_GUARD: owner.RADULATOR_ALIGNMENT_GUARD.replace(HEAD, BASE) },
+  ]) assert.equal((await runAlignment({}, drift))[0].reasonCode, "ALIGNMENT_NOT_GUARDED");
+  for (const change of [
+    { updated_at: new Date(1796083200001).toISOString() }, { enforcement: "disabled" }, { bypass_actors: [{}] },
+    { current_user_can_bypass: "always" }, { source: "fork/Radulator" }, { conditions: {} },
+  ]) assert.equal((await runAlignment({ getRuleset: async id => ({ ...guard(id), ...change }) }))[0].reasonCode,
+    "ALIGNMENT_NOT_GUARDED");
+  for (const missing of ["update", "deletion", "non_fast_forward", "pull_request"]) {
+    const [result] = await runAlignment({ getRuleset: async id => {
+      const rule = guard(id);
+      rule.rules = rule.rules.filter(row => row.type !== missing);
+      return rule;
+    } });
+    assert.equal(result.reasonCode, "ALIGNMENT_NOT_GUARDED");
+  }
+  let protectedWrites = 0;
+  await assert.rejects(runAlignment({ merge: async () => {
+    // Simulate GitHub's strict check during the actual write, after all GETs.
+    throw Object.assign(new Error("Branch is no longer up to date"), { status: 405 });
+  }, updateBranch: async () => { protectedWrites++; } }), /up to date/);
+  assert.equal(protectedWrites, 0, "alignment must never refresh or retry a refused protected merge");
   for (const change of [
     { mergeable_state: "behind" }, { base: { ...latest.base, sha: MAIN } }, { base: { ...latest.base, ref: "main" } },
     { draft: true }, { state: "closed" }, { body: "Changed scope" }, { head: { ...latest.head, ref: "unrelated" } },

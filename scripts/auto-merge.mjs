@@ -15,6 +15,7 @@ import {
   REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 import {
+  alignmentGuarded,
   evaluateProductionSingleFlight,
   loadProductionSingleFlightEvidence,
   productionLaneApi,
@@ -278,6 +279,10 @@ export async function runAutoMerge({
     });
     if (!decision.ok) {
       results.push(decision);
+      continue;
+    }
+    if (alignment && !(await alignmentGuarded(client, env, alignment))) {
+      results.push(blocked("ALIGNMENT_NOT_GUARDED", "Automatic alignment is disabled outside protected owner recovery."));
       continue;
     }
     if (alignment && (!productionCurrent || !sameAlignmentPr(finalState.pr, mergeability))) {

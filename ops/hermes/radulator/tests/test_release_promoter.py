@@ -65,7 +65,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         patched["open_promotions"].assert_not_called()
         patched["ensure_promotion_branch"].assert_not_called()
 
-    def test_next_documentation_change_promotes_after_alignment_merge(self):
+    def test_strict_base_rejects_drift_and_next_change_promotes_after_alignment(self):
         with tempfile.TemporaryDirectory() as tmp:
             def git(*args):
                 return subprocess.check_output(["git", *args], cwd=tmp, text=True).strip()
@@ -79,14 +79,18 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             git("add", "calculator")
             git("commit", "-qm", "already deployed fix")
             main = git("rev-parse", "HEAD")
-            git("commit", "--allow-empty", "-qm", "alignment topic")
-            topic = git("rev-parse", "HEAD")
+            topic = git("commit-tree", main + "^{tree}", "-p", base, "-m", "alignment topic")
+            # Only the reviewed base can fast-forward to the single-child
+            # topic. Strict up-to-date checks reject even an intervening
+            # production commit whose entire tree already matches the topic.
+            self.assertEqual(git("merge-base", main, topic), base)
+            self.assertEqual(git("rev-list", base + ".." + topic), topic)
             git("switch", "--detach", "-q", base)
             git("merge", "--no-ff", "-qm", "approved alignment", topic)
             aligned = git("rev-parse", "HEAD")
             self.assertEqual(git("show", "-s", "--format=%P", aligned).split(), [base, topic])
             self.assertEqual(git("rev-parse", aligned + "^{tree}"), git("rev-parse", main + "^{tree}"))
-            self.assertEqual(git("merge-base", main, aligned), main)
+            self.assertEqual(git("merge-base", main, aligned), base)
             git("init", "-q", "--bare", "remote.git")
             git("remote", "add", "origin", str(Path(tmp, "remote.git")))
 
@@ -94,16 +98,17 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
                 return subprocess.run(args, cwd=tmp, capture_output=True, text=True, check=True, **kwargs)
             with mock.patch.object(promoter, "run", side_effect=run_in_fixture):
                 self.assertIsNone(promoter.promotion_tree(main, aligned))
-                Path(tmp, "verification.md").write_text("Verified the deployed calculator.\n")
-                git("add", "verification.md")
-                git("commit", "-qm", "record the release outcome")
+                Path(tmp, "calculator").write_text("next reviewed change\n")
+                git("add", "calculator")
+                git("commit", "-qm", "next reviewed change to the same line")
                 feature = git("rev-parse", "HEAD")
                 tree = promoter.promotion_tree(main, feature)
                 self.assertEqual(tree, git("rev-parse", feature + "^{tree}"))
                 branch = promoter.ensure_promotion_branch(main, feature, tree)
                 tip = git("rev-parse", "origin/" + branch)
                 self.assertEqual(git("show", "-s", "--format=%P", tip).split(), [main, feature])
-                self.assertEqual(git("diff", "--name-only", main, tip), "verification.md")
+                self.assertEqual(git("diff", "--name-only", main, tip), "calculator")
+                self.assertEqual(git("merge-base", tip, feature), feature)
                 self.assertEqual(git("rev-parse", "HEAD"), feature)
                 self.assertEqual(promoter.ensure_promotion_branch(main, feature, tree), branch)
                 self.assertEqual(git("rev-parse", "origin/" + branch), tip)

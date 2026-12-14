@@ -305,7 +305,7 @@ const TARGET = { html_url: "https://github.com/momomojo/Radulator/runs/5001" };
     deployJob("authorize", "Authorize immutable deployment source"),
     deployJob("deploy", "Deploy to GitHub Pages", "Verify deployed site"),
   ];
-  const commits = { [main]: { sha: main, tree: { sha: tree } }, [HEAD]: { sha: HEAD, parents: [{ sha: main }], tree: { sha: tree } } };
+  const commits = { [main]: { sha: main, tree: { sha: tree } }, [HEAD]: { sha: HEAD, parents: [{ sha: BASE }], tree: { sha: tree } } };
   const api = { getRef: async name => ({ ref: "refs/heads/" + name, object: { type: "commit", sha: name === "main" ? main : BASE } }), getLatestDeployment: async () => deployments[0],
     noActiveDeployments: async () => true,
     compare: async () => ancestor, getDeployWorkflow: async () => workflow, listDeployRuns: async () => deployments,
@@ -368,6 +368,15 @@ const TARGET = { html_url: "https://github.com/momomojo/Radulator/runs/5001" };
   assert.deepEqual(await collectAlignment("primary", { ...forReview, ci: missingAudit }), []);
   assert.equal(evaluateGate({ ...base, reviews: reviews.slice(0, 1) }).reasonCode, "MISSING_JUDGE_ROLE");
   assert.equal(evaluateGate({ ...base, reviews }).reasonCode, "PASS");
+  // The signatures remain necessary. They can never automatically authorize
+  // a mixed alignment, even after every CI job succeeds.
+  const signed = { ...base, reviews };
+  const closed = await independentGate.runGateForPullRequest({
+    prNumber: pr.number, initial: pr, dryRun: true,
+    api: { loadState: async () => signed, publishStatus() {}, createCheck() {}, completeAndVerify() {} },
+  });
+  assert.equal(closed.result.reasonCode, "AWAITING_ALIGNMENT_GUARD");
+  assert.equal(closed.result.eligible, false);
   assert.equal(evaluateGate({ ...base, reviews, ci: { ...base.ci, evidence: base.ci.evidence.slice(0, 4) } }).reasonCode, "CI_POLICY_MISMATCH");
   assert.equal(evaluateGate({ ...base, reviews, alignment: structuredClone(proof) }).reasonCode, "PRODUCTION_ALIGNMENT_UNVERIFIED");
   for (const alteredPr of [{ headRef: "main" }, { headRepoFullName: "fork/Radulator" }, { headSha: main }, { baseSha: main }]) {
@@ -387,6 +396,7 @@ const TARGET = { html_url: "https://github.com/momomojo/Radulator/runs/5001" };
     { getLatestDeployment: async () => ({ ...deployments[0], id: 55, display_title: "Deploy radulator-verified-rollback-deploy:older", event: "repository_dispatch" }) },
     { getCommit: async sha => sha === HEAD ? { ...commits[HEAD], tree: { sha: BASE } } : commits[sha] },
     { getCommit: async sha => sha === HEAD ? { ...commits[HEAD], parents: [{ sha: main }, { sha: BASE }] } : commits[sha] },
+    { getCommit: async sha => sha === HEAD ? { ...commits[HEAD], parents: [{ sha: main }] } : commits[sha] },
   ]) assert.equal(await loadDevelopAlignment({ ...api, ...alteredApi }, pr), null);
   const fresh = { ...deployments[0], id: 55 };
   const freshDeployment = await loadDevelopAlignment({ ...api, listDeployRuns: async () => [fresh],
