@@ -173,19 +173,30 @@ function confirmedSeparateOvary(vals, history) {
 }
 const canConfirmDistinctTarget = vals => hasRelevantScopeHistory(vals) && Boolean(currentUSLesionNumber(vals)) && !reviewableScopes(vals).length;
 
+// Record US 0 on leaving an eligible technical assessment, including a target
+// that has never had a diagnostic finding. Its limitation is not morphology.
+function retainTechnicalAssessment(vals) {
+  const option = technicalTarget(vals);
+  if (!option || !scopeAssessment(vals).eligible) return;
+  const lesion = currentUSLesionNumber(vals);
+  const row = { lesion, ...(!lesion && { context: unnumberedContext(vals) }),
+    finding: "technical", anatomy: option.anatomy, description: option.label, technicallyLimited: true };
+  const other = previousLesionFindings(vals).filter(previous =>
+    previous.finding !== "technical" || !sameScopeTarget(previous, vals) || previous.anatomy !== row.anatomy);
+  return [...other, row];
+}
+
+const priorDiagnoses = vals => previousLesionFindings(vals).filter(row => row.finding !== "technical");
+
 // An unnumbered target can only be corrected within a continuous assessment.
 // Numbered lesions remain identifiable after switching away and returning.
 export function retainUSExamContext(vals, changesTarget = false, anatomy = "") {
   const history = scopeRecords(vals);
   const detachNumber = anatomy === "expected_ovary" || (changesTarget && anatomy && isTechnicalUS(vals)) ||
     (vals.us_lesion_number && isExpectedUnseenOvary(vals));
-  // A technical reassessment suspends earlier surveillance for this target.
-  // A new diagnostic record supersedes the limitation when that lesion is reassessed.
-  const prior = previousLesionFindings(vals);
-  const limited = technicalTarget(vals) && !isExpectedUnseenOvary(vals) && scopeAssessment(vals).eligible
-    ? prior.findLast(row => sameScopeTarget(row, vals)) : null;
+  const limited = retainTechnicalAssessment(vals);
   return { ...retainCombinedObservation(vals), us_exam_context: true, us_scope_decision_target: "",
-    ...(limited && { us_prior_lesion_findings: prior.map(row => row === limited ? { ...row, technicallyLimited: true } : row) }),
+    ...(limited && { us_prior_lesion_findings: limited }),
     ...(changesTarget && { us_unnumbered_context: unnumberedContext(vals) + 1, us_technical_scope_resolution: "", us_technical_target_kind: "" }),
     ...(detachNumber && { us_lesion_number: "", us_first_lesion_number: "", us_first_lesion_action: "" }),
     ...(history.length && { us_scope_history: history }) };
@@ -231,7 +242,8 @@ export function identifyUSLesion(vals, next, action) {
     return {
       ...retainUSExamContext(vals),
       ...(history.length && { us_scope_history: history }),
-      ...(findings.length && { us_prior_lesion_findings: findings }),
+      // Number assignment keeps the active assessment open.
+      ...((findings.length || technicalTarget(vals)) && { us_prior_lesion_findings: findings }),
       ...(matchesScopeTarget(vals, targetIdentity(vals), stamp) && { us_scope_decision_target: { ...stamp, lesion: number } }),
     };
   }
@@ -292,9 +304,11 @@ export function keepsUnnumberedSizeTarget(vals) {
   if (vals.study_complete !== "yes" || vals.us_finding !== "simple_ovarian_cyst") return false;
   const scopes = reviewableScopes(vals);
   if (!scopes.length || scopes.some(row => row.disposition !== "corrected")) return false;
-  const previous = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals)).at(-1);
+  const previous = priorDiagnoses(vals).filter(row => sameScopeTarget(row, vals)).at(-1);
   return hasConfirmedSimpleAssessment(vals) || Boolean(previous && recordedAssessmentStatus(previous) === "confirmed" && hasExplicitSimpleMorphology(previous));
 }
+
+const excludesTarget = row => row.disposition !== "corrected" && !["uncertain", "other_adnexal"].includes(row.scope);
 
 function scopeAssessment(vals) {
   const history = scopeRecords(vals);
@@ -330,7 +344,7 @@ function scopeAssessment(vals) {
   else if (scopeHistory.length && !corrected) earlier.push(anatomy?.anatomy === "expected_ovary"
     ? "Use the eligibility question for the expected unseen ovary to resolve its relationship to the earlier assessment."
     : "Confirm eligibility for the currently assessed target. Review any matching earlier entries or establish eligibility for a distinct numbered target.");
-  const outstanding = same.filter(row => row.disposition !== "corrected" && !["uncertain", "other_adnexal"].includes(row.scope));
+  const outstanding = same.filter(excludesTarget);
   return { eligible, earlier: earlier.join(" "), outstanding, unresolvedUnseenOvary };
 }
 
@@ -345,9 +359,13 @@ function scopeUpdates(vals, next) {
   const number = currentUSLesionNumber(vals);
   // A number can survive a change in imaging adequacy, but it must not
   // silently move a confirmed lesion to a different anatomic site.
-  const numbered = number && kind && previousLesionFindings(vals).findLast(row => lesionNumber(row.lesion) === number);
-  const otherSite = numbered && recordedAssessmentStatus(numbered) === "confirmed" &&
-    !compatibleAnatomy(recordedAnatomy(numbered), kind);
+  const numbered = number && kind && previousLesionFindings(vals).findLast(row => lesionNumber(row.lesion) === number &&
+    (row.technicallyLimited || recordedAssessmentStatus(row) === "confirmed") && recordedAnatomy(row) !== "lesion");
+  // With a prior scope decision, switching sites requires fresh explicit
+  // confirmation. Without it, a new site must start a separate assessment.
+  const active = number && kind && technicalTarget(vals);
+  const otherSite = (numbered && !compatibleAnatomy(recordedAnatomy(numbered), kind)) ||
+    (active && active.anatomy !== kind && !hasRelevantScopeHistory(vals));
   const changesTarget = number ? kind === "expected_ovary" || otherSite : !compatibleAnatomy(previous, kind) || restoredMismatch;
   const updates = retainUSExamContext(vals, changesTarget, kind);
   if (technical) updates.us_technical_target_kind = kind || previous;
@@ -715,11 +733,43 @@ function separateSimpleCare(vals, row, target, plan) {
   return { followUp: `${label}, use this plan only if independently managed after evaluating the peritoneal findings. ${care.endsWith(".") ? care : care + "."}` };
 }
 
-function separateLesionCare(vals) {
+// A technical limitation survives incomplete edits. A diagnostic assessment
+// resolves only its own target. An unseen ovary has no lesion number.
+function incompleteTargets(vals, current, scopes) {
+  const pending = new Map();
+  for (const row of [...previousLesionFindings(vals), current]) {
+    if (!row) continue;
+    const key = referralTarget(row);
+    if (!key) continue;
+    if (row.technicallyLimited) {
+      pending.set(key, row);
+    } else if (row.eligible && recordedAssessmentStatus(row) === "confirmed" &&
+        pending.has(key) && compatibleAnatomy(recordedAnatomy(pending.get(key)), recordedAnatomy(row))) {
+      pending.delete(key);
+    }
+  }
+  for (const scope of scopes.filter(excludesTarget)) {
+    const key = referralTarget(scope);
+    const limit = pending.get(key);
+    if (limit && (scope.lesion || compatibleAnatomy(recordedAnatomy(scope), recordedAnatomy(limit)))) pending.delete(key);
+  }
+  return pending;
+}
+
+function incompleteCare(row) {
+  const site = recordedAnatomy(row);
+  const target = site === "expected_ovary" ? "the earlier expected unseen ovary"
+    : row.lesion ? `lesion #${row.lesion}` : "the earlier unnumbered lesion";
+  const detail = site && site !== "expected_ovary" && site !== "lesion" ? ` (${site} target)` : "";
+  return `For ${target}${detail}, the earlier O-RADS US 0 assessment remains incomplete due to technical limitations. Repeat ultrasound or MRI.`;
+}
+
+function separateLesionCare(vals, current) {
+  const scopes = scopeRecords(vals);
+  const incomplete = incompleteTargets(vals, current, scopes);
   const byTarget = new Map();
-  const scopes = previousScopes(vals);
   const openScopes = scopes.filter(row => row.disposition !== "corrected");
-  for (const row of previousLesionFindings(vals)) {
+  for (const row of priorDiagnoses(vals)) {
     const target = referralTarget(row);
     if (!target || sameScopeTarget(row, vals)) continue;
     if (!byTarget.has(target)) byTarget.set(target, []);
@@ -728,6 +778,11 @@ function separateLesionCare(vals) {
   const referrals = [];
   const conditional = [];
   const followUp = [];
+  let earlierIncomplete;
+  for (const row of incomplete.values()) {
+    if (!sameScopeTarget(row, vals)) followUp.push(incompleteCare(row));
+    else if (!technicalTarget(vals) || !scopeAssessment(vals).eligible) earlierIncomplete = incompleteCare(row);
+  }
   for (const [target, history] of byTarget) {
     const { latest, earlier, status } = reviewHistory(history, scopes);
     const diagnosticTarget = { modality: "us", study_complete: "yes", us_finding: latest.finding, us_exam_context: true };
@@ -735,14 +790,16 @@ function separateLesionCare(vals) {
       referralTarget(row) === target && needsScopeResolution(row, diagnosticTarget))) continue;
     const qualifying = qualifyingPeritonealObservations(vals, lesionNumber(latest.lesion));
     const targetLabel = latest.lesion ? `lesion #${latest.lesion}` : "the earlier unnumbered lesion";
-    if (latest.technicallyLimited) {
-      followUp.push(`For ${targetLabel}, technical limitations prevented reassessment. Repeat ultrasound or MRI.`);
-      const historical = historicalReferral(status === "confirmed" ? latest : earlier, qualifying);
+    const limitation = incomplete.get(target);
+    const diagnosis = status === "confirmed" ? latest : earlier;
+    // Some saved exams reused a context for an unseen ovary and a separate lesion.
+    if (limitation && compatibleAnatomy(recordedAnatomy(limitation), recordedAnatomy(diagnosis || latest))) {
+      const historical = historicalReferral(diagnosis, qualifying);
       if (historical.text) referrals.push(`For ${targetLabel}, review the previous recommendation. ${historical.text}`);
-      const changed = changedOncologyHistory(latest, qualifying);
+      const changed = changedOncologyHistory(diagnosis, qualifying);
       if (changed) referrals.push(`Historical recommendation: ${changed}`);
       if (qualifying.length) {
-        referrals.push(`Review ${targetLabel}. ${technicalPeritonealReview(latest, qualifying)}`);
+        referrals.push(`Review ${targetLabel}. ${technicalPeritonealReview(diagnosis || latest, qualifying)}`);
       }
       continue;
     }
@@ -783,6 +840,7 @@ function separateLesionCare(vals) {
     ...(referrals.length && { "Separate lesion referral": referrals.join(" ") }),
     ...(conditional.length && { "Separate lesion conditional plan": conditional.join(" ") }),
     ...(followUp.length && { "Separate lesion follow-up": followUp.join(" ") }),
+    ...(earlierIncomplete && { "Earlier incomplete assessment": earlierIncomplete }),
   };
 }
 
@@ -1098,12 +1156,13 @@ export function assessReclassifiedUS(vals, lesion) {
   const scope = scopeAssessment(vals);
   const { eligible, earlier, outstanding } = scope;
   const classic = assessClassicBenignUS(vals, canSelectClassicPlan(vals, scope, peritoneal));
-  const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
-  const previous = earlierReferrals(vals, history, qualifying, lesionAssessment(vals, lesion, scope, classic));
+  const history = priorDiagnoses(vals).filter(row => sameScopeTarget(row, vals));
+  const assessment = lesionAssessment(vals, lesion, scope, classic);
+  const previous = earlierReferrals(vals, history, qualifying, assessment);
   const info = { ...(current && { "Assessed lesion number": String(current) }), Lesion: lesion || "Current ultrasound finding needs characterization",
     ...(history.length && { "Earlier lesion assessment": describeLesionHistory(history) }),
     ...(earlier && { "Earlier target assessment": earlier }), "Peritoneal findings": observation,
-    ...separateLesionCare(vals),
+    ...separateLesionCare(vals, assessment),
     Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
   const earlierCare = [previous.oncology, previous.consultation].filter(Boolean).join(" ");
   if (!eligible) {
@@ -1152,7 +1211,7 @@ export function assessReclassifiedUS(vals, lesion) {
 }
 
 function priorSimpleAssessmentInfo(vals, current) {
-  const history = previousLesionFindings(vals).filter(row => sameScopeTarget(row, vals));
+  const history = priorDiagnoses(vals).filter(row => sameScopeTarget(row, vals));
   if (!history.length) return {};
   const info = { "Earlier lesion assessment": describeLesionHistory(history) };
   const currentAssessment = vals.study_complete === "yes" && vals.us_finding ? lesionAssessment(vals, "") : undefined;
@@ -1196,7 +1255,8 @@ export function assessSimpleOvarianCyst(vals) {
   const { current, observation, peritonealCare } = peritoneal;
   const { earlier, eligible, outstanding, unresolvedUnseenOvary } = scopeAssessment(vals);
   const info = { ...(earlier && { "Earlier target assessment": earlier }), ...(current && { "Assessed lesion number": String(current) }),
-    "Peritoneal findings": observation, ...separateLesionCare(vals),
+    "Peritoneal findings": observation,
+    ...separateLesionCare(vals, eligible && confirmedSimpleMorphology(vals) ? lesionAssessment(vals, "") : null),
     Guideline: "ACR O-RADS US v2022", ...(eligible && managementContext) };
   const anatomy = technicalTarget(vals);
   if (anatomy) info["Technical target"] = anatomy.label;

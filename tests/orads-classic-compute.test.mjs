@@ -499,6 +499,124 @@ test("a technical reassessment separates changed nodule attribution from earlier
   }
 });
 
+// US 0 is its own target assessment, even before a diagnostic morphology exists.
+function enterUS(state, values) {
+  return Object.entries(values).reduce((current, [id, value]) => select(current, id, value), state);
+}
+const clearExam = { us_ascites: "none", us_peritoneal_nodules: "none" };
+const technicalStudy = { study_complete: "us_simple_technical" };
+const ovarianCyst = {
+  us_finding: "simple_ovarian_cyst", us_menopausal: "postmenopausal", us_simple_applicability: "applicable",
+  us_simple_morphology: "confirmed_v2022_no_septa", us_size: "3",
+};
+const repeatImaging = /repeat ultrasound or MRI/i;
+
+for (const site of ["ovarian", "tubal", "paraovarian", "expected_ovary"]) {
+  test(`US 0 for a separate ${site} target survives selection, restoration and partial reassessment`, () => {
+    const first = enterUS({}, { modality: "us", ...technicalStudy, ...clearExam, us_simple_applicability: "technical_" + site });
+    category(ORADS.compute(first), 0);
+    const numbered = site !== "expected_ovary";
+    const sources = [first];
+    if (numbered) sources.push(numberCurrent(first, "1"));
+    for (const source of sources) {
+      const next = source.us_lesion_number ? select(source, "us_lesion_number", "2")
+        : enterUS(source, { us_first_lesion_number: "2", us_first_lesion_action: "new_target" });
+      const second = enterUS(JSON.parse(JSON.stringify(next)), { study_complete: "yes", ...ovarianCyst });
+      const report = ORADS.compute(second);
+      category(report, 2);
+      assert.equal(report["Assessed lesion number"], "2");
+      assert.match(report.Management, noImaging);
+      assert.doesNotMatch(report.Management, repeatImaging);
+      const care = report["Separate lesion follow-up"] ?? "";
+      assert.match(care, /O-RADS US 0.*repeat ultrasound or MRI/i);
+      assert.match(care, source.us_lesion_number ? /lesion #1/i : site === "expected_ovary" ? /expected unseen ovary/i : /unnumbered/i);
+      assert.equal(care.match(/repeat ultrasound or MRI/gi).length, 1);
+      if (!source.us_lesion_number) continue;
+      const reopen = select(second, "us_lesion_number", "1");
+      const partial = select(reopen, "us_finding", "classic_benign");
+      assert.match(JSON.stringify(ORADS.compute(partial)), repeatImaging);
+      const switched = select(partial, "us_lesion_number", "3");
+      assert.match(ORADS.compute(switched)["Separate lesion follow-up"] ?? "", /lesion #1.*repeat ultrasound or MRI/i);
+      const reassessed = site === "ovarian" ? enterUS(reopen, ovarianCyst) : enterUS(reopen, {
+        us_finding: "classic_benign", us_classic_subtype: site === "tubal" ? "hydrosalpinx" : "paraovarian",
+        us_classic_confidence: "typical", us_simple_applicability: "diagnostic_adnexal",
+      });
+      category(ORADS.compute(reassessed), 2);
+      assert.doesNotMatch(JSON.stringify(ORADS.compute(reassessed)), repeatImaging);
+      assert.doesNotMatch(JSON.stringify(ORADS.compute(select(reassessed, "us_lesion_number", "3"))), repeatImaging);
+    }
+  });
+}
+
+test("an incomplete diagnostic edit cannot erase the prior limitation or confirmed site", () => {
+  const first = numberCurrent(enterUS({}, {
+    modality: "us", study_complete: "yes", ...ovarianCyst, us_size: "10", ...clearExam,
+  }), "1");
+  const limited = enterUS(first, { ...technicalStudy, us_simple_applicability: "technical_ovarian" });
+  const partial = enterUS(limited, { study_complete: "yes", us_finding: "simple_ovarian_cyst" });
+  const moved = ORADS.compute(select(partial, "us_lesion_number", "2"));
+  assert.match(moved["Separate lesion follow-up"] ?? "", /lesion #1.*repeat ultrasound or MRI/i);
+  assert.doesNotMatch(JSON.stringify(moved), /within 6 months/i);
+  for (const source of [partial, select(first, "us_finding", "unilocular")]) {
+    const different = enterUS(source, { ...technicalStudy, us_simple_applicability: "technical_tubal" });
+    const report = ORADS.compute(different);
+    category(report, 0);
+    assert.equal(report["Assessed lesion number"], undefined);
+    assert.equal(report["Earlier lesion referral"], undefined);
+    assert.match(report["Separate lesion referral"] ?? "", /lesion #1/i);
+  }
+});
+
+test("a tubal target retains its technical plan despite exclusion from the simple ovarian pathway", () => {
+  const initial = enterUS({}, { modality: "us", study_complete: "yes", us_finding: "simple_ovarian_cyst" });
+  const scoped = enterUS(select(numberCurrent(initial, "1"), "us_simple_applicability", "other_adnexal"), {
+    ...technicalStudy, us_simple_applicability: "technical_tubal" });
+  category(ORADS.compute(scoped), 0);
+  const other = ORADS.compute(select(scoped, "us_lesion_number", "2"));
+  assert.match(other["Separate lesion follow-up"] ?? "", /lesion #1.*repeat ultrasound or MRI/i);
+});
+
+test("only a definite exclusion on the same technical target retires its imaging plan", () => {
+  for (const [site, exclusion] of [["ovarian", "ectopic"], ["tubal", "pid"], ["expected_ovary", "no_assessable_target"]]) {
+    const unseen = site === "expected_ovary";
+    const technical = enterUS({}, { modality: "us", ...technicalStudy, ...(!unseen && { us_lesion_number: "1" }),
+      us_simple_applicability: "technical_" + site });
+    category(ORADS.compute(technical), 0);
+    const excluded = select(technical, "us_simple_applicability", exclusion);
+    const report = ORADS.compute(excluded);
+    assert.match(JSON.stringify(report), /not applicable/i);
+    assert.doesNotMatch(JSON.stringify(report), repeatImaging);
+    const second = unseen ? enterUS(excluded, { us_first_lesion_number: "2", us_first_lesion_action: "new_target" })
+      : select(excluded, "us_lesion_number", "2");
+    assert.doesNotMatch(JSON.stringify(ORADS.compute(second)), repeatImaging);
+    const uncertain = select(technical, "us_simple_applicability", "uncertain");
+    assert.match(JSON.stringify(ORADS.compute(uncertain)), repeatImaging);
+    if (unseen) continue;
+    const unrelated = enterUS(technical, { us_lesion_number: "2", us_simple_applicability: exclusion });
+    assert.match(ORADS.compute(unrelated)["Separate lesion follow-up"] ?? "", /lesion #1.*repeat ultrasound or MRI/i);
+  }
+});
+
+test("switching an eligible technical site cannot silently renumber the first target", () => {
+  const limited = enterUS({}, { modality: "us", ...technicalStudy, us_lesion_number: "1",
+    us_simple_applicability: "technical_tubal", ...clearExam });
+  const ovarian = select(limited, "us_simple_applicability", "technical_ovarian");
+  assert.equal(ORADS.compute(ovarian)["Assessed lesion number"], undefined);
+  const diagnostic = enterUS(numberCurrent(ovarian, "2"), { study_complete: "yes", ...ovarianCyst });
+  const report = ORADS.compute(diagnostic);
+  category(report, 2);
+  assert.match(report["Separate lesion follow-up"] ?? "", /lesion #1.*tubal.*repeat ultrasound or MRI/i);
+  assert.doesNotMatch(report["Separate lesion follow-up"], /lesion #2/);
+});
+
+test("a retained technical number cannot be assigned to another lesion", () => {
+  const first = enterUS({}, { modality: "us", ...technicalStudy, us_lesion_number: "1", us_simple_applicability: "technical_tubal" });
+  const other = enterUS(first, { us_lesion_number: "", study_complete: "yes", ...ovarianCyst, us_first_lesion_number: "1" });
+  const action = ORADS.fields.find(field => field.id === "us_first_lesion_action");
+  assert.equal(action.opts.find(o => o.value === "assign_current").showIf(other), false);
+  assert.match(ORADS.compute(other)["Separate lesion follow-up"] ?? "", /lesion #1.*repeat ultrasound or MRI/i);
+});
+
 function classicWithAscites(subtype, ovarian) {
   const values = [
     ["modality", "us"], ["study_complete", "yes"], ["us_menopausal", "premenopausal"],

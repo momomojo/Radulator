@@ -2412,6 +2412,68 @@ test.describe("ACR O-RADS Calculator", () => {
       ], [/ascites and peritoneal nodules.*support gynecologic oncology referral/i]);
     });
 
+    for (const [target, name, technicalTarget, priorPlan] of [
+      ["technical_tubal", "numbered tubal lesion", /Technical target:\s*Fallopian[ -]tube lesion/i,
+        /Separate lesion follow-up:\s*(?=.{0,240}lesion #1\b)(?=.{0,240}O-RADS US 0\b)(?=.{0,240}repeat ultrasound or MRI)\S/i],
+      ["technical_expected_ovary", "expected unseen ovary", /Technical target:\s*An ovary expected.{0,115}could not be seen/i,
+        /Separate lesion follow-up:\s*(?=.{0,240}earlier expected unseen ovary)(?=.{0,240}O-RADS US 0\b)(?=.{0,240}repeat ultrasound or MRI)\S/i],
+    ]) {
+      test("standalone technical assessment for the " + name + " retains its own imaging plan when a distinct simple cyst is assessed", async ({ page, context, browserName }) => {
+        test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");
+        const numbered = target === "technical_tubal";
+        await choose(page, "modality-us");
+        await choose(page, "study_complete-us_simple_technical");
+        if (numbered) await identifyLesion(page, "1");
+        await choose(page, "us_simple_applicability-" + target);
+        await separateFindings(page);
+        await calculate(page);
+        const noNumberedLesion = /Assessed lesion number:/i;
+        const repeat = /repeat ultrasound or MRI/i;
+        await checkReports(page, context, [
+          /O-RADS US 0 - Incomplete/i, technicalTarget,
+          /Management:\s*Technical limitations prevented assessment of the target\. Repeat ultrasound or MRI/i,
+          ...(numbered ? [/Assessed lesion number:\s*1/i] : []),
+        ], [/Separate lesion follow-up:|Malignancy Risk:/i, ...(!numbered ? [noNumberedLesion] : [])]);
+
+        if (numbered) await identifyLesion(page, "2");
+        else {
+          await page.locator("#us_first_lesion_number").fill("2");
+          await expect(page.locator('label[for="us_first_lesion_action-assign_current"]')).toHaveCount(0);
+          await choose(page, "us_first_lesion_action-new_target");
+        }
+
+        const secondCyst = [
+          /O-RADS US 2 - Almost Certainly Benign/i, /Assessed lesion number:\s*2/i,
+          /Simple ovarian cyst 3 cm/i, /Management:\s*No routine imaging follow-up/i,
+        ];
+        const noTransfer = [
+          /O-RADS Category:\s*O-RADS US 0|Technical target:|Earlier lesion assessment:/i,
+          /Separate lesion follow-up:\s*For lesion #2.{0,140}repeat ultrasound or MRI/i,
+        ];
+        await simple(page, "postmenopausal", "3");
+        await calculate(page);
+        await checkReports(page, context, [...secondCyst, priorPlan], noTransfer);
+
+        if (numbered) {
+          await identifyLesion(page, "1");
+          await choose(page, "us_finding-classic_benign");
+          await choose(page, "us_classic_subtype-hydrosalpinx");
+          await choose(page, "us_classic_confidence-typical");
+          await confirmClassicScope(page);
+          await calculate(page);
+          await checkReports(page, context, [
+            /O-RADS US 2 - Almost Certainly Benign/i, /Assessed lesion number:\s*1/i,
+            /Hydrosalpinx/i, /Management:\s*No imaging follow-up needed/i,
+          ], [repeat, /Technical target:/i]);
+
+          await identifyLesion(page, "2");
+          await simple(page, "postmenopausal", "3");
+          await calculate(page);
+          await checkReports(page, context, secondCyst, [...noTransfer, repeat]);
+        }
+      });
+    }
+
     for (const firstSize of ["8", "10"]) {
       test(`technical reassessment of a ${firstSize} cm cyst suspends its plan when moving to a second lesion`, async ({ page, context, browserName }) => {
         test.skip(browserName !== "chromium", "Clipboard and PDF checks use Chromium.");

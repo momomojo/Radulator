@@ -912,6 +912,20 @@ for (const [scope, target] of [["technical_ovarian", /ovarian|ovary/i], ["techni
     assert.equal(result["Conditional cyst plan"], undefined);
     assert.doesNotMatch(result.Management, /6 months|12 months|oncology protocol/i);
   }
+  // Assessment table row 0 and Governing Concepts 2–3 also apply when
+  // the incomplete target came first and has no prior diagnostic record.
+  const second = [
+    ["us_first_lesion_number", "2"], ["us_first_lesion_action", "new_target"],
+    ["study_complete", "yes"], ["us_finding", "simple_ovarian_cyst"], ["us_menopausal", "postmenopausal"],
+    ["us_size", "3"], ["us_simple_morphology", "confirmed_v2022_no_septa"], ["us_simple_applicability", "applicable"],
+    ["us_ascites", "none"], ["us_peritoneal_nodules", "none"],
+  ].reduce((state, [id, value]) => setField(state, id, value), allowed);
+  const separate = ORADS.compute(second);
+  category(separate, 2);
+  assert.match(separate.Management, /no routine imaging follow-up/i);
+  assert.match(separate["Separate lesion follow-up"] ?? "", /O-RADS US 0.*repeat ultrasound or MRI/i);
+  assert.doesNotMatch(separate["Separate lesion follow-up"], /lesion #2/i);
+
   const retained = ORADS.compute(withFindings);
   assert.match(retained["Peritoneal findings"], /ascites.*separate cause.*nodules.*no other identified cause/i);
   actionFor(retained.Management, /ascites/i, independent);
