@@ -18,17 +18,11 @@ def completed(args, returncode=0, stdout="", stderr=""):
 class ReleasePromoterReconciliationTests(unittest.TestCase):
     def setUp(self):
         self.receipt_tmp = tempfile.TemporaryDirectory()
-        self.receipt_path = str(Path(self.receipt_tmp.name, "rollback.json"))
-        self.receipt_patch = mock.patch.object(
-            promoter, "ROLLBACK_RECEIPT_PATH", self.receipt_path
-        )
-        self.receipt_patch.start()
         self.intent_path = str(Path(self.receipt_tmp.name, "intent.json"))
         self.intent_patch = mock.patch.object(
             promoter, "READINESS_INTENT_PATH", self.intent_path
         )
         self.intent_patch.start()
-        self.addCleanup(self.receipt_patch.stop)
         self.addCleanup(self.intent_patch.stop)
         self.addCleanup(self.receipt_tmp.cleanup)
         self.main_sha = "a" * 40
@@ -332,20 +326,17 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         }
         return head, pr, candidate, run, jobs, checks, refs
 
-    def exercise_readiness(self, *, drift):
+    def exercise_readiness(self, *, drift=False, changed_head=False, operator_hold=False):
         head, pr, candidate, workflow, jobs, checks, refs = self.readiness_fixture()
         ready = {**pr, "labels": [{"name": "promotion"}, {"name": "ready-for-gate"}]}
+        if changed_head:
+            ready["head"] = {**pr["head"], "sha": "1" * 40}
+        if operator_hold:
+            ready["labels"].append({"name": "gate-hold"})
         newer = {**workflow, "run_attempt": 3} if drift else workflow
         runs = iter([[workflow], [newer]])
         calls = []
-        timeline_reads = 0
-        rollback_event = {
-            "id": 9001, "event": "unlabeled",
-            "label": {"name": promoter.GATE_LABEL},
-        }
-
         def api(args):
-            nonlocal timeline_reads
             path = args[-1]
             if path == f"repos/{promoter.REPO}/pulls/{self.replacement['number']}":
                 return ready if calls and calls[-1][-2] == "--add-label" else pr
@@ -356,8 +347,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             if path.endswith("/git/ref/heads/develop"):
                 return refs["develop"]
             if "/timeline?per_page=100" in path:
-                timeline_reads += 1
-                return [rollback_event] if drift and timeline_reads >= 4 else []
+                return []
             if "/actions/workflows/" in path:
                 rows = next(runs)
                 return {"workflow_runs": rows, "total_count": len(rows)}
@@ -378,78 +368,16 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         self.assertEqual(self.exercise_readiness(drift=False), (True, [["--add-label", promoter.GATE_LABEL]]))
         self.assertFalse(Path(self.intent_path).exists())
 
-    def test_revoke_if_smoke_attempt_changes_after_labeling(self):
-        self.assertEqual(self.exercise_readiness(drift=True), (
-            False, [["--add-label", promoter.GATE_LABEL], ["DELETE", "repos/momomojo/Radulator/issues/150/labels/ready-for-gate"]],
-        ))
+    def test_post_label_drift_stops_without_mutating_a_shared_label(self):
+        for kind in ("drift", "changed_head", "operator_hold"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.exercise_readiness(**{kind: True}),
+                                 (False, [["--add-label", promoter.GATE_LABEL]]))
 
-    def test_promoter_rollback_rearms_once_on_a_later_tick(self):
-        head, pr, candidate, workflow, jobs, checks, refs = self.readiness_fixture()
-        labels = {"promotion"}
-        timeline_events = []
-        smoke_attempt = 2
-        job_attempt = 2
-        smoke_calls = 0
-        rollback_event = {
-            "id": 9002, "event": "unlabeled",
-            "label": {"name": promoter.GATE_LABEL},
-        }
-
-        def api(args):
-            nonlocal smoke_calls
-            path = args[-1]
-            if path == f"repos/{promoter.REPO}/pulls/{self.replacement['number']}":
-                return {**pr, "labels": [{"name": name} for name in sorted(labels)]}
-            if path.endswith(f"/git/commits/{head}"):
-                return candidate
-            if path.endswith("/git/ref/heads/main"):
-                return refs["main"]
-            if path.endswith("/git/ref/heads/develop"):
-                return refs["develop"]
-            if "/timeline?per_page=100" in path:
-                return timeline_events
-            if "/actions/workflows/" in path:
-                smoke_calls += 1
-                return {"workflow_runs": [{**workflow, "run_attempt": smoke_attempt}], "total_count": 1}
-            if "/actions/runs/" in path:
-                return {"jobs": [{**jobs[0], "run_attempt": job_attempt}], "total_count": 1}
-            if "/check-suites/" in path:
-                return {"check_runs": checks, "total_count": len(checks)}
-            raise AssertionError(path)
-
-        def mutate_run(args, **_kwargs):
-            nonlocal smoke_attempt, job_attempt
-            if args[-2:] == ["--add-label", promoter.GATE_LABEL]:
-                labels.add(promoter.GATE_LABEL)
-                if len(timeline_events) == 0:
-                    smoke_attempt = 3
-            elif args[-2:] == ["DELETE", f"repos/{promoter.REPO}/issues/150/labels/{promoter.GATE_LABEL}"]:
-                labels.discard(promoter.GATE_LABEL)
-                timeline_events.append(rollback_event)
-                job_attempt = 3
-            return completed(args)
-
-        with mock.patch.object(promoter, "_json_command", side_effect=api), \
-                mock.patch.object(promoter, "run", side_effect=mutate_run):
-            self.assertFalse(promoter.ensure_promotion_ready(
-                self.replacement["number"], self.desired_branch,
-                self.main_sha, self.develop_sha, "e" * 40,
-            ))
-            self.assertTrue(promoter.ensure_promotion_ready(
-                self.replacement["number"], self.desired_branch,
-                self.main_sha, self.develop_sha, "e" * 40,
-            ))
-        self.assertEqual(smoke_calls, 4)
-
-    def test_same_actor_human_withdrawal_is_not_receipt_owned(self):
+    def test_same_actor_withdrawal_stops_readiness(self):
         _head, pr, *_ = self.readiness_fixture()
         rollback = {"id": 9101, "event": "unlabeled", "label": {"name": promoter.GATE_LABEL}, "actor": {"login": "owner"}}
         human = {"id": 9102, "event": "unlabeled", "label": {"name": promoter.GATE_LABEL}, "actor": {"login": "owner"}}
-        receipt = {
-            "repo": promoter.REPO, "number": self.replacement["number"],
-            "head": _head, "label": promoter.GATE_LABEL, "event_ids": [rollback["id"]],
-        }
-        Path(self.receipt_path).write_text(json.dumps(receipt))
         with mock.patch.object(promoter, "_json_command", side_effect=[pr, [rollback, human]]), \
                 mock.patch.object(promoter, "run") as commands:
             self.assertFalse(promoter.ensure_promotion_ready(
@@ -458,16 +386,10 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             ))
         commands.assert_not_called()
 
-    def test_past_hold_still_stops_receipt_rearm(self):
-        head, pr, *_ = self.readiness_fixture()
-        rollback = {"id": 9201, "event": "unlabeled", "label": {"name": promoter.GATE_LABEL}}
+    def test_past_hold_stops_new_readiness(self):
+        _head, pr, *_ = self.readiness_fixture()
         hold = {"id": 9202, "event": "labeled", "label": {"name": "changes-requested"}}
-        receipt = {
-            "repo": promoter.REPO, "number": self.replacement["number"],
-            "head": head, "label": promoter.GATE_LABEL, "event_ids": [rollback["id"]],
-        }
-        Path(self.receipt_path).write_text(json.dumps(receipt))
-        with mock.patch.object(promoter, "_json_command", side_effect=[pr, [rollback, hold]]), \
+        with mock.patch.object(promoter, "_json_command", side_effect=[pr, [hold]]), \
                 mock.patch.object(promoter, "run") as commands:
             self.assertFalse(promoter.ensure_promotion_ready(
                 self.replacement["number"], self.desired_branch,
@@ -479,16 +401,13 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         head, pr, candidate, workflow, jobs, checks, refs = self.readiness_fixture(
             ["promotion", promoter.GATE_LABEL]
         )
-        labels = {"promotion", promoter.GATE_LABEL}
-        timeline_events = []
         if drift == "ref":
             refs["develop"]["object"]["sha"] = "9" * 40
         elif drift == "ci":
             workflow["conclusion"] = "failure"
-        rollback = {"id": 9401, "event": "unlabeled", "label": {"name": promoter.GATE_LABEL}}
         Path(self.intent_path).write_text(json.dumps(
             promoter._readiness_intent(
-                self.replacement["number"], head, [],
+                self.replacement["number"], head,
                 (10, 2, 20, head, promoter.E2E_WORKFLOW_ID, 101),
             )
         ))
@@ -496,7 +415,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         def api(args):
             path = args[-1]
             if path == f"repos/{promoter.REPO}/pulls/{self.replacement['number']}":
-                return {**pr, "labels": [{"name": name} for name in sorted(labels)]}
+                return pr
             if path.endswith(f"/git/commits/{head}"):
                 return candidate
             if path.endswith("/git/ref/heads/main"):
@@ -504,7 +423,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             if path.endswith("/git/ref/heads/develop"):
                 return refs["develop"]
             if "/timeline?per_page=100" in path:
-                return timeline_events
+                return []
             if "/actions/workflows/" in path:
                 return {"workflow_runs": [workflow], "total_count": 1}
             if "/actions/runs/" in path:
@@ -513,28 +432,20 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
                 return {"check_runs": checks, "total_count": len(checks)}
             raise AssertionError(path)
 
-        def mutate_run(args, **_kwargs):
-            if args[:4] == ["gh", "api", "--method", "DELETE"]:
-                labels.discard(promoter.GATE_LABEL)
-                timeline_events.append(rollback)
-            return completed(args)
-
         with mock.patch.object(promoter, "_json_command", side_effect=api), \
-                mock.patch.object(promoter, "run", side_effect=mutate_run) as commands:
+                mock.patch.object(promoter, "run") as commands:
             verified = promoter.ensure_promotion_ready(
                 self.replacement["number"], self.desired_branch,
                 self.main_sha, self.develop_sha, "e" * 40,
             )
         self.assertEqual(verified, drift is None)
-        self.assertEqual([item.args[0][:4] for item in commands.call_args_list],
-                         [["gh", "api", "--method", "DELETE"]] if drift else [])
+        commands.assert_not_called()
         self.assertEqual(Path(self.intent_path).exists(), bool(drift))
-        self.assertEqual(Path(self.receipt_path).exists(), bool(drift))
 
-    def test_interrupted_publication_is_withdrawn_after_ci_drift(self):
+    def test_interrupted_before_add_preserves_operator_label_after_ci_drift(self):
         self.exercise_interruption("ci")
 
-    def test_interrupted_publication_is_withdrawn_after_ref_drift(self):
+    def test_interrupted_before_add_preserves_operator_label_after_ref_drift(self):
         self.exercise_interruption("ref")
 
     def test_interrupted_publication_is_confirmed_without_relabeling(self):
@@ -545,7 +456,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         withdrawal = {"id": 9501, "event": "unlabeled", "label": {"name": promoter.GATE_LABEL}}
         Path(self.intent_path).write_text(json.dumps(
             promoter._readiness_intent(
-                self.replacement["number"], head, [],
+                self.replacement["number"], head,
                 (10, 2, 20, head, promoter.E2E_WORKFLOW_ID, 101),
             )
         ))
@@ -564,7 +475,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         )
         Path(self.intent_path).write_text(json.dumps(
             promoter._readiness_intent(
-                self.replacement["number"], head, [],
+                self.replacement["number"], head,
                 (10, 2, 20, head, promoter.E2E_WORKFLOW_ID, 101),
             )
         ))
@@ -576,29 +487,31 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             ))
         commands.assert_not_called()
 
-    def test_only_the_first_confirmed_cleanup_can_rearm(self):
-        head, pr, *_ = self.readiness_fixture()
-        root = "repos/" + promoter.REPO
+    def test_even_one_confirmed_withdrawal_stops_the_promoter(self):
         event = {"id": 9302, "event": "unlabeled", "label": {"name": promoter.GATE_LABEL}}
-        previous = promoter._rollback_receipt(149, "d" * 40, [9301])
-        Path(self.receipt_path).write_text(json.dumps(previous))
-        with mock.patch.object(promoter, "_json_command", side_effect=[
-            [], pr, [event], [event], [event], pr, [event, {**event, "id": 9303}],
-        ]), mock.patch.object(promoter, "run", return_value=completed(["gh"])):
-            promoter._withdraw_readiness(root, 150, head, True)
-            self.assertFalse(promoter._prior_release_stop(root, 150, head))
-            promoter._withdraw_readiness(root, 150, head, True)
-            self.assertTrue(promoter._prior_release_stop(root, 150, head))
+        with mock.patch.object(promoter, "_json_command", return_value=[event]):
+            self.assertTrue(promoter._prior_release_stop("repos/" + promoter.REPO, 150))
 
-    def test_no_rearm_on_lost_or_unconfirmed_removal(self):
-        head, pr, *_ = self.readiness_fixture()
-        root = "repos/" + promoter.REPO
-        for failure in [RuntimeError("DELETE was not confirmed"), None]:
-            with mock.patch.object(promoter, "_json_command", side_effect=[[], pr, []]), \
-                    mock.patch.object(promoter, "run", side_effect=failure):
-                with self.assertRaises(RuntimeError):
-                    promoter._withdraw_readiness(root, 150, head, True)
-                self.assertFalse(Path(self.receipt_path).exists())
+    def test_unconfirmed_add_followed_by_operator_removal_never_rearms(self):
+        self.assertEqual(self.exercise_readiness(drift=True), (False, [["--add-label", promoter.GATE_LABEL]]))
+        self.assertTrue(Path(self.intent_path).exists())
+        _head, pr, *_ = self.readiness_fixture()
+        removal = {"id": 9320, "event": "unlabeled", "label": {"name": promoter.GATE_LABEL}}
+        with mock.patch.object(promoter, "_json_command", side_effect=[pr, [removal]]), \
+                mock.patch.object(promoter, "run") as commands:
+            self.assertFalse(promoter.ensure_promotion_ready(
+                150, self.desired_branch, self.main_sha, self.develop_sha, "e" * 40))
+        commands.assert_not_called()
+
+    def test_ambiguous_history_does_not_trigger_cleanup(self):
+        head, pr, *_ = self.readiness_fixture(["promotion", promoter.GATE_LABEL])
+        intent = promoter._readiness_intent(150, head, (10, 2, 20, head, promoter.E2E_WORKFLOW_ID, 101))
+        Path(self.intent_path).write_text(json.dumps(intent))
+        with mock.patch.object(promoter, "_json_command", side_effect=[pr, RuntimeError("unavailable")]), \
+                mock.patch.object(promoter, "run") as commands:
+            with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                promoter.ensure_promotion_ready(150, self.desired_branch, self.main_sha, self.develop_sha, "e" * 40)
+        commands.assert_not_called()
 
     def test_readiness_does_not_retry_existing_or_human_held_promotion(self):
         for labels in (["promotion", "ready-for-gate"], ["promotion", "hold"], ["promotion", "needs-fix"]):

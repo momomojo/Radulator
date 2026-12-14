@@ -6,13 +6,13 @@ For a nonempty promotion, Git computes the merge tree without checking out appli
 
 ## Normal handoff
 
-The promoter opens the PR with only the promotion label. Once Smoke Tests pass, it records the PR, commit, smoke attempt and withdrawal history before applying readiness. On restart it verifies an unfinished request against the same evidence and both protected refs. If smoke or the refs changed, it withdraws its unconfirmed request. It leaves an existing label alone when it has no matching record.
+The promoter opens the PR with only the promotion label. Once Smoke Tests pass, it records the PR, commit and smoke attempt before applying readiness. On restart it checks an unfinished request against the same evidence and both protected refs. A local record cannot establish who added a shared GitHub label. The promoter never deletes readiness. If the evidence changes, it reports the handoff as unconfirmed and leaves the label untouched.
 
-A human withdrawal, hold or ambiguous label history stops automatic readiness. After a failed confirmation the promoter can try once more with fresh evidence. The only withdrawal in the timeline must match the receipt for its successful label removal on that PR and head. A second removal or a missing receipt stops the retry. The signed gate still requires the full production suite and a fresh review of the batch. Jev is advisory.
+Any withdrawal, hold or ambiguous label history stops automatic readiness. An operator can review the PR and decide whether to request review again. A label alone cannot authorize a merge. The signed gate still requires the full production suite and a fresh review of the batch. Jev is advisory.
 
 The gate sets the required status to pending, publishes a completed check and verifies the linked status. A missing receipt allows two short read retries. Conflicting evidence stops the operation. A missed event can be replayed through the same gate. Replaying a rejection or a disputed check cannot approve it.
 
-An old in-progress check can survive a canceled run. Replay can supersede it only when the original workflow's first attempt was canceled before a newer verified PASS on the same commit. The merger checks GitHub's run record, the original pending status, the PR, publisher and timestamps for every unfinished check. An active run, a rerun or missing evidence stops the merge. Never delete old checks or create a replacement status by hand.
+An old in-progress check can survive a canceled run. Replay can supersede it only when the original workflow's first attempt was canceled before a newer verified PASS on the same commit. The merger checks GitHub's run record, the original pending status, the PR, publisher and timestamps for every unfinished check. It finishes those lookups before reading the final signed reviews, PR and authorization status. An active run, a rerun or missing evidence stops the merge. Never delete old checks or create a replacement status by hand.
 
 ## Live deployment proof
 
