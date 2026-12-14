@@ -487,7 +487,10 @@ console.log("approval-bound automatic merge tests passed");
     id: Number(id), updated_at: new Date(1796083200000).toISOString(), source_type: "Repository", source: repo.full_name,
     target: "branch", enforcement: "active", bypass_actors: [], current_user_can_bypass: "never",
     conditions: { ref_name: { include: [id === "11" ? "refs/heads/main" : "refs/heads/develop"], exclude: [] } },
-    rules: (id === "11" ? ["update", "deletion"] : ["pull_request", "non_fast_forward", "deletion"]).map(type => ({ type })),
+    rules: id === "11" ? [{ type: "update" }, { type: "deletion" }] : [
+      { type: "pull_request" }, { type: "non_fast_forward" }, { type: "deletion" },
+      ...decisionFixture().branchRules,
+    ],
   });
   const runAlignment = (overrides = {}, environment = {}) => runAutoMerge({
     env: { ...owner, RADULATOR_AUTO_MERGE_ENABLED: "true", ...environment }, fingerprintImpl,
@@ -525,13 +528,34 @@ console.log("approval-bound automatic merge tests passed");
     { current_user_can_bypass: "always" }, { source: "fork/Radulator" }, { conditions: {} },
   ]) assert.equal((await runAlignment({ getRuleset: async id => ({ ...guard(id), ...change }) }))[0].reasonCode,
     "ALIGNMENT_NOT_GUARDED");
-  for (const missing of ["update", "deletion", "non_fast_forward", "pull_request"]) {
+  // The ordinary effective rules still report strict checks. They cannot
+  // substitute for the exact no-bypass rule the owner pinned for develop.
+  for (const missing of ["update", "deletion", "non_fast_forward", "pull_request", "required_status_checks"]) {
     const [result] = await runAlignment({ getRuleset: async id => {
       const rule = guard(id);
       rule.rules = rule.rules.filter(row => row.type !== missing);
       return rule;
     } });
     assert.equal(result.reasonCode, "ALIGNMENT_NOT_GUARDED");
+  }
+  for (const mutate of [
+    rule => { delete rule.current_user_can_bypass; },
+    rule => { rule.current_user_can_bypass = "pull_requests_only"; },
+    rule => { rule.bypass_actors = [{ actor_type: "Integration", actor_id: ACTIONS_APP_ID }]; },
+    (_, params) => { params.strict_required_status_checks_policy = false; },
+    (_, params) => { delete params.strict_required_status_checks_policy; },
+    (_, params) => { params.required_status_checks = []; },
+    (_, params) => { params.required_status_checks[0].context = "Smoke Tests"; },
+    (_, params) => { params.required_status_checks[0].integration_id = 123; },
+    (_, params) => { delete params.required_status_checks[0].integration_id; },
+  ]) {
+    const [result] = await runAlignment({ getRuleset: async id => {
+      const rule = guard(id);
+      if (id === "22") mutate(rule, rule.rules.at(-1).parameters);
+      return rule;
+    } });
+    assert.equal(result.reasonCode, "ALIGNMENT_NOT_GUARDED");
+    assert.equal(calls.length, priorMerges, "no merge request without pinned strict protection");
   }
   let protectedWrites = 0;
   await assert.rejects(runAlignment({ merge: async () => {

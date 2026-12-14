@@ -14,6 +14,17 @@ const RELEASE_MARKER_SCHEMA = "radulator-release/v1";
 const PRODUCTION_BASE_URL = "https://radulator.com";
 const alignmentProofs = new WeakSet();
 const ACTIVE_WORKFLOW_STATUSES = ["requested", "waiting", "pending", "queued", "in_progress"];
+export const ENFORCEMENT_CONTEXT = "Radulator Clinical Release Authorization";
+export const PUBLISHER_APP_ID = 15368;
+
+export function requiresStrictAuthorization(rules, appId) {
+  return appId === PUBLISHER_APP_ID && Array.isArray(rules) && rules.some(rule =>
+    rule?.type === "required_status_checks" &&
+    rule.parameters?.strict_required_status_checks_policy === true &&
+    Array.isArray(rule.parameters.required_status_checks) &&
+    rule.parameters.required_status_checks.some(check =>
+      check?.context === ENFORCEMENT_CONTEXT && check.integration_id === appId));
+}
 
 export function isDevelopAlignment(pr) {
   return pr?.baseRef === "develop" && /^release\/align-develop-[0-9a-f]{40}$/.test(pr.headRef || "");
@@ -241,8 +252,10 @@ export async function alignmentGuarded(api, env, proof) {
       rule.target === "branch" && rule.enforcement === "active" && Date.parse(rule.updated_at) === Number(version) &&
       refs?.include?.length === 1 && refs.include[0] === "refs/heads/" + branch && refs.exclude?.length === 0 &&
       (!Object.hasOwn(rule, "bypass_actors") || (Array.isArray(rule.bypass_actors) && rule.bypass_actors.length === 0)) &&
-      (!Object.hasOwn(rule, "current_user_can_bypass") || rule.current_user_can_bypass === "never") &&
-      types.every(type => rule.rules.some(row => row.type === type));
+      rule.current_user_can_bypass === "never" && Array.isArray(rule.rules) &&
+      types.every(type => rule.rules.some(row => row?.type === type)) &&
+      // It must be this pinned revision, even if another effective rule is strict.
+      (branch !== "develop" || requiresStrictAuthorization(rule.rules, PUBLISHER_APP_ID));
   };
   const [main, develop] = await Promise.all([
     protectedBy("main", parts[1], parts[2], ["update", "deletion"]),

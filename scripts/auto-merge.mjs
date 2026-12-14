@@ -19,6 +19,7 @@ import {
   evaluateProductionSingleFlight,
   loadProductionSingleFlightEvidence,
   productionLaneApi,
+  requiresStrictAuthorization,
 } from "./auto-merge-production-lane.mjs";
 export { evaluateProductionSingleFlight, loadProductionSingleFlightEvidence } from "./auto-merge-production-lane.mjs";
 
@@ -64,13 +65,7 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
   if (gateResult.headSha !== pr.headSha || gateResult.baseSha !== pr.baseSha) {
     return blocked("GATE_STATE_MISMATCH", "Gate result does not bind the current pull request head/base.");
   }
-  const strictGateRule = (branchRules || []).find((rule) =>
-    rule?.type === "required_status_checks" &&
-    rule.parameters?.strict_required_status_checks_policy === true &&
-    (rule.parameters?.required_status_checks || []).some((check) =>
-      check?.context === ENFORCEMENT_CONTEXT &&
-      check.integration_id === expectedGateAppId));
-  if (!strictGateRule) {
+  if (!requiresStrictAuthorization(branchRules, expectedGateAppId)) {
     return blocked(
       "BASE_UPDATE_NOT_SERVER_ENFORCED",
       "Base branch protection must strictly require the exact-head clinical gate before automatic merge.",

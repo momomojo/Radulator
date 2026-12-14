@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 import { appendFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { alignmentGuarded, alignmentMatches, isDevelopAlignment, loadDevelopAlignment, productionLaneApi } from "./auto-merge-production-lane.mjs";
+import {
+  alignmentGuarded, alignmentMatches, ENFORCEMENT_CONTEXT, isDevelopAlignment,
+  loadDevelopAlignment, productionLaneApi, PUBLISHER_APP_ID,
+} from "./auto-merge-production-lane.mjs";
 
 import {
   isPromotionPr,
@@ -21,7 +24,7 @@ import {
 } from "./release-policy.mjs";
 
 export const REQUIRED_CONTEXT = "Radulator Clinical Release Gate (exact head)";
-export const ENFORCEMENT_CONTEXT = "Radulator Clinical Release Authorization";
+export { ENFORCEMENT_CONTEXT };
 export const MAX_PR_FILES = 3000;
 export const RECORD_SCHEMA = "radulator-clinical-gate-result/v1";
 export const ATTESTATION_MARKER = "<!-- radulator-clinical-attestation/v1 -->";
@@ -35,7 +38,6 @@ export const PROMOTION_CHAIN_ENFORCEMENT = "report";
 const E2E_WORKFLOW_PATH = ".github/workflows/e2e-tests.yml";
 const E2E_WORKFLOW_FILE = "e2e-tests.yml";
 const E2E_WORKFLOW_NAME = "E2E Tests";
-const PUBLISHER_APP_ID = 15368;
 const PUBLISHER_USER_ID = 41898282;
 const ALLOWED_BASE_REFS = new Set(["develop", "main"]);
 const HOLD_LABELS = new Set([
