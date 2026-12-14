@@ -7,7 +7,7 @@ import {
   loadProductionSingleFlightEvidence,
   runAutoMerge,
 } from "./auto-merge.mjs";
-import { checkCompletionPayload, createPendingCheck, REQUIRED_CONTEXT, runGateForPullRequest } from "./independent-review-gate.mjs";
+import { checkCompletionPayload, createPendingCheck, listHeadChecks, REQUIRED_CONTEXT, runGateForPullRequest } from "./independent-review-gate.mjs";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -515,6 +515,33 @@ console.log("approval-bound automatic merge tests passed");
     assert.equal(result.reasonCode, "GATE_CHECK_ORDER_UNRESOLVED", "a pending check at the final read blocks merge");
   }
   assert.equal(calls.length, 0);
+
+  // The ref response may be internally consistent while omitting an old
+  // suite that contains a pending gate. Exercise both real preflight reads.
+  const suiteCheck = { ...pass, check_suite: { id: 1 } };
+  const coverage = (suiteTotals) => {
+    let read = 0;
+    return () => {
+      const total = suiteTotals[read++];
+      return listHeadChecks("test", "momomojo", "Radulator", HEAD, async (_auth, path) => {
+        const { pathname, searchParams } = new URL(path, "https://api.github.com");
+        if (pathname.endsWith("/check-runs")) return { total_count: 1, check_runs: [suiteCheck] };
+        assert.equal(pathname, `/repos/momomojo/Radulator/commits/${HEAD}/check-suites`);
+        const offset = (Number(searchParams.get("page")) - 1) * 100;
+        const suites = Array.from({ length: Math.min(100, total - offset) }, (_, i) => ({
+          id: offset + i + 1, head_sha: HEAD, latest_check_runs_count: offset + i === 0 ? 1 : 0,
+        }));
+        return { total_count: total, check_suites: suites };
+      });
+    };
+  };
+  for (const counts of [[1001], [1, 1001], [1, 1000]]) {
+    await assert.rejects(rerun(coverage(counts)), /suite coverage/);
+    assert.equal(calls.length, 0);
+  }
+  assert.equal((await rerun(coverage([999, 999]))).merged, true);
+  assert.equal(calls.length, 1);
+  calls.length = 0;
 
   // Here the check itself is terminal on the same head. A newer, separately
   // authorized publication can succeed in either list order after a rerun.

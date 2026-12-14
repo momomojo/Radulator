@@ -1302,17 +1302,36 @@ expectWaiting("MISSING_JUDGE_ROLE", { reviews: [] });
   );
   assert.throws(() => checkRunsPath("momomojo", "Radulator", "not-a-sha"), /malformed/);
 
-  const pass = { id: 9, head_sha: HEAD, status: "completed", conclusion: "success" };
-  const pending = { id: 8, head_sha: HEAD, status: "in_progress", conclusion: null };
-  const readChecks = (rows) => independentGate.listHeadChecks("test", "momomojo", "Radulator", HEAD,
+  const pass = { id: 9, head_sha: HEAD, check_suite: { id: 3 }, status: "completed", conclusion: "success" };
+  const pending = { id: 8, head_sha: HEAD, check_suite: { id: 3 }, status: "in_progress", conclusion: null };
+  const suite = { id: 3, head_sha: HEAD, latest_check_runs_count: 1 };
+  const readChecks = (rows, suites = [suite]) => independentGate.listHeadChecks("test", "momomojo", "Radulator", HEAD,
     async (_auth, path) => {
+      if (path.includes("/check-suites?")) return { total_count: suites.length, check_suites: suites };
       assert.equal(path, checkRunsPath("momomojo", "Radulator", HEAD) + "&per_page=100&page=1");
       return { total_count: 2, check_runs: rows };
     });
   assert.deepEqual(await readChecks([pass, pending]), [pass, pending]);
   await assert.rejects(readChecks([pass]), /total_count/);
   await assert.rejects(readChecks([pass, pass]), /identity/);
+  await assert.rejects(readChecks([pass, pending], [suite, suite]), /identity/);
+  await assert.rejects(readChecks([pass, pending], [{ ...suite, head_sha: BASE }]), /identity/);
+  await assert.rejects(readChecks([pass, pending], [{ ...suite, id: 7 }]), /identity/);
+  await assert.rejects(readChecks([pass, pending], [{ ...suite, latest_check_runs_count: 3 }]), /missing reported runs/);
   await assert.rejects(readChecks([pass, { ...pending, head_sha: BASE }]), /identity/);
+
+  const gateHistory = (count) => independentGate.listHeadChecks("test", "momomojo", "Radulator", HEAD,
+    async (_auth, path) => {
+      if (path.includes("/check-suites?")) return { total_count: 1, check_suites: [suite] };
+      const page = Number(new URL(path, "https://api.github.com").searchParams.get("page"));
+      const offset = (page - 1) * 100;
+      const check_runs = Array.from({ length: Math.min(100, count - offset) }, (_, i) => ({
+        ...pass, id: offset + i + 1, name: independentGate.REQUIRED_CONTEXT,
+      }));
+      return { total_count: count, check_runs };
+    });
+  assert.equal((await gateHistory(999)).length, 999);
+  await assert.rejects(gateHistory(1000), /retention limit/);
   assert.equal(
     independentGate.attemptJobsPath("momomojo", "Radulator", 33534334936, 2),
     "/repos/momomojo/Radulator/actions/runs/33534334936/attempts/2/jobs",
@@ -1847,6 +1866,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     if (routes.has(parsed.pathname)) return new Response(JSON.stringify(routes.get(parsed.pathname)), { status: 200 });
     if (/\/(comments|timeline|files)$/.test(parsed.pathname)) return new Response("[]", { status: 200 });
     if (parsed.pathname.endsWith("/runs")) return new Response(JSON.stringify({ workflow_runs: [] }), { status: 200 });
+    if (parsed.pathname.endsWith("/check-suites")) return new Response(JSON.stringify({ total_count: 0, check_suites: [] }), { status: 200 });
     if (parsed.pathname.endsWith("/check-runs")) return new Response(JSON.stringify({ total_count: 0, check_runs: [] }), { status: 200 });
     return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
   };

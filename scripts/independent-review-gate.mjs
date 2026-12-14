@@ -660,15 +660,36 @@ export function checkRunsPath(owner, repo, headSha) {
   return `/repos/${owner}/${repo}/commits/${headSha}/check-runs?filter=all`;
 }
 
-// A truncated page or repeated row can hide a still-pending gate check.
+// GitHub can omit entire suites from an otherwise complete ref response.
+// Stay below the 1,000-suite ceiling and the same-name retention limit.
+// https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference
 export async function listHeadChecks(token, owner, repo, headSha, request = githubRequest) {
   const rows = await countedPaged(token, checkRunsPath(owner, repo, headSha), "check_runs", request);
+  const suites = await countedPaged(token, `/repos/${owner}/${repo}/commits/${headSha}/check-suites`, "check_suites", request);
+  if (suites.length >= 1000) throw new Error("Cannot establish check suite coverage at the GitHub limit.");
+  const counts = new Map();
+  for (const suite of suites) {
+    if (suite?.head_sha !== headSha || !positiveInteger(suite.id) || counts.has(suite.id) ||
+        !Number.isSafeInteger(suite.latest_check_runs_count) || suite.latest_check_runs_count < 0) {
+      throw new Error("Missing or inconsistent check suite identity or count.");
+    }
+    counts.set(suite.id, { latest: suite.latest_check_runs_count, total: 0, gates: 0 });
+  }
   const seen = new Set();
   for (const row of rows) {
-    if (row?.head_sha !== headSha || !positiveInteger(row.id) || seen.has(row.id)) {
+    const suite = counts.get(row?.check_suite?.id);
+    if (!suite || row.head_sha !== headSha || !positiveInteger(row.id) || seen.has(row.id)) {
       throw new Error("Check list has a missing, mismatched or duplicate identity.");
     }
     seen.add(row.id);
+    suite.total++;
+    if (row.name === REQUIRED_CONTEXT && ++suite.gates >= 1000) {
+      throw new Error("Cannot establish gate history at the GitHub retention limit.");
+    }
+  }
+  // filter=all includes reruns. The latest-only count is a lower bound.
+  for (const { latest, total } of counts.values()) {
+    if (total < latest) throw new Error("Check suite is missing reported runs.");
   }
   return rows;
 }
