@@ -478,26 +478,29 @@ console.log("approval-bound automatic merge tests passed");
 
   const repo = "momomojo/Radulator";
   const pass = checkFixture({ started_at: "2026-08-23T20:09:50Z" });
-  const orphan = await createPendingCheck("", "momomojo", "Radulator", HEAD, 123, 71, async (_token, _path, options) => ({
+  const orphan = await createPendingCheck("", "momomojo", "Radulator", HEAD, 123, 71, 1, async (_token, _path, options) => ({
     ...JSON.parse(options.body), id: 4900, app: pass.app, started_at: "2026-08-23T20:08:30Z",
     html_url: `https://github.com/${repo}/runs/4900`, url: `https://api.github.com/repos/${repo}/check-runs/4900`,
     conclusion: null, completed_at: null,
   }));
   const cancelled = {
-    id: 71, repository: { full_name: repo }, path: ".github/workflows/independent-review-gate.yml",
+    id: 71, run_attempt: 1, repository: { full_name: repo }, path: ".github/workflows/independent-review-gate.yml",
     run_started_at: "2026-08-23T20:08:00Z", updated_at: "2026-08-23T20:09:00Z",
     status: "completed", conclusion: "cancelled",
   };
-  const retry = async (getGateRun, pending = orphan, current = pass) => {
+  const retry = async (getGateRunAttempt, pending = orphan, current = pass) => {
     const [decision] = await runAutoMerge({
       env: { GITHUB_REPOSITORY: repo, RADULATOR_AUTO_MERGE_ENABLED: "true" },
-      api: { ...api, getGateRun, async listCheckRuns() { return [current, pending]; } },
+      api: { ...api, getGateRunAttempt, async listCheckRuns() { return [current, pending]; } },
       evaluateGateImpl, fingerprintImpl,
     });
     return decision;
   };
+  const otherAttempt = { ...cancelled, run_attempt: 2 };
+  assert.equal((await retry(async () => otherAttempt)).ok, false, "another attempt of the same run cannot retire this check");
   for (const override of [
-    { status: "in_progress" }, { conclusion: "success" }, { id: 72 },
+    { status: "in_progress" }, { conclusion: "success" }, { id: 72 }, { run_attempt: undefined },
+    { run_attempt: "1" }, { run_attempt: 0 },
     { repository: { full_name: "other/Radulator" } }, { path: ".github/workflows/e2e-tests.yml" },
     { updated_at: pass.started_at }, { updated_at: pass.completed_at }, { updated_at: null },
     { run_started_at: "2026-08-23T20:08:59Z" }, { updated_at: "2026-08-23T20:08:10Z" },
@@ -505,21 +508,42 @@ console.log("approval-bound automatic merge tests passed");
     assert.equal((await retry(async () => ({ ...cancelled, ...override }))).ok, false);
   }
   for (const override of [
-    { external_id: "radulator-clinical-gate/v1/pending/71/999" }, { app: { id: 7 } },
+    { external_id: "radulator-clinical-gate/v1/pending/71/123" },
+    { external_id: "radulator-clinical-gate/v2/pending/71/1/999" },
+    { external_id: "radulator-clinical-gate/v2/pending/71/0/123" },
+    { external_id: "radulator-clinical-gate/v2/pending/71/2/123" }, { app: { id: 7 } },
     { output: { title: "other" } }, { completed_at: pass.completed_at }, { id: pass.id },
   ]) {
     assert.equal((await retry(async () => cancelled, { ...orphan, ...override })).ok, false);
   }
   assert.equal((await retry(async () => cancelled, orphan, { ...pass, started_at: null })).ok, false);
   let runReads = 0;
-  const resumed = await retry(async id => {
+  const resumed = await retry(async (id, attempt) => {
     assert.equal(id, cancelled.id);
+    assert.equal(attempt, 1);
     if (++runReads === 1) return cancelled;
     return { ...cancelled, status: "in_progress" };
   });
   assert.equal(resumed.ok, false);
   assert.equal(calls.length, 0, "the first read cannot authorize an ambiguous final read");
-  assert.equal((await retry(async () => cancelled)).merged, true, "a confirmed cancelled run ended before this new PASS began");
+  let attemptReads = 0;
+  const contradictory = await retry(async () => {
+    if (++attemptReads === 1) return cancelled;
+    return { ...cancelled, conclusion: "failure", updated_at: "2026-08-23T20:09:01Z" };
+  });
+  assert.equal(contradictory.ok, false, "a terminal receipt cannot change during merge preflight");
+  assert.equal(calls.length, 0);
+  const completedRerun = { ...otherAttempt, run_started_at: pass.started_at, updated_at: pass.completed_at, conclusion: "success" };
+  assert.equal((await retry(async () => null)).ok, false, "missing attempt evidence blocks the merge");
+  const unreadable = await retry(async () => { throw new Error("attempt unavailable"); });
+  assert.equal(unreadable.reasonCode, "GATE_CHECK_ORDER_UNRESOLVED");
+  const rerunReads = [];
+  const recovered = await retry(async (id, attempt) => {
+    rerunReads.push([id, attempt]);
+    return attempt === 1 ? cancelled : completedRerun;
+  });
+  assert.equal(recovered.merged, true, "only the original interrupted attempt can retire the check");
+  assert.deepEqual(rerunReads, [[71, 1], [71, 1]], "both preflights request the publishing attempt, never the latest attempt");
   assert.equal(calls.length, 1);
   calls.length = 0;
 

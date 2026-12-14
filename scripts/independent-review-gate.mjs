@@ -660,11 +660,15 @@ export function checkRunsPath(owner, repo, headSha) {
   return `/repos/${owner}/${repo}/commits/${headSha}/check-runs?filter=all`;
 }
 
-export function attemptJobsPath(owner, repo, runId, runAttempt) {
+export function workflowAttemptPath(owner, repo, runId, runAttempt) {
   if (!owner || !repo || !positiveInteger(runId) || !positiveInteger(runAttempt)) {
     throw new Error("Workflow-attempt jobs query identity is malformed.");
   }
-  return `/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${runAttempt}/jobs`;
+  return `/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${runAttempt}`;
+}
+
+export function attemptJobsPath(owner, repo, runId, runAttempt) {
+  return workflowAttemptPath(owner, repo, runId, runAttempt) + "/jobs";
 }
 
 function normalizePr(data, stateEpoch = null) {
@@ -801,12 +805,13 @@ function sameCheckState(row, expected) {
     row.output?.summary === expected.output.summary && (row.output?.text ?? null) === (expected.output.text ?? null);
 }
 
-function pendingCheckPayload(headSha, prNumber, runId) {
+function pendingCheckPayload(headSha, prNumber, runId, runAttempt) {
+  if (![runId, runAttempt, prNumber].every(positiveInteger)) throw new Error("Missing publishing workflow attempt or PR identity.");
   return {
     name: REQUIRED_CONTEXT,
     head_sha: headSha,
     status: "in_progress",
-    external_id: `radulator-clinical-gate/v1/pending/${runId}/${prNumber}`,
+    external_id: `radulator-clinical-gate/v2/pending/${runId}/${runAttempt}/${prNumber}`,
     output: {
       title: "Clinical release evaluation in progress",
       summary: "A fresh exact-state risk and judge evaluation is running.",
@@ -814,16 +819,20 @@ function pendingCheckPayload(headSha, prNumber, runId) {
   };
 }
 
-export function pendingGateRunId(check, repository, pr) {
+export function pendingGateAttempt(check, repository, pr) {
+  // A v1 pending check cannot establish which attempt published it.
   const [owner, repo] = repository.split("/");
-  const id = Number(/^radulator-clinical-gate\/v1\/pending\/(\d+)\/\d+$/.exec(check.external_id)?.[1]);
-  if (!positiveInteger(id) || !checkIdentity(check, owner, repo, pr.headSha, check.id) ||
-      check.completed_at !== null || !sameCheckState(check, pendingCheckPayload(pr.headSha, pr.number, id))) return null;
-  return id;
+  const match = /^radulator-clinical-gate\/v2\/pending\/(\d+)\/(\d+)\/\d+$/.exec(check.external_id);
+  if (!match || !checkIdentity(check, owner, repo, pr.headSha, check.id) || check.completed_at !== null) return null;
+  const runId = Number(match[1]);
+  const runAttempt = Number(match[2]);
+  if (![runId, runAttempt, pr.number].every(positiveInteger) ||
+      !sameCheckState(check, pendingCheckPayload(pr.headSha, pr.number, runId, runAttempt))) return null;
+  return { runId, runAttempt };
 }
 
-export async function createPendingCheck(token, owner, repo, headSha, prNumber, runId, request = githubRequest) {
-  const pending = pendingCheckPayload(headSha, prNumber, runId);
+export async function createPendingCheck(token, owner, repo, headSha, prNumber, runId, runAttempt, request = githubRequest) {
+  const pending = pendingCheckPayload(headSha, prNumber, runId, runAttempt);
   const row = await request(token, `/repos/${owner}/${repo}/check-runs`, {
     method: "POST", body: JSON.stringify(pending),
   });
@@ -899,6 +908,17 @@ async function readPublished(read, message, wait = sleep, { afterWrite = true } 
     }
   }
   throw new Error(message);
+}
+
+// This is an existing publication, so a missing attempt cannot be assumed
+// to be a lagging write. Retry only a transient transport or server error.
+export async function readGateRunAttempt(token, owner, repo, runId, runAttempt, { request = githubRequest, wait } = {}) {
+  const path = workflowAttemptPath(owner, repo, runId, runAttempt);
+  return readPublished(async () => {
+    const run = await request(token, path);
+    if (!run) throw new Error("Missing gate workflow attempt.");
+    return run;
+  }, "Could not read the gate workflow attempt.", wait, { afterWrite: false });
 }
 
 export function publicationTime(value) {
@@ -1206,8 +1226,12 @@ async function run() {
   const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
   const [owner, repo] = repository.split("/");
   const prNumbers = await findPullNumbers(token, owner, repo, process.env);
-  const runId = process.env.GITHUB_RUN_ID || "manual";
-  const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
+  const runId = Number(process.env.GITHUB_RUN_ID);
+  const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+  if (!dryRun && (!positiveInteger(runId) || !positiveInteger(runAttempt))) {
+    throw new Error("Publishing requires the exact GitHub workflow run and attempt.");
+  }
+  const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}/attempts/${runAttempt}`;
 
   for (const prNumber of prNumbers) {
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
@@ -1221,7 +1245,7 @@ async function run() {
         loadState: () => loadGateState(token, owner, repo, prNumber, config),
         publishStatus: (headSha, payload, previous) =>
           publishAuthorizationStatus(token, owner, repo, headSha, payload, null, previous),
-        createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber, runId),
+        createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber, runId, runAttempt),
         completeAndVerify: (check, result, priorPass) =>
           completeAndVerifyCheck(token, owner, repo, check, result, { priorPass }),
       },

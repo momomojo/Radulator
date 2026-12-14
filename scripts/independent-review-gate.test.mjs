@@ -406,13 +406,13 @@ function expectWaiting(reasonCode, options = {}) {
     html_url: `https://github.com/${REPOSITORY}/runs/5001`, app: { id: CI_APP_ID, slug: "github-actions" },
   };
   const pending = {
-    ...check, status: "in_progress", conclusion: null, external_id: "radulator-clinical-gate/v1/pending/45/99",
+    ...check, status: "in_progress", conclusion: null, external_id: "radulator-clinical-gate/v2/pending/45/2/99",
     output: { title: "Clinical release evaluation in progress",
       summary: "A fresh exact-state risk and judge evaluation is running.", text: null },
   };
   const newCheck = id => ({ ...pending, id, html_url: `https://github.com/${REPOSITORY}/runs/${id}`,
     url: `https://api.github.com/repos/${REPOSITORY}/check-runs/${id}` });
-  const create = row => independentGate.createPendingCheck("test", "momomojo", "Radulator", HEAD, 99, 45,
+  const create = row => independentGate.createPendingCheck("test", "momomojo", "Radulator", HEAD, 99, 45, 2,
     async (_auth, path, options) => {
       assert.equal(path, `/repos/${REPOSITORY}/check-runs`);
       assert.equal(options.method, "POST");
@@ -422,8 +422,14 @@ function expectWaiting(reasonCode, options = {}) {
       return row;
     });
   assert.deepEqual(await create(pending), pending);
+  for (const attempt of [undefined, 0, "1", -1, 1.5]) {
+    await assert.rejects(independentGate.createPendingCheck("test", "momomojo", "Radulator", HEAD, 99, 45,
+      attempt, async () => assert.fail("invalid attempt must not create a check")), /publishing workflow attempt/i);
+  }
   const pendingConflicts = [
-    { external_id: "radulator-clinical-gate/v1/pending/46/99" }, { external_id: undefined },
+    { external_id: "radulator-clinical-gate/v1/pending/45/99" },
+    { external_id: "radulator-clinical-gate/v2/pending/45/1/99" },
+    { external_id: "radulator-clinical-gate/v2/pending/46/2/99" }, { external_id: undefined },
     { conclusion: undefined }, { conclusion: "failure" }, { status: "queued" }, { output: check.output },
     { output: { ...pending.output, title: "Foreign" } }, { output: { ...pending.output, summary: "Other evaluation" } },
     { output: { ...pending.output, text: "{}" } }, { url: pending.url.replace("5001", "5010") },
@@ -522,7 +528,7 @@ function expectWaiting(reasonCode, options = {}) {
               if (options?.method === "PATCH") patches.push([started.id, result.conclusion]);
               const completed = { ...started, ...checkCompletionPayload(result) };
               if (!options && result.conclusion === "success" && ++observations === 1) {
-                return conflict ? { ...pending, external_id: "radulator-clinical-gate/v1/pending/46/99" } : pending;
+                return conflict ? { ...pending, external_id: "radulator-clinical-gate/v2/pending/46/2/99" } : pending;
               }
               return completed;
             },
@@ -1295,6 +1301,25 @@ expectWaiting("MISSING_JUDGE_ROLE", { reviews: [] });
     `/repos/momomojo/Radulator/commits/${HEAD}/check-runs?filter=all`,
   );
   assert.throws(() => checkRunsPath("momomojo", "Radulator", "not-a-sha"), /malformed/);
+  const attemptReceipt = { id: 33534334936, run_attempt: 2 };
+  for (const [status, errors, expected] of [[503, 1, 2], [503, 4, 4], [404, 1, 1], [403, 1, 1], [429, 1, 1]]) {
+    const calls = [];
+    const read = independentGate.readGateRunAttempt("test", "momomojo", "Radulator", 33534334936, 2, {
+      wait: async () => {},
+      request: async (_auth, path) => {
+        calls.push(path);
+        if (calls.length <= errors) throw Object.assign(new Error("attempt unavailable"), { status });
+        return attemptReceipt;
+      },
+    });
+    if (expected > errors) assert.deepEqual(await read, attemptReceipt);
+    else await assert.rejects(read, /attempt/);
+    assert.deepEqual(calls, Array(expected).fill("/repos/momomojo/Radulator/actions/runs/33534334936/attempts/2"));
+  }
+  assert.equal(
+    independentGate.workflowAttemptPath("momomojo", "Radulator", 33534334936, 2),
+    "/repos/momomojo/Radulator/actions/runs/33534334936/attempts/2",
+  );
   assert.equal(
     independentGate.attemptJobsPath("momomojo", "Radulator", 33534334936, 2),
     "/repos/momomojo/Radulator/actions/runs/33534334936/attempts/2/jobs",

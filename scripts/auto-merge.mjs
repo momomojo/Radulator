@@ -17,8 +17,9 @@ import {
   latestAuthorizationStatus,
   loadGateState,
   paged,
-  pendingGateRunId,
+  pendingGateAttempt,
   publicationTime,
+  readGateRunAttempt,
   REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 import {
@@ -44,15 +45,26 @@ async function readGateChecks(client, pr, repository) {
   const interrupted = new Map();
   for (const check of checkRuns) {
     if (check.name !== REQUIRED_CONTEXT || check.head_sha !== pr.headSha || check.status !== "in_progress") continue;
-    const runId = pendingGateRunId(check, repository || "", pr);
-    if (!runId || !client.getGateRun) continue;
-    const run = await client.getGateRun(runId);
+    const attempt = pendingGateAttempt(check, repository || "", pr);
+    if (!attempt || !client.getGateRunAttempt) continue;
+    const { runId, runAttempt } = attempt;
+    // Missing proof leaves this check pending. A read error for one PR
+    // must not stop evaluation of unrelated PRs in the same run.
+    let run;
+    try {
+      run = await client.getGateRunAttempt(runId, runAttempt);
+    } catch {
+      continue;
+    }
     const start = publicationTime(check.started_at);
     const end = publicationTime(run?.updated_at);
-    if (run?.id === runId && run.repository?.full_name === repository &&
+    if (run?.id === runId && run.run_attempt === runAttempt && run.repository?.full_name === repository &&
         run.path === ".github/workflows/independent-review-gate.yml" && run.status === "completed" &&
         ["cancelled", "timed_out", "failure"].includes(run.conclusion) &&
-        publicationTime(run.run_started_at) <= start && start <= end) interrupted.set(check.id, end);
+        publicationTime(run.run_started_at) <= start && start <= end) {
+      const proof = JSON.stringify([runId, runAttempt, run.run_started_at, start, end, run.conclusion]);
+      interrupted.set(check.id, { end, proof });
+    }
   }
   return { checkRuns, interrupted };
 }
@@ -68,7 +80,7 @@ function latestCompletedCheck(checks, interrupted) {
     if (!Number.isSafeInteger(check.id) || check.id <= 0 || seen.has(check.id)) return null;
     seen.add(check.id);
     if (check.status === "in_progress" && interrupted.has(check.id)) {
-      lastInterruption = Math.max(lastInterruption, interrupted.get(check.id));
+      lastInterruption = Math.max(lastInterruption, interrupted.get(check.id).end);
       continue;
     }
     const completed = publicationTime(check.completed_at);
@@ -295,7 +307,7 @@ function defaultApi(env) {
     findPullNumbers: () => findPullNumbers(token, owner, repo, env),
     loadGateState: (prNumber) => loadGateState(token, owner, repo, prNumber, config),
     listCheckRuns: (headSha) => paged(token, checkRunsPath(owner, repo, headSha), "check_runs"),
-    getGateRun: (id) => githubRequest(token, `/repos/${owner}/${repo}/actions/runs/${id}`),
+    getGateRunAttempt: (id, attempt) => readGateRunAttempt(token, owner, repo, id, attempt),
     listCommitStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
     getBranchRules: (baseRef) => paged(token, `/repos/${owner}/${repo}/rules/branches/${encodeURIComponent(baseRef)}`),
     merge: (prNumber, payload) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}/merge`, {
@@ -432,6 +444,11 @@ export async function runAutoMerge({
       client.listCommitStatuses(finalState.pr.headSha),
       client.getBranchRules(finalState.pr.baseRef),
     ]);
+    if (checks.interrupted.size !== finalChecks.interrupted.size ||
+        [...checks.interrupted].some(([id, receipt]) => finalChecks.interrupted.get(id)?.proof !== receipt.proof)) {
+      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Interrupted gate evidence changed during merge preflight."));
+      continue;
+    }
     decision = evaluateAutoMerge({
       pr: finalState.pr,
       gateResult: finalGate,
