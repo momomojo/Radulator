@@ -10,12 +10,9 @@ branch model).
 Ripeness rule: develop ahead of main by >=1 commit. Open the PR immediately.
 The supervised operator handles readiness after CI.
 Production promotions use a temporary release branch whose merge
-commit has the current main and exact develop heads as parents. When develop
-advances, an obsolete open promotion is superseded only after the replacement
-promotion has been created and authoritatively read back. This keeps
-protected-branch strict checks current without an unsafe direct back-merge
-into develop or a passive stale-PR hold. A conflicting main hotfix remains
-visible as a normal merge conflict for remediation.
+commit has the current main and exact develop heads as parents.
+Only the operator retires superseded PRs and refs. A name or label cannot
+establish ownership after a human edits a promotion branch.
 
 Cron: every 10 minutes in no_agent mode; empty stdout when nothing to do.
 """
@@ -101,13 +98,6 @@ def promotion_tree(main_sha, develop_sha):
     return tree
 
 
-def open_promotions():
-    existing = run(["gh", "pr", "list", "--repo", REPO, "--base", "main",
-                    "--state", "open", "--label", PROMO_LABEL,
-                    "--json", "number,url,headRefName,headRefOid,isCrossRepository,labels"]).stdout
-    return json.loads(existing)
-
-
 def open_promotion_for_branch(branch, attempts=4, delay_seconds=1):
     """Read back an exact-head PR, tolerating brief GitHub index lag."""
     for attempt in range(attempts):
@@ -124,115 +114,6 @@ def open_promotion_for_branch(branch, attempts=4, delay_seconds=1):
     return None
 
 
-def _json_command(args):
-    result = run(args)
-    try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"malformed JSON readback from {' '.join(args[:4])}") from exc
-
-
-def unchanged_peer(promotion, state):
-    """Check the exact peer and sole automation label immediately before each mutation."""
-    current = _json_command([
-        "gh", "pr", "view", str(promotion["number"]), "--repo", REPO,
-        "--json", "number,state,mergedAt,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,labels",
-    ])
-    return (current.get("state") == state and current.get("mergedAt") is None
-            and current.get("baseRefName") == "main" and current.get("isCrossRepository") is False
-            and current.get("isDraft") is False
-            and all(current[key] == promotion[key] for key in ("number", "headRefName", "headRefOid"))
-            and [label["name"] for label in current["labels"]] == [PROMO_LABEL])
-
-
-def delete_closed_promotion_branch(promotion, desired_branch):
-    """Delete one exact closed promotion ref with an atomic expected-SHA lease."""
-    number = promotion.get("number")
-    branch = promotion.get("headRefName")
-    expected_sha = promotion.get("headRefOid")
-    if (
-        not isinstance(number, int)
-        or number <= 0
-        or not isinstance(branch, str)
-        or not branch.startswith(f"{RELEASE_BRANCH_PREFIX}-")
-        or branch == desired_branch
-        or not isinstance(expected_sha, str)
-        or not SHA_PATTERN.fullmatch(expected_sha)
-    ):
-        raise RuntimeError("superseded promotion identity is incomplete or unsafe")
-
-    if not unchanged_peer(promotion, "CLOSED"):
-        log(f"preserving {branch}: authoritative PR readback is not the exact closed promotion")
-        return False
-
-    repository = _json_command(["gh", "api", f"repos/{REPO}"])
-    branch_state = _json_command(["gh", "api", f"repos/{REPO}/branches/{branch}"])
-    if repository.get("default_branch") == branch or branch_state.get("protected") is not False:
-        log(f"preserving {branch}: branch is default or protected")
-        return False
-    if branch_state.get("name") != branch or branch_state.get("commit", {}).get("sha") != expected_sha:
-        log(f"preserving {branch}: ref advanced after the promotion closed")
-        return False
-
-    open_for_branch = _json_command([
-        "gh", "pr", "list", "--repo", REPO, "--head", branch,
-        "--state", "open", "--json", "number,headRefOid",
-    ])
-    if not isinstance(open_for_branch, list):
-        raise RuntimeError(f"open PR readback for {branch} is malformed")
-    if open_for_branch:
-        log(f"preserving {branch}: an open PR still uses the ref")
-        return False
-
-    lease = f"--force-with-lease=refs/heads/{branch}:{expected_sha}"
-    deletion = run(["git", "push", lease, "origin", "--delete", branch], check=False)
-    if deletion.returncode != 0:
-        raise RuntimeError(
-            f"exact-SHA deletion failed for {branch}: "
-            f"{(deletion.stderr or deletion.stdout).strip()[:300]}"
-        )
-    remaining = run([
-        "git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}",
-    ]).stdout.strip()
-    if remaining:
-        raise RuntimeError(f"deleted promotion ref still exists after readback: {branch}")
-    log(f"deleted superseded closed promotion ref {branch} at {expected_sha}")
-    return True
-
-
-def close_superseded_promotions(promotions, desired_branch, replacement):
-    """Close obsolete promotions, then delete only their exact closed refs."""
-    replacement_url = replacement.get("url")
-    if replacement.get("headRefName") != desired_branch or not replacement_url:
-        raise RuntimeError("replacement promotion readback does not match desired branch")
-    for promotion in promotions:
-        if promotion.get("headRefName") == desired_branch:
-            continue
-        # Only retire untouched automation PRs. Preserve every hold or operator label.
-        if (promotion.get("isCrossRepository") is not False
-                or not re.fullmatch(r"release/promote-[a-f0-9]{12}-[a-f0-9]{12}", promotion.get("headRefName", ""))
-                or [label["name"] for label in promotion["labels"]] != [PROMO_LABEL]):
-            continue
-        number = promotion.get("number")
-        if not isinstance(number, int) or number <= 0:
-            raise RuntimeError("open promotion readback has an invalid PR number")
-        message = (
-            f"Superseded by {replacement_url} because develop advanced. "
-            "The replacement binds the current exact main/develop heads and "
-            "requires a separate readiness request after CI."
-        )
-        if not unchanged_peer(promotion, "OPEN"):
-            continue
-        result = run(["gh", "pr", "close", str(number), "--repo", REPO,
-                      "--comment", message], check=False)
-        if result.returncode != 0:
-            raise RuntimeError(
-                f"failed to close superseded promotion #{number}: "
-                f"{result.stderr.strip()[:300]}"
-            )
-        delete_closed_promotion_branch(promotion, desired_branch)
-
-
 def exact_promotion_attempt_exists(branch):
     """Do not reopen a closed/rejected promotion for the same exact pair."""
     attempts = run(["gh", "pr", "list", "--repo", REPO, "--base", "main",
@@ -241,7 +122,7 @@ def exact_promotion_attempt_exists(branch):
     return bool(json.loads(attempts))
 
 
-def ensure_promotion_branch(main_sha, develop_sha, tree, *, existing=False):
+def ensure_promotion_branch(main_sha, develop_sha, tree):
     """Publish the exact verified tree, or use the same two-parent commit after interruption."""
     branch = promotion_branch(main_sha, develop_sha)
     ref = f"refs/heads/{branch}"
@@ -249,8 +130,6 @@ def ensure_promotion_branch(main_sha, develop_sha, tree, *, existing=False):
     if remote:
         run(["git", "fetch", "-q", "origin", branch])
         tip = rev_parse(f"refs/remotes/origin/{branch}")
-    elif existing:
-        raise RuntimeError("Existing promotion has no local repository branch")
     else:
         tip = run(["git", "-c", "user.name=Radulator Release Promoter",
                    "-c", "user.email=actions@users.noreply.github.com", "commit-tree", tree,
@@ -287,28 +166,9 @@ def main():
         return
 
     release_branch = promotion_branch(main_sha, develop_sha)
-    promotions = open_promotions()
-    current = next(
-        (promotion for promotion in promotions
-         if promotion.get("headRefName") == release_branch),
-        None,
-    )
-    if current and len(promotions) == 1:
+    if exact_promotion_attempt_exists(release_branch):
         return
-    if not current and exact_promotion_attempt_exists(release_branch):
-        return
-
-    tip = ensure_promotion_branch(main_sha, develop_sha, tree, existing=bool(current))
-    if current:
-        replacement = current
-    else:
-        replacement = create_promotion(release_branch, commits, age_days)
-    if replacement.get("isCrossRepository") is not False or replacement.get("headRefOid") != tip:
-        raise RuntimeError("replacement PR does not match the verified promotion commit")
-    close_superseded_promotions(promotions, release_branch, replacement)
-
-
-def create_promotion(release_branch, commits, age_days):
+    tip = ensure_promotion_branch(main_sha, develop_sha, tree)
     listing = "\n".join("- " + " ".join(l.split()[1:])[:110] for l in commits[:30])
     body = (
         f"Automated release-train promotion: {len(commits)} change(s), "
@@ -332,9 +192,11 @@ def create_promotion(release_branch, commits, age_days):
     if replacement is None:
         raise RuntimeError("promotion PR creation succeeded but open PR readback failed")
 
+    if (replacement.get("isCrossRepository") is not False or replacement.get("headRefOid") != tip
+            or replacement.get("headRefName") != release_branch or not replacement.get("url")):
+        raise RuntimeError("replacement PR does not match the verified promotion commit")
     log(f"promotion PR opened: {replacement['url']} "
         f"({len(commits)} changes)")
-    return replacement
 
 
 if __name__ == "__main__":
