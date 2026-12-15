@@ -7,8 +7,8 @@ import { pagesArtifactName } from "./write-release-marker.mjs";
 import { readMergeSnapshot } from "./auto-merge.mjs";
 import { publicationProof } from "./promotion-chain.mjs";
 import { configuredPublicKeys, countedPaged, deriveStateEpoch, githubRequest, paged, relevantLabelsDigest, selectRequiredCiRun } from "./independent-review-gate.mjs";
-import { pagesDeploymentSucceeded, selectLastGoodDeployment } from "./select-rollback-deployment.mjs";
-import { DEPLOY_WORKFLOW_PATH, isTrustedDeploymentRun } from "./deployment-run-identity.mjs";
+import { defaultRollbackApi, selectLastGoodDeployment } from "./select-rollback-deployment.mjs";
+import { DEPLOY_WORKFLOW_PATH } from "./deployment-run-identity.mjs";
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -49,31 +49,21 @@ export async function authorizeDeployment({ eventName, event, api }) {
         !Number.isSafeInteger(failedRunId) || failedRunId <= 0 ||
         !Number.isSafeInteger(payload.sourceRunId) || payload.sourceRunId <= 0
       ) return blocked("ROLLBACK_EVIDENCE_REQUIRED", "Rollback dispatch evidence is missing or malformed.");
-      const [deployWorkflow, failedRun, failedJobs, completedRuns] = await Promise.all([
+      const [deployWorkflow, failedRun, completedRuns] = await Promise.all([
         api.getDeployWorkflow(),
         api.getRun(failedRunId),
-        api.getRunJobs(failedRunId),
-        api.listCompletedDeployRuns(),
+        api.listDeployRuns(),
       ]);
       if (
         !Number.isSafeInteger(deployWorkflow?.id) || deployWorkflow.id <= 0 ||
         deployWorkflow.path !== DEPLOY_WORKFLOW_PATH
       ) return blocked("DEPLOY_WORKFLOW_IDENTITY_MISMATCH", "Trusted deployment workflow identity is unavailable.");
-      const selected = selectLastGoodDeployment(failedRun, completedRuns, failedJobs, deployWorkflow.id);
+      const selected = await selectLastGoodDeployment(failedRun, completedRuns, api.getRunJobs, deployWorkflow.id);
+      if (selected?.superseded) return blocked("ROLLBACK_SUPERSEDED", "Another Pages deployment superseded this failure.");
       if (
         !selected || selected.failedRunId !== failedRunId || selected.ref !== payload.ref ||
         selected.sourceRunId !== payload.sourceRunId
       ) return blocked("ROLLBACK_SELECTION_MISMATCH", "Requested rollback ref is not the independently selected last-known-good deployment.");
-      const laterRuns = completedRuns.filter((run) =>
-        isTrustedDeploymentRun(run, deployWorkflow.id) && run.head_branch === "main" &&
-        Number.isSafeInteger(run.id) && run.id > failedRunId);
-      const laterJobs = await Promise.all(laterRuns.map((run) => api.getRunJobs(run.id)));
-      if (laterJobs.some((jobs) => pagesDeploymentSucceeded(jobs))) {
-        return blocked(
-          "ROLLBACK_SUPERSEDED",
-          "A newer workflow already deployed Pages; rollback of the older failure is no longer monotonic.",
-        );
-      }
       return { ok: true, ref: payload.ref, mode: "verified-rollback", failedRunId };
     }
     return blocked("UNSUPPORTED_REPOSITORY_DISPATCH", "Repository dispatch type is not authorized to deploy.");
@@ -162,14 +152,7 @@ function defaultApi(env) {
       githubRequest(token, "/graphql", { method: "POST", body: JSON.stringify(payload) })),
     getMainRef: () => githubRequest(token, `/repos/${repository}/git/ref/heads/main`),
     getPr: (number) => githubRequest(token, `/repos/${repository}/pulls/${number}`),
-    getDeployWorkflow: () => githubRequest(token, `/repos/${repository}/actions/workflows/deploy.yml`),
-    getRun: (id) => githubRequest(token, `/repos/${repository}/actions/runs/${id}`),
-    getRunJobs: (id) => paged(token, `/repos/${repository}/actions/runs/${id}/jobs`, "jobs"),
-    listCompletedDeployRuns: () => paged(
-      token,
-      `/repos/${repository}/actions/workflows/deploy.yml/runs?status=completed`,
-      "workflow_runs",
-    ),
+    ...defaultRollbackApi(token, repository),
   };
 }
 

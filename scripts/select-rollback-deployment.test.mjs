@@ -7,9 +7,8 @@ const {
   dispatchRollbackDeployment,
   dispatchRollbackRequest,
   handleRollbackRequest,
-  loadCompletedDeploymentRuns,
+  loadDeploymentRuns,
   loadRunJobs,
-  selectLastGoodDeployment,
   waitForCompletedDeploymentRun,
 } = rollback;
 
@@ -30,6 +29,7 @@ assert.equal(typeof loadRunJobs, "function", "the handler reads every source-run
 function failedRun(overrides = {}) {
   return {
     id: 900,
+    run_attempt: 1,
     name: pushTitle(FAILED_SHA),
     display_title: pushTitle(FAILED_SHA),
     workflow_id: DEPLOY_WORKFLOW_ID,
@@ -57,17 +57,25 @@ function successRun(id, sha, createdAt, overrides = {}) {
     status: "completed",
     conclusion: "success",
     created_at: createdAt,
+    updated_at: createdAt,
+    run_attempt: 1,
     ...overrides,
   };
 }
 
-const smokeFailureJobs = [{
-  name: "deploy",
-  steps: [
-    { name: "Deploy to GitHub Pages", status: "completed", conclusion: "success" },
-    { name: "Verify deployed site", status: "completed", conclusion: "failure" },
-  ],
-}];
+function pagesJobs(at, smoke = "success") {
+  return [{ steps: [
+    { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: at },
+    { name: "Verify deployed site", conclusion: smoke },
+  ] }];
+}
+
+const smokeFailureJobs = pagesJobs("2026-08-23T21:00:00Z", "failure");
+
+function select(failed, runs, jobs, workflowId) {
+  const getJobs = id => id === failed.id ? jobs ?? smokeFailureJobs : pagesJobs(runs.find(run => run.id === id).updated_at);
+  return rollback.selectLastGoodDeployment(failed, runs, getJobs, workflowId);
+}
 
 function rollbackApi({ failed = failedRun(), jobs = smokeFailureJobs } = {}) {
   const dispatches = [];
@@ -76,8 +84,8 @@ function rollbackApi({ failed = failedRun(), jobs = smokeFailureJobs } = {}) {
     dispatches,
     async getDeployWorkflow() { return { id: DEPLOY_WORKFLOW_ID, path: DEPLOY_WORKFLOW_PATH }; },
     async getRun() { return states.shift() || failed; },
-    async getRunJobs() { return jobs; },
-    async listCompletedDeployRuns() {
+    async getRunJobs(id) { return id === failed.id ? jobs : pagesJobs("2026-08-23T20:00:00Z"); },
+    async listDeployRuns() {
       return [successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z")];
     },
     async dispatchRollback(selected) { dispatches.push(selected); return { accepted: true }; },
@@ -130,7 +138,7 @@ for (const [label, failed, jobs] of [
   assert.equal(api.dispatches.length, 0, `${label} never dispatches rollback`);
 }
 
-assert.deepEqual(selectLastGoodDeployment(failedRun(), [
+assert.deepEqual(await select(failedRun(), [
   successRun(800, OLD_SHA, "2026-08-23T19:00:00Z"),
   successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z"),
 ], null, DEPLOY_WORKFLOW_ID), {
@@ -140,31 +148,25 @@ assert.deepEqual(selectLastGoodDeployment(failedRun(), [
   failedSha: FAILED_SHA,
 });
 
-assert.equal(selectLastGoodDeployment(failedRun(), [
+assert.equal(await select(failedRun(), [
   successRun(850, FAILED_SHA, "2026-08-23T20:00:00Z"),
 ], null, DEPLOY_WORKFLOW_ID), null, "the failed SHA is never selected as rollback");
 
-assert.equal(selectLastGoodDeployment(failedRun({ event: "workflow_dispatch" }), [
+assert.equal(await select(failedRun({ event: "workflow_dispatch" }), [
   successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z"),
 ], null, DEPLOY_WORKFLOW_ID), null, "a rollback/manual deployment failure cannot recurse");
 
-assert.equal(selectLastGoodDeployment(failedRun({
+assert.equal((await select(failedRun({
   event: "repository_dispatch", name: autoTitle(FAILED_SHA), display_title: autoTitle(FAILED_SHA),
 }), [
   successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z"),
-], [{
-  name: "deploy",
-  steps: [
-    { name: "Deploy to GitHub Pages", status: "completed", conclusion: "success" },
-    { name: "Verify deployed site", status: "completed", conclusion: "failure" },
-  ],
-}], DEPLOY_WORKFLOW_ID).ref, NEWER_SHA, "an automatic-merge deployment smoke failure is rollback eligible");
+], smokeFailureJobs, DEPLOY_WORKFLOW_ID)).ref, NEWER_SHA, "an automatic-merge deployment smoke failure is rollback eligible");
 
-assert.equal(selectLastGoodDeployment(failedRun(), [
+assert.deepEqual(await select(failedRun(), [
   successRun(850, NEWER_SHA, "2026-08-23T22:00:00Z"),
-], null, DEPLOY_WORKFLOW_ID), null, "a run after the failure is not last-known-good evidence");
+], null, DEPLOY_WORKFLOW_ID), { superseded: true }, "a run after the failure is not last-known-good evidence");
 
-assert.deepEqual(selectLastGoodDeployment(failedRun(), [
+assert.deepEqual(await select(failedRun(), [
   successRun(800, OLD_SHA, "2026-08-23T19:00:00Z"),
   successRun(850, FAILED_SHA, "2026-08-23T20:00:00Z", {
     event: "repository_dispatch",
@@ -178,7 +180,7 @@ assert.deepEqual(selectLastGoodDeployment(failedRun(), [
   failedSha: FAILED_SHA,
 }, "a successful rollback dispatch is not proof that its workflow head SHA was deployed");
 
-assert.deepEqual(selectLastGoodDeployment(failedRun({
+assert.deepEqual(await select(failedRun({
   event: "repository_dispatch", name: autoTitle(FAILED_SHA), display_title: autoTitle(FAILED_SHA),
 }), [
   successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z", {
@@ -193,32 +195,48 @@ assert.deepEqual(selectLastGoodDeployment(failedRun({
   failedSha: FAILED_SHA,
 }, "a successful trusted automatic-merge deployment is valid last-known-good evidence");
 
-assert.equal(selectLastGoodDeployment(failedRun({
+assert.equal(await select(failedRun({
   event: "repository_dispatch",
   display_title: rollbackTitle(OLD_SHA),
 }), [successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z")], smokeFailureJobs, DEPLOY_WORKFLOW_ID), null,
 "a failed rollback deployment cannot recursively dispatch another rollback");
 
-assert.equal(selectLastGoodDeployment(failedRun(), [
+assert.equal(await select(failedRun(), [
   successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z", { head_branch: "feature" }),
   successRun(851, "not-a-sha", "2026-08-23T20:30:00Z"),
 ], null, DEPLOY_WORKFLOW_ID), null);
 
-assert.equal(selectLastGoodDeployment(failedRun(), [
+assert.equal((await select(failedRun(), [
   successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z"),
-], smokeFailureJobs, DEPLOY_WORKFLOW_ID).ref, NEWER_SHA);
-assert.equal(selectLastGoodDeployment(failedRun(), [
+], smokeFailureJobs, DEPLOY_WORKFLOW_ID)).ref, NEWER_SHA);
+assert.equal(await select(failedRun(), [
   successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z"),
 ], [{ name: "build", steps: [{ name: "Build", status: "completed", conclusion: "failure" }] }], DEPLOY_WORKFLOW_ID), null,
 "build failures do not roll back an unchanged live site");
 
-assert.equal(selectLastGoodDeployment(failedRun({ workflow_id: 999 }), [
+assert.equal(await select(failedRun({ workflow_id: 999 }), [
   successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z"),
 ], smokeFailureJobs, DEPLOY_WORKFLOW_ID), null, "a failed run from another workflow is never rollback evidence");
 
-assert.equal(selectLastGoodDeployment(failedRun({ path: ".github/workflows/other.yml" }), [
+assert.equal(await select(failedRun({ path: ".github/workflows/other.yml" }), [
   successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z"),
 ], smokeFailureJobs, DEPLOY_WORKFLOW_ID), null, "a failed run with the wrong workflow path is never rollback evidence");
+
+{
+  const earlier = successRun(800, OLD_SHA, "2026-08-23T18:00:00Z", {
+    updated_at: "2026-08-23T22:00:00Z", run_attempt: 3, conclusion: "failure",
+  });
+  const runs = [earlier, successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z")];
+  const choose = at => rollback.selectLastGoodDeployment(failedRun(), runs, (id, attempt) => {
+    if (id === 900) return smokeFailureJobs;
+    if (id === 800) return attempt === 2 ? pagesJobs(at) : [{ steps: [] }];
+    return pagesJobs("2026-08-23T20:00:00Z");
+  }, DEPLOY_WORKFLOW_ID);
+  assert.equal((await choose("2026-08-23T18:04:00Z")).sourceRunId, 850);
+  assert.deepEqual(await choose("2026-08-23T21:02:00Z"), { superseded: true });
+  assert.deepEqual(await choose("2026-08-23T21:00:00Z"), { superseded: true });
+  await assert.rejects(choose(undefined), /Ambiguous Pages/);
+}
 
 {
   const pages = [];
@@ -228,24 +246,25 @@ assert.equal(selectLastGoodDeployment(failedRun({ path: ".github/workflows/other
     "2026-08-23T18:00:00Z",
   ));
   const secondPage = [successRun(2000, NEWER_SHA, "2026-08-23T20:00:00Z")];
-  const runs = await loadCompletedDeploymentRuns("token", "momomojo/Radulator", async (_token, path) => {
+  const runs = await loadDeploymentRuns("token", "momomojo/Radulator", async (_token, path) => {
     const page = Number(new URL(`https://api.github.test${path}`).searchParams.get("page"));
     pages.push(page);
-    return { workflow_runs: page === 1 ? firstPage : secondPage };
+    return { total_count: 101, workflow_runs: page === 1 ? firstPage : secondPage };
   });
   assert.deepEqual(pages, [1, 2]);
   assert.equal(runs.length, 101);
-  assert.equal(selectLastGoodDeployment(failedRun(), runs, null, DEPLOY_WORKFLOW_ID).ref, NEWER_SHA);
+  assert.equal((await select(failedRun(), runs, null, DEPLOY_WORKFLOW_ID)).ref, NEWER_SHA);
 }
 
 {
   const pages = [];
   const firstPage = Array.from({ length: 100 }, (_, index) => ({ id: 3000 + index, name: `job-${index}` }));
   const secondPage = [{ id: 4000, name: "deploy" }];
-  const jobs = await loadRunJobs("token", "momomojo/Radulator", 900, async (_token, path) => {
+  const jobs = await loadRunJobs("token", "momomojo/Radulator", 900, 2, async (_token, path) => {
+    assert.ok(path.includes("/runs/900/attempts/2/jobs"));
     const page = Number(new URL(`https://api.github.test${path}`).searchParams.get("page"));
     pages.push(page);
-    return { jobs: page === 1 ? firstPage : secondPage };
+    return { total_count: 101, jobs: page === 1 ? firstPage : secondPage };
   });
   assert.deepEqual(pages, [1, 2]);
   assert.equal(jobs.length, 101);

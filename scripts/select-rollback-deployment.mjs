@@ -2,6 +2,7 @@
 import { appendFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
+import { countedPaged, githubRequest } from "./independent-review-gate.mjs";
 import {
   DEPLOY_WORKFLOW_PATH,
   deploymentSourceRef,
@@ -41,79 +42,58 @@ export function deploymentAuthorizationSucceeded(jobs) {
     step.name === "Authorize immutable deployment source" && step.conclusion === "success");
 }
 
-export function selectLastGoodDeployment(failedRun, runs, failedJobs = null, deployWorkflowId = null) {
-  if (
-    !failedRun ||
-    !isTrustedDeploymentRun(failedRun, deployWorkflowId) ||
-    deploymentSourceRef(failedRun) !== failedRun.head_sha ||
-    failedRun.status !== "completed" ||
-    failedRun.conclusion !== "failure" ||
-    !SHA_PATTERN.test(failedRun.head_sha || "") ||
-    Number.isNaN(Date.parse(failedRun.created_at))
-  ) return null;
-  if (failedJobs !== null && !liveSmokeFailed(failedJobs)) return null;
-
-  const failedAt = Date.parse(failedRun.created_at);
-  const candidates = (runs || []).filter((run) =>
-    run.id !== failedRun.id &&
-    isTrustedDeploymentRun(run, deployWorkflowId) &&
-    deploymentSourceRef(run) === run.head_sha &&
-    run.status === "completed" &&
-    run.conclusion === "success" &&
-    SHA_PATTERN.test(run.head_sha || "") &&
-    run.head_sha !== failedRun.head_sha &&
-    !Number.isNaN(Date.parse(run.created_at)) &&
-    Date.parse(run.created_at) < failedAt);
-  candidates.sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at) || right.id - left.id);
-  const selected = candidates[0];
-  return selected ? {
-    ref: selected.head_sha,
-    sourceRunId: selected.id,
-    failedRunId: failedRun.id,
-    failedSha: failedRun.head_sha,
-  } : null;
+function publishedAt(jobs) {
+  const pages = jobs.flatMap(job => job.steps || []).filter(step =>
+    step.name === "Deploy to GitHub Pages" && step.conclusion === "success");
+  if (!pages.length) return null;
+  const at = Date.parse(pages[0].completed_at);
+  if (pages.length !== 1 || !Number.isFinite(at)) throw new Error("Ambiguous Pages publication time.");
+  return at;
 }
 
-async function githubRequest(token, path, options = {}) {
-  const response = await fetch(`https://api.github.com${path}`, {
-    ...options,
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-      "user-agent": "radulator-rollback-selector/v1",
-      ...options.headers,
-    },
-  });
-  if (!response.ok) throw new Error(`${options.method || "GET"} ${path} failed: ${response.status} ${await response.text()}`);
-  return response.status === 204 ? null : response.json();
-}
-
-export async function loadCompletedDeploymentRuns(token, repository, request = githubRequest) {
-  const runs = [];
-  for (let page = 1; ; page += 1) {
-    const data = await request(
-      token,
-      `/repos/${repository}/actions/workflows/deploy.yml/runs?status=completed&per_page=100&page=${page}`,
-    );
-    if (!Array.isArray(data?.workflow_runs)) throw new Error("Deployment workflow-run response is malformed.");
-    runs.push(...data.workflow_runs);
-    if (data.workflow_runs.length < 100) return runs;
+// A rerun keeps its original run ID and creation time. Compare actual Pages
+// writes, including earlier attempts hidden by a failed partial rerun.
+export async function selectLastGoodDeployment(failed, runs, getJobs, workflowId) {
+  if (!isTrustedDeploymentRun(failed, workflowId) || !deploymentSourceRef(failed) ||
+      failed.status !== "completed" || failed.conclusion !== "failure") return null;
+  const failedJobs = await getJobs(failed.id, failed.run_attempt);
+  if (!liveSmokeFailed(failedJobs)) return null;
+  const failedAt = publishedAt(failedJobs);
+  let selected = null;
+  let latest = -Infinity;
+  const completed = runs.filter(run => run.id !== failed.id && run.status === "completed" &&
+    isTrustedDeploymentRun(run, workflowId) && (run.head_branch === "main" || deploymentSourceRef(run)));
+  if (completed.some(run => !Number.isFinite(Date.parse(run.updated_at)))) return null;
+  completed.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  for (const run of completed) {
+    // A completed run cannot have published after its final update.
+    if (Date.parse(run.updated_at) < latest) break;
+    if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return null;
+    for (let attempt = run.run_attempt; attempt > 0; attempt--) {
+      const jobs = await getJobs(run.id, attempt);
+      const at = publishedAt(jobs);
+      if (at === null) continue;
+      if (at >= failedAt) return { superseded: true };
+      if (at === latest) return null;
+      if (at > latest && attempt === run.run_attempt && run.conclusion === "success" &&
+          deploymentSourceRef(run) && run.head_sha !== failed.head_sha && liveSmokePassed(jobs)) {
+        latest = at;
+        selected = { ref: run.head_sha, sourceRunId: run.id, failedRunId: failed.id, failedSha: failed.head_sha };
+      }
+      break;
+    }
   }
+  return selected;
 }
 
-export async function loadRunJobs(token, repository, runId, request = githubRequest) {
-  if (!Number.isSafeInteger(runId) || runId <= 0) throw new Error("A positive deployment run ID is required.");
-  const jobs = [];
-  for (let page = 1; ; page += 1) {
-    const data = await request(
-      token,
-      `/repos/${repository}/actions/runs/${runId}/jobs?per_page=100&page=${page}`,
-    );
-    if (!Array.isArray(data?.jobs)) throw new Error("Deployment job readback is malformed.");
-    jobs.push(...data.jobs);
-    if (data.jobs.length < 100) return jobs;
-  }
+export function loadDeploymentRuns(token, repository, request = githubRequest) {
+  // Avoid the 1,000-result limit on filtered workflow searches.
+  return countedPaged(token, `/repos/${repository}/actions/workflows/deploy.yml/runs`, "workflow_runs", request);
+}
+
+export function loadRunJobs(token, repository, runId, attempt, request = githubRequest) {
+  if (![runId, attempt].every(n => Number.isSafeInteger(n) && n > 0)) throw new Error("Invalid deployment attempt.");
+  return countedPaged(token, `/repos/${repository}/actions/runs/${runId}/attempts/${attempt}/jobs`, "jobs", request);
 }
 
 export async function dispatchRollbackDeployment(token, repository, selected, request = githubRequest) {
@@ -187,17 +167,10 @@ export async function handleRollbackRequest({ api, failedRunId, dispatch = false
     failedRunId,
     completionOptions,
   );
-  const [failedJobs, completedRuns] = await Promise.all([
-    api.getRunJobs(failedRunId),
-    api.listCompletedDeployRuns(),
-  ]);
-  const selected = selectLastGoodDeployment(
-    failedRun,
-    completedRuns,
-    failedJobs,
-    deployWorkflow.id,
+  const selected = await selectLastGoodDeployment(
+    failedRun, await api.listDeployRuns(), api.getRunJobs, deployWorkflow.id,
   );
-  if (!selected) throw new Error(`No prior successful main deployment can roll back failed run ${failedRunId}.`);
+  if (!selected || selected.superseded) throw new Error(`No prior successful main deployment can roll back failed run ${failedRunId}.`);
   if (dispatch) {
     const dispatched = await api.dispatchRollback(selected);
     if (!dispatched?.accepted) throw new Error(`Rollback dispatch was not accepted for failed run ${failedRunId}.`);
@@ -210,12 +183,12 @@ function argument(name) {
   return index >= 0 && index + 1 < process.argv.length ? process.argv[index + 1] : null;
 }
 
-function defaultRollbackApi(token, repository) {
+export function defaultRollbackApi(token, repository) {
   return {
     getDeployWorkflow: () => githubRequest(token, `/repos/${repository}/actions/workflows/deploy.yml`),
     getRun: (runId) => githubRequest(token, `/repos/${repository}/actions/runs/${runId}`),
-    getRunJobs: (runId) => loadRunJobs(token, repository, runId),
-    listCompletedDeployRuns: () => loadCompletedDeploymentRuns(token, repository),
+    getRunJobs: (runId, attempt) => loadRunJobs(token, repository, runId, attempt),
+    listDeployRuns: () => loadDeploymentRuns(token, repository),
     dispatchRollback: (selected) => dispatchRollbackDeployment(token, repository, selected),
   };
 }

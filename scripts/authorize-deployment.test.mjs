@@ -29,6 +29,7 @@ function api(overrides = {}) {
     async getRun() {
       return {
         id: 900,
+        run_attempt: 1,
         name: pushTitle(MAIN_SHA),
         display_title: pushTitle(MAIN_SHA),
         workflow_id: DEPLOY_WORKFLOW_ID,
@@ -41,15 +42,17 @@ function api(overrides = {}) {
         created_at: "2026-08-23T21:00:00Z",
       };
     },
-    async getRunJobs() {
+    async getRunJobs(id) {
       return [{ steps: [
-        { name: "Deploy to GitHub Pages", conclusion: "success" },
-        { name: "Verify deployed site", conclusion: "failure" },
+        { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: id === 900 ? "2026-08-23T21:00:00Z" : "2026-08-23T20:02:00Z" },
+        { name: "Verify deployed site", conclusion: id === 900 ? "failure" : "success" },
       ] }];
     },
-    async listCompletedDeployRuns() {
+    async listDeployRuns() {
       return [{
         id: 850,
+        run_attempt: 1,
+        updated_at: "2026-08-23T20:05:00Z",
         name: pushTitle(ROLLBACK_SHA),
         display_title: pushTitle(ROLLBACK_SHA),
         workflow_id: DEPLOY_WORKFLOW_ID,
@@ -139,7 +142,9 @@ assert.equal((await authorizeDeployment({
 
 {
   const newerRun = {
-    id: 901,
+    id: 750,
+    run_attempt: 2,
+    updated_at: "2026-08-23T21:03:00Z",
     name: `Deploy radulator-auto-merge-deploy:${"d".repeat(40)}`,
     display_title: `Deploy radulator-auto-merge-deploy:${"d".repeat(40)}`,
     workflow_id: DEPLOY_WORKFLOW_ID,
@@ -149,17 +154,17 @@ assert.equal((await authorizeDeployment({
     head_sha: "d".repeat(40),
     status: "completed",
     conclusion: "success",
-    created_at: "2026-08-23T21:01:00Z",
+    created_at: "2026-08-23T18:01:00Z",
   };
   const result = await authorizeDeployment({
     eventName: "repository_dispatch",
     event: rollbackEvent,
     api: api({
-      async listCompletedDeployRuns() {
-        return [...await api().listCompletedDeployRuns(), newerRun];
+      async listDeployRuns() {
+        return [...await api().listDeployRuns(), newerRun];
       },
       async getRunJobs(id) {
-        if (id === 901) return [{ steps: [{ name: "Deploy to GitHub Pages", conclusion: "success" }] }];
+        if (id === 750) return [{ steps: [{ name: "Deploy to GitHub Pages", conclusion: "success", completed_at: "2026-08-23T21:02:00Z" }] }];
         return api().getRunJobs(id);
       },
     }),
@@ -170,6 +175,8 @@ assert.equal((await authorizeDeployment({
 {
   const newerPreDeployFailure = {
     id: 901,
+    run_attempt: 1,
+    updated_at: "2026-08-23T21:03:00Z",
     name: `Deploy radulator-auto-merge-deploy:${"d".repeat(40)}`,
     display_title: `Deploy radulator-auto-merge-deploy:${"d".repeat(40)}`,
     workflow_id: DEPLOY_WORKFLOW_ID,
@@ -185,8 +192,8 @@ assert.equal((await authorizeDeployment({
     eventName: "repository_dispatch",
     event: rollbackEvent,
     api: api({
-      async listCompletedDeployRuns() {
-        return [...await api().listCompletedDeployRuns(), newerPreDeployFailure];
+      async listDeployRuns() {
+        return [...await api().listDeployRuns(), newerPreDeployFailure];
       },
       async getRunJobs(id) {
         if (id === 901) return [{ steps: [{ name: "Build", conclusion: "failure" }] }];
