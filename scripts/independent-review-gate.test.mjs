@@ -1559,7 +1559,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   assert.equal(gate.eligible, true);
   const pull = {
     number: pr.number, merged: true, state: "closed", merged_at: mergedAt, merge_commit_sha: merged,
-    head: { sha: pr.headSha }, base: { sha: pr.baseSha, ref: "main", repo: { id: pr.repositoryId } },
+    head: { sha: pr.headSha, ref: "test-branch" }, base: { sha: pr.baseSha, ref: "main", repo: { id: pr.repositoryId } },
     labels: [{ name: "ready-for-gate" }], created_at: pr.createdAt,
   };
   const timeline = [
@@ -1574,6 +1574,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     getPr: async () => pull,
     listPulls: async () => [pull],
     getTimeline: async () => timeline,
+    expectedWorkflowId: WORKFLOW_ID,
     getCiRuns: async () => [workflowRun(pr)],
     getComments: async () => comments,
     getStatuses: async () => [{ ...independentGate.authorizationStatusPayload(gate, TARGET),
@@ -1599,6 +1600,22 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   assert.equal(await publish({ getStatuses: async () => [] }), false);
   assert.equal(await publish({ getCiRuns: async () => [workflowRun(pr, { run_attempt: 2 })] }), false);
   assert.equal(await publish({ getCiRuns: async () => [workflowRun(pr, { conclusion: "failure" })] }), false);
+  const linked = workflowRun(pr);
+  const later = { ...linked, id: linked.id + 1, check_suite_id: linked.check_suite_id + 1 };
+  const other = { ...later, pull_requests: [{ ...linked.pull_requests[0], number: pr.number + 1 }] };
+  const detached = { ...linked, pull_requests: [], head_branch: pull.head.ref,
+    repository: { id: pr.repositoryId }, head_repository: { id: pr.repositoryId } };
+  const withRuns = (...runs) => publish({ getCiRuns: async () => runs });
+  assert.equal(await withRuns(linked, other), true, "an unrelated PR can share this head");
+  assert.equal(await withRuns(other, detached), true, "signed run remains identifiable after branch deletion");
+  assert.equal(await withRuns(detached, later), false, "a newer run of this PR supersedes its signed run");
+  assert.equal(await withRuns(detached, { ...later, pull_requests: [] }), false, "newer unassociated run");
+  assert.equal(await withRuns({ ...detached, run_attempt: 2 }), false);
+  assert.equal(await withRuns({ ...detached, head_branch: "other" }), false);
+  assert.equal(await withRuns({ ...detached, head_repository: { id: 1 } }), false);
+  assert.equal(await withRuns({ ...linked, pull_requests: [...linked.pull_requests, ...other.pull_requests] }), false);
+  assert.equal(await publish({ getCiRuns: async () => [detached], getTimeline: async () => timeline.slice(0, 2) }),
+    false, "no source deletion evidence");
   assert.equal(await verifyPublication({ ref: merged, api, publicKeys: PUBLIC_KEYS }), true, "push and dispatch use the same guard");
 }
 

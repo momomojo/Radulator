@@ -232,7 +232,7 @@ export function deriveStateEpoch(timeline, prCreatedAt) {
   return relevant[0] || { eventId: 0, eventCreatedAt: prCreatedAt };
 }
 
-function selectRequiredCiRun({ pr, workflowRuns, expectedWorkflowId }) {
+export function selectRequiredCiRun({ pr, workflowRuns, expectedWorkflowId, deletedSource = null }) {
   if (!positiveInteger(expectedWorkflowId)) {
     return { ok: false, summary: "Expected E2E workflow identity is missing or malformed.", evidence: [] };
   }
@@ -248,18 +248,25 @@ function selectRequiredCiRun({ pr, workflowRuns, expectedWorkflowId }) {
   let run;
   for (const item of [...workflowRuns].sort((a, b) => b.id - a.id)) {
     const links = item.pull_requests;
-    if (!Array.isArray(links) || !links.length ||
+    // Only publication after an observed merge and source deletion can lose
+    // the PR link. Never skip an unassociated newer run. The selected tuple
+    // must also match the signed records before Pages can publish.
+    const detached = deletedSource && Array.isArray(links) && links.length === 0 &&
+      item.repository?.id === pr.repositoryId && item.head_repository?.id === pr.repositoryId &&
+      item.head_branch === deletedSource;
+    if (!Array.isArray(links) || (!links.length && !detached) ||
         links.some(pull => !positiveInteger(pull?.number) || pull.head?.sha !== pr.headSha ||
           !sha(pull.base?.sha) || !pull.base?.ref)) {
       return { ok: false, pending: true, summary: "The latest E2E run lacks a complete PR association.", evidence: [] };
     }
     const matches = links.filter(pull => pull.number === pr.number);
-    if (!matches.length) continue;
+    if (!matches.length && !detached) continue;
     if (item.workflow_id !== expectedWorkflowId || item.name !== E2E_WORKFLOW_NAME ||
         item.path !== E2E_WORKFLOW_PATH || item.event !== "pull_request" || item.head_sha !== pr.headSha) {
       return { ok: false, summary: "The latest E2E run has inconsistent workflow metadata.", evidence: [] };
     }
-    if (matches.length !== 1 || matches[0].base.sha !== pr.baseSha || matches[0].base.ref !== pr.baseRef) {
+    if (!detached && (links.length !== 1 || matches[0].base.sha !== pr.baseSha ||
+        matches[0].base.ref !== pr.baseRef)) {
       return { ok: false, pending: true, summary: "The latest E2E run lacks an unambiguous PR head/base binding.", evidence: [] };
     }
     run = item;

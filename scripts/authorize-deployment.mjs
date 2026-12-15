@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { pagesArtifactName } from "./write-release-marker.mjs";
 import { readMergeSnapshot } from "./auto-merge.mjs";
 import { publicationQuorum } from "./promotion-chain.mjs";
-import { configuredPublicKeys, countedPaged, deriveStateEpoch, githubRequest, paged, relevantLabelsDigest } from "./independent-review-gate.mjs";
+import { configuredPublicKeys, countedPaged, deriveStateEpoch, githubRequest, paged, relevantLabelsDigest, selectRequiredCiRun } from "./independent-review-gate.mjs";
 import { pagesDeploymentSucceeded, selectLastGoodDeployment } from "./select-rollback-deployment.mjs";
 import { DEPLOY_WORKFLOW_PATH, isTrustedDeploymentRun } from "./deployment-run-identity.mjs";
 
@@ -110,12 +110,18 @@ export async function verifyPublication({ ref, prNumber, api, publicKeys }) {
   ]);
   // Ignore only the close at merge and automatic source branch cleanup.
   // A hold or removal/reapplication of readiness still invalidates approval.
+  const cleanup = event => event.event === "head_ref_deleted" && Date.parse(event.created_at) >= Date.parse(pr.merged_at);
   const epoch = deriveStateEpoch(timeline.filter(event =>
     !(event.event === "closed" && event.created_at === pr.merged_at) &&
-    !(event.event === "head_ref_deleted" && Date.parse(event.created_at) >= Date.parse(pr.merged_at))), pr.created_at);
+    !cleanup(event)), pr.created_at);
   const labels = relevantLabelsDigest(pr.labels.map(label => label.name));
-  const run = runs.toSorted((a, b) => b.id - a.id)[0];
-  if (!labels.labels.includes("ready-for-gate") ||
+  const { ok, run } = selectRequiredCiRun({
+    pr: { number: prNumber, repositoryId: pr.base.repo.id, headSha: pr.head.sha, baseSha: pr.base.sha, baseRef: "main" },
+    workflowRuns: runs,
+    expectedWorkflowId: api.expectedWorkflowId,
+    deletedSource: timeline.some(cleanup) ? pr.head.ref : null,
+  });
+  if (!ok || !labels.labels.includes("ready-for-gate") ||
       !publicationQuorum({ pr, comments, statuses, run, epoch, labelsSha256: labels.sha256, publicKeys })) return false;
 
   // Pin the full timeline (including the merge) and every comment again in
@@ -137,6 +143,7 @@ function defaultApi(env) {
   const repository = env.GITHUB_REPOSITORY || "";
   if (!token || !repository.includes("/")) throw new Error("GITHUB_TOKEN and GITHUB_REPOSITORY are required.");
   return {
+    expectedWorkflowId: Number(env.RADULATOR_E2E_WORKFLOW_ID),
     getArtifact: id => githubRequest(token, `/repos/${repository}/actions/artifacts/${id}`),
     listPulls: ref => paged(token, `/repos/${repository}/commits/${ref}/pulls`),
     getComments: number => paged(token, `/repos/${repository}/issues/${number}/comments`),

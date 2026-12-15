@@ -176,6 +176,7 @@ assert.equal(approval.if, undefined);
 assert.equal(approval["continue-on-error"], undefined);
 assert.equal(approval.env.BUILT_REF, "${{ needs.build.outputs.ref }}");
 assert.equal(approval.env.BUILT_MODE, "${{ needs.authorize.outputs.mode }}");
+assert.equal(approval.env.RADULATOR_E2E_WORKFLOW_ID, "${{ vars.RADULATOR_E2E_WORKFLOW_ID }}");
 assert.equal(approval.env.RADULATOR_JUDGE_PUBLIC_KEYS_JSON, "${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}");
 assert.equal(publication.permissions.statuses, "read");
 assert.equal(publication.permissions.issues, "read");
