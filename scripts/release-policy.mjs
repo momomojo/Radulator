@@ -163,7 +163,7 @@ function changedPatchLines(patch) {
     .join("\n");
 }
 
-function normalizedEvidence(evidence) {
+export function normalizedEvidence(evidence) {
   return {
     title: typeof evidence?.title === "string" ? evidence.title : "",
     body: typeof evidence?.body === "string" ? evidence.body : "",

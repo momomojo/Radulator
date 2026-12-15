@@ -1548,7 +1548,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
 // Publication must see the withdrawal even if the authorization status stays green.
 {
   const { verifyPublication } = await import("./authorize-deployment.mjs");
-  const pr = prFixture({ baseRef: "main" });
+  const pr = prFixture({ baseRef: "main", title: "Production fix", body: "Signed evidence" });
   const ci = ciFixture(pr, HIGH_FILES).result;
   const state = exactState(pr, ci, HIGH_FILES);
   const signed = [PRIMARY, VERIFICATION].map(key => signedRecord(key, state));
@@ -1558,7 +1558,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     publicKeys: PUBLIC_KEYS, reviews: signed.map((record, i) => carrier(record, i + 1)) });
   assert.equal(gate.eligible, true);
   const pull = {
-    number: pr.number, merged: true, state: "closed", merged_at: mergedAt, merge_commit_sha: merged,
+    number: pr.number, title: pr.title, body: pr.body, updated_at: mergedAt, merged: true, state: "closed", merged_at: mergedAt, merge_commit_sha: merged,
     head: { sha: pr.headSha, ref: "test-branch" }, base: { sha: pr.baseSha, ref: "main", repo: { id: pr.repositoryId } },
     labels: [{ name: "ready-for-gate" }], created_at: pr.createdAt,
   };
@@ -1577,13 +1577,32 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     expectedWorkflowId: WORKFLOW_ID,
     getCiRuns: async () => [workflowRun(pr)],
     getComments: async () => comments,
-    getStatuses: async () => [{ ...independentGate.authorizationStatusPayload(gate, TARGET),
+    getStatuses: async () => [{ id: 300, ...independentGate.authorizationStatusPayload(gate, TARGET),
       creator: { id: 41898282, login: "github-actions[bot]" }, created_at: "2026-08-23T20:02:00Z" }],
     getSnapshot: async () => ({ ...pull, state: "merged", base: { ...pull.base, ref: "main" } }),
   };
   const publish = (changes = {}) => verifyPublication({ ref: merged, prNumber: pr.number,
     api: { ...api, ...changes }, publicKeys: PUBLIC_KEYS });
   assert.equal(await publish(), true);
+  for (const edit of [{ title: "Edited" }, { body: "Evidence withdrawn" }, { body: undefined }]) {
+    const changed = async () => ({ ...await api.getSnapshot(), ...edit });
+    assert.equal(await publish({ getSnapshot: changed }), false, "PR edit during final snapshot");
+    assert.equal(await publish({ getPr: async () => ({ ...pull, ...edit }), getSnapshot: changed }),
+      false, "edits before publication must also match the judges’ signed evidence");
+  }
+  const duringSnapshot = async (changes) => {
+    let after = false;
+    return publish({
+      getSnapshot: async () => { after = true; return api.getSnapshot(); },
+      getCiRuns: () => after && changes.runs ? changes.runs : api.getCiRuns(),
+      getStatuses: () => after && changes.statuses ? changes.statuses : api.getStatuses(),
+    });
+  };
+  assert.equal(await duringSnapshot({ runs: [workflowRun(pr)] }), true);
+  assert.equal(await duringSnapshot({ runs: [workflowRun(pr, { run_attempt: 2 })] }), false);
+  assert.equal(await duringSnapshot({ runs: [workflowRun(pr, { id: 9999, check_suite_id: 8888 })] }), false);
+  assert.equal(await duringSnapshot({ statuses: [] }), false);
+  assert.equal(await duringSnapshot({ statuses: [{ ...(await api.getStatuses())[0], id: 301 }] }), false);
   const duplicate = signedRecord(VERIFICATION, state, { reviewed_at: "2026-08-23T20:01:30Z" });
   assert.equal(evaluateGate({ pr, ci, requiredCi: requiredCiForBase("main"), files: HIGH_FILES,
     publicKeys: PUBLIC_KEYS, reviews: [...signed, duplicate].map((record, i) => carrier(record, i + 1)) }).eligible,

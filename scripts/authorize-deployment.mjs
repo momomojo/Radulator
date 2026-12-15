@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { pagesArtifactName } from "./write-release-marker.mjs";
 import { readMergeSnapshot } from "./auto-merge.mjs";
-import { publicationQuorum } from "./promotion-chain.mjs";
+import { publicationProof } from "./promotion-chain.mjs";
 import { configuredPublicKeys, countedPaged, deriveStateEpoch, githubRequest, paged, relevantLabelsDigest, selectRequiredCiRun } from "./independent-review-gate.mjs";
 import { pagesDeploymentSucceeded, selectLastGoodDeployment } from "./select-rollback-deployment.mjs";
 import { DEPLOY_WORKFLOW_PATH, isTrustedDeploymentRun } from "./deployment-run-identity.mjs";
@@ -105,9 +105,9 @@ export async function verifyPublication({ ref, prNumber, api, publicKeys }) {
   const pr = await api.getPr(prNumber);
   if (pr?.number !== prNumber || pr.merged !== true || pr.state !== "closed" || pr.merge_commit_sha !== ref ||
       pr.base?.ref !== "main" || !SHA_PATTERN.test(pr.head?.sha) || !SHA_PATTERN.test(pr.base.sha)) return false;
-  const [comments, timeline, statuses, runs] = await Promise.all([
-    api.getComments(prNumber), api.getTimeline(prNumber), api.getStatuses(pr.head.sha), api.getCiRuns(pr.head.sha),
-  ]);
+  if (typeof pr.title !== "string" || (pr.body !== null && typeof pr.body !== "string") ||
+      !Number.isFinite(Date.parse(pr.updated_at))) return false;
+  const [comments, timeline] = await Promise.all([api.getComments(prNumber), api.getTimeline(prNumber)]);
   // Ignore only the close at merge and automatic source branch cleanup.
   // A hold or removal/reapplication of readiness still invalidates approval.
   const cleanup = event => event.event === "head_ref_deleted" && Date.parse(event.created_at) >= Date.parse(pr.merged_at);
@@ -115,17 +115,21 @@ export async function verifyPublication({ ref, prNumber, api, publicKeys }) {
     !(event.event === "closed" && event.created_at === pr.merged_at) &&
     !cleanup(event)), pr.created_at);
   const labels = relevantLabelsDigest(pr.labels.map(label => label.name));
-  const { ok, run } = selectRequiredCiRun({
-    pr: { number: prNumber, repositoryId: pr.base.repo.id, headSha: pr.head.sha, baseSha: pr.base.sha, baseRef: "main" },
-    workflowRuns: runs,
-    expectedWorkflowId: api.expectedWorkflowId,
-    deletedSource: timeline.some(cleanup) ? pr.head.ref : null,
-  });
-  if (!ok || !labels.labels.includes("ready-for-gate") ||
-      !publicationQuorum({ pr, comments, statuses, run, epoch, labelsSha256: labels.sha256, publicKeys })) return false;
+  if (!labels.labels.includes("ready-for-gate")) return false;
 
-  // Pin the full timeline (including the merge) and every comment again in
-  // one final read. This catches a withdrawal during evidence collection.
+  // Actions attempts and commit statuses are not part of the GraphQL PR
+  // snapshot. Require the same signed authorization on both sides of it.
+  async function readProof() {
+    const [statuses, workflowRuns] = await Promise.all([api.getStatuses(pr.head.sha), api.getCiRuns(pr.head.sha)]);
+    const { ok, run } = selectRequiredCiRun({
+      pr: { number: prNumber, repositoryId: pr.base.repo.id, headSha: pr.head.sha, baseSha: pr.base.sha, baseRef: "main" },
+      workflowRuns, expectedWorkflowId: api.expectedWorkflowId,
+      deletedSource: timeline.some(cleanup) ? pr.head.ref : null,
+    });
+    return ok && publicationProof({ pr, comments, statuses, run, epoch, labelsSha256: labels.sha256, publicKeys });
+  }
+  const proof = await readProof();
+  if (!proof) return false;
   const stateEpoch = deriveStateEpoch(timeline, pr.created_at);
   const epochNodeId = timeline.find(event => event.id === stateEpoch.eventId)?.node_id;
   const current = await api.getSnapshot({
@@ -133,9 +137,12 @@ export async function verifyPublication({ ref, prNumber, api, publicKeys }) {
     reviews: comments.map(c => ({ nodeId: c.node_id, body: c.body, updatedAt: c.updated_at })),
   }, ref);
   return current?.number === prNumber && current.state === "merged" &&
+    current.updated_at === pr.updated_at && current.title === pr.title &&
+    typeof current.body === "string" && current.body === (pr.body ?? "") &&
     current.base.repo.id === pr.base.repo.id && current.base.ref === "main" &&
     current.base.sha === pr.base.sha && current.head.sha === pr.head.sha &&
-    relevantLabelsDigest(current.labels.map(label => label.name)).sha256 === labels.sha256;
+    relevantLabelsDigest(current.labels.map(label => label.name)).sha256 === labels.sha256 &&
+    await readProof() === proof;
 }
 
 function defaultApi(env) {

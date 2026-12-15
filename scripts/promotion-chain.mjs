@@ -20,6 +20,7 @@ import {
   analyzeRisk,
   canonicalJson,
   digest,
+  normalizedEvidence,
   publicKeyFingerprint,
   requiredJudgeRoles,
   verifyAttestationRecord,
@@ -374,10 +375,10 @@ function latestGateAuthorization(statuses, mergedAt) {
 // A merged PR can lose its workflow's PR link when GitHub deletes the source
 // ref. Recheck the original signed evidence, including any later veto, against
 // the status that authorized the merge. Never count a replacement posted later.
-export function publicationQuorum({ pr, comments, statuses, run, epoch, labelsSha256, publicKeys }) {
+export function publicationProof({ pr, comments, statuses, run, epoch, labelsSha256, publicKeys }) {
   const status = latestGateAuthorization(statuses, time(pr.merged_at));
   if (status?.state !== "success" || status.creator?.id !== GATE_STATUS_CREATOR_ID ||
-      status.creator?.login !== GATE_STATUS_CREATOR_LOGIN || !epoch) return false;
+      status.creator?.login !== GATE_STATUS_CREATOR_LOGIN || !epoch) return null;
   const headSha = pr.head.sha;
   const baseSha = pr.base.sha;
   const groups = attestationGroups({ comments, repositoryId: pr.base.repo.id,
@@ -387,17 +388,19 @@ export function publicationQuorum({ pr, comments, statuses, run, epoch, labelsSh
       sample.state_epoch.event_created_at === epoch.eventCreatedAt && sample.labels_sha256 === labelsSha256;
   });
   if (run?.status !== "completed" || run.conclusion !== "success" || run.head_sha !== headSha ||
-      run.event !== "pull_request" || run.path !== ".github/workflows/e2e-tests.yml") return false;
+      run.event !== "pull_request" || run.path !== ".github/workflows/e2e-tests.yml") return null;
   const current = groups.filter(({ records }) => records[0].record.ci.every(item =>
     item.workflow_id === run.workflow_id && item.workflow_run_id === run.id &&
     item.check_suite_id === run.check_suite_id && item.run_attempt === run.run_attempt));
-  if (current.length !== 1) return false;
+  if (current.length !== 1) return null;
   const result = evaluateGroup(current[0], { publicKeys, deadline: time(status.created_at) });
-  if (!result.valid || !ciIsExact(result.record, headSha) || !result.record.ci.some(item => item.name === FULL_SUITE_CI)) return false;
+  if (!result.valid || !ciIsExact(result.record, headSha) || !result.record.ci.some(item => item.name === FULL_SUITE_CI)) return null;
   if (result.selected.some(({ record }) =>
-    current[0].records.filter(item => item.record.judge.role === record.judge.role).length !== 1)) return false;
+    current[0].records.filter(item => item.record.judge.role === record.judge.role).length !== 1)) return null;
   const fingerprint = gatePassFingerprint({ headSha, baseSha, risk: result.record.risk });
-  return status.description === `PASS ${fingerprint}`;
+  if (!positiveInteger(status.id) || status.description !== `PASS ${fingerprint}` ||
+      result.record.risk.evidenceSha256 !== digest(normalizedEvidence(pr))) return null;
+  return digest({ authorization: status.id, fingerprint, ci: result.record.ci_sha256 });
 }
 
 // -- The verifier ---------------------------------------------------------------------------------
