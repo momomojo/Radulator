@@ -2,10 +2,10 @@
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { githubRequest, paged } from "./independent-review-gate.mjs";
+import { countedPaged, githubRequest, paged } from "./independent-review-gate.mjs";
 import { deploymentSourceRef } from "./deployment-run-identity.mjs";
 import {
-  attemptedPagesStep,
+  publishedAt,
   deploymentAuthorizationSucceeded,
   loadRunJobs,
   liveSmokeFailed,
@@ -37,36 +37,47 @@ export async function reconcileCurrentMainDeployment({ api, now = Date.now() }) 
   // listDeployRunsForHead is already scoped to deploy.yml. Do not require optional
   // workflow-run display metadata that can be omitted for repository_dispatch runs.
   const relevant = (runs || []).filter((run) => deploymentSourceRef(run) === mainSha);
-  const satisfied = relevant.find((run) =>
-    run.status !== "completed" || run.conclusion === "success");
-  if (satisfied) return { status: "already-satisfied", mainSha, pr: pr.number, runId: satisfied.id };
-
-  // A later pre-deploy failure must never hide a prior Pages write.
-  if (relevant.length) {
-    const authorizedFailures = [];
-    for (const run of relevant) {
-      if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) throw new Error("Invalid deployment attempt.");
-      let authorized = false;
-      for (let attempt = run.run_attempt; attempt > 0; attempt--) {
-        const jobs = await api.getRunJobs(run.id, attempt);
-        if (liveSmokeFailed(jobs)) {
-          return { status: "rollback-required", mainSha, pr: pr.number, failedRunId: run.id };
-        }
-        if (liveSmokePassed(jobs)) {
-          return { status: "already-satisfied", mainSha, pr: pr.number, runId: run.id, ancillaryFailure: true };
-        }
-        if (attemptedPagesStep(jobs)) {
-          return { status: "publication-uncertain", mainSha, pr: pr.number, runId: run.id };
-        }
-        authorized ||= deploymentAuthorizationSucceeded(jobs);
+  // A green workflow is not evidence about a later publication. Compare the
+  // same attempt-specific Pages timestamps used by rollback, across all runs.
+  const context = { mainSha, pr: pr.number };
+  const uncertain = { ...context, status: "publication-uncertain" };
+  const authorizedFailures = [];
+  let latest = null;
+  let tied = false;
+  for (const run of relevant) {
+    if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return uncertain;
+    let authorized = false;
+    for (let attempt = run.run_attempt; attempt > 0; attempt--) {
+      const jobs = await api.getRunJobs(run.id, attempt);
+      authorized ||= deploymentAuthorizationSucceeded(jobs);
+      const at = publishedAt(jobs);
+      if (at === null) continue;
+      if (!Number.isFinite(at)) return uncertain;
+      if (!latest || at > latest.at) {
+        latest = { run, attempt, at, jobs };
+        tied = false;
+      } else if (at === latest.at) {
+        tied = true;
       }
-      if (authorized) authorizedFailures.push(run);
+      break; // Attempts of one run execute in order.
     }
-    if (authorizedFailures.length >= 3) {
-      const latest = Math.max(...authorizedFailures.map((run) => Date.parse(run.created_at || "")));
-      if (!Number.isFinite(latest) || now - latest < RETRY_COOLDOWN_MS) {
-        return { status: "retry-cooldown", mainSha, pr: pr.number, attempts: authorizedFailures.length };
-      }
+    if (authorized) authorizedFailures.push(run);
+  }
+  if (tied) return uncertain;
+  if (latest && liveSmokeFailed(latest.jobs)) {
+    return { ...context, status: "rollback-required", failedRunId: latest.run.id, failedAttempt: latest.attempt };
+  }
+  if (relevant.some(run => run.status !== "completed")) return { ...context, status: "deployment-pending" };
+  if (latest) {
+    if (!liveSmokePassed(latest.jobs)) return uncertain;
+    return { ...context, status: "already-satisfied", runId: latest.run.id, attempt: latest.attempt,
+      ancillaryFailure: latest.run.conclusion !== "success" && latest.attempt === latest.run.run_attempt };
+  }
+  if (relevant.some(run => run.conclusion === "success")) return uncertain;
+  if (authorizedFailures.length >= 3) {
+    const last = Math.max(...authorizedFailures.map(run => Date.parse(run.updated_at || run.created_at || "")));
+    if (!Number.isFinite(last) || now - last < RETRY_COOLDOWN_MS) {
+      return { ...context, status: "retry-cooldown", attempts: authorizedFailures.length };
     }
   }
 
@@ -84,7 +95,7 @@ function defaultApi(env) {
     getMainRef: () => githubRequest(token, `/repos/${repository}/git/ref/heads/main`),
     listPullsForCommit: (sha) => paged(token, `/repos/${repository}/commits/${sha}/pulls`),
     getPr: (number) => githubRequest(token, `/repos/${repository}/pulls/${number}`),
-    listDeployRunsForHead: (sha) => paged(
+    listDeployRunsForHead: (sha) => countedPaged(
       token,
       `/repos/${repository}/actions/workflows/deploy.yml/runs?head_sha=${sha}`,
       "workflow_runs",

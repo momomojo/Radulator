@@ -51,7 +51,7 @@ function api(overrides = {}) {
     },
   });
   const result = await reconcileCurrentMainDeployment({ api: client });
-  assert.equal(result.status, "already-satisfied");
+  assert.equal(result.status, "deployment-pending");
   assert.equal(client.dispatches.length, 0);
 }
 
@@ -59,7 +59,7 @@ function api(overrides = {}) {
   const client = api({
     async listDeployRunsForHead() {
       return [{
-        id: 5001,
+        id: 5001, run_attempt: 1,
         head_branch: null,
         head_sha: MAIN_SHA,
         event: "repository_dispatch",
@@ -68,6 +68,7 @@ function api(overrides = {}) {
         conclusion: "success",
       }];
     },
+    async getRunJobs() { return publication("2026-08-23T21:00:00Z", "success"); },
   });
   const result = await reconcileCurrentMainDeployment({ api: client });
   assert.equal(
@@ -152,7 +153,7 @@ function api(overrides = {}) {
     },
     async getRunJobs() {
       return [{ steps: [
-        { name: "Deploy to GitHub Pages", conclusion: "success" },
+        { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: "2026-08-23T21:00:00Z" },
         { name: "Verify deployed site", conclusion: "failure" },
      ] }];
     },
@@ -173,7 +174,7 @@ function api(overrides = {}) {
     async getRunJobs() {
       return [{ steps: [
         { name: "Authorize immutable deployment source", conclusion: "success" },
-        { name: "Deploy to GitHub Pages", conclusion: "success" },
+        { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: "2026-08-23T21:00:00Z" },
         { name: "Verify deployed site", conclusion: "success" },
         { name: "Ping search indexes", conclusion: "failure" },
       ] }];
@@ -210,14 +211,56 @@ for (const conclusion of ["success", "failure", "cancelled"]) {
     async getRunJobs(id, attempt) {
       assert.equal(id, 600);
       return attempt === 1 ? [{ steps: [
-        { name: "Deploy to GitHub Pages", conclusion },
+        { name: "Deploy to GitHub Pages", conclusion, completed_at: "2026-08-23T21:00:00Z" },
         { name: "Verify deployed site", conclusion: "failure" },
       ] }] : [{ steps: [{ name: "Build", conclusion: "failure" }] }];
     },
   });
   const result = await reconcileCurrentMainDeployment({ api: client });
   assert.equal(result.status, conclusion === "success" ? "rollback-required" : "publication-uncertain");
+  if (conclusion === "success") assert.equal(result.failedAttempt, 1);
   assert.equal(client.dispatches.length, 0, "no retry over a rollback or unresolved earlier Pages write");
+}
+
+function publication(at, smoke) {
+  return [{ steps: [
+    { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: at },
+    { name: "Verify deployed site", conclusion: smoke },
+  ] }];
+}
+
+// A rerun of the older workflow published after the newer workflow. Its
+// next build-only retry must not change which attempt actually failed.
+for (const reverse of [true, false]) {
+  const common = { head_branch: "main", event: "push", head_sha: MAIN_SHA, status: "completed" };
+  const failed = { ...common, id: 700, run_attempt: 3, conclusion: "failure" };
+  const green = { ...common, id: 701, run_attempt: 1, conclusion: "success" };
+  let greenAt = "2026-08-23T20:00:00Z";
+  const client = api({
+    async listDeployRunsForHead() { return reverse ? [green, failed] : [failed, green]; },
+    async getRunJobs(id, attempt) {
+      if (id === green.id) return publication(greenAt, "success");
+      if (attempt === 3) return [{ steps: [{ name: "Build", conclusion: "failure" }] }];
+      if (attempt === 2) return publication("2026-08-23T21:00:00Z", "failure");
+      return publication("2026-08-23T18:00:00Z", "success");
+    },
+  });
+  const check = () => reconcileCurrentMainDeployment({ api: client });
+  for (const status of ["completed", "queued", "in_progress"]) {
+    failed.status = status;
+    const decision = await check();
+    assert.equal(decision.status, "rollback-required");
+    assert.equal(decision.failedRunId, 700);
+    assert.equal(decision.failedAttempt, 2);
+  }
+  failed.status = "completed";
+  greenAt = "2026-08-23T21:00:00Z";
+  assert.equal((await check()).status, "publication-uncertain");
+  greenAt = "2026-08-23T22:00:00Z";
+  assert.equal((await check()).status, "already-satisfied");
+  greenAt = undefined;
+  assert.equal((await check()).status, "publication-uncertain");
+  assert.equal(client.dispatches.length, 0);
 }
 
 console.log("durable deployment reconciliation tests passed");

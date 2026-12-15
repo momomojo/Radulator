@@ -71,7 +71,7 @@ function publicationRef(run, jobs) {
 
 // A failed or interrupted Pages step may have submitted a deployment.
 // Only an absent, skipped or not-yet-started step establishes no write.
-export function attemptedPagesStep(jobs, current = false) {
+function attemptedPagesStep(jobs, current = false) {
   const pages = jobs.flatMap(job => job.steps || []).filter(step => step.name === "Deploy to GitHub Pages");
   if (!pages.length) return null;
   if (pages.length !== 1) throw new Error("Ambiguous Pages steps.");
@@ -81,7 +81,7 @@ export function attemptedPagesStep(jobs, current = false) {
   return step;
 }
 
-function publishedAt(jobs, current) {
+export function publishedAt(jobs, current = false) {
   const step = attemptedPagesStep(jobs, current);
   if (!step) return null;
   return step.conclusion === "success" ? Date.parse(step.completed_at) : NaN;
@@ -227,7 +227,7 @@ export async function readRollbackSelection(api, failedRunId, failedAttempt, com
   return selectLastGoodDeployment(failed, runs, api, workflow.id);
 }
 
-export async function handleRollbackRequest({ api, failedRunId, failedAttempt, dispatch = false, completionOptions }) {
+export async function handleRollbackRequest({ api, failedRunId, failedAttempt, dispatch = false, completionOptions = {} }) {
   const selected = await readRollbackSelection(api, failedRunId, failedAttempt, completionOptions);
   if (!selected || selected.superseded) throw new Error(`No prior successful main deployment can roll back failed run ${failedRunId}.`);
   if (dispatch) {

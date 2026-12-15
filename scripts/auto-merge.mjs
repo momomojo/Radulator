@@ -168,6 +168,7 @@ async function readPublication(client, pr) {
   return { branchRules, checkRuns, commitStatuses, runs: await loadLegacyRuns(client, pr, checkRuns) };
 }
 
+/** @param {Parameters<typeof evaluateAutoMerge>[0] & Awaited<ReturnType<typeof readPublication>>} publication */
 function evaluatePublishedGate({ runs, ...input }) {
   const decision = evaluateAutoMerge(input);
   if (decision.reasonCode !== "GATE_CHECK_UNFINISHED" || !runs.size) return decision;
