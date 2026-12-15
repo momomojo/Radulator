@@ -49,7 +49,7 @@ export async function authorizeDeployment({ eventName, event, api }) {
         !Number.isSafeInteger(failedRunId) || failedRunId <= 0 ||
         !Number.isSafeInteger(payload.sourceRunId) || payload.sourceRunId <= 0
       ) return blocked("ROLLBACK_EVIDENCE_REQUIRED", "Rollback dispatch evidence is missing or malformed.");
-      const [deployWorkflow, failedRun, completedRuns] = await Promise.all([
+      const [deployWorkflow, failedRun, runs] = await Promise.all([
         api.getDeployWorkflow(),
         api.getRun(failedRunId),
         api.listDeployRuns(),
@@ -58,11 +58,12 @@ export async function authorizeDeployment({ eventName, event, api }) {
         !Number.isSafeInteger(deployWorkflow?.id) || deployWorkflow.id <= 0 ||
         deployWorkflow.path !== DEPLOY_WORKFLOW_PATH
       ) return blocked("DEPLOY_WORKFLOW_IDENTITY_MISMATCH", "Trusted deployment workflow identity is unavailable.");
-      const selected = await selectLastGoodDeployment(failedRun, completedRuns, api.getRunJobs, deployWorkflow.id);
+      const selected = await selectLastGoodDeployment(failedRun, runs, api, deployWorkflow.id);
       if (selected?.superseded) return blocked("ROLLBACK_SUPERSEDED", "Another Pages deployment superseded this failure.");
       if (
         !selected || selected.failedRunId !== failedRunId || selected.ref !== payload.ref ||
-        selected.sourceRunId !== payload.sourceRunId
+        selected.sourceRunId !== payload.sourceRunId || selected.sourceAttempt !== payload.sourceAttempt ||
+        selected.failedAttempt !== payload.failedAttempt
       ) return blocked("ROLLBACK_SELECTION_MISMATCH", "Requested rollback ref is not the independently selected last-known-good deployment.");
       return { ok: true, ref: payload.ref, mode: "verified-rollback", failedRunId };
     }

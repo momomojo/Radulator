@@ -74,7 +74,7 @@ const smokeFailureJobs = pagesJobs("2026-08-23T21:00:00Z", "failure");
 
 function select(failed, runs, jobs, workflowId) {
   const getJobs = id => id === failed.id ? jobs ?? smokeFailureJobs : pagesJobs(runs.find(run => run.id === id).updated_at);
-  return rollback.selectLastGoodDeployment(failed, runs, getJobs, workflowId);
+  return rollback.selectLastGoodDeployment(failed, runs, { getRunJobs: getJobs }, workflowId);
 }
 
 function rollbackApi({ failed = failedRun(), jobs = smokeFailureJobs } = {}) {
@@ -143,7 +143,7 @@ assert.deepEqual(await select(failedRun(), [
   successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z"),
 ], null, DEPLOY_WORKFLOW_ID), {
   ref: NEWER_SHA,
-  sourceRunId: 850,
+  sourceRunId: 850, sourceAttempt: 1, failedAttempt: 1,
   failedRunId: 900,
   failedSha: FAILED_SHA,
 });
@@ -175,7 +175,7 @@ assert.deepEqual(await select(failedRun(), [
   }),
 ], null, DEPLOY_WORKFLOW_ID), {
   ref: OLD_SHA,
-  sourceRunId: 800,
+  sourceRunId: 800, sourceAttempt: 1, failedAttempt: 1,
   failedRunId: 900,
   failedSha: FAILED_SHA,
 }, "a successful rollback dispatch is not proof that its workflow head SHA was deployed");
@@ -190,7 +190,7 @@ assert.deepEqual(await select(failedRun({
   }),
 ], null, DEPLOY_WORKFLOW_ID), {
   ref: NEWER_SHA,
-  sourceRunId: 850,
+  sourceRunId: 850, sourceAttempt: 1, failedAttempt: 1,
   failedRunId: 900,
   failedSha: FAILED_SHA,
 }, "a successful trusted automatic-merge deployment is valid last-known-good evidence");
@@ -227,15 +227,34 @@ assert.equal(await select(failedRun({ path: ".github/workflows/other.yml" }), [
     updated_at: "2026-08-23T22:00:00Z", run_attempt: 3, conclusion: "failure",
   });
   const runs = [earlier, successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z")];
-  const choose = at => rollback.selectLastGoodDeployment(failedRun(), runs, (id, attempt) => {
-    if (id === 900) return smokeFailureJobs;
-    if (id === 800) return attempt === 2 ? pagesJobs(at) : [{ steps: [] }];
-    return pagesJobs("2026-08-23T20:00:00Z");
+  const choose = (at, override = {}) => rollback.selectLastGoodDeployment(failedRun(), runs, {
+    getRunJobs(id, attempt) {
+      if (id === 900) return smokeFailureJobs;
+      if (id === 800) return attempt === 2 ? pagesJobs(at) : [{ steps: [] }];
+      return pagesJobs("2026-08-23T20:00:00Z");
+    },
+    getRun(id, attempt) {
+      assert.equal(id, 800);
+      assert.equal(attempt, 2);
+      return { ...earlier, run_attempt: attempt, status: "completed", conclusion: "success", ...override };
+    },
   }, DEPLOY_WORKFLOW_ID);
   assert.equal((await choose("2026-08-23T18:04:00Z")).sourceRunId, 850);
+  assert.equal((await choose("2026-08-23T20:45:00Z")).sourceRunId, 800,
+    "newer proven publication survives a failed partial retry");
   assert.deepEqual(await choose("2026-08-23T21:02:00Z"), { superseded: true });
   assert.deepEqual(await choose("2026-08-23T21:00:00Z"), { superseded: true });
   await assert.rejects(choose(undefined), /Ambiguous Pages/);
+  const recent = "2026-08-23T20:45:00Z";
+  for (const mismatch of [{ run_attempt: 3 }, { id: 999 }, { workflow_id: 1 }, { head_sha: NEWER_SHA }]) {
+    assert.equal(await choose(recent, mismatch), null);
+  }
+  assert.equal((await choose(recent, { conclusion: "failure" })).sourceRunId, 850);
+  for (const status of ["queued", "in_progress", "waiting"]) {
+    Object.assign(earlier, { status, conclusion: null });
+    assert.equal((await choose(recent)).sourceAttempt, 2);
+    assert.deepEqual(await choose("2026-08-23T21:02:00Z"), { superseded: true });
+  }
 }
 
 {
@@ -264,10 +283,14 @@ assert.equal(await select(failedRun({ path: ".github/workflows/other.yml" }), [
     assert.ok(path.includes("/runs/900/attempts/2/jobs"));
     const page = Number(new URL(`https://api.github.test${path}`).searchParams.get("page"));
     pages.push(page);
-    return { total_count: 101, jobs: page === 1 ? firstPage : secondPage };
+    return { total_count: 101, jobs: (page === 1 ? firstPage : secondPage)
+      .map(job => ({ ...job, run_id: 900, run_attempt: 2 })) };
   });
   assert.deepEqual(pages, [1, 2]);
   assert.equal(jobs.length, 101);
+  await assert.rejects(loadRunJobs("token", "momomojo/Radulator", 900, 2, async () => ({
+    total_count: 1, jobs: [{ id: 1, run_id: 900, run_attempt: 1 }],
+  })), /attempt mismatch/);
 }
 
 {
@@ -308,7 +331,7 @@ assert.equal(await select(failedRun({ path: ".github/workflows/other.yml" }), [
   const calls = [];
   const selection = {
     ref: NEWER_SHA,
-    sourceRunId: 850,
+    sourceRunId: 850, sourceAttempt: 1, failedAttempt: 1,
     failedRunId: 900,
     failedSha: FAILED_SHA,
   };
@@ -319,7 +342,7 @@ assert.equal(await select(failedRun({ path: ".github/workflows/other.yml" }), [
   assert.equal(calls[0].path, "/repos/momomojo/Radulator/dispatches");
   assert.deepEqual(JSON.parse(calls[0].options.body), {
     event_type: "radulator-verified-rollback-deploy",
-    client_payload: { ref: NEWER_SHA, sourceRunId: 850, failedRunId: 900 },
+    client_payload: { ref: NEWER_SHA, sourceRunId: 850, sourceAttempt: 1, failedAttempt: 1, failedRunId: 900 },
   });
 }
 

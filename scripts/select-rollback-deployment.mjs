@@ -53,33 +53,40 @@ function publishedAt(jobs) {
 
 // A rerun keeps its original run ID and creation time. Compare actual Pages
 // writes, including earlier attempts hidden by a failed partial rerun.
-export async function selectLastGoodDeployment(failed, runs, getJobs, workflowId) {
+export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
   if (!isTrustedDeploymentRun(failed, workflowId) || !deploymentSourceRef(failed) ||
       failed.status !== "completed" || failed.conclusion !== "failure") return null;
-  const failedJobs = await getJobs(failed.id, failed.run_attempt);
+  const failedJobs = await api.getRunJobs(failed.id, failed.run_attempt);
   if (!liveSmokeFailed(failedJobs)) return null;
   const failedAt = publishedAt(failedJobs);
   let selected = null;
   let latest = -Infinity;
-  const completed = runs.filter(run => run.id !== failed.id && run.status === "completed" &&
-    isTrustedDeploymentRun(run, workflowId) && (run.head_branch === "main" || deploymentSourceRef(run)));
-  if (completed.some(run => !Number.isFinite(Date.parse(run.updated_at)))) return null;
-  completed.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
-  for (const run of completed) {
-    // A completed run cannot have published after its final update.
+  const history = runs.filter(run => run.id !== failed.id && isTrustedDeploymentRun(run, workflowId) &&
+    (run.head_branch === "main" || deploymentSourceRef(run)));
+  if (history.some(run => !Number.isFinite(Date.parse(run.updated_at)))) return null;
+  history.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  for (const run of history) {
+    // Use update time only as an upper bound. A queued rerun can hide a
+    // completed publication and a failed retry does not erase a prior success.
     if (Date.parse(run.updated_at) < latest) break;
     if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return null;
     for (let attempt = run.run_attempt; attempt > 0; attempt--) {
-      const jobs = await getJobs(run.id, attempt);
+      const jobs = await api.getRunJobs(run.id, attempt);
       const at = publishedAt(jobs);
       if (at === null) continue;
       if (at >= failedAt) return { superseded: true };
       if (at === latest) return null;
-      if (at > latest && attempt === run.run_attempt && run.conclusion === "success" &&
-          deploymentSourceRef(run) && run.head_sha !== failed.head_sha && liveSmokePassed(jobs)) {
-        latest = at;
-        selected = { ref: run.head_sha, sourceRunId: run.id, failedRunId: failed.id, failedSha: failed.head_sha };
-      }
+      if (at < latest) break;
+      if (run.head_sha === failed.head_sha || !deploymentSourceRef(run) || !liveSmokePassed(jobs)) continue;
+      const source = attempt === run.run_attempt ? run : await api.getRun(run.id, attempt);
+      if (!isTrustedDeploymentRun(source, workflowId) || source.id !== run.id ||
+          source.run_attempt !== attempt || deploymentSourceRef(source) !== run.head_sha) return null;
+      if (source.status !== "completed" || source.conclusion !== "success") continue;
+      latest = at;
+      selected = {
+        ref: source.head_sha, sourceRunId: source.id, sourceAttempt: attempt,
+        failedRunId: failed.id, failedAttempt: failed.run_attempt, failedSha: failed.head_sha,
+      };
       break;
     }
   }
@@ -91,16 +98,18 @@ export function loadDeploymentRuns(token, repository, request = githubRequest) {
   return countedPaged(token, `/repos/${repository}/actions/workflows/deploy.yml/runs`, "workflow_runs", request);
 }
 
-export function loadRunJobs(token, repository, runId, attempt, request = githubRequest) {
+export async function loadRunJobs(token, repository, runId, attempt, request = githubRequest) {
   if (![runId, attempt].every(n => Number.isSafeInteger(n) && n > 0)) throw new Error("Invalid deployment attempt.");
-  return countedPaged(token, `/repos/${repository}/actions/runs/${runId}/attempts/${attempt}/jobs`, "jobs", request);
+  const jobs = await countedPaged(token, `/repos/${repository}/actions/runs/${runId}/attempts/${attempt}/jobs`, "jobs", request);
+  if (jobs.some(job => job.run_id !== runId || job.run_attempt !== attempt)) throw new Error("Deployment job attempt mismatch.");
+  return jobs;
 }
 
 export async function dispatchRollbackDeployment(token, repository, selected, request = githubRequest) {
   if (
     !SHA_PATTERN.test(selected?.ref || "") ||
-    !Number.isSafeInteger(selected?.sourceRunId) || selected.sourceRunId <= 0 ||
-    !Number.isSafeInteger(selected?.failedRunId) || selected.failedRunId <= 0
+    ![selected.sourceRunId, selected.sourceAttempt, selected.failedRunId, selected.failedAttempt]
+      .every(n => Number.isSafeInteger(n) && n > 0)
   ) throw new Error("Rollback selection is malformed and cannot be dispatched.");
   await request(token, `/repos/${repository}/dispatches`, {
     method: "POST",
@@ -109,7 +118,9 @@ export async function dispatchRollbackDeployment(token, repository, selected, re
       client_payload: {
         ref: selected.ref,
         sourceRunId: selected.sourceRunId,
+        sourceAttempt: selected.sourceAttempt,
         failedRunId: selected.failedRunId,
+        failedAttempt: selected.failedAttempt,
       },
     }),
   });
@@ -168,7 +179,7 @@ export async function handleRollbackRequest({ api, failedRunId, dispatch = false
     completionOptions,
   );
   const selected = await selectLastGoodDeployment(
-    failedRun, await api.listDeployRuns(), api.getRunJobs, deployWorkflow.id,
+    failedRun, await api.listDeployRuns(), api, deployWorkflow.id,
   );
   if (!selected || selected.superseded) throw new Error(`No prior successful main deployment can roll back failed run ${failedRunId}.`);
   if (dispatch) {
@@ -186,7 +197,8 @@ function argument(name) {
 export function defaultRollbackApi(token, repository) {
   return {
     getDeployWorkflow: () => githubRequest(token, `/repos/${repository}/actions/workflows/deploy.yml`),
-    getRun: (runId) => githubRequest(token, `/repos/${repository}/actions/runs/${runId}`),
+    getRun: (runId, attempt) => githubRequest(token,
+      `/repos/${repository}/actions/runs/${runId}` + (attempt ? `/attempts/${attempt}` : "")),
     getRunJobs: (runId, attempt) => loadRunJobs(token, repository, runId, attempt),
     listDeployRuns: () => loadDeploymentRuns(token, repository),
     dispatchRollback: (selected) => dispatchRollbackDeployment(token, repository, selected),

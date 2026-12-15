@@ -120,7 +120,7 @@ assert.equal((await authorizeDeployment({
 
 const rollbackEvent = {
   action: "radulator-verified-rollback-deploy",
-  client_payload: { ref: ROLLBACK_SHA, failedRunId: 900, sourceRunId: 850 },
+  client_payload: { ref: ROLLBACK_SHA, failedRunId: 900, sourceRunId: 850, sourceAttempt: 1, failedAttempt: 1 },
 };
 assert.deepEqual(await authorizeDeployment({
   eventName: "repository_dispatch",
@@ -139,6 +139,42 @@ assert.equal((await authorizeDeployment({
   event: { inputs: { ref: ROLLBACK_SHA, rollback_of_run: "900" } },
   api: api(),
 })).ok, false, "direct workflow dispatch is never an authorized deployment entrypoint");
+
+{
+  for (const override of [{ sourceAttempt: 2 }, { failedAttempt: 2 }]) {
+    const result = await authorizeDeployment({ eventName: "repository_dispatch", api: api(),
+      event: { ...rollbackEvent, client_payload: { ...rollbackEvent.client_payload, ...override } } });
+    assert.equal(result.reasonCode, "ROLLBACK_SELECTION_MISMATCH");
+  }
+}
+
+{
+  const [prior] = await api().listDeployRuns();
+  const retry = { ...prior, run_attempt: 2, status: "queued", conclusion: null };
+  const client = api({
+    async listDeployRuns() { return [retry]; },
+    async getRun(id, attempt) {
+      if (id === prior.id) {
+        assert.equal(attempt, 1);
+        return prior;
+      }
+      return api().getRun();
+    },
+    async getRunJobs(id, attempt) {
+      if (id === prior.id && attempt === 2) return [];
+      return api().getRunJobs(id);
+    },
+  });
+  const authorize = () => authorizeDeployment({ eventName: "repository_dispatch", event: rollbackEvent, api: client });
+  assert.equal((await authorize()).ok, true, "queued retry still permits the matching prior recovery source");
+  client.getRunJobs = async (id, attempt) => {
+    if (id !== prior.id) return api().getRunJobs(id);
+    if (attempt === 2) return [];
+    return [{ steps: [{ name: "Deploy to GitHub Pages", conclusion: "success", completed_at: "2026-08-23T21:02:00Z" }] }];
+  };
+  retry.updated_at = "2026-08-23T21:03:00Z";
+  assert.equal((await authorize()).reasonCode, "ROLLBACK_SUPERSEDED", "a queued retry cannot hide a newer Pages write");
+}
 
 {
   const newerRun = {
