@@ -166,19 +166,13 @@ assert.deepEqual(await select(failedRun(), [
   successRun(850, NEWER_SHA, "2026-08-23T22:00:00Z"),
 ], null, DEPLOY_WORKFLOW_ID), { superseded: true }, "a run after the failure is not last-known-good evidence");
 
-assert.deepEqual(await select(failedRun(), [
+assert.equal(await select(failedRun(), [
   successRun(800, OLD_SHA, "2026-08-23T19:00:00Z"),
   successRun(850, FAILED_SHA, "2026-08-23T20:00:00Z", {
-    event: "repository_dispatch",
-    name: rollbackTitle(NEWER_SHA),
-    display_title: rollbackTitle(NEWER_SHA),
+    event: "repository_dispatch", display_title: rollbackTitle(NEWER_SHA),
   }),
-], null, DEPLOY_WORKFLOW_ID), {
-  ref: OLD_SHA,
-  sourceRunId: 800, sourceAttempt: 1, failedAttempt: 1,
-  failedRunId: 900,
-  failedSha: FAILED_SHA,
-}, "a successful rollback dispatch is not proof that its workflow head SHA was deployed");
+], null, DEPLOY_WORKFLOW_ID), null,
+"a prior rollback without its actual deployed identity cannot be skipped or inferred from the workflow head");
 
 assert.deepEqual(await select(failedRun({
   event: "repository_dispatch", name: autoTitle(FAILED_SHA), display_title: autoTitle(FAILED_SHA),

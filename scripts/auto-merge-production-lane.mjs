@@ -7,6 +7,8 @@ import {
 import {
   deploymentAuthorizationSucceeded,
   liveSmokePassed,
+  smokeReceiptRef,
+  verifiedJob,
 } from "./select-rollback-deployment.mjs";
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
@@ -28,12 +30,6 @@ function identicalProtectedTrees(mainRef, developRef, mainCommit, developCommit)
     mainRef.object.type === "commit" && developRef.object.type === "commit" &&
     mainCommit?.sha === mainRef.object.sha && developCommit?.sha === developRef.object.sha &&
     SHA_PATTERN.test(mainCommit.tree?.sha || "") && mainCommit.tree.sha === developCommit.tree?.sha;
-}
-
-function verifiedJob(jobs, name, verify) {
-  const matches = jobs.filter(job => job.name === name);
-  return matches.length === 1 && matches[0].status === "completed" &&
-    matches[0].conclusion === "success" && verify(matches);
 }
 
 // Run creation order cannot identify the current Pages artifact. An older
@@ -113,10 +109,7 @@ export function evaluateProductionSingleFlight({
   if (!verifiedJob(deployJobs, "deploy", liveSmokePassed)) {
     return blocked("CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING", "The serving deployment lacks successful Pages and live smoke proof.");
   }
-  const receipt = `Record production smoke ${mainSha}/${deployRun.id}/${deployRun.run_attempt}`;
-  const recorded = deployJobs.find(job => job.name === "deploy").steps.filter(step =>
-    step.name?.startsWith("Record production smoke "));
-  if (recorded.length !== 1 || recorded[0].name !== receipt || recorded[0].conclusion !== "success") {
+  if (smokeReceiptRef(deployJobs, deployRun) !== mainSha) {
     return blocked("SMOKE_RECEIPT_MISMATCH", "Smoke must have observed this exact Pages publication.");
   }
   if (!servingAttemptMatches(serving, mainSha, deployRun.id, deployRun.run_attempt)) {

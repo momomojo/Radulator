@@ -7,6 +7,7 @@ import {
   DEPLOY_WORKFLOW_PATH,
   deploymentSourceRef,
   isTrustedDeploymentRun,
+  isRollbackDeploymentRun,
   ROLLBACK_DEPLOY_EVENT,
   ROLLBACK_REQUEST_EVENT,
 } from "./deployment-run-identity.mjs";
@@ -42,6 +43,32 @@ export function deploymentAuthorizationSucceeded(jobs) {
     step.name === "Authorize immutable deployment source" && step.conclusion === "success");
 }
 
+export function verifiedJob(jobs, name, verify) {
+  const matches = jobs.filter(job => job.name === name);
+  return matches.length === 1 && matches[0].status === "completed" &&
+    matches[0].conclusion === "success" && verify(matches);
+}
+
+export function smokeReceiptRef(jobs, run) {
+  const receipts = jobs.filter(job => job.name === "deploy").flatMap(job => job.steps || [])
+    .filter(step => step.name?.startsWith("Record production smoke "));
+  if (receipts.length !== 1 || receipts[0].conclusion !== "success") return null;
+  const match = /^Record production smoke ([0-9a-f]{40})\/(\d+)\/(\d+)$/.exec(receipts[0].name);
+  return match && match[2] === String(run.id) && match[3] === String(run.run_attempt) ? match[1] : null;
+}
+
+function publicationRef(run, jobs) {
+  if (!isRollbackDeploymentRun(run)) return deploymentSourceRef(run);
+  // A rollback runs on main but publishes a different tree. Only its
+  // authorized, smoke-tested receipt can establish the restored SHA.
+  const ref = smokeReceiptRef(jobs, run);
+  if (!ref || run.display_title !== `Deploy ${ROLLBACK_DEPLOY_EVENT}:${ref}` ||
+      jobs.some(job => job.run_id !== run.id || job.run_attempt !== run.run_attempt || job.head_sha !== run.head_sha) ||
+      !verifiedJob(jobs, "authorize", deploymentAuthorizationSucceeded) ||
+      !verifiedJob(jobs, "deploy", liveSmokePassed)) return null;
+  return ref;
+}
+
 function publishedAt(jobs) {
   const pages = jobs.flatMap(job => job.steps || []).filter(step =>
     step.name === "Deploy to GitHub Pages" && step.conclusion === "success");
@@ -62,7 +89,7 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
   let selected = null;
   let latest = -Infinity;
   const history = runs.filter(run => run.id !== failed.id && isTrustedDeploymentRun(run, workflowId) &&
-    (run.head_branch === "main" || deploymentSourceRef(run)));
+    (run.head_branch === "main" || deploymentSourceRef(run) || isRollbackDeploymentRun(run)));
   if (history.some(run => !Number.isFinite(Date.parse(run.updated_at)))) return null;
   history.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
   for (const run of history) {
@@ -77,14 +104,18 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
       if (at >= failedAt) return { superseded: true };
       if (at === latest) return null;
       if (at < latest) break;
-      if (run.head_sha === failed.head_sha || !deploymentSourceRef(run) || !liveSmokePassed(jobs)) continue;
+      if (!liveSmokePassed(jobs)) continue;
       const source = attempt === run.run_attempt ? run : await api.getRun(run.id, attempt);
       if (!isTrustedDeploymentRun(source, workflowId) || source.id !== run.id ||
-          source.run_attempt !== attempt || deploymentSourceRef(source) !== run.head_sha) return null;
+          source.run_attempt !== attempt || source.head_sha !== run.head_sha || source.event !== run.event ||
+          source.head_branch !== run.head_branch || source.display_title !== run.display_title) return null;
       if (source.status !== "completed" || source.conclusion !== "success") continue;
+      const ref = publicationRef(source, jobs);
+      if (!ref) return null;
+      if (ref === failed.head_sha) continue;
       latest = at;
       selected = {
-        ref: source.head_sha, sourceRunId: source.id, sourceAttempt: attempt,
+        ref, sourceRunId: source.id, sourceAttempt: attempt,
         failedRunId: failed.id, failedAttempt: failed.run_attempt, failedSha: failed.head_sha,
       };
       break;

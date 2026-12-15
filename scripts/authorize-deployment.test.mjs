@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 
+import { handleRollbackRequest } from "./select-rollback-deployment.mjs";
 import { authorizeDeployment, verifyBuiltArtifact } from "./authorize-deployment.mjs";
 
 const MAIN_SHA = "a".repeat(40);
@@ -174,6 +175,51 @@ assert.equal((await authorizeDeployment({
   };
   retry.updated_at = "2026-08-23T21:03:00Z";
   assert.equal((await authorize()).reasonCode, "ROLLBACK_SUPERSEDED", "a queued retry cannot hide a newer Pages write");
+}
+
+{
+  // X passed and then failed a rerun. A verified rollback deployed B
+  // under X's workflow head. If Y fails, recover B rather than X.
+  const x = "d".repeat(40);
+  const [old] = await api().listDeployRuns();
+  const initial = { ...old, head_sha: x, id: 700, run_attempt: 2, conclusion: "failure" };
+  const restored = { ...old, event: "repository_dispatch", head_sha: x,
+    updated_at: "2026-08-23T20:45:00Z", display_title: `Deploy radulator-verified-rollback-deploy:${ROLLBACK_SHA}` };
+  const deploy = { name: "deploy", status: "completed", conclusion: "success", steps: [
+    { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: "2026-08-23T20:40:00Z" },
+    { name: "Verify deployed site", conclusion: "success" },
+    { name: `Record production smoke ${ROLLBACK_SHA}/850/1`, conclusion: "success" },
+  ] };
+  const proof = [deploy, { name: "authorize", status: "completed", conclusion: "success",
+    steps: [{ name: "Authorize immutable deployment source", conclusion: "success" }] }]
+    .map(job => Object.assign(job, { head_sha: x, run_id: 850, run_attempt: 1 }));
+  const client = api({
+    async listDeployRuns() { return [initial, restored]; },
+    async getRun(id, attempt) {
+      if (id === 700) return { ...initial, run_attempt: attempt, conclusion: "success" };
+      return api().getRun();
+    },
+    async getRunJobs(id, attempt) {
+      if (id === 850) return proof;
+      if (id === 700 && attempt === 2) return api().getRunJobs(900).then(jobs => {
+        jobs[0].steps[0].completed_at = "2026-08-23T20:04:00Z";
+        return jobs;
+      });
+      return api().getRunJobs(id);
+    },
+  });
+  const selected = await handleRollbackRequest({ api: client, failedRunId: 900 });
+  assert.equal(selected.ref, ROLLBACK_SHA);
+  assert.equal(selected.sourceRunId, 850);
+  const authorize = () => authorizeDeployment({ eventName: "repository_dispatch", event: rollbackEvent, api: client });
+  assert.equal((await authorize()).ok, true);
+  const receipt = deploy.steps.pop();
+  for (const name of [`Record production smoke ${x}/850/1`, `Record production smoke ${ROLLBACK_SHA}/850/2`]) {
+    deploy.steps.push({ ...receipt, name });
+    assert.equal((await authorize()).ok, false);
+    deploy.steps.pop();
+  }
+  assert.equal((await authorize()).ok, false);
 }
 
 {
