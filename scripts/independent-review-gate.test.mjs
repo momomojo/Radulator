@@ -1254,6 +1254,9 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
 }
 
 {
+  const parked = evaluateGate(promotionFixture({ labels: ["promotion"] }));
+  assert.equal(parked.reasonCode, "READY_LABEL_MISSING");
+  assert.equal(parked.eligible, false, "a promotion label cannot request review or release");
   const state = promotionFixture();
   const result = evaluateGate(state);
   assert.equal(result.reasonCode, "PASS");

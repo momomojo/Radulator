@@ -6,9 +6,9 @@ For a nonempty promotion, Git computes the merge tree without checking out appli
 
 ## Normal handoff
 
-The promoter opens the PR with only the promotion label. Duplicate run or check-suite IDs stop readiness. The promoter and gate inspect runs newest first. Only a run clearly associated with another PR can be skipped. An uncertain association stops the handoff. Once the current smoke job passes, the promoter records the PR, commit and attempt before applying readiness. On restart it checks an unfinished request against the same evidence and both protected refs. A local record cannot establish who added a shared label. If the evidence changes, the promoter reports the handoff as unconfirmed and leaves the label untouched.
+The promoter opens the PR with only the `promotion` label. It never adds, restores or removes `ready-for-gate`. A GitHub label event can trigger a review before a second API read returns. The promoter cannot confirm that write in time to make it safe. A restart, an old receipt or a successful smoke check must never restore withdrawn readiness.
 
-Any withdrawal, hold or ambiguous label history stops automatic readiness. An operator can review the PR and decide whether to request review again. A label alone cannot authorize a merge. The signed gate still requires the full production suite and a fresh review of the batch. Jev is advisory.
+For now the supervised release operator requests review once. Verify the current protected main and develop commits, the promotion’s two parents and computed tree, the PR head and the latest successful CI attempt including source audits. Stop on duplicate or unbound runs, a hold, a previous withdrawal or incomplete evidence. Resolve ambiguity explicitly before applying `ready-for-gate`. The gate independently verifies full CI and fresh signed approvals for the batch. Jev remains advisory.
 
 The gate sets the required status to pending, publishes a completed check and verifies the linked status. A missing receipt allows two short read retries. Conflicting evidence stops the operation. A missed event can be replayed through the same gate. Replaying a rejection or a disputed check cannot approve it.
 

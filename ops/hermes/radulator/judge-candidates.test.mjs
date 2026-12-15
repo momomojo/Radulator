@@ -928,6 +928,13 @@ function promotionState(number, { chain = verifiedChain, labels = ["ready-for-ga
   return state;
 }
 
+// The PR listing still says ready, but the newer read records a withdrawal or hold.
+for (const role of ["primary", "verification"]) {
+  for (const labels of [["promotion"], ["ready-for-gate", "hold"]]) {
+    assert.deepEqual(await collectMany(role, [promotionState(303, { labels })]), []);
+  }
+}
+
 function developState(number, baseSha = BASE) {
   const state = stateFixture();
   state.pr = { ...state.pr, number, baseSha };

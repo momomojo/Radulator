@@ -7,9 +7,9 @@ trusted controller merges it. The controller then explicitly dispatches the
 deployment workflow. Feature work never touches main directly (AGENTS.md
 branch model).
 
-Ripeness rule: develop ahead of main by >=1 commit. Approved work enters the
-protected production gate immediately instead of waiting in a passive batch
-window. Production promotions use a temporary release branch whose merge
+Ripeness rule: develop ahead of main by >=1 commit. Open the PR immediately.
+The supervised operator handles readiness after CI.
+Production promotions use a temporary release branch whose merge
 commit has the current main and exact develop heads as parents. When develop
 advances, an obsolete open promotion is superseded only after the replacement
 promotion has been created and authoritatively read back. This keeps
@@ -26,13 +26,11 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROFILE_DIR = os.path.dirname(SCRIPT_DIR)
 REPO = "momomojo/Radulator"
-REPO_ID = 1027532341
 # Keep unattended cron work outside macOS's TCC-protected Documents tree.
 # The scheduler's process-attribution chain can lose Documents access even
 # while an interactive shell still has it. Allow an explicit override for
@@ -44,21 +42,8 @@ CLONE = os.environ.get(
 BATCH_MIN = 1
 MAX_AGE_DAYS = 0
 PROMO_LABEL = "promotion"
-GATE_LABEL = "ready-for-gate"
 RELEASE_BRANCH_PREFIX = "release/promote"
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
-READINESS_INTENT_PATH = os.environ.get(
-    "RADULATOR_RELEASE_PROMOTER_READINESS_INTENT",
-    os.path.join(PROFILE_DIR, "release-promoter-readiness.json"),
-)
-E2E_WORKFLOW_ID = 227376261
-E2E_WORKFLOW_PATH = ".github/workflows/e2e-tests.yml"
-CI_APP_ID = 15368
-SMOKE_JOB = "Smoke Tests"
-HOLD_LABELS = frozenset({
-    "hold", "do-not-merge", "gate-hold", "needs-fix", "changes-requested",
-    "security-hold", "cancelled", "canceled", "blocked", "rejected", "withdrawn",
-})
 
 
 def log(msg):
@@ -227,7 +212,7 @@ def close_superseded_promotions(promotions, desired_branch, replacement):
         message = (
             f"Superseded by {replacement_url} because develop advanced. "
             "The replacement binds the current exact main/develop heads and "
-            "continues through the protected production gate automatically."
+            "requires a separate readiness request after CI."
         )
         result = run(["gh", "pr", "close", str(number), "--repo", REPO,
                       "--comment", message], check=False)
@@ -245,239 +230,6 @@ def exact_promotion_attempt_exists(branch):
                     "--head", branch, "--state", "all",
                     "--json", "number,state"]).stdout
     return bool(json.loads(attempts))
-
-
-def latest_promotion_run(rows, number, branch, head, main_sha):
-    def exact(row, pr):
-        return (
-            all(row.get(key) == value for key, value in {
-                "workflow_id": E2E_WORKFLOW_ID, "path": E2E_WORKFLOW_PATH,
-                "name": "E2E Tests", "event": "pull_request", "head_sha": head,
-                "head_branch": branch,
-            }.items())
-            and (row.get("repository") or {}).get("id") == REPO_ID
-            and (row.get("head_repository") or {}).get("id") == REPO_ID
-            and pr["head"].get("ref") == branch
-            and (pr["head"].get("repo") or {}).get("id") == REPO_ID
-            and pr["base"].get("ref") == "main"
-            and pr["base"].get("sha") == main_sha
-            and (pr["base"].get("repo") or {}).get("id") == REPO_ID
-        )
-
-    # The runs endpoint returns one current attempt per run. Check the
-    # entire inventory before filtering so a conflicting twin cannot hide.
-    if not isinstance(rows, list) or any(
-        not isinstance(row, dict) or type(row.get(key)) is not int or row[key] <= 0
-        for row in rows for key in ("id", "run_attempt", "check_suite_id")
-    ):
-        return None
-    if any(len({row[key] for row in rows}) != len(rows) for key in ("id", "check_suite_id")):
-        return None
-    for row in sorted(rows, key=lambda item: item["id"], reverse=True):
-        links = row.get("pull_requests")
-        if not isinstance(links, list) or not links or any(
-            not isinstance(pr, dict) or type(pr.get("number")) is not int or pr["number"] <= 0
-            or not isinstance(pr.get("head"), dict) or pr["head"].get("sha") != head
-            or not isinstance(pr.get("base"), dict) or not pr["base"].get("ref")
-            or not re.fullmatch(r"[a-f0-9]{40}", str(pr["base"].get("sha", "")))
-            for pr in links
-        ):
-            return None
-        matches = [pr for pr in links if pr["number"] == number]
-        if not matches:
-            continue  # Explicitly attributed to another PR.
-        return row if len(matches) == 1 and exact(row, matches[0]) else None
-    return None
-
-
-def complete_rows(path, key):
-    response = _json_command(["gh", "api", path])
-    rows = response.get(key)
-    if not isinstance(rows, list) or type(response.get("total_count")) is not int or response["total_count"] != len(rows):
-        raise RuntimeError(f"incomplete GitHub {key} readback for promotion")
-    return rows
-
-
-def _labels(pr):
-    return {
-        str(label.get("name", "")).lower()
-        for label in pr.get("labels", [])
-        if isinstance(label, dict)
-    }
-
-
-def _promotion_pr_matches(pr, number, branch, main_sha, head):
-    tip, base = pr.get("head", {}), pr.get("base", {})
-    return all((
-        pr.get("number") == number, pr.get("state") == "open", pr.get("draft") is False,
-        PROMO_LABEL in _labels(pr), tip.get("sha") == head, tip.get("ref") == branch,
-        (tip.get("repo") or {}).get("full_name") == REPO, base.get("ref") == "main",
-        base.get("sha") == main_sha, (base.get("repo") or {}).get("full_name") == REPO,
-        (tip.get("repo") or {}).get("id") == REPO_ID,
-        (base.get("repo") or {}).get("id") == REPO_ID,
-        not _labels(pr).intersection(HOLD_LABELS),
-    ))
-
-
-def _prior_release_stop(root, number, *, ready=False):
-    events = _json_command(["gh", "api", f"{root}/issues/{number}/timeline?per_page=100"])
-    if not isinstance(events, list) or len(events) >= 100:
-        raise RuntimeError("incomplete promotion timeline, inspect before requesting review")
-    for event in events:
-        if not isinstance(event, dict) or not isinstance(event.get("event"), str):
-            return True
-        if event["event"] not in ("labeled", "unlabeled"):
-            continue
-        label = event.get("label")
-        name = label.get("name") if isinstance(label, dict) else None
-        if not isinstance(name, str) or not name.strip():
-            return True
-        name = name.strip().lower()
-        if name in HOLD_LABELS or (name == GATE_LABEL and (not ready or event["event"] == "unlabeled")):
-            return True
-    return False
-
-
-def _readiness_intent(number, head, attempt):
-    return {"repo": REPO, "number": number, "head": head, "label": GATE_LABEL, "attempt": list(attempt)}
-
-
-def _read_intent():
-    try:
-        with open(READINESS_INTENT_PATH, encoding="utf-8") as handle:
-            value = json.load(handle)
-    except FileNotFoundError:
-        return None
-    if not isinstance(value, dict) or type(value.get("number")) is not int or value["number"] < 1:
-        raise RuntimeError("invalid promotion intent, inspect before requesting review")
-    return value
-
-
-def _save_receipt(path, record):
-    directory = os.path.dirname(path) or "."
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as handle:
-        try:
-            json.dump(record, handle, sort_keys=True)
-            handle.flush()
-            os.fsync(handle.fileno())
-            os.replace(handle.name, path)
-        finally:
-            if os.path.exists(handle.name):
-                os.unlink(handle.name)
-
-
-def _clear_intent():
-    try:
-        os.unlink(READINESS_INTENT_PATH)
-    except FileNotFoundError:
-        pass
-
-
-def _smoke_evidence(root, number, branch, main_sha, head):
-    runs_path = (
-        f"{root}/actions/workflows/{E2E_WORKFLOW_ID}/runs"
-        f"?event=pull_request&head_sha={head}&per_page=100"
-    )
-    latest = latest_promotion_run(complete_rows(runs_path, "workflow_runs"), number, branch, head, main_sha)
-    if not latest or (latest.get("status"), latest.get("conclusion")) not in {
-        ("in_progress", None), ("completed", "success"),
-    }:
-        return None
-    jobs = complete_rows(
-        f"{root}/actions/runs/{latest['id']}/attempts/{latest['run_attempt']}/jobs?per_page=100",
-        "jobs",
-    )
-    checks = complete_rows(f"{root}/check-suites/{latest['check_suite_id']}/check-runs?per_page=100", "check_runs")
-    found_jobs = [job for job in jobs if job.get("name") == SMOKE_JOB]
-    found_checks = [check for check in checks if check.get("name") == SMOKE_JOB]
-    if len(found_jobs) != 1 or len(found_checks) != 1:
-        return None
-    job, check = found_jobs[0], found_checks[0]
-    check_id = check.get("id")
-    if type(check_id) is not int or check_id <= 0 or type(job.get("id")) is not int or job["id"] != check_id:
-        return None
-    if not (
-        job.get("run_id") == latest["id"] and job.get("run_attempt") == latest["run_attempt"]
-        and job.get("workflow_name") == "E2E Tests"
-        and job.get("check_run_url") == f"https://api.github.com/repos/{REPO}/check-runs/{check_id}"
-        and check.get("app", {}).get("id") == CI_APP_ID
-        and check.get("app", {}).get("slug") == "github-actions"
-        and check.get("check_suite", {}).get("id") == latest["check_suite_id"]
-        and all(item.get("head_sha") == head and item.get("status") == "completed"
-                and item.get("conclusion") == "success" for item in (job, check))
-    ):
-        return None
-    return (
-        latest["id"], latest["run_attempt"], latest["check_suite_id"],
-        latest["head_sha"], latest["workflow_id"], check_id,
-    )
-
-
-def ensure_promotion_ready(number, branch, main_sha, develop_sha, tree):
-    root = f"repos/{REPO}"
-    pr_path = f"{root}/pulls/{number}"
-    received = _json_command(["gh", "api", pr_path])
-    head = received.get("head", {}).get("sha", "")
-    if (
-        not isinstance(head, str)
-        or not SHA_PATTERN.fullmatch(head)
-        or not _promotion_pr_matches(received, number, branch, main_sha, head)
-    ):
-        return False
-    recovering = GATE_LABEL in _labels(received)
-    intent = _read_intent()
-    # An interrupted request may have succeeded and then been withdrawn.
-    # Only resume confirmation. Never repeat an uncertain label write.
-    if not recovering and intent and intent.get("number") == number:
-        return False
-    if recovering:
-        if not isinstance(intent, dict) or not isinstance(intent.get("attempt"), list):
-            return False
-        before_attempt = tuple(intent["attempt"])
-        if len(before_attempt) != 6 or before_attempt[3:5] != (head, E2E_WORKFLOW_ID):
-            return False
-        if intent != _readiness_intent(number, head, before_attempt):
-            return False
-    if _prior_release_stop(root, number, ready=recovering):
-        return False
-
-    candidate = _json_command(["gh", "api", f"{root}/git/commits/{head}"])
-    if not all((candidate.get("sha") == head, candidate.get("tree", {}).get("sha") == tree,
-                [parent.get("sha") for parent in candidate.get("parents", [])] == [main_sha, develop_sha],
-                isinstance(tree, str) and SHA_PATTERN.fullmatch(tree))):
-        return False
-
-    def readiness(expected_label):
-        attempt = _smoke_evidence(root, number, branch, main_sha, head)
-        if not attempt:
-            return None
-        for name, sha in (("main", main_sha), ("develop", develop_sha)):
-            ref = _json_command(["gh", "api", f"{root}/git/ref/heads/{name}"])
-            target = ref.get("object", {})
-            if ref.get("ref") != f"refs/heads/{name}" or target.get("type") != "commit" or target.get("sha") != sha:
-                return None
-        pr = _json_command(["gh", "api", pr_path])
-        if (GATE_LABEL in _labels(pr)) != expected_label:
-            return None
-        if (not _promotion_pr_matches(pr, number, branch, main_sha, head)
-                or _prior_release_stop(root, number, ready=expected_label)):
-            return None
-        return attempt
-
-    if not recovering:
-        before_attempt = readiness(False)
-        if not before_attempt:
-            return False
-        _save_receipt(READINESS_INTENT_PATH, _readiness_intent(number, head, before_attempt))
-        run(["gh", "pr", "edit", str(number), "--repo", REPO, "--add-label", GATE_LABEL])
-
-    # The same GitHub identity can act on behalf of an operator. A local
-    # intent can resume verification, but cannot prove who owns a label.
-    if readiness(True) != before_attempt:
-        log(f"promotion #{number} readiness unconfirmed, leaving shared labels untouched")
-        return False
-    _clear_intent()
-    return True
 
 
 def ensure_promotion_branch(main_sha, develop_sha, tree):
@@ -531,10 +283,6 @@ def main():
         None,
     )
     if current:
-        if ensure_promotion_ready(
-            current["number"], release_branch, main_sha, develop_sha, tree
-        ):
-            log(f"promotion #{current['number']} is ready for signed review")
         close_superseded_promotions(promotions, release_branch, current)
         return
 
@@ -549,7 +297,8 @@ def main():
     body = (
         f"Automated release-train promotion: {len(commits)} change(s), "
         f"oldest {age_days:.1f} days.\n\n## Batch\n{listing}\n\n"
-        "Full Test Suite runs automatically (PR targets main). Gate: review "
+        "Full CI runs automatically. After confirming the current branch pair, "
+        "head, CI attempt and absence of holds, request signed review separately. Review "
         "this as a RELEASE — batch-level regression classes, coherence, and "
         "anything in the batch that individually passed develop CI but "
         "interacts badly together.\n\n"

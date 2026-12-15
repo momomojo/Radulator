@@ -13,6 +13,7 @@ import {
   githubRequest,
   loadGateState,
   paged,
+  reviewBlocker,
   validateCiPolicy,
 } from "../../../scripts/independent-review-gate.mjs";
 import {
@@ -514,7 +515,8 @@ export async function collectCandidates({
     const labels = new Set((pr.labels || []).map((label) => `${label.name || label}`.toLowerCase()));
     if (!labels.has("ready-for-gate")) continue;
     const state = await api.loadGateState(pr.number);
-    if (!state.ci?.ok || !completeFileList(state.pr, state.files)) continue;
+    // The list is only a hint. A hold or withdrawal can arrive before this read.
+    if (!state.ci?.ok || reviewBlocker(state) || state.pr.number !== pr.number) continue;
     const sourceFiles = state.files;
     assertUniqueChangedFiles(sourceFiles, `PR #${state.pr.number} changed-file`);
     const hydration = sourceFiles.map((file) => needsHydration(file));

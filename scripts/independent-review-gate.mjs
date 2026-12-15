@@ -530,7 +530,7 @@ export function evaluateGate(state, {
   return isPromotionPr(state?.pr) ? withPromotionChain(result, state.promotionChain, promotionChainEnforcement) : result;
 }
 
-function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain }, promotionChainEnforcement, promotionBatchReview) {
+export function reviewBlocker({ pr, files }) {
   if (!pr || !positiveInteger(pr.repositoryId) || !positiveInteger(pr.number) || !sha(pr.headSha) || !sha(pr.baseSha)) {
     return failure(pr?.headSha || "", pr?.baseSha || "", "Malformed PR/repository identity or head/base SHA; refusing PASS.", "MALFORMED_PR");
   }
@@ -554,6 +554,12 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
   }
 
   if (!labels.has("ready-for-gate")) return waiting(pr.headSha, pr.baseSha, "ready-for-gate is absent.", "READY_LABEL_MISSING");
+  return null;
+}
+
+function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain }, promotionChainEnforcement, promotionBatchReview) {
+  const blocker = reviewBlocker({ pr, files });
+  if (blocker) return blocker;
 
   const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci });
   if (!ciPolicy.ok) {
@@ -563,7 +569,7 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
   const risk = ciPolicy.risk;
   if (
     promotionChainEnforced(promotionChainEnforcement) && isPromotionPr(pr) &&
-    promotionChain?.ok !== true && !labels.has(LABEL_FULL_REVIEW)
+    promotionChain?.ok !== true && !pr.labels.some(label => `${label}`.toLowerCase() === LABEL_FULL_REVIEW)
   ) {
     return failure(
       pr.headSha,
