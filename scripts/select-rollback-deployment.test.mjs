@@ -221,10 +221,11 @@ assert.equal(await select(failedRun({ path: ".github/workflows/other.yml" }), [
     updated_at: "2026-08-23T22:00:00Z", run_attempt: 3, conclusion: "failure",
   });
   const runs = [earlier, successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z")];
+  let retry = [{ name: "build", status: "completed", conclusion: "failure" }];
   const choose = (at, override = {}) => rollback.selectLastGoodDeployment(failedRun(), runs, {
     getRunJobs(id, attempt) {
       if (id === 900) return smokeFailureJobs;
-      if (id === 800) return attempt === 2 ? pagesJobs(at) : [{ steps: [] }];
+      if (id === 800) return attempt === 2 ? pagesJobs(at) : retry;
       return pagesJobs("2026-08-23T20:00:00Z");
     },
     getRun(id, attempt) {
@@ -244,10 +245,35 @@ assert.equal(await select(failedRun({ path: ".github/workflows/other.yml" }), [
     assert.equal(await choose(recent, mismatch), null);
   }
   assert.equal((await choose(recent, { conclusion: "failure" })).sourceRunId, 850);
+  for (const incomplete of [[], [{ steps: [] }], [{ name: "deploy", status: "completed", conclusion: "failure", steps: [] }]]) {
+    retry = incomplete;
+    assert.equal(await choose(recent), null, "incomplete later attempt cannot prove no write");
+  }
+  retry = [{ name: "deploy", status: "completed", conclusion: "skipped" }];
   for (const status of ["queued", "in_progress", "waiting"]) {
     Object.assign(earlier, { status, conclusion: null });
     assert.equal((await choose(recent)).sourceAttempt, 2);
     assert.deepEqual(await choose("2026-08-23T21:02:00Z"), { superseded: true });
+  }
+}
+
+{
+  // Real history includes an August deployment updated in December after
+  // its step details expired. Its completed job bounds any possible write.
+  const archived = successRun(700, OLD_SHA, "2026-08-01T12:00:00Z", { updated_at: "2026-08-23T22:00:00Z" });
+  const recent = successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z");
+  const job = { name: "deploy", status: "completed", conclusion: "success", steps: [],
+    run_id: archived.id, run_attempt: 1, head_sha: OLD_SHA, completed_at: "2026-08-01T12:01:00Z" };
+  const choose = override => rollback.selectLastGoodDeployment(failedRun(), [archived, recent], {
+    getRunJobs(id) {
+      if (id === 900) return smokeFailureJobs;
+      return id === archived.id ? [{ ...job, ...override }] : pagesJobs(recent.updated_at);
+    },
+  }, DEPLOY_WORKFLOW_ID);
+  assert.equal((await choose({})).sourceRunId, recent.id);
+  for (const change of [{ completed_at: recent.updated_at }, { completed_at: archived.updated_at },
+    { completed_at: null }, { conclusion: "failure" }, { run_id: 701 }, { run_attempt: 2 }, { head_sha: FAILED_SHA }]) {
+    assert.equal(await choose(change), null);
   }
 }
 

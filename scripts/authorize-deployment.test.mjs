@@ -278,7 +278,7 @@ assert.equal((await authorizeDeployment({
         return [...await api().listDeployRuns(), newerPreDeployFailure];
       },
       async getRunJobs(id) {
-        if (id === 901) return [{ steps: [{ name: "Build", conclusion: "failure" }] }];
+        if (id === 901) return [{ name: "build", status: "completed", conclusion: "failure" }];
         return api().getRunJobs(id);
       },
     }),
@@ -293,7 +293,7 @@ assert.equal((await authorizeDeployment({
     const failed = await api().getRun();
     const fullHistory = await api().listDeployRuns();
     const later = { ...failed, id, run_attempt: id === failed.id ? 2 : 1, updated_at: "2026-08-23T22:00:00Z" };
-    let steps = [{ name: "Build", conclusion: "failure" }];
+    let jobs = [{ name: "build", status: "completed", conclusion: "failure" }];
     const client = api({
       async getRun(runId, attempt) {
         if (runId === failed.id && attempt === 1) return failed;
@@ -301,7 +301,7 @@ assert.equal((await authorizeDeployment({
       },
       async listDeployRuns() { return [later, ...fullHistory.filter(run => run.id !== id)]; },
       async getRunJobs(runId, attempt) {
-        if (runId === id && attempt === later.run_attempt) return [{ steps }];
+        if (runId === id && attempt === later.run_attempt) return jobs;
         return api().getRunJobs(runId);
       },
     });
@@ -309,16 +309,27 @@ assert.equal((await authorizeDeployment({
     const authorize = () => authorizeDeployment({ eventName: "repository_dispatch", event: rollbackEvent, api: client });
     assert.equal((await select()).failedAttempt, 1);
     assert.equal((await authorize()).ok, true);
-    steps = [{ name: "Deploy to GitHub Pages", conclusion: "skipped" }];
+    const deploy = { name: "deploy", status: "completed", conclusion: "failure", steps: [] };
+    for (const missing of [[], [deploy], [{ ...deploy, steps: undefined }]]) {
+      jobs = missing;
+      await assert.rejects(select, /No prior successful/);
+      assert.equal((await authorize()).reasonCode, "ROLLBACK_SELECTION_MISMATCH");
+    }
+    jobs = [deploy];
+    deploy.steps = [{ name: "Deploy to GitHub Pages", conclusion: "skipped" }];
     assert.equal((await authorize()).ok, true);
-    steps = [{ name: "Deploy to GitHub Pages", status: "queued", conclusion: null, started_at: null }];
+    deploy.steps = [{ name: "Deploy to GitHub Pages", status: "queued", conclusion: null, started_at: null }];
     assert.equal((await authorize()).ok, false);
     if (id !== failed.id) {
+      Object.assign(later, { status: "in_progress", conclusion: null });
       Object.assign(client, { currentRunId: id, currentAttempt: later.run_attempt });
       assert.equal((await authorize()).ok, true, "our own queued Pages step is still ahead of this check");
+      jobs = [{ name: "authorize", status: "in_progress" }, { name: "deploy", status: "queued" }];
+      assert.equal((await authorize()).ok, true, "initial authorization precedes our queued deploy job");
+      jobs = [deploy];
     }
     for (const conclusion of ["failure", "cancelled", "timed_out", null, "success"]) {
-      steps = [{ name: "Deploy to GitHub Pages", conclusion, completed_at: "2026-08-23T21:01:00Z" }];
+      deploy.steps = [{ name: "Deploy to GitHub Pages", conclusion, completed_at: "2026-08-23T21:01:00Z" }];
       await assert.rejects(select, /No prior successful/);
       assert.equal((await authorize()).ok, false, `run ${id}, Pages outcome ${conclusion}`);
     }

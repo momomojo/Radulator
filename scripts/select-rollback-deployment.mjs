@@ -69,36 +69,31 @@ function publicationRef(run, jobs) {
   return ref;
 }
 
-// A failed or interrupted Pages step may have submitted a deployment.
-// Only an absent, skipped or not-yet-started step establishes no write.
-function attemptedPagesStep(jobs, current = false) {
+// All three readers share this contract. A timestamp proves a write, null
+// proves no write, and NaN means we cannot safely choose a publication.
+function publishedAt(jobs, run, attempt, current = false) {
   const pages = jobs.flatMap(job => job.steps || []).filter(step => step.name === "Deploy to GitHub Pages");
-  if (!pages.length) return null;
-  if (pages.length !== 1) throw new Error("Ambiguous Pages steps.");
-  const [step] = pages;
-  if (step.conclusion === "skipped" ||
-      (current && !step.started_at && !step.conclusion && ["queued", "pending"].includes(step.status))) return null;
-  return step;
-}
-
-export function publishedAt(jobs, current = false) {
-  const step = attemptedPagesStep(jobs, current);
-  if (!step) return null;
-  return step.conclusion === "success" ? Date.parse(step.completed_at) : NaN;
-}
-
-// An empty response or incomplete deploy log cannot prove a no-write retry.
-function confirmedNoWrite(jobs, attempt) {
+  const active = attempt === run.run_attempt && run.status !== "completed";
+  if (pages.length > 1) return NaN;
+  if (pages.length) {
+    const [step] = pages;
+    if (step.conclusion === "skipped") return null;
+    // The rollback authorizer itself runs before this step under the Pages lock.
+    if (active && current && !step.started_at && !step.conclusion &&
+        ["queued", "pending"].includes(step.status)) return null;
+    return step.conclusion === "success" ? Date.parse(step.completed_at) : NaN;
+  }
   const deploy = jobs.filter(job => job.name === "deploy");
   if (deploy.length) {
-    return deploy.length === 1 && (deploy[0].conclusion === "skipped" || deploy[0].steps?.some(step =>
-      step.name === "Deploy to GitHub Pages" && step.conclusion === "skipped"));
+    if (deploy.length !== 1) return NaN;
+    if (active && current && deploy[0].status === "queued") return null;
+    return deploy[0].conclusion === "skipped" ? null : NaN;
   }
-  if (attempt > 1 && jobs.length === 1 && jobs[0].name === "request-rollback") {
-    return jobs[0].status === "completed";
-  }
+  if (active && (current || ["queued", "pending", "waiting", "requested"].includes(run.status))) return null;
+  if (attempt > 1 && jobs.length === 1 && jobs[0].name === "request-rollback" &&
+      jobs[0].status === "completed") return null;
   return jobs.some(job => ["authorize", "build"].includes(job.name) &&
-    ["failure", "cancelled", "timed_out"].includes(job.conclusion));
+    ["failure", "cancelled", "timed_out"].includes(job.conclusion)) ? null : NaN;
 }
 
 // Admission and reconciliation must agree on the last actual Pages write.
@@ -114,12 +109,9 @@ export async function readPublicationHistory(runs, api) {
       const jobs = await api.getRunJobs(run.id, attempt);
       if (jobs.some(job => job.run_id !== run.id || job.run_attempt !== attempt || job.head_sha !== run.head_sha)) return null;
       authorized ||= deploymentAuthorizationSucceeded(jobs);
-      const at = publishedAt(jobs);
-      if (at === null) {
-        if (attempt === run.run_attempt && run.status !== "completed") continue;
-        if (!confirmedNoWrite(jobs, attempt)) return null;
-        continue;
-      }
+      if (!jobs.length && attempt === run.run_attempt && run.status !== "completed") continue;
+      const at = publishedAt(jobs, run, attempt);
+      if (at === null) continue;
       if (!Number.isFinite(at)) return null;
       if (!latest || at > latest.at) {
         latest = { run, attempt, at, jobs };
@@ -148,10 +140,11 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
       failed.status !== "completed" || failed.conclusion !== "failure") return null;
   const failedJobs = await api.getRunJobs(failed.id, failed.run_attempt);
   if (!liveSmokeFailed(failedJobs)) return null;
-  const failedAt = publishedAt(failedJobs);
+  const failedAt = publishedAt(failedJobs, failed, failed.run_attempt);
   if (!Number.isFinite(failedAt)) return null;
   let selected = null;
   let latest = -Infinity;
+  let unresolvedThrough = -Infinity;
   const history = runs.filter(run => (run.id !== failed.id || run.run_attempt > failed.run_attempt) &&
     isTrustedDeploymentRun(run, workflowId) &&
     (run.head_branch === "main" || deploymentSourceRef(run) || isRollbackDeploymentRun(run)));
@@ -166,9 +159,20 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
     for (let attempt = run.run_attempt; attempt > after; attempt--) {
       const jobs = await api.getRunJobs(run.id, attempt);
       const current = run.id === api.currentRunId && attempt === api.currentAttempt;
-      const at = publishedAt(jobs, current);
+      const at = publishedAt(jobs, run, attempt, current);
       if (at === null) continue;
-      if (!Number.isFinite(at)) return null;
+      if (!Number.isFinite(at)) {
+        // Archived successful jobs can outlive their step logs. Their end
+        // time is only an upper bound, never proof of a safe source or skip.
+        const deploy = jobs.filter(job => job.name === "deploy");
+        const [job] = deploy;
+        if (run.id === failed.id || deploy.length !== 1 || job.steps?.length ||
+            job.status !== "completed" || job.conclusion !== "success" ||
+            job.run_id !== run.id || job.run_attempt !== attempt || job.head_sha !== run.head_sha ||
+            !Number.isFinite(Date.parse(job.completed_at))) return null;
+        unresolvedThrough = Math.max(unresolvedThrough, Date.parse(job.completed_at));
+        break;
+      }
       if (run.id === failed.id || at >= failedAt) return { superseded: true };
       if (at === latest) return null;
       if (at < latest) break;
@@ -187,7 +191,7 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
       break;
     }
   }
-  return selected;
+  return latest > unresolvedThrough ? selected : null;
 }
 
 export function loadDeploymentRuns(token, repository, request = githubRequest) {
