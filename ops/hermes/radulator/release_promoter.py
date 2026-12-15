@@ -249,6 +249,8 @@ def exact_promotion_attempt_exists(branch):
 
 def latest_promotion_run(rows, number, branch, head, main_sha):
     def exact(row):
+        if not isinstance(row, dict) or not isinstance(row.get("pull_requests"), list):
+            return False
         return (
             all(row.get(key) == value for key, value in {
                 "workflow_id": E2E_WORKFLOW_ID, "path": E2E_WORKFLOW_PATH,
@@ -267,20 +269,22 @@ def latest_promotion_run(rows, number, branch, head, main_sha):
                 for pr in row.get("pull_requests", [])
             )
         )
-    exact_rows = [row for row in rows if exact(row)]
-    if any(
-        type(row.get(key)) is not int or row[key] <= 0
-        for row in exact_rows
-        for key in ("id", "run_attempt", "check_suite_id")
+    # The runs endpoint returns one current attempt per run. Check the
+    # entire inventory before filtering so a conflicting twin cannot hide.
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict) or type(row.get(key)) is not int or row[key] <= 0
+        for row in rows for key in ("id", "run_attempt", "check_suite_id")
     ):
         return None
-    return max(exact_rows, key=lambda row: (row["id"], row["run_attempt"]), default=None)
+    if any(len({row[key] for row in rows}) != len(rows) for key in ("id", "check_suite_id")):
+        return None
+    return max((row for row in rows if exact(row)), key=lambda row: row["id"], default=None)
 
 
 def complete_rows(path, key):
     response = _json_command(["gh", "api", path])
     rows = response.get(key)
-    if not isinstance(rows, list) or response.get("total_count") != len(rows):
+    if not isinstance(rows, list) or type(response.get("total_count")) is not int or response["total_count"] != len(rows):
         raise RuntimeError(f"incomplete GitHub {key} readback for promotion")
     return rows
 

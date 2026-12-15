@@ -326,7 +326,10 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         }
         return head, pr, candidate, run, jobs, checks, refs
 
-    def exercise_readiness(self, *, drift=False, changed_head=False, operator_hold=False):
+    def exercise_readiness(
+        self, *, drift=False, changed_head=False, operator_hold=False,
+        workflow_rows=None,
+    ):
         head, pr, candidate, workflow, jobs, checks, refs = self.readiness_fixture()
         ready = {**pr, "labels": [{"name": "promotion"}, {"name": "ready-for-gate"}]}
         if changed_head:
@@ -334,7 +337,10 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         if operator_hold:
             ready["labels"].append({"name": "gate-hold"})
         newer = {**workflow, "run_attempt": 3} if drift else workflow
-        runs = iter([[workflow], [newer]])
+        runs = iter([
+            [workflow] if workflow_rows is None else workflow_rows,
+            [newer],
+        ])
         calls = []
         def api(args):
             path = args[-1]
@@ -567,6 +573,32 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
                 "repos/" + promoter.REPO, self.replacement["number"],
                 self.desired_branch, self.main_sha, head,
             ))
+
+    def test_ambiguous_workflow_run_identity_never_adds_readiness_label(self):
+        _head, _pr, _candidate, workflow, _jobs, _checks, _refs = self.readiness_fixture()
+        conflicting = {**workflow, "conclusion": "failure"}
+        result, commands = self.exercise_readiness(
+            workflow_rows=[workflow, conflicting],
+        )
+        self.assertFalse(result)
+        self.assertEqual(commands, [])
+        self.assertFalse(Path(self.intent_path).exists())
+
+    def test_workflow_run_identity_rejects_overlap_incompatible_attempt_and_malformed_row(self):
+        head, _pr, _candidate, workflow, _jobs, _checks, _refs = self.readiness_fixture()
+        cases = (
+            [workflow, {**workflow}],
+            [workflow, {**workflow, "run_attempt": 3}],
+            [workflow, {**workflow, "id": 11}],
+            [workflow, {**workflow, "head_branch": "other", "check_suite_id": 21}],
+            [workflow, {**workflow, "id": True, "workflow_id": promoter.E2E_WORKFLOW_ID + 1}],
+        )
+        for rows in cases:
+            with self.subTest(rows=rows):
+                self.assertIsNone(promoter.latest_promotion_run(
+                    rows, self.replacement["number"], self.desired_branch,
+                    head, self.main_sha,
+                ))
 
     def test_prior_withdrawal_or_hold_event_blocks_republication(self):
         _head, pr, _candidate, _workflow, _jobs, _checks, _refs = self.readiness_fixture()
