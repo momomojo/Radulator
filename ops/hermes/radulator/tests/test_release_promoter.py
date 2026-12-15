@@ -23,7 +23,8 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             "release/promote-" + self.main_sha[:12] + "-" + self.develop_sha[:12]
         )
         self.stale = {
-            "number": 146, "isCrossRepository": False, "labels": [],
+            "number": 146, "isCrossRepository": False, "labels": [{"name": "promotion"}],
+            "baseRefName": "main", "state": "OPEN", "isDraft": False, "mergedAt": None,
             "url": "https://github.com/momomojo/Radulator/pull/146",
             "headRefName": "release/promote-aaaaaaaaaaaa-cccccccccccc",
             "headRefOid": "c" * 40,
@@ -154,7 +155,8 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             if args[:3] == ["gh", "pr", "close"]:
                 return completed(args)
             if args[:3] == ["gh", "pr", "view"]:
-                return completed(args, stdout=json.dumps(closed) + "\n")
+                viewed = closed if any(c[:3] == ["gh", "pr", "close"] for c in calls) else self.stale
+                return completed(args, stdout=json.dumps(viewed) + "\n")
             if args == ["gh", "api", "repos/momomojo/Radulator"]:
                 return completed(args, stdout=json.dumps(repository) + "\n")
             if args == [
@@ -184,6 +186,8 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
                 return completed(args, stdout=f"{int(time.time())} abc123 change\n")
             if args[:3] == ["gh", "pr", "create"]:
                 return completed(args, stdout=self.replacement["url"] + "\n")
+            if args[:3] == ["gh", "pr", "view"]:
+                return completed(args, stdout=json.dumps(self.stale))
             if args[:3] == ["gh", "pr", "close"]:
                 return completed(args)
             raise AssertionError(f"unexpected command: {args}")
@@ -210,6 +214,21 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         patched["open_promotion_for_branch"].assert_called_once_with(self.desired_branch)
         delete_mock.assert_called_once_with(self.stale, self.desired_branch)
 
+    def test_peer_can_change_during_replacement_creation(self):
+        for change in ({"labels": [{"name": "promotion"}, {"name": "hold"}]}, {"labels": []},
+                       {"headRefOid": "f" * 40}, {"baseRefName": "develop"}, {"state": "CLOSED"},
+                       {"isCrossRepository": True}, {"isDraft": True}):
+            with self.subTest(change=change), self.common_patches([]) as patched, mock.patch.object(
+                    promoter, "run", side_effect=[
+                        completed([], stdout=f"{int(time.time())} abc123 change\n"),
+                        completed([], stdout=self.replacement["url"]),
+                        completed([], stdout=json.dumps({**self.stale, **change})),
+                    ]) as run:
+                self.configure(patched, [self.stale])
+                promoter.main()
+                self.assertEqual([call.args[0][:3] for call in run.call_args_list[1:]],
+                                 [["gh", "pr", "create"], ["gh", "pr", "view"]])
+
     def test_unverified_replacement_never_closes_peers(self):
         for change in ({"isCrossRepository": True}, {"headRefOid": "a" * 40}):
             with self.common_patches([]) as patched, mock.patch.object(promoter, "run",
@@ -233,6 +252,8 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             calls.append(args)
             if args[:3] == ["git", "rev-list", "--format=%ct %h %s"]:
                 return completed(args, stdout=f"{int(time.time())} abc123 change\n")
+            if args[:3] == ["gh", "pr", "view"]:
+                return completed(args, stdout=json.dumps(self.stale))
             if args[:3] == ["gh", "pr", "close"]:
                 return completed(args)
             raise AssertionError(f"unexpected command: {args}")
@@ -323,7 +344,8 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             )
 
         close_index = next(i for i, call in enumerate(calls) if call[:3] == ["gh", "pr", "close"])
-        closed_readback_index = next(i for i, call in enumerate(calls) if call[:3] == ["gh", "pr", "view"])
+        before, closed_readback_index = [i for i, call in enumerate(calls) if call[:3] == ["gh", "pr", "view"]]
+        self.assertEqual(before + 1, close_index)
         branch_readback_index = calls.index([
             "gh", "api", f"repos/momomojo/Radulator/branches/{branch}"
         ])

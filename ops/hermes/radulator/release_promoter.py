@@ -132,6 +132,19 @@ def _json_command(args):
         raise RuntimeError(f"malformed JSON readback from {' '.join(args[:4])}") from exc
 
 
+def unchanged_peer(promotion, state):
+    """Check the exact peer and sole automation label immediately before each mutation."""
+    current = _json_command([
+        "gh", "pr", "view", str(promotion["number"]), "--repo", REPO,
+        "--json", "number,state,mergedAt,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,labels",
+    ])
+    return (current.get("state") == state and current.get("mergedAt") is None
+            and current.get("baseRefName") == "main" and current.get("isCrossRepository") is False
+            and current.get("isDraft") is False
+            and all(current[key] == promotion[key] for key in ("number", "headRefName", "headRefOid"))
+            and [label["name"] for label in current["labels"]] == [PROMO_LABEL])
+
+
 def delete_closed_promotion_branch(promotion, desired_branch):
     """Delete one exact closed promotion ref with an atomic expected-SHA lease."""
     number = promotion.get("number")
@@ -148,18 +161,7 @@ def delete_closed_promotion_branch(promotion, desired_branch):
     ):
         raise RuntimeError("superseded promotion identity is incomplete or unsafe")
 
-    closed = _json_command([
-        "gh", "pr", "view", str(number), "--repo", REPO,
-        "--json", "number,state,mergedAt,headRefName,headRefOid,baseRefName",
-    ])
-    if (
-        closed.get("number") != number
-        or closed.get("state") != "CLOSED"
-        or closed.get("mergedAt") is not None
-        or closed.get("baseRefName") != "main"
-        or closed.get("headRefName") != branch
-        or closed.get("headRefOid") != expected_sha
-    ):
+    if not unchanged_peer(promotion, "CLOSED"):
         log(f"preserving {branch}: authoritative PR readback is not the exact closed promotion")
         return False
 
@@ -209,7 +211,7 @@ def close_superseded_promotions(promotions, desired_branch, replacement):
         # Only retire untouched automation PRs. Preserve every hold or operator label.
         if (promotion.get("isCrossRepository") is not False
                 or not re.fullmatch(r"release/promote-[a-f0-9]{12}-[a-f0-9]{12}", promotion.get("headRefName", ""))
-                or any(label["name"] != PROMO_LABEL for label in promotion["labels"])):
+                or [label["name"] for label in promotion["labels"]] != [PROMO_LABEL]):
             continue
         number = promotion.get("number")
         if not isinstance(number, int) or number <= 0:
@@ -219,6 +221,8 @@ def close_superseded_promotions(promotions, desired_branch, replacement):
             "The replacement binds the current exact main/develop heads and "
             "requires a separate readiness request after CI."
         )
+        if not unchanged_peer(promotion, "OPEN"):
+            continue
         result = run(["gh", "pr", "close", str(number), "--repo", REPO,
                       "--comment", message], check=False)
         if result.returncode != 0:
