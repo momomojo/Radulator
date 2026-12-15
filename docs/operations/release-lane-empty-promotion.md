@@ -28,6 +28,20 @@ Smoke checks the [serving artifact](https://radulator.com/releases/deployment.js
 
 The public artifact identifies the run and attempt to verify. An older run can publish last after a rerun. Competing runs for that SHA must have finished before the serving attempt. An active deployment, a later failure or uncertain ordering stops admission.
 
+## First rollout and recovery
+
+The prior deployment has only a SHA marker. Keep develop closed until a new authorized deployment supplies its own attempt marker, successful smoke step and matching recorded receipt. To recover, select the last verified source revision and rebuild it with the current marker writer and smoke verifier. Do not reuse an old artifact or treat a rollback as proof that the failed main revision is serving.
+
+[Hosted rehearsal, attempt 1](https://github.com/momomojo/Radulator/actions/runs/49472541504/attempts/1) used the controller at `0b0895d`. The [isolated branch](https://github.com/momomojo/Radulator/commit/4f781287ec79f19835393bfeea608f47d4e3b41b) added only a read-only workflow. The builds ran on loopback. There was no production write, deployment or release approval.
+
+| Check | Observed result |
+|---|---|
+| [Final snapshot](https://github.com/momomojo/Radulator/actions/runs/49472541504/job/152296221247) | The Actions token used the merger's read scopes, with contents and pull requests restricted to read. REST and GraphQL agreed on 13 comments and timeline event 39397603175. The real PR remained blocked. A prior readiness event and a changed comment each failed the snapshot check. |
+| [First build](https://github.com/momomojo/Radulator/actions/runs/49472541504/job/152296221116) | GitHub recorded the full dynamic step name with the rehearsal commit, run 49472541504 and attempt 1. Artifact 16847712760 was named `production-smoke-49472541504-1`. Its ZIP SHA-256 was `df0e8b677c3b4efebfc3a1f649fe5a5227bdefda5ff6781a872c72e4602974f0`. |
+| [Recovery build](https://github.com/momomojo/Radulator/actions/runs/49472541504/job/152296220690) | With a simulated failure the selector and authorizer chose [prior deployment 48902353233](https://github.com/momomojo/Radulator/actions/runs/48902353233) and rejected the wrong target. Rebuilding that revision produced receipt `af98a0f16f1d3e78c2751552d26e7a985e87e0d9/49472541504/1`. Recovery ZIP 16847512982 had SHA-256 `a63a63604b645fb86acd1313b0e89282fafa1fc880e4891d8d4c9ea26a3be54c`. |
+
+Both ZIPs matched GitHub's digests, six smoke checks and both serving marker hashes. The release monitor rejected both rehearsal identities as production. A disposable replay mapped the workflow identity, branch, Pages step and origin to test the installed archive reader. It selected the first attempt's actual ZIP by name, stored and reread the original bytes and rejected a stale attempt. The recovery ZIP was verified separately. At rollout always check the real Pages job, public markers and archive again.
+
 ## Missed events
 
 Run `gh workflow run independent-review-gate.yml --ref main -f pr_number=NUMBER` once for the affected PR after the review queue drains. Only a verified PASS can start the trusted merger. Review events wait in a separate queue with one active caller. At most one such caller can request the Pages lock. The merger acquires that lock before reading fresh evidence and holds it through the protected write and readback. Deployment and rollback requests retain their own capacity even when review events fill their queue. The merger never runs PR code.
