@@ -104,7 +104,7 @@ def promotion_tree(main_sha, develop_sha):
 def open_promotions():
     existing = run(["gh", "pr", "list", "--repo", REPO, "--base", "main",
                     "--state", "open", "--label", PROMO_LABEL,
-                    "--json", "number,url,headRefName,headRefOid"]).stdout
+                    "--json", "number,url,headRefName,headRefOid,isCrossRepository,labels"]).stdout
     return json.loads(existing)
 
 
@@ -113,7 +113,7 @@ def open_promotion_for_branch(branch, attempts=4, delay_seconds=1):
     for attempt in range(attempts):
         existing = run(["gh", "pr", "list", "--repo", REPO, "--base", "main",
                         "--head", branch, "--state", "open",
-                        "--json", "number,url,headRefName"]).stdout
+                        "--json", "number,url,headRefName,headRefOid,isCrossRepository"]).stdout
         matches = json.loads(existing)
         if len(matches) > 1:
             raise RuntimeError(f"multiple open promotion PRs found for {branch}")
@@ -206,6 +206,11 @@ def close_superseded_promotions(promotions, desired_branch, replacement):
     for promotion in promotions:
         if promotion.get("headRefName") == desired_branch:
             continue
+        # Only retire untouched automation PRs. Preserve every hold or operator label.
+        if (promotion.get("isCrossRepository") is not False
+                or not re.fullmatch(r"release/promote-[a-f0-9]{12}-[a-f0-9]{12}", promotion.get("headRefName", ""))
+                or any(label["name"] != PROMO_LABEL for label in promotion["labels"])):
+            continue
         number = promotion.get("number")
         if not isinstance(number, int) or number <= 0:
             raise RuntimeError("open promotion readback has an invalid PR number")
@@ -232,7 +237,7 @@ def exact_promotion_attempt_exists(branch):
     return bool(json.loads(attempts))
 
 
-def ensure_promotion_branch(main_sha, develop_sha, tree):
+def ensure_promotion_branch(main_sha, develop_sha, tree, *, existing=False):
     """Publish the exact verified tree, or use the same two-parent commit after interruption."""
     branch = promotion_branch(main_sha, develop_sha)
     ref = f"refs/heads/{branch}"
@@ -240,6 +245,8 @@ def ensure_promotion_branch(main_sha, develop_sha, tree):
     if remote:
         run(["git", "fetch", "-q", "origin", branch])
         tip = rev_parse(f"refs/remotes/origin/{branch}")
+    elif existing:
+        raise RuntimeError("Existing promotion has no local repository branch")
     else:
         tip = run(["git", "-c", "user.name=Radulator Release Promoter",
                    "-c", "user.email=actions@users.noreply.github.com", "commit-tree", tree,
@@ -251,7 +258,7 @@ def ensure_promotion_branch(main_sha, develop_sha, tree):
         raise RuntimeError(f"{branch} does not bind the exact promotion tree and parents")
     if not remote:
         run(["git", "push", "-q", "origin", f"{tip}:{ref}"])
-    return branch
+    return tip
 
 
 def main():
@@ -282,17 +289,22 @@ def main():
          if promotion.get("headRefName") == release_branch),
         None,
     )
+    if current and len(promotions) == 1:
+        return
+    if not current and exact_promotion_attempt_exists(release_branch):
+        return
+
+    tip = ensure_promotion_branch(main_sha, develop_sha, tree, existing=bool(current))
     if current:
-        close_superseded_promotions(promotions, release_branch, current)
-        return
+        replacement = current
+    else:
+        replacement = create_promotion(release_branch, commits, age_days)
+    if replacement.get("isCrossRepository") is not False or replacement.get("headRefOid") != tip:
+        raise RuntimeError("replacement PR does not match the verified promotion commit")
+    close_superseded_promotions(promotions, release_branch, replacement)
 
-    if exact_promotion_attempt_exists(release_branch):
-        return
 
-    bound_branch = ensure_promotion_branch(main_sha, develop_sha, tree)
-    if bound_branch != release_branch:
-        raise RuntimeError("promotion branch does not match desired exact heads")
-
+def create_promotion(release_branch, commits, age_days):
     listing = "\n".join("- " + " ".join(l.split()[1:])[:110] for l in commits[:30])
     body = (
         f"Automated release-train promotion: {len(commits)} change(s), "
@@ -316,9 +328,9 @@ def main():
     if replacement is None:
         raise RuntimeError("promotion PR creation succeeded but open PR readback failed")
 
-    close_superseded_promotions(promotions, release_branch, replacement)
     log(f"promotion PR opened: {replacement['url']} "
         f"({len(commits)} changes)")
+    return replacement
 
 
 if __name__ == "__main__":

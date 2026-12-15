@@ -23,13 +23,13 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             "release/promote-" + self.main_sha[:12] + "-" + self.develop_sha[:12]
         )
         self.stale = {
-            "number": 146,
+            "number": 146, "isCrossRepository": False, "labels": [],
             "url": "https://github.com/momomojo/Radulator/pull/146",
             "headRefName": "release/promote-aaaaaaaaaaaa-cccccccccccc",
             "headRefOid": "c" * 40,
         }
         self.replacement = {
-            "number": 150,
+            "number": 150, "isCrossRepository": False, "headRefOid": "d" * 40,
             "url": "https://github.com/momomojo/Radulator/pull/150",
             "headRefName": self.desired_branch,
         }
@@ -51,7 +51,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         patched["promotion_tree"].return_value = "e" * 40
         patched["rev_parse"].side_effect = [self.main_sha, self.develop_sha]
         patched["open_promotions"].return_value = open_prs
-        patched["ensure_promotion_branch"].return_value = self.desired_branch
+        patched["ensure_promotion_branch"].return_value = "d" * 40
         patched["exact_promotion_attempt_exists"].return_value = False
         patched["open_promotion_for_branch"].return_value = self.replacement
 
@@ -104,13 +104,13 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
                 feature = git("rev-parse", "HEAD")
                 tree = promoter.promotion_tree(main, feature)
                 self.assertEqual(tree, git("rev-parse", feature + "^{tree}"))
-                branch = promoter.ensure_promotion_branch(main, feature, tree)
-                tip = git("rev-parse", "origin/" + branch)
+                branch = promoter.promotion_branch(main, feature)
+                tip = promoter.ensure_promotion_branch(main, feature, tree)
                 self.assertEqual(git("show", "-s", "--format=%P", tip).split(), [main, feature])
                 self.assertEqual(git("diff", "--name-only", main, tip), "calculator")
                 self.assertEqual(git("merge-base", tip, feature), feature)
                 self.assertEqual(git("rev-parse", "HEAD"), feature)
-                self.assertEqual(promoter.ensure_promotion_branch(main, feature, tree), branch)
+                self.assertEqual(promoter.ensure_promotion_branch(main, feature, tree, existing=True), tip)
                 self.assertEqual(git("rev-parse", "origin/" + branch), tip)
                 with self.assertRaisesRegex(RuntimeError, "exact promotion tree"):
                     promoter.ensure_promotion_branch(main, feature, git("rev-parse", main + "^{tree}"))
@@ -197,7 +197,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             promoter.main()
 
         patched["ensure_promotion_branch"].assert_called_once_with(
-            self.main_sha, self.develop_sha, "e" * 40
+            self.main_sha, self.develop_sha, "e" * 40, existing=False
         )
         create_index = next(i for i, c in enumerate(calls) if c[:3] == ["gh", "pr", "create"])
         close_index = next(i for i, c in enumerate(calls) if c[:3] == ["gh", "pr", "close"])
@@ -209,6 +209,22 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         self.assertTrue(any(self.replacement["url"] in arg for arg in close_call))
         patched["open_promotion_for_branch"].assert_called_once_with(self.desired_branch)
         delete_mock.assert_called_once_with(self.stale, self.desired_branch)
+
+    def test_unverified_replacement_never_closes_peers(self):
+        for change in ({"isCrossRepository": True}, {"headRefOid": "a" * 40}):
+            with self.common_patches([]) as patched, mock.patch.object(promoter, "run",
+                    return_value=completed(["git"], stdout=f"{int(time.time())} abc123 change\n")) as run:
+                self.configure(patched, [{**self.replacement, **change}, self.stale])
+                with self.assertRaisesRegex(RuntimeError, "verified promotion commit"):
+                    promoter.main()
+                run.assert_called_once()
+
+    def test_preserve_held_fork_and_unrelated_peers(self):
+        peers = [{**self.stale, **change} for change in (
+            {"isCrossRepository": True}, {"labels": [{"name": "hold"}]}, {"headRefName": "feature"})]
+        with mock.patch.object(promoter, "run") as run:
+            promoter.close_superseded_promotions(peers, self.desired_branch, self.replacement)
+            run.assert_not_called()
 
     def test_existing_exact_promotion_is_kept_and_stale_peer_is_closed(self):
         calls = []
@@ -229,7 +245,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             self.configure(patched, [self.replacement, self.stale])
             promoter.main()
 
-        patched["ensure_promotion_branch"].assert_not_called()
+        patched["ensure_promotion_branch"].assert_called_once_with(self.main_sha, self.develop_sha, "e" * 40, existing=True)
         patched["open_promotion_for_branch"].assert_not_called()
         self.assertFalse(any(c[:3] == ["gh", "pr", "create"] for c in calls))
         close_calls = [c for c in calls if c[:3] == ["gh", "pr", "close"]]
