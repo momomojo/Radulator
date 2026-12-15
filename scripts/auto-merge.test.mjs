@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import { reconcileCurrentMainDeployment } from "./reconcile-deployment.mjs";
 import * as merger from "./auto-merge.mjs";
 
 import {
@@ -138,7 +139,7 @@ function productionLaneFixture(overrides = {}) {
     deployJobs: [
       { name: "authorize", steps: [{ name: "Authorize immutable deployment source", conclusion: "success" }] },
       { name: "deploy", steps: [
-        { name: "Deploy to GitHub Pages", conclusion: "success" },
+        { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: "2026-08-23T20:00:00Z" },
         { name: "Verify deployed site", conclusion: "success" },
         { name: `Record production smoke ${MAIN}/8001/1`, conclusion: "success" },
       ] },
@@ -319,7 +320,8 @@ function productionLaneApi(overrides = {}) {
       },
       async getRunJobs(id, attempt) {
         return lane.deployJobs.map(job => ({ ...job, run_id: id, run_attempt: attempt,
-          steps: job.steps.map(step => ({ ...step, name: step.name.replace("8001/1", `${id}/${attempt}`) })) }));
+          steps: job.steps.map(step => ({ ...step, completed_at: id === competing.id ? competing.updated_at : selected.updated_at,
+            name: step.name.replace("8001/1", `${id}/${attempt}`) })) }));
       },
     }, lane.pr);
   const evidence = await load();
@@ -335,6 +337,70 @@ function productionLaneApi(overrides = {}) {
   assert.equal(evaluateProductionSingleFlight(await load(other, served, { attempt: 1 })).ok, false);
   assert.equal(evaluateProductionSingleFlight(await load(other, served, { runId: 8999 })).ok, false);
 }
+// Use the same GitHub history for admission and reconciliation. A failed
+// retry cannot remove a good publication or hide a later Pages write.
+for (const reverse of [true, false]) {
+  const lane = productionLaneFixture();
+  const retried = { ...lane.deployRun, run_attempt: 3, conclusion: "failure" };
+  const other = { ...retried, id: 8002, run_attempt: 1 };
+  const runs = reverse ? [other, retried] : [retried, other];
+  const buildFailure = [{ name: "build", conclusion: "failure", steps: [] }];
+  let retry = buildFailure;
+  let original = lane.deployRun;
+  const api = {
+    getRef: name => name === "main" ? lane.mainRef : lane.developRef,
+    getDeployWorkflow: () => lane.deployWorkflow,
+    compare: () => lane.comparison,
+    listDeployRuns: () => runs,
+    getReleaseMarker: name => name === "deployment" ? lane.serving : lane.marker,
+    getMainRef: () => lane.mainRef,
+    listPullsForCommit: () => [{ number: 42 }],
+    getPr: () => ({ number: 42, merged: true, state: "closed", base: { ref: "main" },
+      head: { sha: HEAD }, merge_commit_sha: MAIN }),
+    listDeployRunsForHead: () => runs,
+    dispatchDeployment: () => assert.fail("must not redispatch over a prior publication"),
+    getRun(id, attempt) {
+      assert.equal(id, 8001);
+      if (attempt === 2) return { ...retried, run_attempt: 2 };
+      assert.equal(attempt, 1);
+      return original;
+    },
+    getRunJobs(id, attempt) {
+      if (id === 8001 && attempt === 1) return lane.deployJobs;
+      const jobs = id === 8001 && attempt === 2 ? retry : buildFailure;
+      return jobs.map(job => ({ run_id: id, run_attempt: attempt, head_sha: MAIN, status: "completed", ...job }));
+    },
+  };
+  const admitted = async () => evaluateProductionSingleFlight(await loadProductionSingleFlightEvidence(api, lane.pr)).ok;
+  const check = async (open, status) => {
+    const result = await reconcileCurrentMainDeployment({ api });
+    assert.equal(result.status, status);
+    if (open) assert.deepEqual([result.runId, result.attempt], [8001, 1]);
+    assert.equal(await admitted(), open);
+  };
+  await check(true, "already-satisfied");
+  other.status = "queued";
+  await check(false, "deployment-pending");
+  other.status = "completed";
+  for (const override of [{ id: 99 }, { run_attempt: 3 }, { head_sha: HEAD }, { conclusion: "failure" }]) {
+    original = { ...lane.deployRun, ...override };
+    assert.equal(await admitted(), false);
+  }
+  original = lane.deployRun;
+  for (const bad of [[], [{ name: "deploy" }], [{ ...buildFailure[0], run_id: 99 }]]) {
+    retry = bad;
+    await check(false, "publication-uncertain");
+  }
+  for (const conclusion of ["skipped", "success", "failure", "cancelled", null]) {
+    retry = [{ name: "deploy", conclusion: "failure", steps: [
+      { name: "Deploy to GitHub Pages", completed_at: "2026-08-23T21:00:00Z", conclusion },
+      { name: "Verify deployed site", conclusion: "failure" },
+    ] }];
+    await check(conclusion === "skipped", conclusion === "skipped" ? "already-satisfied" :
+      conclusion === "success" ? "rollback-required" : "publication-uncertain");
+  }
+}
+
 assert.equal(evaluateAutoMerge(decisionFixture({ pr: { merged: true, state: "closed" } })).reasonCode, "ALREADY_MERGED");
 assert.equal(evaluateAutoMerge(decisionFixture({ pr: { state: "closed" } })).reasonCode, "PR_NOT_OPEN_READY");
 assert.equal(evaluateAutoMerge(decisionFixture({ pr: { draft: true } })).reasonCode, "PR_NOT_OPEN_READY");

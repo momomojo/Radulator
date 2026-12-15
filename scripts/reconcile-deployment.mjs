@@ -5,8 +5,7 @@ import { fileURLToPath } from "node:url";
 import { countedPaged, githubRequest, paged } from "./independent-review-gate.mjs";
 import { deploymentSourceRef } from "./deployment-run-identity.mjs";
 import {
-  publishedAt,
-  deploymentAuthorizationSucceeded,
+  readPublicationHistory,
   loadRunJobs,
   liveSmokeFailed,
   liveSmokePassed,
@@ -41,33 +40,13 @@ export async function reconcileCurrentMainDeployment({ api, now = Date.now() }) 
   // same attempt-specific Pages timestamps used by rollback, across all runs.
   const context = { mainSha, pr: pr.number };
   const uncertain = { ...context, status: "publication-uncertain" };
-  const authorizedFailures = [];
-  let latest = null;
-  let tied = false;
-  for (const run of relevant) {
-    if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return uncertain;
-    let authorized = false;
-    for (let attempt = run.run_attempt; attempt > 0; attempt--) {
-      const jobs = await api.getRunJobs(run.id, attempt);
-      authorized ||= deploymentAuthorizationSucceeded(jobs);
-      const at = publishedAt(jobs);
-      if (at === null) continue;
-      if (!Number.isFinite(at)) return uncertain;
-      if (!latest || at > latest.at) {
-        latest = { run, attempt, at, jobs };
-        tied = false;
-      } else if (at === latest.at) {
-        tied = true;
-      }
-      break; // Attempts of one run execute in order.
-    }
-    if (authorized) authorizedFailures.push(run);
-  }
-  if (tied) return uncertain;
+  const history = await readPublicationHistory(relevant, api);
+  if (!history) return uncertain;
+  const { latest, pending, authorizedFailures } = history;
   if (latest && liveSmokeFailed(latest.jobs)) {
     return { ...context, status: "rollback-required", failedRunId: latest.run.id, failedAttempt: latest.attempt };
   }
-  if (relevant.some(run => run.status !== "completed")) return { ...context, status: "deployment-pending" };
+  if (pending) return { ...context, status: "deployment-pending" };
   if (latest) {
     if (!liveSmokePassed(latest.jobs)) return uncertain;
     return { ...context, status: "already-satisfied", runId: latest.run.id, attempt: latest.attempt,

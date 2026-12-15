@@ -7,6 +7,8 @@ import {
 import {
   deploymentAuthorizationSucceeded,
   liveSmokePassed,
+  publicationAttempt,
+  readPublicationHistory,
   smokeReceiptRef,
   verifiedJob,
 } from "./select-rollback-deployment.mjs";
@@ -48,7 +50,7 @@ export function evaluateProductionSingleFlight({
   developCommit,
   deployWorkflow,
   deployRun,
-  competingRuns = [],
+  pending = false,
   deployJobs,
   marker,
   serving,
@@ -86,18 +88,12 @@ export function evaluateProductionSingleFlight({
   ) {
     return blocked("CURRENT_MAIN_DEPLOYMENT_MISSING", "No trusted deployment attempt binds the exact current main SHA.");
   }
-  if (deployRun.status !== "completed" || competingRuns.some(run => run.status !== "completed")) {
+  if (deployRun.status !== "completed" || pending) {
     return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_COMPLETE", "A deployment attempt for current main is still active.");
   }
   if (deployRun.conclusion !== "success" || !Number.isSafeInteger(deployRun.id) || deployRun.id < 1 ||
       !Number.isSafeInteger(deployRun.run_attempt) || deployRun.run_attempt < 1) {
     return blocked("MAIN_DEPLOYMENT_UNVERIFIED", "The exact production run and attempt must be successful.");
-  }
-  // A stale cache or an unresolved later failure cannot establish what is
-  // live. Creation dates stay unchanged across reruns. Require other runs
-  // to have finished strictly before the serving attempt or stop on doubt.
-  if (competingRuns.some(run => !run.conclusion || !(Date.parse(run.updated_at) < Date.parse(deployRun.updated_at)))) {
-    return blocked("AMBIGUOUS_MAIN_DEPLOYMENT", "A competing deployment may have superseded the serving attempt.");
   }
   if (!Array.isArray(deployJobs) || deployJobs.some(job => job.run_id !== deployRun.id ||
       job.run_attempt !== deployRun.run_attempt || job.head_sha !== mainSha)) {
@@ -155,12 +151,9 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
   const trustedRuns = (deployRuns || []).filter((run) =>
     isTrustedDeploymentRun(run, deployWorkflow?.id) &&
     deploymentSourceRef(run) === mainSha);
-  const deployRun = trustedRuns.find(run =>
-    servingAttemptMatches(serving, mainSha, run.id, run.run_attempt)) || null;
   const compareTrees = needsTreeComparison(comparison) && !pr.labels?.includes("release-remediation");
-  const [deployJobs, mainCommit, developCommit] = await Promise.all([
-    Number.isSafeInteger(deployRun?.run_attempt) && deployRun.run_attempt > 0
-      ? api.getRunJobs(deployRun.id, deployRun.run_attempt) : [],
+  const [history, mainCommit, developCommit] = await Promise.all([
+    readPublicationHistory(trustedRuns, api),
     compareTrees ? api.getCommit(mainSha) : null,
     compareTrees ? api.getCommit(developSha) : null,
   ]);
@@ -172,9 +165,9 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     mainCommit,
     developCommit,
     deployWorkflow,
-    deployRun,
-    competingRuns: trustedRuns.filter(run => run !== deployRun),
-    deployJobs,
+    deployRun: history?.latest ? await publicationAttempt(history.latest, api, deployWorkflow.id) : null,
+    pending: history?.pending,
+    deployJobs: history?.latest?.jobs,
     marker,
     serving,
   };
@@ -190,6 +183,7 @@ export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch
       `/repos/${owner}/${repo}/actions/workflows/deploy.yml/runs?head_sha=${headSha}`,
       "workflow_runs",
     ),
+    getRun: (id, attempt) => request(`/repos/${owner}/${repo}/actions/runs/${id}/attempts/${attempt}`),
     getRunJobs: (runId, attempt) => paged(
       `/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs`, "jobs"),
     getReleaseMarker: async (name) => {

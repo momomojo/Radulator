@@ -87,6 +87,60 @@ export function publishedAt(jobs, current = false) {
   return step.conclusion === "success" ? Date.parse(step.completed_at) : NaN;
 }
 
+// An empty response or incomplete deploy log cannot prove a no-write retry.
+function confirmedNoWrite(jobs, attempt) {
+  const deploy = jobs.filter(job => job.name === "deploy");
+  if (deploy.length) {
+    return deploy.length === 1 && (deploy[0].conclusion === "skipped" || deploy[0].steps?.some(step =>
+      step.name === "Deploy to GitHub Pages" && step.conclusion === "skipped"));
+  }
+  if (attempt > 1 && jobs.length === 1 && jobs[0].name === "request-rollback") {
+    return jobs[0].status === "completed";
+  }
+  return jobs.some(job => ["authorize", "build"].includes(job.name) &&
+    ["failure", "cancelled", "timed_out"].includes(job.conclusion));
+}
+
+// Admission and reconciliation must agree on the last actual Pages write.
+// Workflow update time includes later retries that never reached Pages.
+export async function readPublicationHistory(runs, api) {
+  const authorizedFailures = [];
+  let latest = null;
+  let tied = false;
+  for (const run of runs) {
+    if (!validAttempt(run.id, run.run_attempt) || (run.status === "completed" && !run.conclusion)) return null;
+    let authorized = false;
+    for (let attempt = run.run_attempt; attempt > 0; attempt--) {
+      const jobs = await api.getRunJobs(run.id, attempt);
+      if (jobs.some(job => job.run_id !== run.id || job.run_attempt !== attempt || job.head_sha !== run.head_sha)) return null;
+      authorized ||= deploymentAuthorizationSucceeded(jobs);
+      const at = publishedAt(jobs);
+      if (at === null) {
+        if (attempt === run.run_attempt && run.status !== "completed") continue;
+        if (!confirmedNoWrite(jobs, attempt)) return null;
+        continue;
+      }
+      if (!Number.isFinite(at)) return null;
+      if (!latest || at > latest.at) {
+        latest = { run, attempt, at, jobs };
+        tied = false;
+      } else if (at === latest.at) {
+        tied = true;
+      }
+      break; // Attempts of one run execute in order.
+    }
+    if (authorized) authorizedFailures.push(run);
+  }
+  return tied ? null : { latest, authorizedFailures, pending: runs.some(run => run.status !== "completed") };
+}
+
+export async function publicationAttempt({ run, attempt }, api, workflowId) {
+  const source = attempt === run.run_attempt ? run : await api.getRun(run.id, attempt);
+  return isTrustedDeploymentRun(source, workflowId) && source.id === run.id &&
+    source.run_attempt === attempt && source.head_sha === run.head_sha && source.event === run.event &&
+    source.head_branch === run.head_branch && source.display_title === run.display_title ? source : null;
+}
+
 // A rerun keeps its original run ID and creation time. Compare actual Pages
 // writes, including earlier attempts hidden by a failed partial rerun.
 export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
@@ -119,10 +173,8 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
       if (at === latest) return null;
       if (at < latest) break;
       if (!liveSmokePassed(jobs)) continue;
-      const source = attempt === run.run_attempt ? run : await api.getRun(run.id, attempt);
-      if (!isTrustedDeploymentRun(source, workflowId) || source.id !== run.id ||
-          source.run_attempt !== attempt || source.head_sha !== run.head_sha || source.event !== run.event ||
-          source.head_branch !== run.head_branch || source.display_title !== run.display_title) return null;
+      const source = await publicationAttempt({ run, attempt }, api, workflowId);
+      if (!source) return null;
       if (source.status !== "completed" || source.conclusion !== "success") continue;
       const ref = publicationRef(source, jobs);
       if (!ref) return null;
@@ -172,12 +224,12 @@ export async function dispatchRollbackDeployment(token, repository, selected, re
   return { accepted: true, eventType: ROLLBACK_DEPLOY_EVENT };
 }
 
-function validFailure(id, attempt) {
+function validAttempt(id, attempt) {
   return [id, attempt].every(n => Number.isSafeInteger(n) && n > 0);
 }
 
 export async function dispatchRollbackRequest(token, repository, failedRunId, failedAttempt, request = githubRequest) {
-  if (!token || !repository.includes("/") || !validFailure(failedRunId, failedAttempt)) {
+  if (!token || !repository.includes("/") || !validAttempt(failedRunId, failedAttempt)) {
     throw new Error("Token, repository, and a failed run ID and attempt are required for a rollback request.");
   }
   await request(token, `/repos/${repository}/dispatches`, {
@@ -213,7 +265,7 @@ export async function waitForCompletedDeploymentRun(getRun, runId, {
 }
 
 export async function readRollbackSelection(api, failedRunId, failedAttempt, completionOptions) {
-  if (!api || !validFailure(failedRunId, failedAttempt)) return null;
+  if (!api || !validAttempt(failedRunId, failedAttempt)) return null;
   const workflow = await api.getDeployWorkflow();
   if (workflow?.path !== DEPLOY_WORKFLOW_PATH) return null;
   const failed = await waitForCompletedDeploymentRun(
@@ -258,7 +310,7 @@ async function run() {
   const repository = process.env.GITHUB_REPOSITORY || "";
   const failedRunId = Number(argument("--failed-run-id"));
   const failedAttempt = Number(process.env.FAILED_ATTEMPT);
-  if (!token || !repository.includes("/") || !validFailure(failedRunId, failedAttempt)) {
+  if (!token || !repository.includes("/") || !validAttempt(failedRunId, failedAttempt)) {
     throw new Error("GITHUB_TOKEN, GITHUB_REPOSITORY, and a positive --failed-run-id and FAILED_ATTEMPT are required.");
   }
   if (process.argv.includes("--request")) {

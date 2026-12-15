@@ -9,10 +9,11 @@ const autoTitle = `Deploy radulator-auto-merge-deploy:${MAIN_SHA}`;
 const AUTHORIZED_JOBS = [{
   name: "authorize",
   steps: [{ name: "Authorize immutable deployment source", conclusion: "success" }],
-}];
+}, { name: "build", conclusion: "failure" }];
 
 function api(overrides = {}) {
   const dispatches = [];
+  const { getRunJobs = () => [], ...rest } = overrides;
   return {
     dispatches,
     async getMainRef() { return { object: { sha: MAIN_SHA } }; },
@@ -28,9 +29,13 @@ function api(overrides = {}) {
       };
     },
     async listDeployRunsForHead() { return []; },
-    async getRunJobs() { return []; },
+    async getRunJobs(id, attempt) {
+      return (await getRunJobs(id, attempt)).map(job => ({
+        run_id: id, run_attempt: attempt, head_sha: MAIN_SHA, ...job,
+      }));
+    },
     async dispatchDeployment(payload) { dispatches.push(payload); return { accepted: true }; },
-    ...overrides,
+    ...rest,
   };
 }
 
@@ -87,6 +92,7 @@ function api(overrides = {}) {
         event: "repository_dispatch", display_title: autoTitle, run_attempt: 1, status: "completed", conclusion: "failure",
       }];
     },
+    async getRunJobs() { return AUTHORIZED_JOBS; },
   });
   const result = await reconcileCurrentMainDeployment({ api: client });
   assert.equal(result.status, "dispatched", "a pre-deploy failure remains a retryable obligation");
@@ -135,7 +141,7 @@ function api(overrides = {}) {
       }));
     },
     async getRunJobs() {
-      return [{ name: "authorize", steps: [{ name: "Authorize immutable deployment source", conclusion: "failure" }] }];
+      return [{ name: "authorize", conclusion: "failure", steps: [{ name: "Authorize immutable deployment source", conclusion: "failure" }] }];
     },
   });
   const result = await reconcileCurrentMainDeployment({ api: client, now: Date.parse("2026-08-23T20:05:00Z") });
@@ -213,7 +219,7 @@ for (const conclusion of ["success", "failure", "cancelled"]) {
       return attempt === 1 ? [{ steps: [
         { name: "Deploy to GitHub Pages", conclusion, completed_at: "2026-08-23T21:00:00Z" },
         { name: "Verify deployed site", conclusion: "failure" },
-      ] }] : [{ steps: [{ name: "Build", conclusion: "failure" }] }];
+      ] }] : [{ name: "build", conclusion: "failure", steps: [{ name: "Build", conclusion: "failure" }] }];
     },
   });
   const result = await reconcileCurrentMainDeployment({ api: client });
@@ -240,7 +246,7 @@ for (const reverse of [true, false]) {
     async listDeployRunsForHead() { return reverse ? [green, failed] : [failed, green]; },
     async getRunJobs(id, attempt) {
       if (id === green.id) return publication(greenAt, "success");
-      if (attempt === 3) return [{ steps: [{ name: "Build", conclusion: "failure" }] }];
+      if (attempt === 3) return [{ name: "build", conclusion: "failure", steps: [{ name: "Build", conclusion: "failure" }] }];
       if (attempt === 2) return publication("2026-08-23T21:00:00Z", "failure");
       return publication("2026-08-23T18:00:00Z", "success");
     },
@@ -254,6 +260,13 @@ for (const reverse of [true, false]) {
     assert.equal(decision.failedAttempt, 2);
   }
   failed.status = "completed";
+  // A retry of the requester alone must preserve the original smoke failure.
+  const jobs = client.getRunJobs;
+  client.getRunJobs = (id, attempt) => attempt === 3 ? [{
+    name: "request-rollback", run_id: id, run_attempt: attempt, head_sha: MAIN_SHA,
+    status: "completed", conclusion: "success",
+  }] : jobs(id, attempt);
+  assert.equal((await check()).failedAttempt, 2);
   greenAt = "2026-08-23T21:00:00Z";
   assert.equal((await check()).status, "publication-uncertain");
   greenAt = "2026-08-23T22:00:00Z";
