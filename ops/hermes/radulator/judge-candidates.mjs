@@ -8,7 +8,8 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import {
-  ATTESTATION_MARKER,
+  attestationRecords,
+  exactState,
   completeFileList,
   githubRequest,
   loadGateState,
@@ -19,14 +20,12 @@ import {
 import {
   isPromotionPr,
   PROMOTION_BATCH_REVIEW,
-  promotionExactStateReview,
 } from "../../../scripts/promotion-chain.mjs";
 import {
   analyzeRisk,
-  canonicalJson,
   digest,
   requiredJudgeRoles,
-  verifyAttestation,
+  selectJudgeDecisions,
 } from "../../../scripts/release-policy.mjs";
 import { resolveCiIdentity } from "./github-ci-identity.mjs";
 import { resolveGithubToken } from "./github-token.mjs";
@@ -375,72 +374,6 @@ function completeReviewEvidence(files, headSha, baseSha) {
   return true;
 }
 
-function exactState(state, risk, { batchReview = PROMOTION_BATCH_REVIEW } = {}) {
-  return {
-    repositoryId: state.pr.repositoryId,
-    pr: state.pr.number,
-    headSha: state.pr.headSha,
-    baseSha: state.pr.baseSha,
-    baseRef: state.pr.baseRef,
-    stateEpoch: { event_id: state.pr.stateEpoch.eventId, event_created_at: state.pr.stateEpoch.eventCreatedAt },
-    labelsSha256: state.pr.labelsDigest,
-    risk,
-    ci: state.ci.evidence,
-    ciSha256: digest(state.ci.evidence),
-    // Promotions: the review mode and chain digest, so the candidate id and the signed record change with the chain.
-    ...promotionExactStateReview(state.pr, state.promotionChain, { batchReview }),
-  };
-}
-
-function parseCarrier(body) {
-  if (typeof body !== "string" || !body.includes(ATTESTATION_MARKER)) return null;
-  const suffix = body.slice(body.indexOf(ATTESTATION_MARKER) + ATTESTATION_MARKER.length).trim();
-  const fenced = suffix.match(/^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/i);
-  try {
-    return JSON.parse(fenced ? fenced[1] : suffix);
-  } catch {
-    return { malformed: true };
-  }
-}
-
-function newestByRole(state, publicKeys, exact) {
-  const verifiedByRole = new Map();
-  for (const review of state.reviews || []) {
-    const record = parseCarrier(review.body);
-    if (!record || record.malformed) continue;
-    if (
-      record.repository_id !== exact.repositoryId ||
-      record.pr !== exact.pr ||
-      record.head_sha !== exact.headSha ||
-      record.base_sha !== exact.baseSha ||
-      record.base_ref !== exact.baseRef
-    ) continue;
-    const verified = verifyAttestation(record, publicKeys, exact);
-    if (!verified.ok) continue;
-    const role = verified.record.judge.role;
-    if (!verifiedByRole.has(role)) verifiedByRole.set(role, []);
-    verifiedByRole.get(role).push(verified.record);
-  }
-  const newest = new Map();
-  for (const [role, records] of verifiedByRole) {
-    const terminal = records.find((record) => record.verdict === "NEEDS_FIX");
-    if (terminal) {
-      newest.set(role, terminal);
-      continue;
-    }
-    const passes = records.filter((record) => record.verdict === "PASS");
-    if (!passes.length) continue;
-    const newestTime = Math.max(...passes.map((record) => Date.parse(record.reviewed_at)));
-    const newestDistinct = new Map(
-      passes
-        .filter((record) => Date.parse(record.reviewed_at) === newestTime)
-        .map((record) => [canonicalJson(record), record]),
-    );
-    if (newestDistinct.size === 1) newest.set(role, newestDistinct.values().next().value);
-  }
-  return newest;
-}
-
 function shouldReview(role, risk, existing) {
   const primary = existing.get("primary");
   if (primary?.verdict === "NEEDS_FIX") return false;
@@ -543,7 +476,8 @@ export async function collectCandidates({
     if (!validateCiPolicy(state).ok) continue;
     const { risk, details: riskDetails } = analyzeRisk(state.files, state.pr);
     const exact = exactState(state, risk, { batchReview: promotionBatchReview });
-    const existing = newestByRole(state, publicKeys, exact);
+    const existing = selectJudgeDecisions(attestationRecords(state.reviews), publicKeys, exact);
+    if (exact.baseRef === "main" && [...existing.values()].includes(null)) continue;
     if (shouldReview(role, risk, existing)) {
       candidates.push(candidate(repository, role, state, risk, riskDetails, exact, now));
     }

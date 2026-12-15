@@ -381,10 +381,11 @@ export function publicationProof({ pr, comments, statuses, run, epoch, labelsSha
       status.creator?.login !== GATE_STATUS_CREATOR_LOGIN || !epoch) return null;
   const headSha = pr.head.sha;
   const baseSha = pr.base.sha;
+  const evidence = digest(normalizedEvidence(pr));
   const groups = attestationGroups({ comments, repositoryId: pr.base.repo.id,
     prNumber: pr.number, headSha, baseSha, publicKeys, baseRef: "main" }).filter(group => {
     const sample = group.records[0].record;
-    return sample.state_epoch?.event_id === epoch.eventId &&
+    return sample.risk?.evidenceSha256 === evidence && sample.state_epoch?.event_id === epoch.eventId &&
       sample.state_epoch.event_created_at === epoch.eventCreatedAt && sample.labels_sha256 === labelsSha256;
   });
   if (run?.status !== "completed" || run.conclusion !== "success" || run.head_sha !== headSha ||
@@ -398,8 +399,7 @@ export function publicationProof({ pr, comments, statuses, run, epoch, labelsSha
   if (result.selected.some(({ record }) =>
     current[0].records.filter(item => item.record.judge.role === record.judge.role).length !== 1)) return null;
   const fingerprint = gatePassFingerprint({ headSha, baseSha, risk: result.record.risk });
-  if (!positiveInteger(status.id) || status.description !== `PASS ${fingerprint}` ||
-      result.record.risk.evidenceSha256 !== digest(normalizedEvidence(pr))) return null;
+  if (!positiveInteger(status.id) || status.description !== `PASS ${fingerprint}`) return null;
   return digest({ authorization: status.id, fingerprint, ci: result.record.ci_sha256 });
 }
 

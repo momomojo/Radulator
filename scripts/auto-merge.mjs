@@ -159,7 +159,16 @@ async function loadLegacyRuns(client, pr, checks) {
   return runs;
 }
 
-function evaluatePublishedGate(runs, input) {
+async function readPublication(client, pr) {
+  const [branchRules, checkRuns, commitStatuses] = await Promise.all([
+    client.getBranchRules(pr.baseRef),
+    client.listCheckRuns(pr.headSha),
+    client.listCommitStatuses(pr.headSha),
+  ]);
+  return { branchRules, checkRuns, commitStatuses, runs: await loadLegacyRuns(client, pr, checkRuns) };
+}
+
+function evaluatePublishedGate({ runs, ...input }) {
   const decision = evaluateAutoMerge(input);
   if (decision.reasonCode !== "GATE_CHECK_UNFINISHED" || !runs.size) return decision;
   const { pr, checkRuns, commitStatuses } = input;
@@ -350,55 +359,20 @@ export async function runAutoMerge({
   const results = [];
 
   for (const prNumber of prNumbers) {
-    const before = await client.loadGateState(prNumber);
-    // A later event can reconsider an ineligible PR. Do no merge-side API
-    // work for drafts, holds, incomplete CI or a missing signature.
-    const initial = evaluateGateImpl(before);
-    if (!initial.eligible) {
-      results.push(evaluateAutoMerge({ pr: before.pr, gateResult: initial }));
-      continue;
-    }
-    const beforeFingerprint = fingerprintImpl(before);
     const current = await client.loadGateState(prNumber);
-    const currentFingerprint = fingerprintImpl(current);
-    if (beforeFingerprint !== currentFingerprint) {
-      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "PR, CI, files, or judge state changed during merge preflight."));
-      continue;
-    }
-
     const gateResult = evaluateGateImpl(current);
-    const [checks, statuses, branchRules] = await Promise.all([
-      client.listCheckRuns(current.pr.headSha),
-      client.listCommitStatuses(current.pr.headSha),
-      client.getBranchRules(current.pr.baseRef),
-    ]);
-    const legacyRuns = await loadLegacyRuns(client, current.pr, checks);
-    let decision = evaluatePublishedGate(legacyRuns, {
-      pr: current.pr,
-      gateResult,
-      checkRuns: checks,
-      commitStatuses: statuses,
-      branchRules,
-      expectedGateAppId: Number(env.RADULATOR_CI_APP_ID || ACTIONS_APP_ID),
-    });
-    if (!decision.ok) {
-      results.push(decision);
+    if (!gateResult.eligible) {
+      results.push(evaluateAutoMerge({ pr: current.pr, gateResult }));
       continue;
     }
-    if (current.pr.baseRef === "develop") {
-      const lane = evaluateProductionSingleFlight(
-        await client.loadProductionSingleFlightEvidence(current.pr),
-      );
-      if (!lane.ok) {
-        results.push(lane);
-        continue;
-      }
-    }
-    if (env.RADULATOR_AUTO_MERGE_ENABLED !== "true") {
-      results.push({ ...decision, dryRun: true });
+    const currentFingerprint = fingerprintImpl(current);
+    const expectedGateAppId = Number(env.RADULATOR_CI_APP_ID || ACTIONS_APP_ID);
+    const publication = await readPublication(client, current.pr);
+    const initial = evaluatePublishedGate({ ...publication, pr: current.pr, gateResult, expectedGateAppId });
+    if (!initial.ok) {
+      results.push(initial);
       continue;
     }
-
     if (current.pr.baseRef === "develop") {
       const lane = evaluateProductionSingleFlight(await client.loadProductionSingleFlightEvidence(current.pr));
       if (!lane.ok) {
@@ -406,31 +380,21 @@ export async function runAutoMerge({
         continue;
       }
     }
-    const [finalBranchRules, finalChecks, finalStatuses] = await Promise.all([
-      client.getBranchRules(current.pr.baseRef),
-      client.listCheckRuns(current.pr.headSha),
-      client.listCommitStatuses(current.pr.headSha),
-    ]);
-    // Finish all paginated publication history and legacy lookups first.
-    // The sole publisher is serialized through merge. GitHub enforces the
-    // current required status again on the SHA-bound write.
-    const finalLegacyRuns = await loadLegacyRuns(client, current.pr, finalChecks);
+
+    // Recheck publication after the lane proof. Finish pagination and legacy
+    // lookups before sampling the signed state for the last time.
+    const dryRun = env.RADULATOR_AUTO_MERGE_ENABLED !== "true";
+    const receipt = dryRun ? publication : await readPublication(client, current.pr);
     const finalState = await client.loadGateState(prNumber);
     if (fingerprintImpl(finalState) !== currentFingerprint) {
       results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Gate state changed immediately before merge."));
       continue;
     }
-    const finalGate = evaluateGateImpl(finalState);
-    decision = evaluatePublishedGate(finalLegacyRuns, {
-      pr: finalState.pr,
-      gateResult: finalGate,
-      checkRuns: finalChecks,
-      commitStatuses: finalStatuses,
-      branchRules: finalBranchRules,
-      expectedGateAppId: Number(env.RADULATOR_CI_APP_ID || ACTIONS_APP_ID),
+    const decision = evaluatePublishedGate({
+      ...receipt, pr: finalState.pr, gateResult: evaluateGateImpl(finalState), expectedGateAppId,
     });
-    if (!decision.ok) {
-      results.push(decision);
+    if (!decision.ok || dryRun) {
+      results.push(decision.ok ? { ...decision, dryRun } : decision);
       continue;
     }
     // No more reads between this evidence comparison and the SHA-bound write.

@@ -818,6 +818,18 @@ await assert.rejects(
   assert.deepEqual(await collect("primary", ambiguousState), [], "a newer unique PASS supersedes an older collision");
 }
 
+{
+  const prod = stateFixture(HIGH_FILES, [], { requiredCi: HIGH_REQUIRED_CI, evidenceNames: HIGH_REQUIRED_CI });
+  prod.pr.baseRef = "main";
+  const primary = signedCarrier(PRIMARY_ID, "primary", "radulator", primaryKeys.privateKey, prod);
+  prod.reviews = [primary];
+  assert.equal((await collect("verification", prod)).length, 1);
+  prod.reviews.push(structuredClone(primary));
+  for (const role of ["primary", "verification"]) {
+    assert.deepEqual(await collect(role, prod), [], "a second production signature cannot resolve duplicate approvals");
+  }
+}
+
 const highNoPrimary = await collect("verification", stateFixture(HIGH_FILES, [], {
   requiredCi: HIGH_REQUIRED_CI,
   evidenceNames: HIGH_REQUIRED_CI,

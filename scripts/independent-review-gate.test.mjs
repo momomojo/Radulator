@@ -1584,6 +1584,11 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   const publish = (changes = {}) => verifyPublication({ ref: merged, prNumber: pr.number,
     api: { ...api, ...changes }, publicKeys: PUBLIC_KEYS });
   assert.equal(await publish(), true);
+  const old = signedRecord(PRIMARY, exactState({ ...pr, title: "Earlier title" }, ci, HIGH_FILES));
+  assert.equal(await publish({ getComments: async () => [...comments, comment(old, 3)] }), true,
+    "old PR wording cannot invalidate the current signed pair");
+  assert.equal(await publish({ getComments: async () => [comments[1], comment(old, 3)] }), false,
+    "approval of old wording cannot replace the current primary");
   for (const edit of [{ title: "Edited" }, { body: "Evidence withdrawn" }, { body: undefined }]) {
     const changed = async () => ({ ...await api.getSnapshot(), ...edit });
     assert.equal(await publish({ getSnapshot: changed }), false, "PR edit during final snapshot");

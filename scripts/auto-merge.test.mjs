@@ -593,12 +593,14 @@ console.log("approval-bound automatic merge tests passed");
     api: {
       ...api, loadGateState: async () => ({ ...state, approvals }),
       loadProductionSingleFlightEvidence: async () => {
-        if (++proofs === 2) approvals = "withdrawn";
+        proofs += 1;
+        approvals = "withdrawn";
         return productionLaneFixture();
       },
     },
   });
   assert.equal(revoked.reasonCode, "CONCURRENT_GATE_STATE_CHANGE", "withdrawal during live checks prevents merge");
+  assert.equal(proofs, 1);
   assert.equal(calls.length, 1, "no second protected write on a stale approval");
   for (const changed of [
     { updated_at: "2026-08-23T20:03:00Z" }, { draft: true }, { body: "New scope" }, { labels: [{ name: "gate-hold" }] },
@@ -664,7 +666,7 @@ console.log("approval-bound automatic merge tests passed");
         async loadGateState() {
           const snapshot = structuredClone({ ...state, reviews: latest, pr: { ...state.pr,
             stateEpoch: { eventId: 42, eventCreatedAt: state.pr.updatedAt }, epochNodeId: "LE_ready" } });
-          if (++loads === 3) {
+          if (++loads === 2) {
             await Promise.resolve();
             if (fault === "edited") latest[0].body = "withdrawn";
             if (fault === "deleted") latest[0] = null;

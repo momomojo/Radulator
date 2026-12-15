@@ -10,22 +10,22 @@ import {
   LABEL_URGENT,
   loadPromotionChain,
   PROMOTION_BATCH_REVIEW,
+  parseAttestationCarrier,
   promotionExactStateReview,
   summarizePromotionChain,
 } from "./promotion-chain.mjs";
 import {
   classifyRisk,
   digest,
-  evaluateAttestationQuorum,
-  requiredJudgeRoles,
-  verifyAttestation,
+  checkJudgeQuorum,
+  selectJudgeDecisions,
 } from "./release-policy.mjs";
 
 export const REQUIRED_CONTEXT = "Radulator Clinical Release Gate (exact head)";
 export const ENFORCEMENT_CONTEXT = "Radulator Clinical Release Authorization";
 export const MAX_PR_FILES = 3000;
 export const RECORD_SCHEMA = "radulator-clinical-gate-result/v1";
-export const ATTESTATION_MARKER = "<!-- radulator-clinical-attestation/v1 -->";
+export { ATTESTATION_MARKER } from "./promotion-chain.mjs";
 // Promotions to main carry the promotion chain proof (scripts/promotion-chain.mjs) in the gate
 // result and check output. "report" publishes it without changing any verdict (the live test plan
 // observes real promotions first). "enforce" refuses a promotion whose chain is not verified unless
@@ -403,30 +403,11 @@ export function resolveRequiredCi({
   };
 }
 
-function parseCarrierBody(body) {
-  if (typeof body !== "string" || !body.includes(ATTESTATION_MARKER)) return { carrier: false };
-  const suffix = body.slice(body.indexOf(ATTESTATION_MARKER) + ATTESTATION_MARKER.length).trim();
-  const fenced = suffix.match(/^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/i);
-  const payload = fenced ? fenced[1] : suffix;
-  try {
-    return { carrier: true, record: JSON.parse(payload) };
-  } catch {
-    return { carrier: true, malformed: true };
-  }
+export function attestationRecords(reviews) {
+  return (reviews || []).map(review => parseAttestationCarrier(review?.body)).filter(Boolean);
 }
 
-function attestationRecords(reviews) {
-  const records = [];
-  for (const review of reviews || []) {
-    const parsed = parseCarrierBody(review.body);
-    if (!parsed.carrier) continue;
-    if (parsed.malformed) continue;
-    records.push(parsed.record);
-  }
-  return records;
-}
-
-function exactState(pr, ci, risk) {
+export function exactState({ pr, ci, promotionChain }, risk, { batchReview = PROMOTION_BATCH_REVIEW } = {}) {
   return {
     repositoryId: pr.repositoryId,
     pr: pr.number,
@@ -438,31 +419,8 @@ function exactState(pr, ci, risk) {
     risk,
     ci: ci.evidence,
     ciSha256: digest(ci.evidence),
+    ...promotionExactStateReview(pr, promotionChain, { batchReview }),
   };
-}
-
-function newestRequiredRecords(records, roles, state, publicKeys) {
-  const selected = new Map();
-  for (const record of records) {
-    if (
-      record.repository_id !== state.repositoryId ||
-      record.pr !== state.pr ||
-      record.head_sha !== state.headSha ||
-      record.base_sha !== state.baseSha ||
-      record.base_ref !== state.baseRef ||
-      !roles.includes(record.judge?.role)
-    ) continue;
-    const verified = verifyAttestation(record, publicKeys, state);
-    if (!verified.ok) continue;
-    const existing = selected.get(verified.record.judge.role);
-    // A withdrawal after the merge snapshot must not expose a second PASS
-    // for the same role, approval epoch and CI attempt during publication.
-    if (existing && state.baseRef === "main") return null;
-    if (!existing || Date.parse(verified.record.reviewed_at) > Date.parse(existing.reviewed_at)) {
-      selected.set(verified.record.judge.role, verified.record);
-    }
-  }
-  return selected;
 }
 
 export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain }) {
@@ -591,24 +549,19 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
   }
   // A promotion's exact state carries the review binding of the chain loaded now, so a batch approval counts only
   // while that is still the verified chain it was signed against (in report mode too).
-  const state = { ...exactState(pr, ci, risk), ...promotionExactStateReview(pr, promotionChain, { batchReview: promotionBatchReview }) };
-  const carriers = attestationRecords(reviews);
-  const quorum = evaluateAttestationQuorum(carriers, publicKeys, state);
+  const state = exactState({ pr, ci, promotionChain }, risk, { batchReview: promotionBatchReview });
+  const selected = selectJudgeDecisions(attestationRecords(reviews), publicKeys, state);
+  const quorum = checkJudgeQuorum(selected, publicKeys, state);
   if (!quorum.ok) {
     const blocked = WAITING_ATTESTATION_CODES.has(quorum.reasonCode) ? waiting : failure;
     return blocked(pr.headSha, pr.baseSha, quorum.summary, quorum.reasonCode, { risk });
   }
 
-  const roles = requiredJudgeRoles(risk.tier);
-  const selected = newestRequiredRecords(carriers, roles, state, publicKeys);
-  if (!selected) return failure(pr.headSha, pr.baseSha,
-    "Multiple current approvals for one production role. Resolve the duplicate before merge.",
-    "AMBIGUOUS_ATTESTATION", { risk });
   const newestEvidenceAt = Math.max(
     Date.parse(pr.stateEpoch.eventCreatedAt),
     ...ci.evidence.map((item) => Date.parse(item.completed_at)),
   );
-  for (const role of roles) {
+  for (const role of quorum.roles) {
     const record = selected.get(role);
     if (!record || Date.parse(record.reviewed_at) < newestEvidenceAt) {
       return waiting(pr.headSha, pr.baseSha, `${role} attestation predates current PR/CI evidence.`, "STALE_ATTESTATION", { risk });
