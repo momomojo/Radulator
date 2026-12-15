@@ -12,7 +12,7 @@ Any withdrawal, hold or ambiguous label history stops automatic readiness. An op
 
 The gate sets the required status to pending, publishes a completed check and verifies the linked status. A missing receipt allows two short read retries. Conflicting evidence stops the operation. A missed event can be replayed through the same gate. Replaying a rejection or a disputed check cannot approve it.
 
-An old in-progress check can survive a canceled run. Replay can supersede it only when the original workflow's first attempt was canceled before a newer verified PASS on the same commit. The merger checks GitHub's run record, the original pending status, the PR, publisher and timestamps for every unfinished check. It finishes those lookups before reading the final signed reviews, PR and authorization status. An active run, a rerun or missing evidence stops the merge. Never delete old checks or create a replacement status by hand.
+An old in-progress check can survive a canceled run. Replay can supersede it only when the original workflow's first attempt was canceled before a newer verified PASS on the same commit. The merger checks GitHub's run record, the original pending status, the PR, publisher and timestamps for every unfinished check. It finishes all history lookups before reading the final signed reviews and current PR. GitHub enforces the required authorization status again at merge. An active run, a rerun or missing evidence stops the merge. Never delete old checks or create a replacement status by hand.
 
 ## Live deployment proof
 

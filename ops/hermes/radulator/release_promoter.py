@@ -306,15 +306,21 @@ def _promotion_pr_matches(pr, number, branch, main_sha, head):
     ))
 
 
-def _prior_release_stop(root, number):
+def _prior_release_stop(root, number, *, ready=False):
     events = _json_command(["gh", "api", f"{root}/issues/{number}/timeline?per_page=100"])
     if not isinstance(events, list) or len(events) >= 100:
         raise RuntimeError("incomplete promotion timeline, inspect before requesting review")
     for event in events:
-        label = str((event.get("label") or {}).get("name", "")).lower()
-        if event.get("event") == "labeled" and label in HOLD_LABELS:
+        if not isinstance(event, dict) or not isinstance(event.get("event"), str):
             return True
-        if event.get("event") == "unlabeled" and label == GATE_LABEL:
+        if event["event"] not in ("labeled", "unlabeled"):
+            continue
+        label = event.get("label")
+        name = label.get("name") if isinstance(label, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            return True
+        name = name.strip().lower()
+        if name in HOLD_LABELS or (name == GATE_LABEL and (not ready or event["event"] == "unlabeled")):
             return True
     return False
 
@@ -327,9 +333,11 @@ def _read_intent():
     try:
         with open(READINESS_INTENT_PATH, encoding="utf-8") as handle:
             value = json.load(handle)
-        return value if isinstance(value, dict) else None
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return None
+    if not isinstance(value, dict) or type(value.get("number")) is not int or value["number"] < 1:
+        raise RuntimeError("invalid promotion intent, inspect before requesting review")
+    return value
 
 
 def _save_receipt(path, record):
@@ -404,8 +412,12 @@ def ensure_promotion_ready(number, branch, main_sha, develop_sha, tree):
     ):
         return False
     recovering = GATE_LABEL in _labels(received)
+    intent = _read_intent()
+    # An interrupted request may have succeeded and then been withdrawn.
+    # Only resume confirmation. Never repeat an uncertain label write.
+    if not recovering and intent and intent.get("number") == number:
+        return False
     if recovering:
-        intent = _read_intent()
         if not isinstance(intent, dict) or not isinstance(intent.get("attempt"), list):
             return False
         before_attempt = tuple(intent["attempt"])
@@ -413,7 +425,7 @@ def ensure_promotion_ready(number, branch, main_sha, develop_sha, tree):
             return False
         if intent != _readiness_intent(number, head, before_attempt):
             return False
-    if _prior_release_stop(root, number):
+    if _prior_release_stop(root, number, ready=recovering):
         return False
 
     candidate = _json_command(["gh", "api", f"{root}/git/commits/{head}"])
@@ -434,7 +446,8 @@ def ensure_promotion_ready(number, branch, main_sha, develop_sha, tree):
         pr = _json_command(["gh", "api", pr_path])
         if (GATE_LABEL in _labels(pr)) != expected_label:
             return None
-        if not _promotion_pr_matches(pr, number, branch, main_sha, head) or _prior_release_stop(root, number):
+        if (not _promotion_pr_matches(pr, number, branch, main_sha, head)
+                or _prior_release_stop(root, number, ready=expected_label)):
             return None
         return attempt
 

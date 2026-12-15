@@ -314,12 +314,14 @@ export async function runAutoMerge({
         continue;
       }
     }
-    const [finalBranchRules, finalChecks] = await Promise.all([
+    const [finalBranchRules, finalChecks, finalStatuses] = await Promise.all([
       client.getBranchRules(current.pr.baseRef),
       client.listCheckRuns(current.pr.headSha),
+      client.listCommitStatuses(current.pr.headSha),
     ]);
-    // Complete every legacy lookup before the decisive reads. From those
-    // reads through the protected write, all evaluation must be synchronous.
+    // Finish all paginated publication history and legacy lookups first.
+    // The sole publisher is serialized through merge. GitHub enforces the
+    // current required status again on the SHA-bound write.
     const finalLegacyRuns = await loadLegacyRuns(client, current.pr, finalChecks);
     const finalState = await client.loadGateState(prNumber);
     if (fingerprintImpl(finalState) !== currentFingerprint) {
@@ -327,11 +329,6 @@ export async function runAutoMerge({
       continue;
     }
     const finalGate = evaluateGateImpl(finalState);
-    // The sole publisher marks this status pending before writing any
-    // check. Read it last. GitHub also enforces it on the merge request.
-    const [mergeability, finalStatuses] = await Promise.all([
-      client.getMergeability(prNumber), client.listCommitStatuses(finalState.pr.headSha),
-    ]);
     decision = evaluatePublishedGate(finalLegacyRuns, {
       pr: finalState.pr,
       gateResult: finalGate,
@@ -344,6 +341,8 @@ export async function runAutoMerge({
       results.push(decision);
       continue;
     }
+    // The current PR is the last network read before the protected write.
+    const mergeability = await client.getMergeability(prNumber);
     if (!sameReviewedPr(finalState.pr, mergeability)) {
       results.push(blocked("CONCURRENT_GATE_STATE_CHANGE",
         "Pull request changed during mergeability preflight."));

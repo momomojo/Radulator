@@ -347,7 +347,7 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
             if path.endswith("/git/ref/heads/develop"):
                 return refs["develop"]
             if "/timeline?per_page=100" in path:
-                return []
+                return [{"event": "labeled", "label": {"name": promoter.GATE_LABEL}}] if calls else []
             if "/actions/workflows/" in path:
                 rows = next(runs)
                 return {"workflow_runs": rows, "total_count": len(rows)}
@@ -370,9 +370,17 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
 
     def test_post_label_drift_stops_without_mutating_a_shared_label(self):
         for kind in ("drift", "changed_head", "operator_hold"):
-            with self.subTest(kind=kind):
+            with self.subTest(kind=kind), mock.patch.object(
+                promoter, "READINESS_INTENT_PATH", self.intent_path + "." + kind
+            ):
                 self.assertEqual(self.exercise_readiness(**{kind: True}),
                                  (False, [["--add-label", promoter.GATE_LABEL]]))
+                self.assertEqual(self.exercise_readiness(), (False, []))
+
+    def test_damaged_intent_does_not_trigger_a_new_write(self):
+        Path(self.intent_path).write_text("{}")
+        with self.assertRaisesRegex(RuntimeError, "invalid promotion intent"):
+            self.exercise_readiness()
 
     def test_same_actor_withdrawal_stops_readiness(self):
         _head, pr, *_ = self.readiness_fixture()
@@ -565,6 +573,9 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         for event in (
             {"event": "unlabeled", "label": {"name": "ready-for-gate"}},
             {"event": "labeled", "label": {"name": "changes-requested"}},
+            {"event": "labeled", "label": {"name": "ready-for-gate"}},
+            {"event": "unlabeled", "label": {}},
+            {"event": "labeled"},
         ):
             with self.subTest(event=event), mock.patch.object(
                 promoter, "_json_command", side_effect=[pr, [event]]
@@ -574,6 +585,17 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
                     self.main_sha, self.develop_sha, "e" * 40,
                 ))
             commands.assert_not_called()
+
+    def test_missing_label_after_an_interruption_does_not_repeat_the_write(self):
+        head, pr, *_ = self.readiness_fixture()
+        intent = promoter._readiness_intent(150, head, (10, 2, 20, head, promoter.E2E_WORKFLOW_ID, 101))
+        Path(self.intent_path).write_text(json.dumps(intent))
+        with mock.patch.object(promoter, "_json_command", side_effect=[pr, []]), \
+                mock.patch.object(promoter, "run") as commands:
+            self.assertFalse(promoter.ensure_promotion_ready(
+                150, self.desired_branch, self.main_sha, self.develop_sha, "e" * 40))
+        commands.assert_not_called()
+        self.assertEqual(json.loads(Path(self.intent_path).read_text()), intent)
 
     def test_incomplete_history_cannot_restore_readiness(self):
         _, pr, *_ = self.readiness_fixture()

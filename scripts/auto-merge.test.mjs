@@ -559,6 +559,30 @@ console.log("approval-bound automatic merge tests passed");
     "signature withdrawal during the last canceled-run lookup prevents the merge");
   assert.equal(calls.length, 1);
   let proofs = 0;
+  for (const withdrawal of ["signature", "readiness"]) {
+    let lookups = 0;
+    let withdrawn = false;
+    const [interrupted] = await runAutoMerge({
+      env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
+      evaluateGateImpl: snapshot => gateFixture({ eligible: snapshot.signed }),
+      fingerprintImpl: snapshot => String(snapshot.signed),
+      api: {
+        ...api,
+        loadGateState: async () => ({ ...state, signed: !(withdrawn && withdrawal === "signature") }),
+        getMergeability: async () => currentPr(state.pr, withdrawn && withdrawal === "readiness" ? { labels: [] } : {}),
+        listCommitStatuses: async () => {
+          if (++lookups === 2) {
+            await Promise.resolve();
+            withdrawn = true;
+          }
+          return [statusFixture()];
+        },
+      },
+    });
+    assert.equal(interrupted.reasonCode, "CONCURRENT_GATE_STATE_CHANGE",
+      `withdrawal of ${withdrawal} during status pagination must stop the merge`);
+    assert.equal(calls.length, 1);
+  }
   let approvals = "both";
   const [revoked] = await runAutoMerge({
     env: { RADULATOR_AUTO_MERGE_ENABLED: "true" },
