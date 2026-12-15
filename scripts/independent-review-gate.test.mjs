@@ -1100,6 +1100,17 @@ expectWaiting("MISSING_JUDGE_ROLE", { reviews: [] });
   });
   // A finished run that failed is not pending; a run still queued or running, or none yet, is.
   assert.equal(ciFor([setup.workflowRuns[0], failedLatest]).pending, false);
+  const green = setup.workflowRuns[0];
+  for (const invalid of [
+    { name: null }, { name: ".github/workflows/e2e-tests.yml" }, { path: null },
+    { workflow_id: null }, { event: null }, { head_sha: null },
+    { id: green.id }, { check_suite_id: green.check_suite_id },
+  ]) {
+    const uncertain = { ...failedLatest, ...invalid };
+    assert.equal(ciFor([green, uncertain]).ok, false, JSON.stringify(invalid));
+    assert.equal(ciFor([green, { ...uncertain, pull_requests: [] }]).ok, false);
+  }
+  assert.equal(ciFor([green, { ...green }]).ok, false, "duplicate identity");
   for (const pull_requests of [[], null, [{}], [{ number: pr.number }]]) {
     assert.equal(ciFor([setup.workflowRuns[0], { ...failedLatest, pull_requests }]).ok, false,
       "a newer unattributed run cannot be replaced with an older success");

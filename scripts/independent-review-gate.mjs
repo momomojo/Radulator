@@ -232,36 +232,21 @@ export function deriveStateEpoch(timeline, prCreatedAt) {
   return relevant[0] || { eventId: 0, eventCreatedAt: prCreatedAt };
 }
 
-function runSort(left, right) {
-  const id = right.id - left.id;
-  if (id) return id;
-  const attempt = right.run_attempt - left.run_attempt;
-  if (attempt) return attempt;
-  return Date.parse(right.created_at) - Date.parse(left.created_at);
-}
-
 function selectRequiredCiRun({ pr, workflowRuns, expectedWorkflowId }) {
   if (!positiveInteger(expectedWorkflowId)) {
     return { ok: false, summary: "Expected E2E workflow identity is missing or malformed.", evidence: [] };
   }
-  // Only an explicit association to another PR rules a run out. An
-  // incomplete association must never expose an older passing attempt.
-  const candidates = (workflowRuns || []).filter((run) =>
-    run.workflow_id === expectedWorkflowId &&
-    run.name === E2E_WORKFLOW_NAME &&
-    run.path === E2E_WORKFLOW_PATH &&
-    run.event === "pull_request" &&
-    run.head_sha === pr.headSha);
-
-  const malformedRun = candidates.find((run) =>
-    !positiveInteger(run.id) ||
-    !positiveInteger(run.check_suite_id) ||
-    !positiveInteger(run.run_attempt) ||
-    !timestamp(run.created_at));
-  if (malformedRun) return { ok: false, summary: "An exact E2E workflow run has malformed identity/timing metadata.", evidence: [] };
+  // GitHub already scopes this inventory by workflow, event and head.
+  // Filtering malformed rows here could expose an older passing attempt.
+  if (!Array.isArray(workflowRuns) || workflowRuns.some(item =>
+    !positiveInteger(item?.id) || !positiveInteger(item.check_suite_id) ||
+    !positiveInteger(item.run_attempt) || !timestamp(item.created_at)) ||
+    ["id", "check_suite_id"].some(key => new Set(workflowRuns.map(item => item[key])).size !== workflowRuns.length)) {
+    return { ok: false, summary: "E2E run inventory has malformed or duplicate identities.", evidence: [] };
+  }
 
   let run;
-  for (const item of candidates.sort(runSort)) {
+  for (const item of [...workflowRuns].sort((a, b) => b.id - a.id)) {
     const links = item.pull_requests;
     if (!Array.isArray(links) || !links.length ||
         links.some(pull => !positiveInteger(pull?.number) || pull.head?.sha !== pr.headSha ||
@@ -270,6 +255,10 @@ function selectRequiredCiRun({ pr, workflowRuns, expectedWorkflowId }) {
     }
     const matches = links.filter(pull => pull.number === pr.number);
     if (!matches.length) continue;
+    if (item.workflow_id !== expectedWorkflowId || item.name !== E2E_WORKFLOW_NAME ||
+        item.path !== E2E_WORKFLOW_PATH || item.event !== "pull_request" || item.head_sha !== pr.headSha) {
+      return { ok: false, summary: "The latest E2E run has inconsistent workflow metadata.", evidence: [] };
+    }
     if (matches.length !== 1 || matches[0].base.sha !== pr.baseSha || matches[0].base.ref !== pr.baseRef) {
       return { ok: false, pending: true, summary: "The latest E2E run lacks an unambiguous PR head/base binding.", evidence: [] };
     }
