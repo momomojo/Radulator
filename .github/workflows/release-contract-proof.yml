@@ -1,0 +1,137 @@
+name: Release contract proof
+
+# Disposable branch only. No Pages actions, environments, writes, signing or dispatch.
+on:
+  push:
+    branches: [codex/release-contract-proof-0b0895d]
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0b0895d1718d63ac8f47f91aed82a14ef820b1e9
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Read a fresh snapshot and refuse stale evidence without a write
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { loadGateState, githubRequest, paged } from './scripts/independent-review-gate.mjs';
+          import { readMergeSnapshot } from './scripts/auto-merge.mjs';
+          import { authorizeDeployment } from './scripts/authorize-deployment.mjs';
+          import { selectLastGoodDeployment, liveSmokePassed, deploymentAuthorizationSucceeded } from './scripts/select-rollback-deployment.mjs';
+          const root = '/repos/momomojo/Radulator';
+          const auth = process.env.GITHUB_TOKEN;
+          const state = await loadGateState(auth, 'momomojo', 'Radulator', 365,
+            {expectedWorkflowId:227376261, expectedCiAppId:15368, publicKeys:[]});
+          const old = 'af98a0f16f1d3e78c2751552d26e7a985e87e0d9';
+          assert.equal(state.pr.headSha,'0b0895d1718d63ac8f47f91aed82a14ef820b1e9');
+          assert.equal(state.pr.baseSha,old);
+          assert.ok(state.ci.ok && state.reviews.length && state.pr.epochNodeId);
+          const snapshot = input => readMergeSnapshot(input, old, payload => {
+            assert.match(payload.query, /^query\(/);
+            return githubRequest(auth, '/graphql', {method:'POST', body:JSON.stringify(payload)});
+          });
+          const fresh = await snapshot(state);
+          assert.equal(fresh?.head.sha,state.pr.headSha);
+          assert.equal(fresh?.base.sha,old);
+          assert.equal(fresh?.updated_at,state.pr.updatedAt);
+          assert.ok(fresh.mergeable_state);
+          const events = await paged(auth, root + '/issues/365/timeline');
+          const prior = events.find(e => e.node_id && e.id < state.pr.stateEpoch.eventId && e.label?.name === 'ready-for-gate');
+          assert.ok(prior);
+          assert.equal(await snapshot({...state, pr:{...state.pr,epochNodeId:prior.node_id}}),null);
+          const stale = structuredClone(state);
+          stale.reviews[0].body += ' (changed)';
+          assert.equal(await snapshot(stale),null);
+          console.log(JSON.stringify({head:state.pr.headSha, comments:state.reviews.length, epoch:state.pr.stateEpoch.eventId,
+            mergeState:fresh.mergeable_state, acceptedFresh:true, rejectedPreviousEvent:true, rejectedCommentEdit:true}));
+          // Exercise the original selector with a simulated failure and the actual previous successful deploy.
+          const read = path => githubRequest(auth, root + '/actions/' + path);
+          const good = await read('runs/48902353233');
+          const jobs = await read('runs/48902353233/attempts/1/jobs?per_page=100');
+          assert.equal(good.head_sha,old);
+          assert.equal(good.run_attempt,1);
+          assert.equal(jobs.jobs.length,jobs.total_count);
+          assert.ok(liveSmokePassed(jobs.jobs) && deploymentAuthorizationSucceeded(jobs.jobs));
+          const workflow = await read('workflows/deploy.yml');
+          const failure = {...good, event:'push', head_branch:'main', head_sha:process.env.GITHUB_SHA,
+            id:Number(process.env.GITHUB_RUN_ID), conclusion:'failure', created_at:new Date().toISOString()};
+          const failureJobs = [{steps:[{name:'Deploy to GitHub Pages',conclusion:'success'},
+            {name:'Verify deployed site',conclusion:'failure'}]}];
+          const selected = selectLastGoodDeployment(failure,[good],failureJobs,workflow.id);
+          assert.equal(selected?.ref,old);
+          const api = {getDeployWorkflow:async()=>workflow,getRun:async()=>failure,getRunJobs:async()=>failureJobs,
+            listCompletedDeployRuns:async()=>[good]};
+          const simulate = ref => authorizeDeployment({eventName:'repository_dispatch',event:{
+            action:'radulator-verified-rollback-deploy',client_payload:{...selected,ref}},api});
+          assert.equal((await simulate(old)).mode,'verified-rollback');
+          assert.equal((await simulate(failure.head_sha)).ok,false);
+          console.log(JSON.stringify({simulatedFailure:true,selectedPreviousRun:good.id,rollback:old,rejectedWrongTarget:true}));
+          NODE
+
+  smoke:
+    name: ${{ matrix.stage }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stage: deploy
+            ref: ${{ github.sha }}
+            artifact: production-smoke
+          - stage: rollback
+            ref: af98a0f16f1d3e78c2751552d26e7a985e87e0d9
+            artifact: rollback-smoke
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build exact application revision
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
+          npm ci
+          npm run build
+      - uses: actions/checkout@v4
+        with:
+          ref: 0b0895d1718d63ac8f47f91aed82a14ef820b1e9
+          path: .radulator-controller
+          persist-credentials: false
+      - name: Serve isolated Pages build
+        run: |
+          node .radulator-controller/scripts/write-release-marker.mjs --dist dist --sha ${{ matrix.ref }}
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist > "$RUNNER_TEMP/server.log" 2>&1 &
+          curl --retry 4 --retry-connrefused -fsS http://127.0.0.1:8765/releases/deployment.json
+      - name: Verify deployed site
+        id: smoke
+        run: node .radulator-controller/scripts/post-deploy-smoke.mjs --base-url http://127.0.0.1:8765 --expected-sha ${{ matrix.ref }} --run-id ${{ github.run_id }} --run-attempt ${{ github.run_attempt }} --attempts 2 --output production-smoke.json
+      - name: Record production smoke ${{ steps.smoke.outputs.receipt || 'failure' }}
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: production-smoke.json
+          if-no-files-found: error
+          retention-days: 7
