@@ -14,6 +14,8 @@ import {
   paged,
   pendingAuthorizationStatusPayload,
   relevantLabelsDigest,
+  RELEVANT_LABELS,
+  RELEVANT_TIMELINE_EVENTS,
   requireCurrentController,
   REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
@@ -243,6 +245,23 @@ function defaultApi(env) {
   return api;
 }
 
+function sameApprovalEpoch(pr, timeline) {
+  if (!pr.epochNodeId || !pr.stateEpoch?.eventId || timeline?.pageInfo?.hasNextPage !== false ||
+      !Array.isArray(timeline.nodes)) return false;
+  // The signed event must be present in the returned suffix. Ignore only
+  // labels the signed policy ignores. A truncated suffix cannot prove a match.
+  for (const event of timeline.nodes.toReversed()) {
+    if (!event?.id || !event.__typename) return false;
+    if (["LabeledEvent", "UnlabeledEvent"].includes(event.__typename)) {
+      const name = event.label?.name;
+      if (typeof name !== "string" || !name) return false;
+      if (!RELEVANT_LABELS.has(name.toLowerCase())) continue;
+    }
+    return event.id === pr.epochNodeId;
+  }
+  return false;
+}
+
 // Read the PR and every reviewed comment together after all slow evidence
 // work. Count alone misses edits, and reading only PASSes misses a new veto.
 // GitHub allows 100 IDs per nodes field. All fields share one HTTP response.
@@ -251,7 +270,10 @@ export async function readMergeSnapshot({ pr, reviews }, controller, request) {
   const ids = reviews.map(review => review.nodeId);
   const remaining = new Map(reviews.map(review => [review.nodeId, review]));
   if (ids.some(id => typeof id !== "string" || !id) || remaining.size !== ids.length) return null;
-  const variables = { number: pr.number };
+  const variables = {
+    number: pr.number,
+    events: [...RELEVANT_TIMELINE_EVENTS, "labeled", "unlabeled"].map(name => name.toUpperCase() + "_EVENT"),
+  };
   const fields = [];
   const params = [];
   for (let i = 0; i * 100 < ids.length; i++) {
@@ -259,7 +281,7 @@ export async function readMergeSnapshot({ pr, reviews }, controller, request) {
     params.push(`$ids${i}: [ID!]!`);
     fields.push(`c${i}: nodes(ids: $ids${i}) { ... on IssueComment { id body updatedAt issue { number } } }`);
   }
-  const query = `query($number: Int!, ${params.join(", ")}) {
+  const query = `query($number: Int!, $events: [PullRequestTimelineItemsItemType!]!, ${params.join(", ")}) {
     repository(owner: "momomojo", name: "Radulator") {
       databaseId nameWithOwner defaultBranchRef { name target { oid } }
       pullRequest(number: $number) {
@@ -267,6 +289,14 @@ export async function readMergeSnapshot({ pr, reviews }, controller, request) {
         headRefOid baseRefOid headRefName baseRefName headRepository { nameWithOwner }
         labels(first: 100) { totalCount nodes { name } }
         comments(first: 1) { totalCount }
+        timelineItems(last: 100, itemTypes: $events) {
+          pageInfo { hasNextPage }
+          nodes {
+            __typename ... on Node { id }
+            ... on LabeledEvent { label { name } }
+            ... on UnlabeledEvent { label { name } }
+          }
+        }
       }
     }
     ${fields.join("\n")}
@@ -277,7 +307,7 @@ export async function readMergeSnapshot({ pr, reviews }, controller, request) {
   if (errors || !current || repo.defaultBranchRef?.name !== "main" ||
       repo.defaultBranchRef.target?.oid !== controller || current.comments?.totalCount !== ids.length ||
       !Array.isArray(current.labels?.nodes) || current.labels.nodes.length !== current.labels.totalCount ||
-      !current.mergeStateStatus) return null;
+      !current.mergeStateStatus || !sameApprovalEpoch(pr, current.timelineItems)) return null;
   for (let i = 0; i < fields.length; i++) {
     const page = data[`c${i}`];
     if (!Array.isArray(page) || page.length !== variables[`ids${i}`].length) return null;

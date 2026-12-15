@@ -584,6 +584,21 @@ class ReleasePromoterReconciliationTests(unittest.TestCase):
         self.assertEqual(commands, [])
         self.assertFalse(Path(self.intent_path).exists())
 
+    def test_newer_unattributed_run_cannot_fall_back_to_older_smoke(self):
+        head, _, _, run, *_ = self.readiness_fixture()
+        newer = {**run, "id": 11, "check_suite_id": 21}
+        for links in ([], None, [{}], [{"number": self.replacement["number"]}], [None], "invalid"):
+            with self.subTest(links=links):
+                result, writes = self.exercise_readiness(workflow_rows=[run, {**newer, "pull_requests": links}])
+                self.assertFalse(result)
+                self.assertEqual(writes, [])
+                self.assertFalse(Path(self.intent_path).exists())
+        other = {**newer, "pull_requests": [{**run["pull_requests"][0], "number": 999}]}
+        for rows in ([other, run], [run, other], [{**run, "id": 9, "check_suite_id": 19, "pull_requests": []}, run]):
+            self.assertEqual(promoter.latest_promotion_run(
+                rows, self.replacement["number"], self.desired_branch, head, self.main_sha,
+            ), run)
+
     def test_workflow_run_identity_rejects_overlap_incompatible_attempt_and_malformed_row(self):
         head, _pr, _candidate, workflow, _jobs, _checks, _refs = self.readiness_fixture()
         cases = (

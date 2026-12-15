@@ -1100,6 +1100,12 @@ expectWaiting("MISSING_JUDGE_ROLE", { reviews: [] });
   });
   // A finished run that failed is not pending; a run still queued or running, or none yet, is.
   assert.equal(ciFor([setup.workflowRuns[0], failedLatest]).pending, false);
+  for (const pull_requests of [[], null, [{}], [{ number: pr.number }]]) {
+    assert.equal(ciFor([setup.workflowRuns[0], { ...failedLatest, pull_requests }]).ok, false,
+      "a newer unattributed run cannot be replaced with an older success");
+  }
+  const other = { ...failedLatest, pull_requests: [{ ...failedLatest.pull_requests[0], number: pr.number + 1 }] };
+  assert.equal(ciFor([other, setup.workflowRuns[0]]).ok, true, "another PR is distinct evidence");
   for (const status of ["queued", "in_progress", "waiting"]) {
     const running = workflowRun(pr, { id: 1003, check_suite_id: 702, created_at: "2026-08-23T20:04:00Z", status, conclusion: null });
     const result = ciFor([setup.workflowRuns[0], running]);

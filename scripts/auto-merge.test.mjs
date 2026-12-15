@@ -617,7 +617,8 @@ console.log("approval-bound automatic merge tests passed");
   const reviews = Array.from({ length: 101 }, (_, i) => ({
     id: 7000000000 + i, nodeId: `IC_${i}`, updatedAt: state.pr.updatedAt, body: i ? "note" : "approval",
   }));
-  for (const fault of ["edited", "deleted", "added", "duplicate", "partial", "error", "hold", "old-controller", null]) {
+  for (const fault of ["new-epoch", "missing-epoch", "partial-timeline", "edited", "deleted", "added",
+    "duplicate", "partial", "error", "hold", "old-controller", null]) {
     const events = [];
     let loads = 0;
     const latest = structuredClone(reviews);
@@ -627,6 +628,13 @@ console.log("approval-bound automatic merge tests passed");
       assert.equal(variables.ids0.length, 100);
       assert.equal(variables.ids1.length, 1);
       const { pr } = state;
+      const epoch = { __typename: "LabeledEvent", id: "LE_ready", label: { name: "ready-for-gate" } };
+      const timeline = fault === "missing-epoch" ? [] : [epoch];
+      if (fault === "new-epoch") {
+        timeline.push({ ...epoch, __typename: "UnlabeledEvent", id: "UNLE_removed" },
+          { ...epoch, id: "LE_reapplied" });
+      }
+      timeline.push({ ...epoch, id: "LE_note", label: { name: "documentation" } });
       const nodes = latest.map(r => r && ({ id: r.nodeId, updatedAt: r.updatedAt, body: r.body, issue: { number: 123 } }));
       if (fault === "duplicate") nodes[0] = nodes[1];
       if (fault === "partial") nodes.pop();
@@ -642,6 +650,7 @@ console.log("approval-bound automatic merge tests passed");
               title: pr.title, body: pr.body, headRefOid: pr.headSha, baseRefOid: pr.baseSha,
               headRefName: pr.headRef, baseRefName: pr.baseRef, headRepository: { nameWithOwner: pr.headRepoFullName },
               mergeStateStatus: "CLEAN", comments: { totalCount: fault === "added" ? 102 : 101 },
+              timelineItems: { nodes: timeline, pageInfo: { hasNextPage: fault === "partial-timeline" } },
               labels: { totalCount: 1, nodes: [{ name: fault === "hold" ? "gate-hold" : "ready-for-gate" }] },
             },
           },
@@ -653,7 +662,8 @@ console.log("approval-bound automatic merge tests passed");
       api: {
         ...api,
         async loadGateState() {
-          const snapshot = structuredClone({ ...state, reviews: latest });
+          const snapshot = structuredClone({ ...state, reviews: latest, pr: { ...state.pr,
+            stateEpoch: { eventId: 42, eventCreatedAt: state.pr.updatedAt }, epochNodeId: "LE_ready" } });
           if (++loads === 3) {
             await Promise.resolve();
             if (fault === "edited") latest[0].body = "withdrawn";

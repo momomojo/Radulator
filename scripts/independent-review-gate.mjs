@@ -244,27 +244,38 @@ function selectRequiredCiRun({ pr, workflowRuns, expectedWorkflowId }) {
   if (!positiveInteger(expectedWorkflowId)) {
     return { ok: false, summary: "Expected E2E workflow identity is missing or malformed.", evidence: [] };
   }
-  const exactRuns = (workflowRuns || []).filter((run) =>
+  // Only an explicit association to another PR rules a run out. An
+  // incomplete association must never expose an older passing attempt.
+  const candidates = (workflowRuns || []).filter((run) =>
     run.workflow_id === expectedWorkflowId &&
     run.name === E2E_WORKFLOW_NAME &&
     run.path === E2E_WORKFLOW_PATH &&
     run.event === "pull_request" &&
-    run.head_sha === pr.headSha &&
-    (run.pull_requests || []).some((pull) =>
-      pull.number === pr.number &&
-      pull.head?.sha === pr.headSha &&
-      pull.base?.sha === pr.baseSha &&
-      pull.base?.ref === pr.baseRef));
+    run.head_sha === pr.headSha);
 
-  const malformedRun = exactRuns.find((run) =>
+  const malformedRun = candidates.find((run) =>
     !positiveInteger(run.id) ||
     !positiveInteger(run.check_suite_id) ||
     !positiveInteger(run.run_attempt) ||
     !timestamp(run.created_at));
   if (malformedRun) return { ok: false, summary: "An exact E2E workflow run has malformed identity/timing metadata.", evidence: [] };
 
-  exactRuns.sort(runSort);
-  const run = exactRuns[0];
+  let run;
+  for (const item of candidates.sort(runSort)) {
+    const links = item.pull_requests;
+    if (!Array.isArray(links) || !links.length ||
+        links.some(pull => !positiveInteger(pull?.number) || pull.head?.sha !== pr.headSha ||
+          !sha(pull.base?.sha) || !pull.base?.ref)) {
+      return { ok: false, pending: true, summary: "The latest E2E run lacks a complete PR association.", evidence: [] };
+    }
+    const matches = links.filter(pull => pull.number === pr.number);
+    if (!matches.length) continue;
+    if (matches.length !== 1 || matches[0].base.sha !== pr.baseSha || matches[0].base.ref !== pr.baseRef) {
+      return { ok: false, pending: true, summary: "The latest E2E run lacks an unambiguous PR head/base binding.", evidence: [] };
+    }
+    run = item;
+    break;
+  }
   // No run yet, or one still queued or running, is pending; a finished run that did not succeed is not.
   if (!run) {
     return { ok: false, pending: true, summary: "No exact-head E2E workflow run matches the current PR head/base.", evidence: [] };
@@ -753,7 +764,10 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
     paged(token, `/repos/${owner}/${repo}/pulls/${prNumber}/files`),
   ]);
   const stateEpoch = deriveStateEpoch(timeline, basePr.createdAt);
-  const pr = { ...basePr, stateEpoch };
+  // GraphQL exposes opaque event IDs. Bind the selected REST event to its
+  // node without altering the numeric ID and timestamp signed by the judges.
+  const epoch = timeline.filter(event => event?.id === stateEpoch.eventId && event.created_at === stateEpoch.eventCreatedAt);
+  const pr = { ...basePr, stateEpoch, epochNodeId: epoch.length === 1 ? epoch[0].node_id : null };
   const normalizedFiles = files.map(normalizeFile);
   const requiredCi = requiredCiForPullRequest(pr, normalizedFiles);
   const selected = selectRequiredCiRun({

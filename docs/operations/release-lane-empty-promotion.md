@@ -6,7 +6,7 @@ For a nonempty promotion, Git computes the merge tree without checking out appli
 
 ## Normal handoff
 
-The promoter opens the PR with only the promotion label. Duplicate run or check-suite IDs stop readiness, even when one row reports success. Once the current smoke job passes, the promoter records the PR, commit and attempt before applying readiness. On restart it checks an unfinished request against the same evidence and both protected refs. A local record cannot establish who added a shared label. If the evidence changes, the promoter reports the handoff as unconfirmed and leaves the label untouched.
+The promoter opens the PR with only the promotion label. Duplicate run or check-suite IDs stop readiness. The promoter and gate inspect runs newest first. Only a run clearly associated with another PR can be skipped. An uncertain association stops the handoff. Once the current smoke job passes, the promoter records the PR, commit and attempt before applying readiness. On restart it checks an unfinished request against the same evidence and both protected refs. A local record cannot establish who added a shared label. If the evidence changes, the promoter reports the handoff as unconfirmed and leaves the label untouched.
 
 Any withdrawal, hold or ambiguous label history stops automatic readiness. An operator can review the PR and decide whether to request review again. A label alone cannot authorize a merge. The signed gate still requires the full production suite and a fresh review of the batch. Jev is advisory.
 
@@ -18,7 +18,9 @@ An old in-progress check can survive a canceled run. Replay can supersede it onl
 
 The evaluator and merger check out the same workflow commit and verify it against protected main. A PR targeting an older develop still runs the main controller. The default-branch E2E completion event reconciles develop pushes. Let any pre-upgrade runs finish before recovery. Replay a missed event from current main.
 
-After checking the signed quorum and publication evidence, the merger reads the current PR, labels, main revision, comment count and every reviewed comment together. A changed or partial response stops the write. The merger makes no other network reads before submitting the reviewed head. GitHub enforces the required status and [PR head SHA](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request) at merge. Its API has no condition on comment revisions. A withdrawal after the final response can still race a merge. If that happens, check the merge result immediately and follow the protected rollback process for an unsafe release.
+After checking the signed quorum and publication evidence, the merger reads the current PR, labels, relevant timeline events, main revision, comment count and every reviewed comment together. The latest relevant event must be the event the judges signed. Removing and reapplying a label changes that event even when all visible fields match. A changed or partial response, including a timeline window that no longer contains the signed event, stops the write.
+
+The merger makes no other network reads before submitting the reviewed head. GitHub enforces the required status and [PR head SHA](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request) at merge. Its API has no condition on comment revisions. A withdrawal after the final response can still race a merge. If that happens, check the merge result immediately and follow the protected rollback process for an unsafe release.
 
 ## Live deployment proof
 

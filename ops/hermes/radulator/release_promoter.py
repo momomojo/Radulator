@@ -248,9 +248,7 @@ def exact_promotion_attempt_exists(branch):
 
 
 def latest_promotion_run(rows, number, branch, head, main_sha):
-    def exact(row):
-        if not isinstance(row, dict) or not isinstance(row.get("pull_requests"), list):
-            return False
+    def exact(row, pr):
         return (
             all(row.get(key) == value for key, value in {
                 "workflow_id": E2E_WORKFLOW_ID, "path": E2E_WORKFLOW_PATH,
@@ -259,16 +257,13 @@ def latest_promotion_run(rows, number, branch, head, main_sha):
             }.items())
             and (row.get("repository") or {}).get("id") == REPO_ID
             and (row.get("head_repository") or {}).get("id") == REPO_ID
-            and any(
-                pr.get("number") == number and pr.get("head", {}).get("sha") == head
-                and pr.get("head", {}).get("ref") == branch
-                and (pr.get("head", {}).get("repo") or {}).get("id") == REPO_ID
-                and pr.get("base", {}).get("ref") == "main"
-                and pr.get("base", {}).get("sha") == main_sha
-                and (pr.get("base", {}).get("repo") or {}).get("id") == REPO_ID
-                for pr in row.get("pull_requests", [])
-            )
+            and pr["head"].get("ref") == branch
+            and (pr["head"].get("repo") or {}).get("id") == REPO_ID
+            and pr["base"].get("ref") == "main"
+            and pr["base"].get("sha") == main_sha
+            and (pr["base"].get("repo") or {}).get("id") == REPO_ID
         )
+
     # The runs endpoint returns one current attempt per run. Check the
     # entire inventory before filtering so a conflicting twin cannot hide.
     if not isinstance(rows, list) or any(
@@ -278,7 +273,21 @@ def latest_promotion_run(rows, number, branch, head, main_sha):
         return None
     if any(len({row[key] for row in rows}) != len(rows) for key in ("id", "check_suite_id")):
         return None
-    return max((row for row in rows if exact(row)), key=lambda row: row["id"], default=None)
+    for row in sorted(rows, key=lambda item: item["id"], reverse=True):
+        links = row.get("pull_requests")
+        if not isinstance(links, list) or not links or any(
+            not isinstance(pr, dict) or type(pr.get("number")) is not int or pr["number"] <= 0
+            or not isinstance(pr.get("head"), dict) or pr["head"].get("sha") != head
+            or not isinstance(pr.get("base"), dict) or not pr["base"].get("ref")
+            or not re.fullmatch(r"[a-f0-9]{40}", str(pr["base"].get("sha", "")))
+            for pr in links
+        ):
+            return None
+        matches = [pr for pr in links if pr["number"] == number]
+        if not matches:
+            continue  # Explicitly attributed to another PR.
+        return row if len(matches) == 1 and exact(row, matches[0]) else None
+    return None
 
 
 def complete_rows(path, key):
