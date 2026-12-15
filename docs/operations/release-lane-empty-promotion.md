@@ -24,6 +24,12 @@ The merger makes no other network reads before submitting the reviewed head. Git
 
 If approval is withdrawn, publication stops and Pages keeps the previous version. Check the merge SHA and the serving marker separately. Resolve a disputed merge through a reviewed correction or revert. An edit after the last deployment read can still race the Pages API. Use the protected rollback process for an unsafe published release.
 
+### Merged PR publication rehearsal
+
+[Actions run 49586936559, attempt 1](https://github.com/momomojo/Radulator/actions/runs/49586936559/job/152693349033) tested the unmodified publication command at [806aea1](https://github.com/momomojo/Radulator/commit/806aea150853afe8dfea153bf87841f542fcc7c1). The [disposable workflow](https://github.com/momomojo/Radulator/blob/4112645fa1d50073a68a0cf2c312c53a838b7497/.github/workflows/publication-proof.yml) used Node 20 and the deploy job’s five read permissions. It had no write permissions, Pages step or deployment environment.
+
+Both simulated event payloads used real GitHub data for [merged PR #364](https://github.com/momomojo/Radulator/pull/364). GitHub recorded source-branch deletion at 23:59:49 UTC on December 11. The signed base `4af18a2a`, head `01570308`, approval epoch, CI attempt, authorization status and final GraphQL snapshot passed after cleanup. Explicit dispatch and push lookup both selected `af98a0f16f1d3e78c2751552d26e7a985e87e0d9`. Replacing only [the verification comment](https://github.com/momomojo/Radulator/pull/364#issuecomment-7639399110) in the local HTTP response made the same push command refuse publication. No GitHub comment or release changed.
+
 ## Live deployment proof
 
 Smoke checks the [serving artifact](https://radulator.com/releases/deployment.json) before and after requesting the home page, known calculator and sitemap. Only a matching SHA, workflow run and attempt can produce a successful receipt. The detailed smoke report is archived per attempt. The authenticated upload step retains the receipt in its name. The controller requires this receipt and the same live artifact before admitting the next change into develop. After a partial retry that reused another attempt's build, require a complete authorized deployment.
