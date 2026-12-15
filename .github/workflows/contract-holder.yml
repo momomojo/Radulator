@@ -1,0 +1,21 @@
+name: Contract lock holder
+on:
+  push:
+    branches: [codex/handoff-proof-7eacd9c]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: contract-7eacd9c-pages
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  hold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Hold only the isolated rehearsal lock
+        run: sleep 90

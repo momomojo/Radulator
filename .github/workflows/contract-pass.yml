@@ -1,0 +1,78 @@
+name: Contract gate pass
+on:
+  push:
+    branches: [codex/handoff-proof-7eacd9c]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  # Serialize receipt publication through merge and any revocation. Busy
+  # PRs and issue comments must never consume the deployment queue.
+  group: contract-7eacd9c-gate
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    outputs:
+      authorized: ${{ steps.gate.outputs.authorized }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
+      RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
+      RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
+      PR_NUMBER: ${{ github.event.inputs.pr_number || github.event.pull_request.number || github.event.issue.number || 0 }}
+      BASE_REF: ${{ github.event_name == 'push' && github.ref_name || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop' && github.event.workflow_run.head_repository.full_name == github.repository && 'develop') || '' }}
+      CHECK_SUITE_HEAD_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
+    steps:
+      - name: Checkout trusted gate implementation
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Evaluate exact-head risk and judge quorum
+        id: gate
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          echo "Gate checkout $GITHUB_WORKFLOW_SHA"
+          node --input-type=module <<'NODE'
+          import {githubRequest} from './scripts/independent-review-gate.mjs';
+          const root = '/repos/momomojo/Radulator/actions/runs';
+          const read = path => githubRequest(process.env.GITHUB_TOKEN,root+path);
+          for(let i=0;i<20;i++) {
+            const listing=await read('?event=push&head_sha='+process.env.GITHUB_SHA);
+            const run=listing.workflow_runs.find(r=>r.path==='.github/workflows/contract-holder.yml');
+            const job=run && (await read('/'+run.id+'/jobs')).jobs.find(j=>j.name==='hold');
+            if(job?.status==='in_progress') {
+              console.log('Concurrent holder active',job.id,job.started_at);
+              break;
+            }
+            if(i===19) throw Error('No concurrent holder');
+            await new Promise(done=>setTimeout(done,1500));
+          }
+          NODE
+          node gate-probe.mjs pass
+
+  reconcile-merge:
+    needs: evaluate
+    if: needs.evaluate.result == 'success' && needs.evaluate.outputs.authorized == 'true'
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
+      actions: read
+    uses: ./.github/workflows/contract-merge.yml

@@ -1,0 +1,48 @@
+name: Isolated reusable readback
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: read
+  statuses: read
+  actions: read
+
+concurrency:
+  # Only a verified PASS can enter here. The serialized caller can admit
+  # at most one merger. Reload the evidence under the same lock as deploy
+  # and rollback and hold it through the protected write and readback.
+  group: contract-7eacd9c-pages
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      RADULATOR_AUTO_MERGE_ENABLED: ${{ vars.RADULATOR_AUTO_MERGE_ENABLED }}
+      RADULATOR_E2E_WORKFLOW_ID: ${{ vars.RADULATOR_E2E_WORKFLOW_ID }}
+      RADULATOR_CI_APP_ID: ${{ vars.RADULATOR_CI_APP_ID }}
+      RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
+      # workflow_call inherits the caller's event. Use the same values as
+      # the gate without forwarding dispatch text as a typed numeric input.
+      PR_NUMBER: ${{ github.event.inputs.pr_number || github.event.pull_request.number || github.event.issue.number || 0 }}
+      BASE_REF: ${{ github.event_name == 'push' && github.ref_name || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop' && github.event.workflow_run.head_repository.full_name == github.repository && 'develop') || '' }}
+      CHECK_SUITE_HEAD_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
+    steps:
+      - name: Checkout trusted merge controller
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Re-evaluate and merge exact authorized head
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          echo "Reusable checkout $GITHUB_WORKFLOW_SHA"
+          test "$GITHUB_WORKFLOW" = "Contract gate pass"
