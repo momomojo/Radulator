@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 import { parse } from "yaml";
+import { findPullNumbers, requireCurrentController } from "./independent-review-gate.mjs";
 
 const clinicalJudgeSkill = await readFile(
   new URL("../ops/hermes/radulator/skills/radulator-clinical-judge/SKILL.md", import.meta.url),
@@ -111,11 +112,28 @@ assert.equal(
   "read",
   "the reusable merge workflow must request commit-status read permission",
 );
-assert.equal(
-  gate.jobs.evaluate.steps[0].with.ref,
-  "${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}",
-  "trusted gate checkout must follow the current protected base branch instead of a stale event SHA",
-);
+// A pull_request_target run comes from main even while the PR base still
+// has the old controller (which cannot emit the authorized handoff).
+{
+  const revisions = { main: "a".repeat(40), develop: "b".repeat(40) };
+  const event = { workflow_sha: revisions.main, pull_request: { number: 42, base: { ref: "develop" } } };
+  const env = { GITHUB_REPOSITORY: "momomojo/Radulator", GITHUB_WORKFLOW_SHA: event.workflow_sha,
+    PR_NUMBER: String(event.pull_request.number) };
+  const main = async () => ({ ref: "refs/heads/main", object: { type: "commit", sha: revisions.main } });
+  assert.ok(gate.on.pull_request_target.branches.includes("develop"));
+  assert.deepEqual(await findPullNumbers(null, "momomojo", "Radulator", env), [42]);
+  for (const job of [gate.jobs.evaluate, merge.jobs.merge]) {
+    assert.equal(job.steps[0].with.ref, "${{ github.workflow_sha }}");
+    await requireCurrentController(env, main, () => event.workflow_sha);
+    await assert.rejects(requireCurrentController(env, main, () => revisions[event.pull_request.base.ref]), /checkout/);
+  }
+  const old = { ...env, GITHUB_WORKFLOW_SHA: revisions.develop };
+  await assert.rejects(requireCurrentController(old, main, () => revisions.main), /checkout/);
+  await assert.rejects(requireCurrentController(old, main, () => revisions.develop), /no longer current/);
+  assert.deepEqual(gate.on.push.branches, ["main"]);
+  assert.ok(e2e.on.push.branches.includes("develop") && gate.on.workflow_run.workflows.includes(e2e.name));
+  assert.match(gate.jobs.evaluate.env.BASE_REF, /workflow_run\.event == 'push'.*head_branch == 'develop'/);
+}
 
 assert.deepEqual(
   rollback.on.repository_dispatch?.types,

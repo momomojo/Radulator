@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { appendFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -718,6 +719,7 @@ function normalizePr(data, stateEpoch = null) {
 function normalizeComment(comment) {
   return {
     id: comment.id,
+    nodeId: comment.node_id,
     author: comment.user?.login,
     authorId: comment.user?.id,
     authorType: comment.user?.type,
@@ -1044,6 +1046,19 @@ export async function runGateForPullRequest({
   }
 }
 
+// Also reject an old workflow that checks out a newer script by branch name.
+export async function requireCurrentController(env, read, checkout = () =>
+  execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim()) {
+  const revision = env.GITHUB_WORKFLOW_SHA;
+  if (!sha(revision) || checkout() !== revision || env.GITHUB_REPOSITORY !== "momomojo/Radulator") {
+    throw new Error("Release controller checkout does not match the caller.");
+  }
+  const main = await read("/repos/momomojo/Radulator/git/ref/heads/main");
+  if (main?.ref !== "refs/heads/main" || main.object?.type !== "commit" || main.object.sha !== revision) {
+    throw new Error("Release controller revision is no longer current on main.");
+  }
+}
+
 export async function findPullNumbers(token, owner, repo, env = process.env) {
   const direct = Number(env.PR_NUMBER || 0);
   if (positiveInteger(direct)) return [direct];
@@ -1075,6 +1090,7 @@ async function run() {
 
   let authorized = false;
   for (const prNumber of prNumbers) {
+    if (!dryRun) await requireCurrentController(process.env, path => githubRequest(token, path));
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
     const outcome = await runGateForPullRequest({
       prNumber,

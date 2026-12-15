@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import * as merger from "./auto-merge.mjs";
 
 import {
   evaluateAutoMerge,
@@ -483,7 +484,7 @@ console.log("approval-bound automatic merge tests passed");
       calls.push({ number, payload });
       return { merged: true, sha: "e".repeat(40), message: "merged" };
     },
-    async getMergeability() { return currentPr(state.pr); },
+    async getMergeSnapshot() { return currentPr(state.pr); },
     async getPr() { return { merged: true, state: "closed", merge_commit_sha: "e".repeat(40) }; },
   };
   const evaluateGateImpl = () => gateFixture();
@@ -569,7 +570,7 @@ console.log("approval-bound automatic merge tests passed");
       api: {
         ...api,
         loadGateState: async () => ({ ...state, signed: !(withdrawn && withdrawal === "signature") }),
-        getMergeability: async () => currentPr(state.pr, withdrawn && withdrawal === "readiness" ? { labels: [] } : {}),
+        getMergeSnapshot: async () => currentPr(state.pr, withdrawn && withdrawal === "readiness" ? { labels: [] } : {}),
         listCommitStatuses: async () => {
           if (++lookups === 2) {
             await Promise.resolve();
@@ -605,12 +606,68 @@ console.log("approval-bound automatic merge tests passed");
   ]) {
     const [result] = await runAutoMerge({
       env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, evaluateGateImpl, fingerprintImpl,
-      api: { ...api, getMergeability: async () => currentPr(state.pr, changed) },
+      api: { ...api, getMergeSnapshot: async () => currentPr(state.pr, changed) },
     });
     assert.equal(result.reasonCode, "CONCURRENT_GATE_STATE_CHANGE");
   }
   assert.equal(calls.length, 1, "late changes must prevent ordinary merges too");
 
+  // A comment can change during the last slow CI/page read even when GitHub
+  // returns the exact same PR metadata and the published status is green.
+  const reviews = Array.from({ length: 101 }, (_, i) => ({
+    id: 7000000000 + i, nodeId: `IC_${i}`, updatedAt: state.pr.updatedAt, body: i ? "note" : "approval",
+  }));
+  for (const fault of ["edited", "deleted", "added", "duplicate", "partial", "error", "hold", "old-controller", null]) {
+    const events = [];
+    let loads = 0;
+    const latest = structuredClone(reviews);
+    const request = async ({ query, variables }) => {
+      events.push("snapshot");
+      assert.match(query, /comments\(first: 1\)/);
+      assert.equal(variables.ids0.length, 100);
+      assert.equal(variables.ids1.length, 1);
+      const { pr } = state;
+      const nodes = latest.map(r => r && ({ id: r.nodeId, updatedAt: r.updatedAt, body: r.body, issue: { number: 123 } }));
+      if (fault === "duplicate") nodes[0] = nodes[1];
+      if (fault === "partial") nodes.pop();
+      return {
+        ...(fault === "error" && { errors: [{ message: "partial" }] }),
+        data: {
+          c0: nodes.slice(0, 100), c1: nodes.slice(100),
+          repository: {
+            databaseId: pr.repositoryId, nameWithOwner: pr.repositoryFullName,
+            defaultBranchRef: { name: "main", target: { oid: fault === "old-controller" ? HEAD : MAIN } },
+            pullRequest: {
+              number: 123, updatedAt: pr.updatedAt, state: "OPEN", isDraft: false,
+              title: pr.title, body: pr.body, headRefOid: pr.headSha, baseRefOid: pr.baseSha,
+              headRefName: pr.headRef, baseRefName: pr.baseRef, headRepository: { nameWithOwner: pr.headRepoFullName },
+              mergeStateStatus: "CLEAN", comments: { totalCount: fault === "added" ? 102 : 101 },
+              labels: { totalCount: 1, nodes: [{ name: fault === "hold" ? "gate-hold" : "ready-for-gate" }] },
+            },
+          },
+        },
+      };
+    };
+    const [result] = await runAutoMerge({
+      env: { RADULATOR_AUTO_MERGE_ENABLED: "true" }, evaluateGateImpl, fingerprintImpl,
+      api: {
+        ...api,
+        async loadGateState() {
+          const snapshot = structuredClone({ ...state, reviews: latest });
+          if (++loads === 3) {
+            await Promise.resolve();
+            if (fault === "edited") latest[0].body = "withdrawn";
+            if (fault === "deleted") latest[0] = null;
+          }
+          return snapshot;
+        },
+        getMergeSnapshot: snapshot => merger.readMergeSnapshot(snapshot, MAIN, request),
+        async merge() { events.push("merge"); return { merged: true, sha: "e".repeat(40) }; },
+      },
+    });
+    assert.equal(result.reasonCode, fault ? "CONCURRENT_GATE_STATE_CHANGE" : "MERGED", String(fault));
+    assert.deepEqual(events, fault ? ["snapshot"] : ["snapshot", "merge"]);
+  }
 }
 
 {
@@ -634,7 +691,7 @@ console.log("approval-bound automatic merge tests passed");
       async listCheckRuns() { return [checkFixture()]; },
       async listCommitStatuses() { return [statusFixture()]; },
       async merge() { return { merged: true, sha: mergeSha }; },
-      async getMergeability() { return currentPr(state.pr); },
+      async getMergeSnapshot() { return currentPr(state.pr); },
       async getPr() { return { merged: true, state: "closed", merge_commit_sha: mergeSha }; },
       async dispatchDeployment(payload) {
         deploymentDispatches.push(payload);
@@ -691,7 +748,7 @@ console.log("approval-bound automatic merge tests passed");
       async getBranchRules() { return decisionFixture().branchRules; },
       async listCheckRuns() { return [checkFixture()]; },
       async listCommitStatuses() { return [statusFixture()]; },
-      async getMergeability() {
+      async getMergeSnapshot() {
         return currentPr(state.pr, { mergeable_state: "behind" });
       },
       async updateBranch(number, payload) {
@@ -731,7 +788,7 @@ console.log("approval-bound automatic merge tests passed");
       async getBranchRules() { return decisionFixture().branchRules; },
       async listCheckRuns() { return [checkFixture()]; },
       async listCommitStatuses() { return [statusFixture()]; },
-      async getMergeability() {
+      async getMergeSnapshot() {
         mergeabilityReads += 1;
         return currentPr(state.pr, { mergeable_state: mergeabilityReads === 1 ? "clean" : "behind" });
       },

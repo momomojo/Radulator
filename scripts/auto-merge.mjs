@@ -14,6 +14,7 @@ import {
   paged,
   pendingAuthorizationStatusPayload,
   relevantLabelsDigest,
+  requireCurrentController,
   REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 import {
@@ -204,7 +205,12 @@ function defaultApi(env) {
     publicKeys: configuredPublicKeys(env),
   };
   const api = {
-    findPullNumbers: () => findPullNumbers(token, owner, repo, env),
+    findPullNumbers: async () => {
+      if (env.RADULATOR_AUTO_MERGE_ENABLED === "true") {
+        await requireCurrentController(env, path => githubRequest(token, path));
+      }
+      return findPullNumbers(token, owner, repo, env);
+    },
     loadGateState: (prNumber) => loadGateState(token, owner, repo, prNumber, config),
     listCheckRuns: (headSha) => readGateChecks(token, owner, repo, headSha),
     getGateRun: (id) => githubRequest(token, `/repos/${owner}/${repo}/actions/runs/${id}`),
@@ -214,7 +220,8 @@ function defaultApi(env) {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
-    getMergeability: (prNumber) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`),
+    getMergeSnapshot: state => readMergeSnapshot(state, env.GITHUB_WORKFLOW_SHA, payload =>
+      githubRequest(token, "/graphql", { method: "POST", body: JSON.stringify(payload) })),
     updateBranch: async (prNumber, payload) => {
       const response = await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}/update-branch`, {
         method: "PUT",
@@ -234,6 +241,61 @@ function defaultApi(env) {
   };
   api.loadProductionSingleFlightEvidence = (pr) => loadProductionSingleFlightEvidence(api, pr);
   return api;
+}
+
+// Read the PR and every reviewed comment together after all slow evidence
+// work. Count alone misses edits, and reading only PASSes misses a new veto.
+// GitHub allows 100 IDs per nodes field. All fields share one HTTP response.
+export async function readMergeSnapshot({ pr, reviews }, controller, request) {
+  if (!reviews?.length) return null;
+  const ids = reviews.map(review => review.nodeId);
+  const remaining = new Map(reviews.map(review => [review.nodeId, review]));
+  if (ids.some(id => typeof id !== "string" || !id) || remaining.size !== ids.length) return null;
+  const variables = { number: pr.number };
+  const fields = [];
+  const params = [];
+  for (let i = 0; i * 100 < ids.length; i++) {
+    variables[`ids${i}`] = ids.slice(i * 100, (i + 1) * 100);
+    params.push(`$ids${i}: [ID!]!`);
+    fields.push(`c${i}: nodes(ids: $ids${i}) { ... on IssueComment { id body updatedAt issue { number } } }`);
+  }
+  const query = `query($number: Int!, ${params.join(", ")}) {
+    repository(owner: "momomojo", name: "Radulator") {
+      databaseId nameWithOwner defaultBranchRef { name target { oid } }
+      pullRequest(number: $number) {
+        number state isDraft updatedAt title body mergeStateStatus
+        headRefOid baseRefOid headRefName baseRefName headRepository { nameWithOwner }
+        labels(first: 100) { totalCount nodes { name } }
+        comments(first: 1) { totalCount }
+      }
+    }
+    ${fields.join("\n")}
+  }`;
+  const { data, errors } = await request({ query, variables });
+  const repo = data?.repository;
+  const current = repo?.pullRequest;
+  if (errors || !current || repo.defaultBranchRef?.name !== "main" ||
+      repo.defaultBranchRef.target?.oid !== controller || current.comments?.totalCount !== ids.length ||
+      !Array.isArray(current.labels?.nodes) || current.labels.nodes.length !== current.labels.totalCount ||
+      !current.mergeStateStatus) return null;
+  for (let i = 0; i < fields.length; i++) {
+    const page = data[`c${i}`];
+    if (!Array.isArray(page) || page.length !== variables[`ids${i}`].length) return null;
+    for (const node of page) {
+      const signed = remaining.get(node?.id);
+      if (!signed || node.issue?.number !== pr.number || node.body !== signed.body ||
+          node.updatedAt !== signed.updatedAt || !Number.isFinite(Date.parse(node.updatedAt))) return null;
+      remaining.delete(node.id);
+    }
+  }
+  if (remaining.size) return null;
+  return {
+    number: current.number, state: current.state?.toLowerCase(), draft: current.isDraft,
+    updated_at: current.updatedAt, title: current.title, body: current.body, labels: current.labels.nodes,
+    mergeable_state: current.mergeStateStatus.toLowerCase(),
+    head: { ref: current.headRefName, sha: current.headRefOid, repo: { full_name: current.headRepository?.nameWithOwner } },
+    base: { ref: current.baseRefName, sha: current.baseRefOid, repo: { id: repo.databaseId, full_name: repo.nameWithOwner } },
+  };
 }
 
 function sameReviewedPr(pr, fresh) {
@@ -341,8 +403,8 @@ export async function runAutoMerge({
       results.push(decision);
       continue;
     }
-    // The current PR is the last network read before the protected write.
-    const mergeability = await client.getMergeability(prNumber);
+    // No more reads between this evidence comparison and the SHA-bound write.
+    const mergeability = await client.getMergeSnapshot(finalState);
     if (!sameReviewedPr(finalState.pr, mergeability)) {
       results.push(blocked("CONCURRENT_GATE_STATE_CHANGE",
         "Pull request changed during mergeability preflight."));
@@ -358,7 +420,7 @@ export async function runAutoMerge({
       merged = await client.merge(prNumber, decision.payload);
     } catch (error) {
       if (error?.status !== 405) throw error;
-      const afterRefusal = await client.getMergeability(prNumber);
+      const afterRefusal = await client.getMergeSnapshot(finalState);
       if (!sameReviewedPr(finalState.pr, afterRefusal)) {
         results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Pull request changed after protected merge refusal."));
         continue;
