@@ -42,6 +42,21 @@ The prior deployment has only a SHA marker. Keep develop closed until a new auth
 
 Both ZIPs matched GitHub's digests, six smoke checks and both serving marker hashes. The release monitor rejected both rehearsal identities as production. A disposable replay mapped the workflow identity, branch, Pages step and origin to test the installed archive reader. It selected the first attempt's actual ZIP by name, stored and reread the original bytes and rejected a stale attempt. The recovery ZIP was verified separately. At rollout always check the real Pages job, public markers and archive again.
 
+## Develop handoff rehearsal
+
+On December 15, 2026, a private Actions repository exercised a real `pull_request_target` PR to `develop`. The [reviewed revision](https://github.com/momomojo/Radulator/commit/7eacd9c0f4e221367cc520d7e46216acec79dc7f) supplied the gate, reusable merger and deploy workflow (Git blobs `b157026b`, `168d4a7f`, `9a3a7a9a`) and unmodified gate module `2519798c`. The rehearsal kept the checkout refs, output, job condition, local workflow call and concurrency groups. It restricted execution to the test PR, reduced permissions to read, disabled credential persistence and replaced writes with in-memory publication and checkout assertions. Two ephemeral keys signed the synthetic high-risk fixture.
+
+| Event and Actions run, attempt 1 | Observed outcome |
+|---|---|
+| Opened, 49573536395 | Missing verification returned `MISSING_JUDGE_ROLE`. GitHub skipped the merger without starting any steps. |
+| Edited, 49573636440 | Removing verification after simulated publication returned `POST_PUBLISH_STATE_CHANGE`. GitHub again skipped the merger. |
+| Synchronize, 49573773231 | Both test signatures passed. Evaluation finished at 15:17:12 UTC. At 15:17:15 job 152646206921 was pending with no steps while job 152645866324 held `pages`. |
+| Lock holder, 49573701886 | The independent holder ran from 15:16:50 to 15:18:27 UTC. The reusable job started its first step at 15:18:30, 78 seconds after evaluation. |
+
+Both jobs asserted that `GITHUB_WORKFLOW_SHA`, the checked-out commit and the default branch were `78d29ae4e581d6726df05e6be5b391b467338d21`. GitHub's referenced-workflow record independently resolved the local merger to that revision. The target was `913ec870` and the synchronized head was `3bafcabd`. Neither target nor head supplied executable code. All refs matched after the run and the draft stayed unmerged. The private archive retains the job records and assertions (receipt SHA-256 `c96166f2ae196541002de27907229813c75ef99ed2ce1034682e024b421a0c13`).
+
+The public [companion run](https://github.com/momomojo/Radulator/actions/runs/49477317577) exposes the [signature probe](https://github.com/momomojo/Radulator/blob/df327f0ddcf8aaef390e8072adafe7bce916eaa6/gate-probe.mjs), [missing role](https://github.com/momomojo/Radulator/actions/runs/49477317667), [withdrawal](https://github.com/momomojo/Radulator/actions/runs/49477317576) and [lock holder](https://github.com/momomojo/Radulator/actions/runs/49477317716) on an isolated push. Only the private run tested PR event resolution. Neither run confers release authority.
+
 ## Missed events
 
 Run `gh workflow run independent-review-gate.yml --ref main -f pr_number=NUMBER` once for the affected PR after the review queue drains. Only a verified PASS can start the trusted merger. Review events wait in a separate queue with one active caller. At most one such caller can request the Pages lock. The merger acquires that lock before reading fresh evidence and holds it through the protected write and readback. Deployment and rollback requests retain their own capacity even when review events fill their queue. The merger never runs PR code.
