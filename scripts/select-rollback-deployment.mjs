@@ -15,6 +15,8 @@ import {
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const DEFAULT_COMPLETION_ATTEMPTS = 20;
 const DEFAULT_COMPLETION_DELAY_MS = 3_000;
+// https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits
+const PAGES_TIMEOUT_MS = 10 * 60 * 1000;
 
 function wait(delayMs) {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -96,11 +98,26 @@ function publishedAt(jobs, run, attempt, current = false) {
     ["failure", "cancelled", "timed_out"].includes(job.conclusion)) ? null : NaN;
 }
 
+// A failed action might have submitted Pages before losing its response.
+// Bound it only after the platform timeout and a terminal job readback.
+// Admission independently rechecks the newer live marker and smoke receipt.
+function failedPagesEnd(jobs, now) {
+  const deploy = jobs.filter(job => job.name === "deploy");
+  const [job] = deploy;
+  if (deploy.length !== 1 || job.status !== "completed" || job.conclusion !== "failure") return NaN;
+  const pages = (job.steps || []).filter(step => step.name === "Deploy to GitHub Pages");
+  const end = Date.parse(job.completed_at);
+  if (pages.length !== 1 || pages[0].conclusion !== "failure" ||
+      !(Date.parse(pages[0].completed_at) <= end && end + PAGES_TIMEOUT_MS < now)) return NaN;
+  return end;
+}
+
 // Admission and reconciliation must agree on the last actual Pages write.
 // Workflow update time includes later retries that never reached Pages.
-export async function readPublicationHistory(runs, api) {
+export async function readPublicationHistory(runs, api, now = Date.now()) {
   const authorizedFailures = [];
   let latest = null;
+  let failedThrough = -Infinity;
   let tied = false;
   for (const run of runs) {
     if (!validAttempt(run.id, run.run_attempt) || (run.status === "completed" && !run.conclusion)) return null;
@@ -112,7 +129,12 @@ export async function readPublicationHistory(runs, api) {
       if (!jobs.length && attempt === run.run_attempt && run.status !== "completed") continue;
       const at = publishedAt(jobs, run, attempt);
       if (at === null) continue;
-      if (!Number.isFinite(at)) return null;
+      if (!Number.isFinite(at)) {
+        const end = failedPagesEnd(jobs, now);
+        if (!Number.isFinite(end)) return null;
+        failedThrough = Math.max(failedThrough, end);
+        break;
+      }
       if (!latest || at > latest.at) {
         latest = { run, attempt, at, jobs };
         tied = false;
@@ -123,7 +145,14 @@ export async function readPublicationHistory(runs, api) {
     }
     if (authorized) authorizedFailures.push(run);
   }
-  return tied ? null : { latest, authorizedFailures, pending: runs.some(run => run.status !== "completed") };
+  if (tied) return null;
+  if (Number.isFinite(failedThrough)) {
+    if (!latest || !liveSmokePassed(latest.jobs)) return null;
+    const step = latest.jobs.flatMap(job => job.steps || []).find(step => step.name === "Deploy to GitHub Pages");
+    const start = Date.parse(step.started_at);
+    if (!(failedThrough < start && start <= latest.at)) return null;
+  }
+  return { latest, authorizedFailures, pending: runs.some(run => run.status !== "completed") };
 }
 
 export async function publicationAttempt({ run, attempt }, api, workflowId) {

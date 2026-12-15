@@ -40,7 +40,7 @@ export async function reconcileCurrentMainDeployment({ api, now = Date.now() }) 
   // same attempt-specific Pages timestamps used by rollback, across all runs.
   const context = { mainSha, pr: pr.number };
   const uncertain = { ...context, status: "publication-uncertain" };
-  const history = await readPublicationHistory(relevant, api);
+  const history = await readPublicationHistory(relevant, api, now);
   if (!history) return uncertain;
   const { latest, pending, authorizedFailures } = history;
   if (latest && liveSmokeFailed(latest.jobs)) {

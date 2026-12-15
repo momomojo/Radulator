@@ -345,6 +345,7 @@ for (const reverse of [true, false]) {
   const other = { ...retried, id: 8002, run_attempt: 1 };
   const runs = reverse ? [other, retried] : [retried, other];
   const buildFailure = [{ name: "build", conclusion: "failure", steps: [] }];
+  let competitor = buildFailure;
   let retry = buildFailure;
   let original = lane.deployRun;
   const api = {
@@ -367,7 +368,7 @@ for (const reverse of [true, false]) {
     },
     getRunJobs(id, attempt) {
       if (id === 8001 && attempt === 1) return lane.deployJobs;
-      const jobs = id === 8001 && attempt === 2 ? retry : buildFailure;
+      const jobs = id === other.id ? competitor : attempt === 2 ? retry : buildFailure;
       return jobs.map(job => ({ run_id: id, run_attempt: attempt, head_sha: MAIN, status: "completed", ...job }));
     },
   };
@@ -379,6 +380,27 @@ for (const reverse of [true, false]) {
     assert.equal(await admitted(), open);
   };
   await check(true, "already-satisfied");
+  // A terminal failure before a separate, verified publication must not
+  // close the lane forever. Test time bounds in both inventory orders.
+  const pages = lane.deployJobs[1].steps[0];
+  pages.started_at = "2026-08-23T19:59:00Z";
+  const failure = { name: "deploy", conclusion: "failure", completed_at: "2026-08-23T19:58:00Z",
+    steps: [{ name: "Deploy to GitHub Pages", conclusion: "failure", completed_at: "2026-08-23T19:57:59Z" }] };
+  competitor = [failure];
+  for (const [time, expected] of [["20:08:00", "publication-uncertain"], ["20:08:01", "already-satisfied"]]) {
+    const result = await reconcileCurrentMainDeployment({ api, now: Date.parse(`2026-08-23T${time}Z`) });
+    assert.equal(result.status, expected);
+  }
+  await check(true, "already-satisfied");
+  const receipt = lane.deployJobs[1].steps.pop();
+  assert.equal(await admitted(), false);
+  lane.deployJobs[1].steps.push(receipt);
+  for (const override of [{ completed_at: null }, { completed_at: pages.started_at },
+    { completed_at: "2026-08-23T21:00:00Z" }, { steps: [] }, { status: "in_progress" }]) {
+    competitor = [{ ...failure, ...override }];
+    await check(false, "publication-uncertain");
+  }
+  competitor = buildFailure;
   other.status = "queued";
   await check(false, "deployment-pending");
   other.status = "completed";
