@@ -231,14 +231,14 @@ function validPolicy(policy) {
 
 // -- Attestation groups (steps g and h) -----------------------------------------------------------
 
-function attestationGroups({ comments, repositoryId, prNumber, headSha, baseSha, publicKeys }) {
+function attestationGroups({ comments, repositoryId, prNumber, headSha, baseSha, publicKeys, baseRef = "develop" }) {
   const groups = new Map();
   for (const comment of comments) {
     const record = parseAttestationCarrier(comment?.body);
     if (!record) continue;
     if (
       record.repository_id !== repositoryId || record.pr !== prNumber ||
-      record.head_sha !== headSha || record.base_sha !== baseSha || record.base_ref !== "develop"
+      record.head_sha !== headSha || record.base_sha !== baseSha || record.base_ref !== baseRef
     ) continue;
     if (!verifyAttestationRecord(record, publicKeys).ok) continue;
     const key = canonicalJson({
@@ -369,6 +369,35 @@ function latestGateAuthorization(statuses, mergedAt) {
   return (statuses || [])
     .filter((status) => status?.context === ENFORCEMENT_CONTEXT && time(status.created_at) <= mergedAt)
     .sort((left, right) => time(right.created_at) - time(left.created_at) || (right.id || 0) - (left.id || 0))[0] || null;
+}
+
+// A merged PR can lose its workflow's PR link when GitHub deletes the source
+// ref. Recheck the original signed evidence, including any later veto, against
+// the status that authorized the merge. Never count a replacement posted later.
+export function publicationQuorum({ pr, comments, statuses, run, epoch, labelsSha256, publicKeys }) {
+  const status = latestGateAuthorization(statuses, time(pr.merged_at));
+  if (status?.state !== "success" || status.creator?.id !== GATE_STATUS_CREATOR_ID ||
+      status.creator?.login !== GATE_STATUS_CREATOR_LOGIN || !epoch) return false;
+  const headSha = pr.head.sha;
+  const baseSha = pr.base.sha;
+  const groups = attestationGroups({ comments, repositoryId: pr.base.repo.id,
+    prNumber: pr.number, headSha, baseSha, publicKeys, baseRef: "main" }).filter(group => {
+    const sample = group.records[0].record;
+    return sample.state_epoch?.event_id === epoch.eventId &&
+      sample.state_epoch.event_created_at === epoch.eventCreatedAt && sample.labels_sha256 === labelsSha256;
+  });
+  if (run?.status !== "completed" || run.conclusion !== "success" || run.head_sha !== headSha ||
+      run.event !== "pull_request" || run.path !== ".github/workflows/e2e-tests.yml") return false;
+  const current = groups.filter(({ records }) => records[0].record.ci.every(item =>
+    item.workflow_id === run.workflow_id && item.workflow_run_id === run.id &&
+    item.check_suite_id === run.check_suite_id && item.run_attempt === run.run_attempt));
+  if (current.length !== 1) return false;
+  const result = evaluateGroup(current[0], { publicKeys, deadline: time(status.created_at) });
+  if (!result.valid || !ciIsExact(result.record, headSha) || !result.record.ci.some(item => item.name === FULL_SUITE_CI)) return false;
+  if (result.selected.some(({ record }) =>
+    current[0].records.filter(item => item.record.judge.role === record.judge.role).length !== 1)) return false;
+  const fingerprint = gatePassFingerprint({ headSha, baseSha, risk: result.record.risk });
+  return status.description === `PASS ${fingerprint}`;
 }
 
 // -- The verifier ---------------------------------------------------------------------------------

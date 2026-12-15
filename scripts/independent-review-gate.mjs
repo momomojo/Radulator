@@ -448,6 +448,9 @@ function newestRequiredRecords(records, roles, state, publicKeys) {
     const verified = verifyAttestation(record, publicKeys, state);
     if (!verified.ok) continue;
     const existing = selected.get(verified.record.judge.role);
+    // A withdrawal after the merge snapshot must not expose a second PASS
+    // for the same role, approval epoch and CI attempt during publication.
+    if (existing && state.baseRef === "main") return null;
     if (!existing || Date.parse(verified.record.reviewed_at) > Date.parse(existing.reviewed_at)) {
       selected.set(verified.record.judge.role, verified.record);
     }
@@ -591,6 +594,9 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
 
   const roles = requiredJudgeRoles(risk.tier);
   const selected = newestRequiredRecords(carriers, roles, state, publicKeys);
+  if (!selected) return failure(pr.headSha, pr.baseSha,
+    "Multiple current approvals for one production role. Resolve the duplicate before merge.",
+    "AMBIGUOUS_ATTESTATION", { risk });
   const newestEvidenceAt = Math.max(
     Date.parse(pr.stateEpoch.eventCreatedAt),
     ...ci.evidence.map((item) => Date.parse(item.completed_at)),

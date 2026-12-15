@@ -3,7 +3,9 @@ import { appendFile, readFile } from "node:fs/promises";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { githubRequest, paged } from "./independent-review-gate.mjs";
+import { readMergeSnapshot } from "./auto-merge.mjs";
+import { publicationQuorum } from "./promotion-chain.mjs";
+import { configuredPublicKeys, countedPaged, deriveStateEpoch, githubRequest, paged, relevantLabelsDigest } from "./independent-review-gate.mjs";
 import { pagesDeploymentSucceeded, selectLastGoodDeployment } from "./select-rollback-deployment.mjs";
 import { DEPLOY_WORKFLOW_PATH, isTrustedDeploymentRun } from "./deployment-run-identity.mjs";
 
@@ -79,11 +81,57 @@ export async function authorizeDeployment({ eventName, event, api }) {
   return blocked("UNSUPPORTED_DEPLOY_EVENT", `Deployment event ${eventName || "unknown"} is not authorized.`);
 }
 
+// This runs on the deploy runner after the build, independently of the
+// merger and any queued review events. Both production entry points use it.
+export async function verifyPublication({ ref, prNumber, api, publicKeys }) {
+  if (prNumber === undefined) {
+    const pulls = (await api.listPulls(ref)).filter(p => p.merge_commit_sha === ref && p.base?.ref === "main");
+    if (pulls.length !== 1) return false;
+    prNumber = pulls[0].number;
+  }
+  const pr = await api.getPr(prNumber);
+  if (pr?.number !== prNumber || pr.merged !== true || pr.state !== "closed" || pr.merge_commit_sha !== ref ||
+      pr.base?.ref !== "main" || !SHA_PATTERN.test(pr.head?.sha) || !SHA_PATTERN.test(pr.base.sha)) return false;
+  const [comments, timeline, statuses, runs] = await Promise.all([
+    api.getComments(prNumber), api.getTimeline(prNumber), api.getStatuses(pr.head.sha), api.getCiRuns(pr.head.sha),
+  ]);
+  // Ignore only the close at merge and automatic source branch cleanup.
+  // A hold or removal/reapplication of readiness still invalidates approval.
+  const epoch = deriveStateEpoch(timeline.filter(event =>
+    !(event.event === "closed" && event.created_at === pr.merged_at) &&
+    !(event.event === "head_ref_deleted" && Date.parse(event.created_at) >= Date.parse(pr.merged_at))), pr.created_at);
+  const labels = relevantLabelsDigest(pr.labels.map(label => label.name));
+  const run = runs.toSorted((a, b) => b.id - a.id)[0];
+  if (!labels.labels.includes("ready-for-gate") ||
+      !publicationQuorum({ pr, comments, statuses, run, epoch, labelsSha256: labels.sha256, publicKeys })) return false;
+
+  // Pin the full timeline (including the merge) and every comment again in
+  // one final read. This catches a withdrawal during evidence collection.
+  const stateEpoch = deriveStateEpoch(timeline, pr.created_at);
+  const epochNodeId = timeline.find(event => event.id === stateEpoch.eventId)?.node_id;
+  const current = await api.getSnapshot({
+    pr: { number: prNumber, stateEpoch, epochNodeId },
+    reviews: comments.map(c => ({ nodeId: c.node_id, body: c.body, updatedAt: c.updated_at })),
+  }, ref);
+  return current?.number === prNumber && current.state === "merged" &&
+    current.base.repo.id === pr.base.repo.id && current.base.ref === "main" &&
+    current.base.sha === pr.base.sha && current.head.sha === pr.head.sha &&
+    relevantLabelsDigest(current.labels.map(label => label.name)).sha256 === labels.sha256;
+}
+
 function defaultApi(env) {
   const token = env.GITHUB_TOKEN || "";
   const repository = env.GITHUB_REPOSITORY || "";
   if (!token || !repository.includes("/")) throw new Error("GITHUB_TOKEN and GITHUB_REPOSITORY are required.");
   return {
+    listPulls: ref => paged(token, `/repos/${repository}/commits/${ref}/pulls`),
+    getComments: number => paged(token, `/repos/${repository}/issues/${number}/comments`),
+    getTimeline: number => paged(token, `/repos/${repository}/issues/${number}/timeline`),
+    getCiRuns: sha => countedPaged(token,
+      `/repos/${repository}/actions/workflows/e2e-tests.yml/runs?event=pull_request&head_sha=${sha}`, "workflow_runs"),
+    getStatuses: sha => paged(token, `/repos/${repository}/commits/${sha}/statuses`),
+    getSnapshot: (state, ref) => readMergeSnapshot(state, ref, payload =>
+      githubRequest(token, "/graphql", { method: "POST", body: JSON.stringify(payload) })),
     getMainRef: () => githubRequest(token, `/repos/${repository}/git/ref/heads/main`),
     getPr: (number) => githubRequest(token, `/repos/${repository}/pulls/${number}`),
     getDeployWorkflow: () => githubRequest(token, `/repos/${repository}/actions/workflows/deploy.yml`),
@@ -99,12 +147,20 @@ function defaultApi(env) {
 
 async function run(env = process.env) {
   const event = JSON.parse(await readFile(env.GITHUB_EVENT_PATH, "utf8"));
+  const api = defaultApi(env);
   const result = await authorizeDeployment({
     eventName: env.GITHUB_EVENT_NAME,
     event,
-    api: defaultApi(env),
+    api,
   });
   if (!result.ok) throw new Error(`${result.reasonCode}: ${result.summary}`);
+  if (process.argv.includes("--before-publish")) {
+    if (result.ref !== env.BUILT_REF || result.mode !== env.BUILT_MODE) throw new Error("Deployment source changed after build.");
+    if (result.mode !== "verified-rollback" && !await verifyPublication({
+      ref: result.ref, prNumber: result.mode === "verified-auto-merge" ? event.client_payload.prNumber : undefined,
+      api, publicKeys: configuredPublicKeys(env),
+    })) throw new Error("Live signed release approval is withdrawn, incomplete or stale. Publication refused.");
+  }
   if (env.GITHUB_OUTPUT) await appendFile(env.GITHUB_OUTPUT, `ref=${result.ref}\nmode=${result.mode}\n`, "utf8");
   console.log(JSON.stringify(result));
   return result;

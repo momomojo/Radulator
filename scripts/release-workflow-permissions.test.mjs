@@ -161,6 +161,18 @@ assert.equal(
   "${{ steps.authorize.outputs.mode }}",
   "the trusted deployment authorizer exposes its verified source mode",
 );
+const publication = deploy.jobs.deploy;
+const publishIndex = publication.steps.findIndex(step => step.uses === "actions/deploy-pages@v4");
+const approval = publication.steps[publishIndex - 1];
+assert.equal(approval?.run, "node scripts/authorize-deployment.mjs --before-publish");
+assert.equal(approval.if, undefined);
+assert.equal(approval["continue-on-error"], undefined);
+assert.equal(approval.env.BUILT_REF, "${{ needs.build.outputs.ref }}");
+assert.equal(approval.env.BUILT_MODE, "${{ needs.authorize.outputs.mode }}");
+assert.equal(approval.env.RADULATOR_JUDGE_PUBLIC_KEYS_JSON, "${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}");
+assert.equal(publication.permissions.statuses, "read");
+assert.equal(publication.permissions.issues, "read");
+assert.equal(publication.steps[publishIndex].if, undefined);
 const rollbackClassification = deploy.jobs.deploy.steps.find((step) => step.id === "rollback-classification");
 assert.equal(rollbackClassification.if, "always()");
 assert.equal(rollbackClassification.run, "node scripts/rollback-request.mjs");

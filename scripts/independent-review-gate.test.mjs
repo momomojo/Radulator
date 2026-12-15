@@ -1543,4 +1543,63 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   assert.match(unavailable.summary, /rate limited/);
 }
 
+
+// The merger can still own the review lane when a judge edits a carrier.
+// Publication must see the withdrawal even if the authorization status stays green.
+{
+  const { verifyPublication } = await import("./authorize-deployment.mjs");
+  const pr = prFixture({ baseRef: "main" });
+  const ci = ciFixture(pr, HIGH_FILES).result;
+  const state = exactState(pr, ci, HIGH_FILES);
+  const signed = [PRIMARY, VERIFICATION].map(key => signedRecord(key, state));
+  const merged = "f".repeat(40);
+  const mergedAt = "2026-08-23T20:05:00Z";
+  const gate = evaluateGate({ pr, ci, requiredCi: requiredCiForBase("main"), files: HIGH_FILES,
+    publicKeys: PUBLIC_KEYS, reviews: signed.map((record, i) => carrier(record, i + 1)) });
+  assert.equal(gate.eligible, true);
+  const pull = {
+    number: pr.number, merged: true, state: "closed", merged_at: mergedAt, merge_commit_sha: merged,
+    head: { sha: pr.headSha }, base: { sha: pr.baseSha, ref: "main", repo: { id: pr.repositoryId } },
+    labels: [{ name: "ready-for-gate" }], created_at: pr.createdAt,
+  };
+  const timeline = [
+    { id: 42, node_id: "ready", event: "labeled", label: pull.labels[0], created_at: pr.stateEpoch.eventCreatedAt },
+    { id: 43, node_id: "close", event: "closed", created_at: mergedAt },
+    { id: 44, node_id: "deleted", event: "head_ref_deleted", created_at: "2026-08-23T20:05:01Z" },
+  ];
+  const comment = (record, id) => ({ id, node_id: String(id), body: carrier(record, id).body,
+    updated_at: record.reviewed_at, created_at: record.reviewed_at });
+  const comments = signed.map((record, i) => comment(record, i + 1));
+  const api = {
+    getPr: async () => pull,
+    listPulls: async () => [pull],
+    getTimeline: async () => timeline,
+    getCiRuns: async () => [workflowRun(pr)],
+    getComments: async () => comments,
+    getStatuses: async () => [{ ...independentGate.authorizationStatusPayload(gate, TARGET),
+      creator: { id: 41898282, login: "github-actions[bot]" }, created_at: "2026-08-23T20:02:00Z" }],
+    getSnapshot: async () => ({ ...pull, state: "merged", base: { ...pull.base, ref: "main" } }),
+  };
+  const publish = (changes = {}) => verifyPublication({ ref: merged, prNumber: pr.number,
+    api: { ...api, ...changes }, publicKeys: PUBLIC_KEYS });
+  assert.equal(await publish(), true);
+  const duplicate = signedRecord(VERIFICATION, state, { reviewed_at: "2026-08-23T20:01:30Z" });
+  assert.equal(evaluateGate({ pr, ci, requiredCi: requiredCiForBase("main"), files: HIGH_FILES,
+    publicKeys: PUBLIC_KEYS, reviews: [...signed, duplicate].map((record, i) => carrier(record, i + 1)) }).eligible,
+  false, "two valid verification carriers must not enter the final merge snapshot");
+  assert.equal(await publish({ getComments: async () => [...comments, comment(duplicate, 3)] }), false);
+  assert.equal(await publish({ getComments: async () => comments.slice(1) }), false);
+  assert.equal(await publish({ getComments: async () => [comments[0], { ...comments[1], body: "withdrawn" }] }), false);
+  assert.equal(await publish({ getComments: async () => [comments[0], { ...comments[1], updated_at: mergedAt }] }), false);
+  const veto = signedRecord(VERIFICATION, state, { verdict: "NEEDS_FIX", reviewed_at: mergedAt });
+  assert.equal(await publish({ getComments: async () => [...comments, comment(veto, 3)] }), false);
+  assert.equal(await publish({ getTimeline: async () => [...timeline,
+    { ...timeline[0], event: "unlabeled", id: 45 }, { ...timeline[0], id: 46 }] }), false);
+  assert.equal(await publish({ getSnapshot: async () => null }), false, "withdrawal during final readback");
+  assert.equal(await publish({ getStatuses: async () => [] }), false);
+  assert.equal(await publish({ getCiRuns: async () => [workflowRun(pr, { run_attempt: 2 })] }), false);
+  assert.equal(await publish({ getCiRuns: async () => [workflowRun(pr, { conclusion: "failure" })] }), false);
+  assert.equal(await verifyPublication({ ref: merged, api, publicKeys: PUBLIC_KEYS }), true, "push and dispatch use the same guard");
+}
+
 console.log("independent clinical exact-head gate tests passed");
