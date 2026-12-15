@@ -12,6 +12,7 @@ try {
   const input = { distDir: temporary, sha: SHA, runId: 54, attempt: 1 };
   const result = await writeReleaseMarker(input);
   assert.equal(result.sha, SHA);
+  assert.equal(result.artifact, `github-pages-${SHA}-54-1`);
   const marker = JSON.parse(await readFile(result.path, "utf8"));
   assert.deepEqual(marker, { schema: "radulator-release/v1", sha: SHA });
   const serving = () => readFile(path.join(temporary, "releases", "deployment.json"), "utf8").then(JSON.parse);

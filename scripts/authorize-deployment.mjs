@@ -3,6 +3,7 @@ import { appendFile, readFile } from "node:fs/promises";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { pagesArtifactName } from "./write-release-marker.mjs";
 import { readMergeSnapshot } from "./auto-merge.mjs";
 import { publicationQuorum } from "./promotion-chain.mjs";
 import { configuredPublicKeys, countedPaged, deriveStateEpoch, githubRequest, paged, relevantLabelsDigest } from "./independent-review-gate.mjs";
@@ -81,6 +82,18 @@ export async function authorizeDeployment({ eventName, event, api }) {
   return blocked("UNSUPPORTED_DEPLOY_EVENT", `Deployment event ${eventName || "unknown"} is not authorized.`);
 }
 
+export async function verifyBuiltArtifact({ ref, mode }, env, getArtifact) {
+  const runId = Number(env.GITHUB_RUN_ID);
+  const name = pagesArtifactName({ sha: ref, runId, attempt: Number(env.GITHUB_RUN_ATTEMPT) });
+  const id = Number(env.BUILT_ARTIFACT_ID);
+  if (ref !== env.BUILT_REF || mode !== env.BUILT_MODE || env.BUILT_ARTIFACT !== name ||
+      !Number.isSafeInteger(id) || id <= 0) throw new Error("No matching build for this deployment attempt.");
+  const artifact = await getArtifact(id);
+  if (artifact?.id !== id || artifact.name !== name || artifact.workflow_run?.id !== runId || artifact.expired !== false) {
+    throw new Error("Pages artifact does not match the authorized upload.");
+  }
+}
+
 // This runs on the deploy runner after the build, independently of the
 // merger and any queued review events. Both production entry points use it.
 export async function verifyPublication({ ref, prNumber, api, publicKeys }) {
@@ -124,6 +137,7 @@ function defaultApi(env) {
   const repository = env.GITHUB_REPOSITORY || "";
   if (!token || !repository.includes("/")) throw new Error("GITHUB_TOKEN and GITHUB_REPOSITORY are required.");
   return {
+    getArtifact: id => githubRequest(token, `/repos/${repository}/actions/artifacts/${id}`),
     listPulls: ref => paged(token, `/repos/${repository}/commits/${ref}/pulls`),
     getComments: number => paged(token, `/repos/${repository}/issues/${number}/comments`),
     getTimeline: number => paged(token, `/repos/${repository}/issues/${number}/timeline`),
@@ -155,7 +169,7 @@ async function run(env = process.env) {
   });
   if (!result.ok) throw new Error(`${result.reasonCode}: ${result.summary}`);
   if (process.argv.includes("--before-publish")) {
-    if (result.ref !== env.BUILT_REF || result.mode !== env.BUILT_MODE) throw new Error("Deployment source changed after build.");
+    await verifyBuiltArtifact(result, env, api.getArtifact);
     if (result.mode !== "verified-rollback" && !await verifyPublication({
       ref: result.ref, prNumber: result.mode === "verified-auto-merge" ? event.client_payload.prNumber : undefined,
       api, publicKeys: configuredPublicKeys(env),

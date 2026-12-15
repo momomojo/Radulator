@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 
-import { authorizeDeployment } from "./authorize-deployment.mjs";
+import { authorizeDeployment, verifyBuiltArtifact } from "./authorize-deployment.mjs";
 
 const MAIN_SHA = "a".repeat(40);
 const HEAD_SHA = "b".repeat(40);
@@ -64,6 +64,21 @@ function api(overrides = {}) {
     },
     ...overrides,
   };
+}
+
+// A partial rerun inherits build outputs even though its own attempt advances.
+for (const mode of ["main-push", "verified-auto-merge", "verified-rollback"]) {
+  const ref = mode === "verified-rollback" ? ROLLBACK_SHA : MAIN_SHA;
+  const env = { GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2", BUILT_REF: ref, BUILT_MODE: mode,
+    BUILT_ARTIFACT: `github-pages-${ref}-123-1`, BUILT_ARTIFACT_ID: "400" };
+  const read = async id => ({ id, name: env.BUILT_ARTIFACT, workflow_run: { id: 123 }, expired: false });
+  await assert.rejects(verifyBuiltArtifact({ ref, mode }, env, read), /build/i);
+  env.BUILT_ARTIFACT = `github-pages-${ref}-123-2`;
+  env.BUILT_ARTIFACT_ID = "401";
+  await verifyBuiltArtifact({ ref, mode }, env, read);
+  for (const changed of [{ id: 400 }, { name: "github-pages" }, { expired: true }, { workflow_run: { id: 122 } }]) {
+    await assert.rejects(verifyBuiltArtifact({ ref, mode }, env, async id => ({ ...await read(id), ...changed })), /artifact/i);
+  }
 }
 
 assert.deepEqual(await authorizeDeployment({

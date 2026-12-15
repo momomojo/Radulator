@@ -42,6 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       ref: ${{ needs.authorize.outputs.ref }}
+      artifact: ${{ steps.marker.outputs.artifact }}
+      artifact_id: ${{ steps.upload.outputs.artifact_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -75,14 +77,17 @@ jobs:
           path: .radulator-controller
 
       - name: Bind artifact to authorized immutable SHA
+        id: marker
         run: node .radulator-controller/scripts/write-release-marker.mjs --dist dist --sha ${{ needs.authorize.outputs.ref }}
         
       - name: Setup Pages
         uses: actions/configure-pages@v4
         
       - name: Upload artifact
+        id: upload
         uses: actions/upload-pages-artifact@v3
         with:
+          name: ${{ steps.marker.outputs.artifact }}
           path: ./dist
 
   deploy:
@@ -119,12 +124,16 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           RADULATOR_JUDGE_PUBLIC_KEYS_JSON: ${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}
           BUILT_REF: ${{ needs.build.outputs.ref }}
+          BUILT_ARTIFACT: ${{ needs.build.outputs.artifact }}
+          BUILT_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
           BUILT_MODE: ${{ needs.authorize.outputs.mode }}
         run: node scripts/authorize-deployment.mjs --before-publish
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact }}
 
       - name: Verify deployed site
         id: smoke
