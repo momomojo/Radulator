@@ -32,7 +32,15 @@ Both simulated event payloads used real GitHub data for [merged PR #364](https:/
 
 ## Live deployment proof
 
-Smoke checks the [serving artifact](https://radulator.com/releases/deployment.json) before and after requesting the home page, known calculator and sitemap. Only a matching SHA, workflow run and attempt can produce a successful receipt. The detailed smoke report is archived per attempt. The authenticated upload step retains the receipt in its name. The controller requires this receipt and the same live artifact before admitting the next change into develop. After a partial retry that reused another attempt's build, require a complete authorized deployment.
+Smoke checks the [serving artifact](https://radulator.com/releases/deployment.json) before and after requesting the home page, known calculator and sitemap. Only a matching SHA, workflow run and attempt can produce a successful receipt. The detailed smoke report is archived per attempt. The authenticated upload step retains the receipt in its name. The controller requires this receipt and the same live artifact before admitting the next change into develop. For deployment retries, rerun the entire workflow. [GitHub retains upstream outputs during partial retries](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs). The marker writer names each upload with the authorized SHA, run ID and attempt. The deploy job compares that name and the [upload ID](https://github.com/actions/upload-pages-artifact/blob/v3/action.yml) with GitHub’s artifact record before passing the same name to [Pages](https://github.com/actions/deploy-pages/blob/v4/action.yml). This also applies to verified rollback.
+
+[Read-only retry rehearsal](https://github.com/momomojo/Radulator/blob/d5b0aeb29bfc0b04309416386c646d5a21b4396a/.github/workflows/pages-proof.yml) on merged PR #364 used real uploads and served the downloaded archive on loopback. It had no Pages permission.
+
+| Attempt | Result |
+|---|---|
+| [1, full run](https://github.com/momomojo/Radulator/actions/runs/49591325283/job/152709552540) | Upload 16905047223 matched both deployment entry points and passed smoke. |
+| [2, downstream job only](https://github.com/momomojo/Radulator/actions/runs/49591325283/job/152710249545) | With unchanged SHA and mode, the inherited upload 16905047223 was rejected before use. |
+| [3, complete rerun](https://github.com/momomojo/Radulator/actions/runs/49591325283/job/152711078979) | Fresh upload 16904547973 passed both authorization paths. Smoke verified `af98a0f16f1d3e78c2751552d26e7a985e87e0d9/49591325283/3`. |
 
 The public artifact identifies the run and attempt to verify. An older run can publish last after a rerun. Competing runs for that SHA must have finished before the serving attempt. An active deployment, a later failure or uncertain ordering stops admission.
 
