@@ -28,6 +28,7 @@ jobs:
       - name: Select and dispatch last successful production SHA
         id: select
         env:
+          FAILED_ATTEMPT: ${{ github.event.client_payload.failedAttempt }}
           FAILED_RUN_ID: ${{ github.event.client_payload.failedRunId }}
         run: node scripts/select-rollback-deployment.mjs --failed-run-id "$FAILED_RUN_ID" --output rollback-selection.json --dispatch
 

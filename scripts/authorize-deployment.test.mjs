@@ -64,7 +64,7 @@ function api(overrides = {}) {
         status: "completed",
         conclusion: "success",
         created_at: "2026-08-23T20:00:00Z",
-      }];
+      }, await api().getRun()];
     },
     ...overrides,
   };
@@ -153,7 +153,7 @@ assert.equal((await authorizeDeployment({
   const [prior] = await api().listDeployRuns();
   const retry = { ...prior, run_attempt: 2, status: "queued", conclusion: null };
   const client = api({
-    async listDeployRuns() { return [retry]; },
+    async listDeployRuns() { return [retry, await api().getRun()]; },
     async getRun(id, attempt) {
       if (id === prior.id) {
         assert.equal(attempt, 1);
@@ -194,7 +194,7 @@ assert.equal((await authorizeDeployment({
     steps: [{ name: "Authorize immutable deployment source", conclusion: "success" }] }]
     .map(job => Object.assign(job, { head_sha: x, run_id: 850, run_attempt: 1 }));
   const client = api({
-    async listDeployRuns() { return [initial, restored]; },
+    async listDeployRuns() { return [initial, restored, await api().getRun()]; },
     async getRun(id, attempt) {
       if (id === 700) return { ...initial, run_attempt: attempt, conclusion: "success" };
       return api().getRun();
@@ -208,7 +208,7 @@ assert.equal((await authorizeDeployment({
       return api().getRunJobs(id);
     },
   });
-  const selected = await handleRollbackRequest({ api: client, failedRunId: 900 });
+  const selected = await handleRollbackRequest({ api: client, failedRunId: 900, failedAttempt: 1 });
   assert.equal(selected.ref, ROLLBACK_SHA);
   assert.equal(selected.sourceRunId, 850);
   const authorize = () => authorizeDeployment({ eventName: "repository_dispatch", event: rollbackEvent, api: client });
@@ -284,6 +284,45 @@ assert.equal((await authorizeDeployment({
     }),
   });
   assert.equal(result.ok, true, "a newer pre-deploy failure does not leave the live site newer than the rollback target");
+}
+
+{
+  // A retry can obscure the triggering failure or an independent later run.
+  // No-write retries allow recovery. A write or unknown outcome must stop it.
+  for (const id of [900, 901]) {
+    const failed = await api().getRun();
+    const fullHistory = await api().listDeployRuns();
+    const later = { ...failed, id, run_attempt: id === failed.id ? 2 : 1, updated_at: "2026-08-23T22:00:00Z" };
+    let steps = [{ name: "Build", conclusion: "failure" }];
+    const client = api({
+      async getRun(runId, attempt) {
+        if (runId === failed.id && attempt === 1) return failed;
+        return runId === later.id ? later : failed;
+      },
+      async listDeployRuns() { return [later, ...fullHistory.filter(run => run.id !== id)]; },
+      async getRunJobs(runId, attempt) {
+        if (runId === id && attempt === later.run_attempt) return [{ steps }];
+        return api().getRunJobs(runId);
+      },
+    });
+    const select = () => handleRollbackRequest({ api: client, failedRunId: 900, failedAttempt: 1 });
+    const authorize = () => authorizeDeployment({ eventName: "repository_dispatch", event: rollbackEvent, api: client });
+    assert.equal((await select()).failedAttempt, 1);
+    assert.equal((await authorize()).ok, true);
+    steps = [{ name: "Deploy to GitHub Pages", conclusion: "skipped" }];
+    assert.equal((await authorize()).ok, true);
+    steps = [{ name: "Deploy to GitHub Pages", status: "queued", conclusion: null, started_at: null }];
+    assert.equal((await authorize()).ok, false);
+    if (id !== failed.id) {
+      Object.assign(client, { currentRunId: id, currentAttempt: later.run_attempt });
+      assert.equal((await authorize()).ok, true, "our own queued Pages step is still ahead of this check");
+    }
+    for (const conclusion of ["failure", "cancelled", "timed_out", null, "success"]) {
+      steps = [{ name: "Deploy to GitHub Pages", conclusion, completed_at: "2026-08-23T21:01:00Z" }];
+      await assert.rejects(select, /No prior successful/);
+      assert.equal((await authorize()).ok, false, `run ${id}, Pages outcome ${conclusion}`);
+    }
+  }
 }
 
 console.log("deployment authorization tests passed");

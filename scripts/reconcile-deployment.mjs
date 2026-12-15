@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { githubRequest, paged } from "./independent-review-gate.mjs";
 import { deploymentSourceRef } from "./deployment-run-identity.mjs";
 import {
+  attemptedPagesStep,
   deploymentAuthorizationSucceeded,
+  loadRunJobs,
   liveSmokeFailed,
   liveSmokePassed,
 } from "./select-rollback-deployment.mjs";
@@ -39,24 +41,27 @@ export async function reconcileCurrentMainDeployment({ api, now = Date.now() }) 
     run.status !== "completed" || run.conclusion === "success");
   if (satisfied) return { status: "already-satisfied", mainSha, pr: pr.number, runId: satisfied.id };
 
-  const failures = relevant.filter((run) => run.status === "completed" && run.conclusion !== "success");
-  if (failures.length) {
-    const jobsByFailure = await Promise.all(failures.map((run) => api.getRunJobs(run.id)));
-    const liveSuccessIndex = jobsByFailure.findIndex((jobs) => liveSmokePassed(jobs));
-    if (liveSuccessIndex >= 0) {
-      return {
-        status: "already-satisfied", mainSha, pr: pr.number,
-        runId: failures[liveSuccessIndex].id, ancillaryFailure: true,
-      };
+  // A later pre-deploy failure must never hide a prior Pages write.
+  if (relevant.length) {
+    const authorizedFailures = [];
+    for (const run of relevant) {
+      if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) throw new Error("Invalid deployment attempt.");
+      let authorized = false;
+      for (let attempt = run.run_attempt; attempt > 0; attempt--) {
+        const jobs = await api.getRunJobs(run.id, attempt);
+        if (liveSmokeFailed(jobs)) {
+          return { status: "rollback-required", mainSha, pr: pr.number, failedRunId: run.id };
+        }
+        if (liveSmokePassed(jobs)) {
+          return { status: "already-satisfied", mainSha, pr: pr.number, runId: run.id, ancillaryFailure: true };
+        }
+        if (attemptedPagesStep(jobs)) {
+          return { status: "publication-uncertain", mainSha, pr: pr.number, runId: run.id };
+        }
+        authorized ||= deploymentAuthorizationSucceeded(jobs);
+      }
+      if (authorized) authorizedFailures.push(run);
     }
-    const liveFailureIndex = jobsByFailure.findIndex((jobs) => liveSmokeFailed(jobs));
-    if (liveFailureIndex >= 0) {
-      return {
-        status: "rollback-required", mainSha, pr: pr.number,
-        failedRunId: failures[liveFailureIndex].id,
-      };
-    }
-    const authorizedFailures = failures.filter((_run, index) => deploymentAuthorizationSucceeded(jobsByFailure[index]));
     if (authorizedFailures.length >= 3) {
       const latest = Math.max(...authorizedFailures.map((run) => Date.parse(run.created_at || "")));
       if (!Number.isFinite(latest) || now - latest < RETRY_COOLDOWN_MS) {
@@ -84,7 +89,7 @@ function defaultApi(env) {
       `/repos/${repository}/actions/workflows/deploy.yml/runs?head_sha=${sha}`,
       "workflow_runs",
     ),
-    getRunJobs: (runId) => paged(token, `/repos/${repository}/actions/runs/${runId}/jobs`, "jobs"),
+    getRunJobs: (id, attempt) => loadRunJobs(token, repository, id, attempt),
     dispatchDeployment: async (payload) => {
       await githubRequest(token, `/repos/${repository}/dispatches`, {
         method: "POST",

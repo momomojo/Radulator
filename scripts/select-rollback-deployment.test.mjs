@@ -86,7 +86,7 @@ function rollbackApi({ failed = failedRun(), jobs = smokeFailureJobs } = {}) {
     async getRun() { return states.shift() || failed; },
     async getRunJobs(id) { return id === failed.id ? jobs : pagesJobs("2026-08-23T20:00:00Z"); },
     async listDeployRuns() {
-      return [successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z")];
+      return [failed, successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z")];
     },
     async dispatchRollback(selected) { dispatches.push(selected); return { accepted: true }; },
   };
@@ -96,7 +96,7 @@ function rollbackApi({ failed = failedRun(), jobs = smokeFailureJobs } = {}) {
   const api = rollbackApi();
   const selected = await handleRollbackRequest({
     api,
-    failedRunId: 900,
+    failedRunId: 900, failedAttempt: 1,
     dispatch: true,
     completionOptions: { attempts: 2, delayMs: 0, wait: async () => {} },
   });
@@ -108,7 +108,7 @@ function rollbackApi({ failed = failedRun(), jobs = smokeFailureJobs } = {}) {
   const api = rollbackApi();
   const selected = await handleRollbackRequest({
     api,
-    failedRunId: 900,
+    failedRunId: 900, failedAttempt: 1,
     completionOptions: { attempts: 2, delayMs: 0, wait: async () => {} },
   });
   assert.equal(selected.ref, NEWER_SHA);
@@ -131,7 +131,7 @@ for (const [label, failed, jobs] of [
   const api = rollbackApi({ failed, jobs });
   await assert.rejects(() => handleRollbackRequest({
     api,
-    failedRunId: 900,
+    failedRunId: 900, failedAttempt: 1,
     dispatch: true,
     completionOptions: { attempts: 2, delayMs: 0, wait: async () => {} },
   }), /No prior successful main deployment/, `${label} fails closed`);
@@ -238,7 +238,7 @@ assert.equal(await select(failedRun({ path: ".github/workflows/other.yml" }), [
     "newer proven publication survives a failed partial retry");
   assert.deepEqual(await choose("2026-08-23T21:02:00Z"), { superseded: true });
   assert.deepEqual(await choose("2026-08-23T21:00:00Z"), { superseded: true });
-  await assert.rejects(choose(undefined), /Ambiguous Pages/);
+  assert.equal(await choose(undefined), null, "no publication time, no rollback");
   const recent = "2026-08-23T20:45:00Z";
   for (const mismatch of [{ run_attempt: 3 }, { id: 999 }, { workflow_id: 1 }, { head_sha: NEWER_SHA }]) {
     assert.equal(await choose(recent, mismatch), null);
@@ -311,13 +311,13 @@ assert.equal(await select(failedRun({ path: ".github/workflows/other.yml" }), [
 
 {
   const calls = [];
-  await dispatchRollbackRequest("token", "momomojo/Radulator", 900, async (_token, path, options) => {
+  await dispatchRollbackRequest("token", "momomojo/Radulator", 900, 2, async (_token, path, options) => {
     calls.push({ path, options });
     return null;
   });
   assert.deepEqual(JSON.parse(calls[0].options.body), {
     event_type: "radulator-live-smoke-rollback-request",
-    client_payload: { failedRunId: 900 },
+    client_payload: { failedRunId: 900, failedAttempt: 2 },
   });
 }
 

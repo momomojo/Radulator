@@ -46,7 +46,7 @@ function api(overrides = {}) {
     async listDeployRunsForHead() {
       return [{
         id: 500, name: "Deploy to GitHub Pages", head_branch: "main", head_sha: MAIN_SHA,
-        event: "repository_dispatch", display_title: autoTitle, status: "in_progress", conclusion: null,
+        event: "repository_dispatch", display_title: autoTitle, run_attempt: 1, status: "in_progress", conclusion: null,
       }];
     },
   });
@@ -83,7 +83,7 @@ function api(overrides = {}) {
     async listDeployRunsForHead() {
       return [{
         id: 501, name: "Deploy to GitHub Pages", head_branch: "main", head_sha: MAIN_SHA,
-        event: "repository_dispatch", display_title: autoTitle, status: "completed", conclusion: "failure",
+        event: "repository_dispatch", display_title: autoTitle, run_attempt: 1, status: "completed", conclusion: "failure",
       }];
     },
   });
@@ -97,7 +97,7 @@ function api(overrides = {}) {
     async listDeployRunsForHead() {
       return Array.from({ length: 3 }, (_, index) => ({
         id: 510 + index, name: "Deploy to GitHub Pages", head_branch: "main", head_sha: MAIN_SHA,
-        event: "repository_dispatch", display_title: autoTitle, status: "completed", conclusion: "failure",
+        event: "repository_dispatch", display_title: autoTitle, run_attempt: 1, status: "completed", conclusion: "failure",
         created_at: "2026-08-23T20:00:00Z",
       }));
     },
@@ -113,7 +113,7 @@ function api(overrides = {}) {
     async listDeployRunsForHead() {
       return Array.from({ length: 3 }, (_, index) => ({
         id: 515 + index, name: "Deploy to GitHub Pages", head_branch: "main", head_sha: MAIN_SHA,
-        event: "repository_dispatch", display_title: autoTitle, status: "completed", conclusion: "failure",
+        event: "repository_dispatch", display_title: autoTitle, run_attempt: 1, status: "completed", conclusion: "failure",
         created_at: "2026-08-23T19:00:00Z",
       }));
     },
@@ -129,7 +129,7 @@ function api(overrides = {}) {
     async listDeployRunsForHead() {
       return Array.from({ length: 3 }, (_, index) => ({
         id: 518 + index, name: "Deploy to GitHub Pages", head_branch: "main", head_sha: MAIN_SHA,
-        event: "repository_dispatch", display_title: autoTitle, status: "completed", conclusion: "failure",
+        event: "repository_dispatch", display_title: autoTitle, run_attempt: 1, status: "completed", conclusion: "failure",
         created_at: "2026-08-23T20:00:00Z",
       }));
     },
@@ -147,7 +147,7 @@ function api(overrides = {}) {
     async listDeployRunsForHead() {
       return [{
         id: 520, name: "Deploy to GitHub Pages", head_branch: "main", head_sha: MAIN_SHA,
-        event: "repository_dispatch", display_title: autoTitle, status: "completed", conclusion: "failure",
+        event: "repository_dispatch", display_title: autoTitle, run_attempt: 1, status: "completed", conclusion: "failure",
       }];
     },
     async getRunJobs() {
@@ -167,7 +167,7 @@ function api(overrides = {}) {
     async listDeployRunsForHead() {
       return [{
         id: 521, name: "Deploy to GitHub Pages", head_branch: "main", head_sha: MAIN_SHA,
-        event: "repository_dispatch", display_title: autoTitle, status: "completed", conclusion: "failure",
+        event: "repository_dispatch", display_title: autoTitle, run_attempt: 1, status: "completed", conclusion: "failure",
       }];
     },
     async getRunJobs() {
@@ -195,6 +195,29 @@ function api(overrides = {}) {
 {
   const client = api({ async dispatchDeployment() { throw new Error("transient API failure"); } });
   await assert.rejects(() => reconcileCurrentMainDeployment({ api: client }), /transient API failure/);
+}
+
+for (const conclusion of ["success", "failure", "cancelled"]) {
+  const client = api({
+    async listDeployRunsForHead() {
+      const common = { event: "repository_dispatch", head_branch: "main", head_sha: MAIN_SHA, status: "completed" };
+      return [
+        { ...common, id: 600, display_title: autoTitle, run_attempt: 2, conclusion: "failure" },
+        { ...common, id: 601, display_title: `Deploy radulator-verified-rollback-deploy:${HEAD_SHA}`,
+          run_attempt: 1, conclusion: "success" },
+      ];
+    },
+    async getRunJobs(id, attempt) {
+      assert.equal(id, 600);
+      return attempt === 1 ? [{ steps: [
+        { name: "Deploy to GitHub Pages", conclusion },
+        { name: "Verify deployed site", conclusion: "failure" },
+      ] }] : [{ steps: [{ name: "Build", conclusion: "failure" }] }];
+    },
+  });
+  const result = await reconcileCurrentMainDeployment({ api: client });
+  assert.equal(result.status, conclusion === "success" ? "rollback-required" : "publication-uncertain");
+  assert.equal(client.dispatches.length, 0, "no retry over a rollback or unresolved earlier Pages write");
 }
 
 console.log("durable deployment reconciliation tests passed");

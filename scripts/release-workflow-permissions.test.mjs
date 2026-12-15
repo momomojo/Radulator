@@ -153,7 +153,7 @@ assert.equal(
 assert.equal(
   rollback.jobs.rollback.steps.find((step) => step.id === "select").run,
   "node scripts/select-rollback-deployment.mjs --failed-run-id \"$FAILED_RUN_ID\" --output rollback-selection.json --dispatch",
-  "the rollback handler must treat the request payload only as a run ID and re-read all evidence",
+  "the rollback handler must re-read the exact run and attempt evidence",
 );
 assert.equal(deploy.permissions.contents, "read", "the deploy workflow remains read-only by default");
 assert.equal(
@@ -192,6 +192,10 @@ assert.equal(receipt.name, "Record production smoke ${{ steps.smoke.outputs.rece
 assert.equal(receipt.with.name, "production-smoke-${{ github.run_id }}-${{ github.run_attempt }}");
 assert.equal(receipt.with["if-no-files-found"], "error");
 const requestRollback = deploy.jobs["request-rollback"];
+assert.equal(deploy.jobs.deploy.outputs.publication_attempt, "${{ github.run_attempt }}");
+assert.equal(requestRollback.steps.at(-1).env.FAILED_ATTEMPT, "${{ needs.deploy.outputs.publication_attempt }}");
+assert.equal(rollback.jobs.rollback.steps.find(step => step.id === "select").env.FAILED_ATTEMPT,
+  "${{ github.event.client_payload.failedAttempt }}");
 assert.equal(requestRollback.permissions.contents, "write", "only the rollback-request job can emit repository_dispatch");
 assert.deepEqual(requestRollback.needs, ["authorize", "deploy"]);
 assert.match(requestRollback.if, /needs\.deploy\.outputs\.rollback_required == 'true'/);

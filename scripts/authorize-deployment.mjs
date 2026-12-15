@@ -7,8 +7,7 @@ import { pagesArtifactName } from "./write-release-marker.mjs";
 import { readMergeSnapshot } from "./auto-merge.mjs";
 import { publicationProof } from "./promotion-chain.mjs";
 import { configuredPublicKeys, countedPaged, deriveStateEpoch, githubRequest, paged, relevantLabelsDigest, selectRequiredCiRun } from "./independent-review-gate.mjs";
-import { defaultRollbackApi, selectLastGoodDeployment } from "./select-rollback-deployment.mjs";
-import { DEPLOY_WORKFLOW_PATH } from "./deployment-run-identity.mjs";
+import { defaultRollbackApi, readRollbackSelection } from "./select-rollback-deployment.mjs";
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -49,16 +48,7 @@ export async function authorizeDeployment({ eventName, event, api }) {
         !Number.isSafeInteger(failedRunId) || failedRunId <= 0 ||
         !Number.isSafeInteger(payload.sourceRunId) || payload.sourceRunId <= 0
       ) return blocked("ROLLBACK_EVIDENCE_REQUIRED", "Rollback dispatch evidence is missing or malformed.");
-      const [deployWorkflow, failedRun, runs] = await Promise.all([
-        api.getDeployWorkflow(),
-        api.getRun(failedRunId),
-        api.listDeployRuns(),
-      ]);
-      if (
-        !Number.isSafeInteger(deployWorkflow?.id) || deployWorkflow.id <= 0 ||
-        deployWorkflow.path !== DEPLOY_WORKFLOW_PATH
-      ) return blocked("DEPLOY_WORKFLOW_IDENTITY_MISMATCH", "Trusted deployment workflow identity is unavailable.");
-      const selected = await selectLastGoodDeployment(failedRun, runs, api, deployWorkflow.id);
+      const selected = await readRollbackSelection(api, failedRunId, payload.failedAttempt, { attempts: 1 });
       if (selected?.superseded) return blocked("ROLLBACK_SUPERSEDED", "Another Pages deployment superseded this failure.");
       if (
         !selected || selected.failedRunId !== failedRunId || selected.ref !== payload.ref ||
@@ -154,6 +144,8 @@ function defaultApi(env) {
     getMainRef: () => githubRequest(token, `/repos/${repository}/git/ref/heads/main`),
     getPr: (number) => githubRequest(token, `/repos/${repository}/pulls/${number}`),
     ...defaultRollbackApi(token, repository),
+    currentRunId: Number(env.GITHUB_RUN_ID),
+    currentAttempt: Number(env.GITHUB_RUN_ATTEMPT),
   };
 }
 

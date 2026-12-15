@@ -69,13 +69,22 @@ function publicationRef(run, jobs) {
   return ref;
 }
 
-function publishedAt(jobs) {
-  const pages = jobs.flatMap(job => job.steps || []).filter(step =>
-    step.name === "Deploy to GitHub Pages" && step.conclusion === "success");
+// A failed or interrupted Pages step may have submitted a deployment.
+// Only an absent, skipped or not-yet-started step establishes no write.
+export function attemptedPagesStep(jobs, current = false) {
+  const pages = jobs.flatMap(job => job.steps || []).filter(step => step.name === "Deploy to GitHub Pages");
   if (!pages.length) return null;
-  const at = Date.parse(pages[0].completed_at);
-  if (pages.length !== 1 || !Number.isFinite(at)) throw new Error("Ambiguous Pages publication time.");
-  return at;
+  if (pages.length !== 1) throw new Error("Ambiguous Pages steps.");
+  const [step] = pages;
+  if (step.conclusion === "skipped" ||
+      (current && !step.started_at && !step.conclusion && ["queued", "pending"].includes(step.status))) return null;
+  return step;
+}
+
+function publishedAt(jobs, current) {
+  const step = attemptedPagesStep(jobs, current);
+  if (!step) return null;
+  return step.conclusion === "success" ? Date.parse(step.completed_at) : NaN;
 }
 
 // A rerun keeps its original run ID and creation time. Compare actual Pages
@@ -86,9 +95,11 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
   const failedJobs = await api.getRunJobs(failed.id, failed.run_attempt);
   if (!liveSmokeFailed(failedJobs)) return null;
   const failedAt = publishedAt(failedJobs);
+  if (!Number.isFinite(failedAt)) return null;
   let selected = null;
   let latest = -Infinity;
-  const history = runs.filter(run => run.id !== failed.id && isTrustedDeploymentRun(run, workflowId) &&
+  const history = runs.filter(run => (run.id !== failed.id || run.run_attempt > failed.run_attempt) &&
+    isTrustedDeploymentRun(run, workflowId) &&
     (run.head_branch === "main" || deploymentSourceRef(run) || isRollbackDeploymentRun(run)));
   if (history.some(run => !Number.isFinite(Date.parse(run.updated_at)))) return null;
   history.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
@@ -97,11 +108,14 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
     // completed publication and a failed retry does not erase a prior success.
     if (Date.parse(run.updated_at) < latest) break;
     if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return null;
-    for (let attempt = run.run_attempt; attempt > 0; attempt--) {
+    const after = run.id === failed.id ? failed.run_attempt : 0;
+    for (let attempt = run.run_attempt; attempt > after; attempt--) {
       const jobs = await api.getRunJobs(run.id, attempt);
-      const at = publishedAt(jobs);
+      const current = run.id === api.currentRunId && attempt === api.currentAttempt;
+      const at = publishedAt(jobs, current);
       if (at === null) continue;
-      if (at >= failedAt) return { superseded: true };
+      if (!Number.isFinite(at)) return null;
+      if (run.id === failed.id || at >= failedAt) return { superseded: true };
       if (at === latest) return null;
       if (at < latest) break;
       if (!liveSmokePassed(jobs)) continue;
@@ -158,18 +172,22 @@ export async function dispatchRollbackDeployment(token, repository, selected, re
   return { accepted: true, eventType: ROLLBACK_DEPLOY_EVENT };
 }
 
-export async function dispatchRollbackRequest(token, repository, failedRunId, request = githubRequest) {
-  if (!token || !repository.includes("/") || !Number.isSafeInteger(failedRunId) || failedRunId <= 0) {
-    throw new Error("Token, repository, and a positive failed run ID are required for a rollback request.");
+function validFailure(id, attempt) {
+  return [id, attempt].every(n => Number.isSafeInteger(n) && n > 0);
+}
+
+export async function dispatchRollbackRequest(token, repository, failedRunId, failedAttempt, request = githubRequest) {
+  if (!token || !repository.includes("/") || !validFailure(failedRunId, failedAttempt)) {
+    throw new Error("Token, repository, and a failed run ID and attempt are required for a rollback request.");
   }
   await request(token, `/repos/${repository}/dispatches`, {
     method: "POST",
     body: JSON.stringify({
       event_type: ROLLBACK_REQUEST_EVENT,
-      client_payload: { failedRunId },
+      client_payload: { failedRunId, failedAttempt },
     }),
   });
-  return { accepted: true, eventType: ROLLBACK_REQUEST_EVENT, failedRunId };
+  return { accepted: true, eventType: ROLLBACK_REQUEST_EVENT, failedRunId, failedAttempt };
 }
 
 export async function waitForCompletedDeploymentRun(getRun, runId, {
@@ -194,24 +212,23 @@ export async function waitForCompletedDeploymentRun(getRun, runId, {
   throw new Error(`Deployment run ${runId} did not complete within the rollback polling window.`);
 }
 
-export async function handleRollbackRequest({ api, failedRunId, dispatch = false, completionOptions = {} }) {
-  if (!api || !Number.isSafeInteger(failedRunId) || failedRunId <= 0) {
-    throw new Error("A rollback API and positive failed run ID are required.");
-  }
-  const deployWorkflow = await api.getDeployWorkflow();
-  if (
-    !Number.isSafeInteger(deployWorkflow?.id) || deployWorkflow.id <= 0 ||
-    deployWorkflow.path !== DEPLOY_WORKFLOW_PATH
-  ) throw new Error("Trusted deployment workflow identity is unavailable.");
+export async function readRollbackSelection(api, failedRunId, failedAttempt, completionOptions) {
+  if (!api || !validFailure(failedRunId, failedAttempt)) return null;
+  const workflow = await api.getDeployWorkflow();
+  if (workflow?.path !== DEPLOY_WORKFLOW_PATH) return null;
+  const failed = await waitForCompletedDeploymentRun(
+    id => api.getRun(id, failedAttempt), failedRunId, completionOptions,
+  );
+  if (failed.run_attempt !== failedAttempt) return null;
+  const runs = await api.listDeployRuns();
+  const latest = runs.find(run => run.id === failedRunId);
+  if (!isTrustedDeploymentRun(latest, workflow.id) || latest.head_sha !== failed.head_sha ||
+      !Number.isSafeInteger(latest.run_attempt) || latest.run_attempt < failedAttempt) return null;
+  return selectLastGoodDeployment(failed, runs, api, workflow.id);
+}
 
-  const failedRun = await waitForCompletedDeploymentRun(
-    (runId) => api.getRun(runId),
-    failedRunId,
-    completionOptions,
-  );
-  const selected = await selectLastGoodDeployment(
-    failedRun, await api.listDeployRuns(), api, deployWorkflow.id,
-  );
+export async function handleRollbackRequest({ api, failedRunId, failedAttempt, dispatch = false, completionOptions }) {
+  const selected = await readRollbackSelection(api, failedRunId, failedAttempt, completionOptions);
   if (!selected || selected.superseded) throw new Error(`No prior successful main deployment can roll back failed run ${failedRunId}.`);
   if (dispatch) {
     const dispatched = await api.dispatchRollback(selected);
@@ -240,18 +257,19 @@ async function run() {
   const token = process.env.GITHUB_TOKEN || "";
   const repository = process.env.GITHUB_REPOSITORY || "";
   const failedRunId = Number(argument("--failed-run-id"));
-  if (!token || !repository.includes("/") || !Number.isSafeInteger(failedRunId) || failedRunId <= 0) {
-    throw new Error("GITHUB_TOKEN, GITHUB_REPOSITORY, and a positive --failed-run-id are required.");
+  const failedAttempt = Number(process.env.FAILED_ATTEMPT);
+  if (!token || !repository.includes("/") || !validFailure(failedRunId, failedAttempt)) {
+    throw new Error("GITHUB_TOKEN, GITHUB_REPOSITORY, and a positive --failed-run-id and FAILED_ATTEMPT are required.");
   }
   if (process.argv.includes("--request")) {
-    const requested = await dispatchRollbackRequest(token, repository, failedRunId);
+    const requested = await dispatchRollbackRequest(token, repository, failedRunId, failedAttempt);
     console.log(JSON.stringify(requested));
     return requested;
   }
 
   const selected = await handleRollbackRequest({
     api: defaultRollbackApi(token, repository),
-    failedRunId,
+    failedRunId, failedAttempt,
     dispatch: process.argv.includes("--dispatch"),
   });
 

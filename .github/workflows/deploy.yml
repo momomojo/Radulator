@@ -105,6 +105,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [authorize, build]
     outputs:
+      publication_attempt: ${{ github.run_attempt }}
       rollback_required: ${{ steps.rollback-classification.outputs.required }}
     steps:
       - name: Checkout trusted publication and indexing scripts
@@ -178,5 +179,6 @@ jobs:
 
       - name: Request exact failed-run rollback evaluation
         env:
+          FAILED_ATTEMPT: ${{ needs.deploy.outputs.publication_attempt }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/select-rollback-deployment.mjs --request --failed-run-id ${{ github.run_id }}
