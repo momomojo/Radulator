@@ -9,6 +9,8 @@ const {
   handleRollbackRequest,
   loadDeploymentRuns,
   loadRunJobs,
+  liveFailureMatches,
+  livePublicationMatches,
   waitForCompletedDeploymentRun,
 } = rollback;
 
@@ -63,17 +65,23 @@ function successRun(id, sha, createdAt, overrides = {}) {
   };
 }
 
-function pagesJobs(at, smoke = "success") {
-  return [{ steps: [
-    { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: at },
+function pagesJobs(at, smoke = "success", run = null) {
+  return [{ name: "deploy", status: "completed", conclusion: smoke, ...(run ? {
+    run_id: run.id, run_attempt: run.run_attempt, head_sha: run.head_sha,
+  } : {}), steps: [
+    { name: "Deploy to GitHub Pages", conclusion: "success", started_at: at, completed_at: at },
     { name: "Verify deployed site", conclusion: smoke },
+    ...(run && smoke === "success" ? [{ name: `Record production smoke ${run.head_sha}/${run.id}/${run.run_attempt}`, conclusion: "success" }] : []),
   ] }];
 }
 
 const smokeFailureJobs = pagesJobs("2026-08-23T21:00:00Z", "failure");
 
 function select(failed, runs, jobs, workflowId) {
-  const getJobs = id => id === failed.id ? jobs ?? smokeFailureJobs : pagesJobs(runs.find(run => run.id === id).updated_at);
+  const getJobs = id => id === failed.id ? jobs ?? smokeFailureJobs : (() => {
+    const run = runs.find(candidate => candidate.id === id);
+    return pagesJobs(run.updated_at, "success", run);
+  })();
   return rollback.selectLastGoodDeployment(failed, runs, { getRunJobs: getJobs }, workflowId);
 }
 
@@ -84,7 +92,10 @@ function rollbackApi({ failed = failedRun(), jobs = smokeFailureJobs } = {}) {
     dispatches,
     async getDeployWorkflow() { return { id: DEPLOY_WORKFLOW_ID, path: DEPLOY_WORKFLOW_PATH }; },
     async getRun() { return states.shift() || failed; },
-    async getRunJobs(id) { return id === failed.id ? jobs : pagesJobs("2026-08-23T20:00:00Z"); },
+    async getRunJobs(id) {
+      return id === failed.id ? jobs : pagesJobs("2026-08-23T20:00:00Z", "success",
+        successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z"));
+    },
     async listDeployRuns() {
       return [failed, successRun(850, NEWER_SHA, "2026-08-23T20:00:00Z")];
     },
@@ -189,6 +200,96 @@ assert.deepEqual(await select(failedRun({
   failedSha: FAILED_SHA,
 }, "a successful trusted automatic-merge deployment is valid last-known-good evidence");
 
+{
+  // A rollback run keeps the failed main SHA as its workflow head but its
+  // authenticated receipt identifies the restored tree. Only that exact
+  // run/attempt/receipt tuple is eligible as last-known-good evidence.
+  const restored = successRun(851, FAILED_SHA, "2026-08-23T20:00:00Z", {
+    event: "repository_dispatch",
+    name: rollbackTitle(NEWER_SHA),
+    display_title: rollbackTitle(NEWER_SHA),
+  });
+  const restorationJobs = [
+    { name: "authorize", run_id: restored.id, run_attempt: restored.run_attempt,
+      head_sha: restored.head_sha, status: "completed", conclusion: "success", steps: [
+        { name: "Authorize immutable deployment source", conclusion: "success" },
+      ] },
+    { name: "deploy", run_id: restored.id, run_attempt: restored.run_attempt,
+      head_sha: restored.head_sha, status: "completed", conclusion: "success", steps: [
+        { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: "2026-08-23T20:01:00Z" },
+        { name: "Verify deployed site", conclusion: "success" },
+        { name: `Record production smoke ${NEWER_SHA}/${restored.id}/${restored.run_attempt}`, conclusion: "success" },
+      ] },
+  ];
+  const chooseRestoration = jobs => rollback.selectLastGoodDeployment(failedRun(), [restored], {
+    getRunJobs: async id => id === failedRun().id ? smokeFailureJobs : jobs,
+  }, DEPLOY_WORKFLOW_ID);
+  const selected = await chooseRestoration(restorationJobs);
+  assert.equal(selected.ref, NEWER_SHA);
+  assert.equal(selected.sourceRunId, restored.id);
+  assert.equal(selected.sourceAttempt, restored.run_attempt);
+  const publication = { run: restored, attempt: restored.run_attempt, jobs: restorationJobs, ref: NEWER_SHA };
+  const marker = { ok: true, status: 200, data: { schema: "radulator-release/v1", sha: NEWER_SHA } };
+  const serving = { ok: true, status: 200, data: {
+    schema: "radulator-pages/v1", sha: NEWER_SHA, runId: restored.id, attempt: restored.run_attempt,
+  } };
+  assert.equal(livePublicationMatches(publication, marker, serving), true,
+    "a verified restoration needs the live marker, serving attempt and receipt to agree");
+  for (const mismatch of [
+    { marker: { ...marker, data: { ...marker.data, sha: OLD_SHA } } },
+    { serving: { ...serving, data: { ...serving.data, attempt: 2 } } },
+    { jobs: restorationJobs.map(job => job.name === "deploy" ? {
+      ...job, steps: job.steps.map(step => step.name.startsWith("Record production smoke")
+        ? { ...step, name: `Record production smoke ${OLD_SHA}/${restored.id}/${restored.run_attempt}` } : step),
+    } : job) },
+  ]) assert.equal(livePublicationMatches({ ...publication, ...(mismatch.jobs ? { jobs: mismatch.jobs } : {}) },
+    mismatch.marker || marker, mismatch.serving || serving), false,
+  "stale or mismatched restoration evidence cannot be treated as live");
+  for (const change of [
+    restorationJobs.slice(1).map(job => ({ ...job, steps: job.steps.slice(0, 2) })),
+    restorationJobs.map(job => job.name === "deploy" ? {
+      ...job, steps: job.steps.map(step => step.name.startsWith("Record production smoke")
+        ? { ...step, name: `Record production smoke ${OLD_SHA}/${restored.id}/${restored.run_attempt}` } : step),
+    } : job),
+    restorationJobs.map(job => ({ ...job, run_attempt: 2 })),
+  ]) {
+    assert.equal(await chooseRestoration(change), null, "stale or missing restoration evidence cannot authorize rollback");
+  }
+
+  const failedJobs = [{ name: "authorize", run_id: 900, run_attempt: 1, head_sha: FAILED_SHA,
+    status: "completed", conclusion: "success", steps: [
+      { name: "Authorize immutable deployment source", conclusion: "success" },
+    ] }, ...smokeFailureJobs.map(job => ({ ...job, run_id: 900, run_attempt: 1, head_sha: FAILED_SHA }))];
+  const failedPublication = { run: failedRun(), attempt: 1, jobs: failedJobs, ref: FAILED_SHA };
+  const failedMarker = { ok: true, status: 200, data: { schema: "radulator-release/v1", sha: FAILED_SHA } };
+  const failedServing = { ok: true, status: 200, data: {
+    schema: "radulator-pages/v1", sha: FAILED_SHA, runId: 900, attempt: 1,
+  } };
+  assert.equal(liveFailureMatches(failedPublication, failedMarker, failedServing), true,
+    "the failed publication identity is independently bound before rollback");
+  assert.equal(liveFailureMatches(failedPublication, failedMarker,
+    { ...failedServing, data: { ...failedServing.data, runId: 901 } }), false,
+  "a live attempt mismatch cannot trigger rollback from stale smoke evidence");
+}
+
+{
+  // A completed job with expired step details only bounds a possible Pages
+  // write. A later good publication inside that ten-minute horizon is not a
+  // safe rollback source.
+  const unknown = successRun(840, OLD_SHA, "2026-08-23T18:00:00Z", { updated_at: "2026-08-23T22:00:00Z" });
+  const later = successRun(850, NEWER_SHA, "2026-08-23T19:59:00Z");
+  const unknownJob = { name: "deploy", run_id: unknown.id, run_attempt: 1, head_sha: unknown.head_sha,
+    status: "completed", conclusion: "success", steps: [], completed_at: "2026-08-23T19:58:00Z" };
+  const selected = await rollback.selectLastGoodDeployment(failedRun(), [unknown, later], {
+    getRunJobs: async id => {
+      if (id === failedRun().id) return smokeFailureJobs;
+      if (id === unknown.id) return [unknownJob];
+      return pagesJobs("2026-08-23T19:59:00Z", "success", later);
+    },
+  }, DEPLOY_WORKFLOW_ID);
+  assert.equal(selected, null, "a later publication overlapping an unbounded write cannot be selected");
+}
+
 assert.equal(await select(failedRun({
   event: "repository_dispatch",
   display_title: rollbackTitle(OLD_SHA),
@@ -225,8 +326,8 @@ assert.equal(await select(failedRun({ path: ".github/workflows/other.yml" }), [
   const choose = (at, override = {}) => rollback.selectLastGoodDeployment(failedRun(), runs, {
     getRunJobs(id, attempt) {
       if (id === 900) return smokeFailureJobs;
-      if (id === 800) return attempt === 2 ? pagesJobs(at) : retry;
-      return pagesJobs("2026-08-23T20:00:00Z");
+      if (id === 800) return attempt === 2 ? pagesJobs(at, "success", { ...earlier, run_attempt: attempt }) : retry;
+      return pagesJobs("2026-08-23T20:00:00Z", "success", runs.find(run => run.id === id));
     },
     getRun(id, attempt) {
       assert.equal(id, 800);
@@ -267,7 +368,7 @@ assert.equal(await select(failedRun({ path: ".github/workflows/other.yml" }), [
   const choose = override => rollback.selectLastGoodDeployment(failedRun(), [archived, recent], {
     getRunJobs(id) {
       if (id === 900) return smokeFailureJobs;
-      return id === archived.id ? [{ ...job, ...override }] : pagesJobs(recent.updated_at);
+      return id === archived.id ? [{ ...job, ...override }] : pagesJobs(recent.updated_at, "success", recent);
     },
   }, DEPLOY_WORKFLOW_ID);
   assert.equal((await choose({})).sourceRunId, recent.id);

@@ -389,6 +389,9 @@ for (const reverse of [true, false]) {
   await check(true, "already-satisfied");
   deploy.steps[2].conclusion = "failure";
   await check(false, "publication-uncertain");
+  deploy.steps[1].conclusion = "failure";
+  await check(false, "rollback-required");
+  deploy.steps[1].conclusion = "success";
   deploy.steps[2].conclusion = "success";
   deploy.steps.pop();
   deploy.conclusion = "success";
@@ -400,9 +403,18 @@ for (const reverse of [true, false]) {
   const failure = { name: "deploy", conclusion: "failure", completed_at: "2026-08-23T19:58:00Z",
     steps: [{ name: "Deploy to GitHub Pages", conclusion: "failure", completed_at: "2026-08-23T19:57:59Z" }] };
   competitor = [failure];
-  for (const [time, expected] of [["20:08:00", "publication-uncertain"], ["20:08:01", "already-satisfied"]]) {
+  const servingBeforeOverlap = lane.serving;
+  lane.serving = { ...lane.serving, data: { ...lane.serving.data, runId: 8999, attempt: 4 } };
+  for (const time of ["20:08:00", "20:08:01"]) {
     const result = await reconcileCurrentMainDeployment({ api, now: Date.parse(`2026-08-23T${time}Z`) });
-    assert.equal(result.status, expected);
+    assert.equal(result.status, "publication-uncertain",
+      "a later Pages write cannot close the lane until the earlier failed write uncertainty is resolved");
+  }
+  assert.equal(await admitted(), false);
+  lane.serving = servingBeforeOverlap;
+  for (const [time, status] of [["20:08:00", "publication-uncertain"], ["20:08:01", "already-satisfied"]]) {
+    const result = await reconcileCurrentMainDeployment({ api, now: Date.parse(`2026-08-23T${time}Z`) });
+    assert.equal(result.status, status, "a current marker cannot resolve a still-pending write");
   }
   await check(true, "already-satisfied");
   const receipt = lane.deployJobs[1].steps.pop();
@@ -431,8 +443,14 @@ for (const reverse of [true, false]) {
       { name: "Deploy to GitHub Pages", completed_at: "2026-08-23T21:00:00Z", conclusion },
       { name: "Verify deployed site", conclusion: "failure" },
     ] }];
-    await check(conclusion === "skipped", conclusion === "skipped" ? "already-satisfied" :
-      conclusion === "success" ? "rollback-required" : "publication-uncertain");
+    await check(conclusion === "skipped", conclusion === "skipped" ? "already-satisfied" : "publication-uncertain");
+    if (conclusion === "success") {
+      retry.unshift({ name: "authorize", conclusion: "success", steps: lane.deployJobs[0].steps });
+      await check(false, "publication-uncertain");
+      lane.serving.data.attempt = 2;
+      await check(false, "rollback-required");
+      lane.serving.data.attempt = 1;
+    }
   }
 }
 

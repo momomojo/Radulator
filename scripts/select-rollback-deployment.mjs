@@ -94,6 +94,39 @@ function publicationRef(run, jobs) {
   return ref;
 }
 
+export function servingAttemptMatches(serving, ref, runId, attempt) {
+  return serving?.ok === true && serving.status === 200 &&
+    serving.data?.schema === "radulator-pages/v1" && serving.data.sha === ref &&
+    serving.data.runId === runId && serving.data.attempt === attempt;
+}
+
+function matchesServingIdentity({ run, attempt, jobs, ref }, marker, serving) {
+  return validAttempt(run.id, attempt) && run.run_attempt === attempt && run.status === "completed" &&
+    jobs.every(job => job.run_id === run.id && job.run_attempt === attempt && job.head_sha === run.head_sha) &&
+    verifiedJob(jobs, "authorize", deploymentAuthorizationSucceeded) &&
+    marker?.ok === true && marker.status === 200 &&
+    marker.data?.schema === "radulator-release/v1" && marker.data.sha === ref &&
+    servingAttemptMatches(serving, ref, run.id, attempt);
+}
+
+export function livePublicationMatches(publication, marker, serving) {
+  const { run, jobs, ref } = publication;
+  return matchesServingIdentity(publication, marker, serving) &&
+    smokeReceiptRef(jobs, run) === ref &&
+    ((run.conclusion === "success" && verifiedJob(jobs, "deploy", liveSmokePassed)) ||
+      indexingOnlyFailure(run, jobs));
+}
+
+// Failed smoke has no successful receipt. Bind the failure to the exact
+// serving attempt and exclude restorations from recursive rollback.
+export function liveFailureMatches(publication, marker, serving) {
+  const { run, jobs, ref } = publication;
+  const deploy = jobs.filter(job => job.name === "deploy");
+  return deploymentSourceRef(run) === ref && run.conclusion === "failure" &&
+    matchesServingIdentity(publication, marker, serving) && deploy.length === 1 &&
+    deploy[0].status === "completed" && deploy[0].conclusion === "failure" && liveSmokeFailed(deploy);
+}
+
 // All three readers share this contract. A timestamp proves a write, null
 // proves no write, and NaN means we cannot safely choose a publication.
 function publishedAt(jobs, run, attempt, current = false) {
@@ -140,15 +173,17 @@ export async function safeMainRetry(ref, api) {
       if (jobs.some(job => job.run_id !== run.id || job.run_attempt !== attempt || job.head_sha !== ref)) return false;
       const at = publishedAt(jobs, run, attempt);
       if (at === null) continue;
-      if (!Number.isFinite(at) || liveSmokeFailed(jobs) || !liveSmokePassed(jobs)) return false;
+      const attemptRun = attempt === run.run_attempt ? run : { ...run, run_attempt: attempt };
+      if (!Number.isFinite(at) || liveSmokeFailed(jobs) || !liveSmokePassed(jobs) ||
+          !verifiedJob(jobs, "authorize", deploymentAuthorizationSucceeded) ||
+          smokeReceiptRef(jobs, attemptRun) !== ref) return false;
     }
   }
   return true;
 }
 
 // A failed action might have submitted Pages before losing its response.
-// Bound it only after the platform timeout and a terminal job readback.
-// Admission independently rechecks the newer live marker and smoke receipt.
+// Its job end is not the write end: the Pages timeout is the upper bound.
 function failedPagesEnd(jobs, now) {
   const deploy = jobs.filter(job => job.name === "deploy");
   const [job] = deploy;
@@ -157,7 +192,7 @@ function failedPagesEnd(jobs, now) {
   const end = Date.parse(job.completed_at);
   if (pages.length !== 1 || pages[0].conclusion !== "failure" ||
       !(Date.parse(pages[0].completed_at) <= end && end + PAGES_TIMEOUT_MS < now)) return NaN;
-  return end;
+  return end + PAGES_TIMEOUT_MS;
 }
 
 // Admission and reconciliation must agree on the last actual Pages write.
@@ -172,6 +207,7 @@ export async function readPublicationHistory(runs, api, now = Date.now()) {
     let authorized = false;
     for (let attempt = run.run_attempt; attempt > 0; attempt--) {
       const jobs = await api.getRunJobs(run.id, attempt);
+      if (!Array.isArray(jobs)) return null;
       if (jobs.some(job => job.run_id !== run.id || job.run_attempt !== attempt || job.head_sha !== run.head_sha)) return null;
       authorized ||= deploymentAuthorizationSucceeded(jobs);
       if (!jobs.length && attempt === run.run_attempt && run.status !== "completed") continue;
@@ -183,27 +219,44 @@ export async function readPublicationHistory(runs, api, now = Date.now()) {
         failedThrough = Math.max(failedThrough, end);
         break;
       }
+      const publication = { run, attempt, at, jobs };
       if (!latest || at > latest.at) {
-        latest = { run, attempt, at, jobs };
+        latest = publication;
         tied = false;
       } else if (at === latest.at) {
         tied = true;
       }
       break; // Attempts of one run execute in order.
     }
-    if (authorized) authorizedFailures.push(run);
+    if (authorized && deploymentSourceRef(run)) authorizedFailures.push(run);
   }
-  if (tied) return null;
+  if (tied || (!latest && Number.isFinite(failedThrough))) return null;
+  const pending = runs.some(run => run.status !== "completed");
+  if (!latest) return { authorizedFailures, pending };
+
+  // Resolve the publishing attempt rather than the outcome of a later retry.
+  // Read the public markers last, after all uncertainty windows have closed.
+  const { jobs, attempt } = latest;
+  const run = attempt === latest.run.run_attempt ? latest.run :
+    await publicationAttempt(latest, api, latest.run.workflow_id);
+  if (!run) return null;
+  const ref = indexingOnlyFailure(run, jobs) ? smokeReceiptRef(jobs, run) : publicationRef(run, jobs);
+  if (!ref || !api.getReleaseMarker) return null;
   if (Number.isFinite(failedThrough)) {
-    if (!latest || !liveSmokePassed(latest.jobs)) return null;
-    const step = latest.jobs.flatMap(job => job.steps || []).find(step => step.name === "Deploy to GitHub Pages");
-    const start = Date.parse(step.started_at);
-    if (!(failedThrough < start && start <= latest.at)) return null;
+    const step = jobs.flatMap(job => job.steps || []).find(step => step.name === "Deploy to GitHub Pages");
+    const start = Date.parse(step?.started_at);
+    // An overlapping attempt must be an independent, later deployment.
+    // Time alone never resolves the overlap. Require live proof below.
+    if (!(failedThrough - PAGES_TIMEOUT_MS < start && start <= latest.at)) return null;
   }
-  return { latest, authorizedFailures, pending: runs.some(run => run.status !== "completed") };
+  const [marker, serving] = await Promise.all([api.getReleaseMarker(ref), api.getReleaseMarker("deployment")]);
+  const publication = { run, attempt, jobs, ref };
+  if (liveFailureMatches(publication, marker, serving)) return { failed: publication, pending };
+  if (!livePublicationMatches(publication, marker, serving)) return null;
+  return { live: publication, pending, marker, serving };
 }
 
-export async function publicationAttempt({ run, attempt }, api, workflowId) {
+async function publicationAttempt({ run, attempt }, api, workflowId) {
   const source = attempt === run.run_attempt ? run : await api.getRun(run.id, attempt);
   return isTrustedDeploymentRun(source, workflowId) && source.id === run.id &&
     source.run_attempt === attempt && source.head_sha === run.head_sha && source.event === run.event &&
@@ -222,6 +275,7 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
   let selected = null;
   let latest = -Infinity;
   let unresolvedThrough = -Infinity;
+  let selectedStart;
   const history = runs.filter(run => (run.id !== failed.id || run.run_attempt > failed.run_attempt) &&
     isTrustedDeploymentRun(run, workflowId) &&
     (run.head_branch === "main" || deploymentSourceRef(run) || isRollbackDeploymentRun(run)));
@@ -230,7 +284,7 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
   for (const run of history) {
     // Use update time only as an upper bound. A queued rerun can hide a
     // completed publication and a failed retry does not erase a prior success.
-    if (Date.parse(run.updated_at) < latest) break;
+    if (Date.parse(run.updated_at) + PAGES_TIMEOUT_MS < latest) break;
     if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return null;
     const after = run.id === failed.id ? failed.run_attempt : 0;
     for (let attempt = run.run_attempt; attempt > after; attempt--) {
@@ -247,7 +301,7 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
             job.status !== "completed" || job.conclusion !== "success" ||
             job.run_id !== run.id || job.run_attempt !== attempt || job.head_sha !== run.head_sha ||
             !Number.isFinite(Date.parse(job.completed_at))) return null;
-        unresolvedThrough = Math.max(unresolvedThrough, Date.parse(job.completed_at));
+        unresolvedThrough = Math.max(unresolvedThrough, Date.parse(job.completed_at) + PAGES_TIMEOUT_MS);
         break;
       }
       if (run.id === failed.id || at >= failedAt) return { superseded: true };
@@ -263,6 +317,8 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
       if (!ref) return null;
       if (ref === failed.head_sha) continue;
       latest = at;
+      const pages = jobs.flatMap(job => job.steps || []).find(step => step.name === "Deploy to GitHub Pages");
+      selectedStart = Date.parse(pages?.started_at);
       selected = {
         ref, sourceRunId: source.id, sourceAttempt: attempt,
         failedRunId: failed.id, failedAttempt: failed.run_attempt, failedSha: failed.head_sha,
@@ -270,7 +326,8 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
       break;
     }
   }
-  return latest > unresolvedThrough ? selected : null;
+  if (Number.isFinite(unresolvedThrough) && !(unresolvedThrough < selectedStart && selectedStart <= latest)) return null;
+  return selected;
 }
 
 export function loadDeploymentRuns(token, repository, request = githubRequest) {

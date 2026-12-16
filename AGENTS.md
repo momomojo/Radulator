@@ -28,7 +28,17 @@ Before handoff or the first push, run the canonical local gate: `npm ci`, `npm r
 
 **5. CLEAN UP.** Re-read your full diff as a hostile reviewer: stray debug output, commented-out code, accidental file touches, scope creep — remove them. Your diff should contain nothing you cannot justify in one sentence.
 
-**6. HANDOFF.** Push your branch, open a PR explaining what/why/how-verified, then apply the `ready-for-gate` label **only when CI smoke is green**. The signed clinical gate judges that exact head automatically: standard risk needs one primary PASS; formula/threshold/management or other high-risk work needs independent primary and verification PASSes. `NEEDS_FIX` creates one exact-SHA rework task; correct it on the same PR and push a new head, which invalidates every old approval. The trusted merge controller merges only the currently approved exact SHA after all branch rules pass.
+**6. HANDOFF.** Push the reviewed branch and open the PR with scope and verification. Only the supervised submission guard may request `ready-for-gate` after it verifies the exact head, base, CI and review history. Workers and promoters must never grant readiness directly. Keep full CI and both independent signed approvals for recovery and high-risk work. Standard changes retain the signed risk-tiered gate. Jev is advisory. Only the trusted controller merges the approved SHA.
+
+## Rework stops
+
+Count distinct signed `NEEDS_FIX` heads for the same repository and PR across commits, trackers and sessions. Check before starting a repair, pushing or submitting. Never reset history with a new branch, PR, label, task or script.
+
+- First rejection — combine all available findings, reproduce the cause and test adjacent cases locally. Keep optional hardening separate. Submit one coherent correction on the same PR.
+- Second in one category — stop pushes, repair dispatch and resubmission for root cause analysis and design review. Treat an unclassified repeat as a stop until reconciled.
+- Third in any category — stop until the owner explicitly approves an architectural decision. A supervised recovery is valid once for its recorded scope. A new veto ends that attempt.
+
+Keep the tracker open on hold. A missing or inconsistent history cannot authorize work. A decision to resume never substitutes for fresh CI or signatures. No automatic retries of signed rejections.
 
 If you are a Hermes Kanban implementation worker, create/read back the separate release tracker before completing the implementation task: `python3 ops/hermes/radulator/lifecycle_controller.py bootstrap --apply --parent-task-id "$HERMES_KANBAN_TASK" --pr <PR> --head-sha <HEAD_SHA>`. Then `kanban_complete` the implementation task with the PR URL, exact SHA, and release-tracker id. The tracker—not the implementation task—stays open through clinical review, merge, deployment smoke, retained learning, and final completion. Use `kanban_block` only for a concrete missing prerequisite, never merely because review is pending.
 

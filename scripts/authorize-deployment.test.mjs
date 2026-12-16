@@ -43,11 +43,15 @@ function api(overrides = {}) {
         created_at: "2026-08-23T21:00:00Z",
       };
     },
-    async getRunJobs(id) {
-      return [{ steps: [
-        { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: id === 900 ? "2026-08-23T21:00:00Z" : "2026-08-23T20:02:00Z" },
-        { name: "Verify deployed site", conclusion: id === 900 ? "failure" : "success" },
-      ] }];
+    async getRunJobs(id, attempt = 1) {
+      const ref = id === 900 ? MAIN_SHA : ROLLBACK_SHA;
+      const smoke = id === 900 ? "failure" : "success";
+      return [{ name: "deploy", run_id: id, run_attempt: attempt, head_sha: ref,
+        status: "completed", conclusion: smoke === "success" ? "success" : "failure", steps: [
+          { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: id === 900 ? "2026-08-23T21:00:00Z" : "2026-08-23T20:02:00Z" },
+          { name: "Verify deployed site", conclusion: smoke },
+          ...(smoke === "success" ? [{ name: `Record production smoke ${ref}/${id}/${attempt}`, conclusion: "success" }] : []),
+        ] }];
     },
     async listDeployRuns() {
       return [{
@@ -211,6 +215,8 @@ assert.equal((await authorizeDeployment({
   const selected = await handleRollbackRequest({ api: client, failedRunId: 900, failedAttempt: 1 });
   assert.equal(selected.ref, ROLLBACK_SHA);
   assert.equal(selected.sourceRunId, 850);
+  assert.equal(selected.sourceAttempt, 1, "rollback source is bound to the verified restoration attempt");
+  assert.equal(selected.failedAttempt, 1, "rollback request remains bound to the triggering failed attempt");
   const authorize = () => authorizeDeployment({ eventName: "repository_dispatch", event: rollbackEvent, api: client });
   assert.equal((await authorize()).ok, true);
   const receipt = deploy.steps.pop();

@@ -3,13 +3,14 @@ import {
   DEPLOY_WORKFLOW_PATH,
   deploymentSourceRef,
   isTrustedDeploymentRun,
+  isRollbackDeploymentRun,
 } from "./deployment-run-identity.mjs";
 import {
   deploymentAuthorizationSucceeded,
   indexingOnlyFailure,
   liveSmokePassed,
-  publicationAttempt,
   readPublicationHistory,
+  servingAttemptMatches,
   smokeReceiptRef,
   verifiedJob,
 } from "./select-rollback-deployment.mjs";
@@ -33,13 +34,6 @@ function identicalProtectedTrees(mainRef, developRef, mainCommit, developCommit)
     mainRef.object.type === "commit" && developRef.object.type === "commit" &&
     mainCommit?.sha === mainRef.object.sha && developCommit?.sha === developRef.object.sha &&
     SHA_PATTERN.test(mainCommit.tree?.sha || "") && mainCommit.tree.sha === developCommit.tree?.sha;
-}
-
-// Run creation order cannot identify the current Pages artifact. An older
-// run can finish republishing this same SHA and then fail its smoke check.
-function servingAttemptMatches(marker, sha, runId, attempt) {
-  return marker?.ok === true && marker.status === 200 && marker.data?.schema === "radulator-pages/v1" &&
-    marker.data.sha === sha && marker.data.runId === runId && marker.data.attempt === attempt;
 }
 
 export function evaluateProductionSingleFlight({
@@ -144,21 +138,21 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
       comparison: null, deployRun: null, deployJobs: [], marker: null,
     };
   }
-  const [comparison, deployRuns, marker, serving] = await Promise.all([
+  const [comparison, deployRuns] = await Promise.all([
     api.compare(developSha, mainSha),
     api.listDeployRuns(mainSha),
-    api.getReleaseMarker(mainSha),
-    api.getReleaseMarker("deployment"),
   ]);
   const trustedRuns = (deployRuns || []).filter((run) =>
     isTrustedDeploymentRun(run, deployWorkflow?.id) &&
-    deploymentSourceRef(run) === mainSha);
+    (deploymentSourceRef(run) === mainSha ||
+      (isRollbackDeploymentRun(run) && run.head_sha === mainSha)));
   const compareTrees = needsTreeComparison(comparison) && !pr.labels?.includes("release-remediation");
   const [history, mainCommit, developCommit] = await Promise.all([
     readPublicationHistory(trustedRuns, api),
     compareTrees ? api.getCommit(mainSha) : null,
     compareTrees ? api.getCommit(developSha) : null,
   ]);
+  const live = history?.live;
   return {
     pr,
     mainRef,
@@ -167,11 +161,11 @@ export async function loadProductionSingleFlightEvidence(api, pr) {
     mainCommit,
     developCommit,
     deployWorkflow,
-    deployRun: history?.latest ? await publicationAttempt(history.latest, api, deployWorkflow.id) : null,
+    deployRun: live?.run,
     pending: history?.pending,
-    deployJobs: history?.latest?.jobs,
-    marker,
-    serving,
+    deployJobs: live?.jobs,
+    marker: history?.marker,
+    serving: history?.serving,
   };
 }
 
@@ -188,31 +182,33 @@ export function productionLaneApi(owner, repo, request, paged, fetchImpl = fetch
     getRun: (id, attempt) => request(`/repos/${owner}/${repo}/actions/runs/${id}/attempts/${attempt}`),
     getRunJobs: (runId, attempt) => paged(
       `/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs`, "jobs"),
-    getReleaseMarker: async (name) => {
-      try {
-        const url = new URL(`/releases/${name}.json`, PRODUCTION_BASE_URL);
-        // An obsolete immutable marker can still be cached after a rollback.
-        url.searchParams.set("check", randomUUID());
-        const response = await fetchImpl(url, {
-          redirect: "error",
-          signal: AbortSignal.timeout(8000),
-          cache: "no-store",
-          headers: {
-            "cache-control": "no-cache",
-            "user-agent": "radulator-production-single-flight/v1",
-          },
-        });
-        const body = await response.text();
-        let data = null;
-        try {
-          data = JSON.parse(body);
-        } catch {
-          data = null;
-        }
-        return { ok: response.ok, status: response.status, data };
-      } catch (error) {
-        return { ok: false, status: null, data: null, error: error.message };
-      }
-    },
+    getReleaseMarker: name => readReleaseMarker(name, fetchImpl),
   };
+}
+
+export async function readReleaseMarker(name, fetchImpl = fetch) {
+  try {
+    const url = new URL(`/releases/${name}.json`, PRODUCTION_BASE_URL);
+    // An obsolete immutable marker can still be cached after a rollback.
+    url.searchParams.set("check", randomUUID());
+    const response = await fetchImpl(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+      headers: {
+        "cache-control": "no-cache",
+        "user-agent": "radulator-production-single-flight/v1",
+      },
+    });
+    const body = await response.text();
+    let data = null;
+    try {
+      data = JSON.parse(body);
+    } catch {
+      data = null;
+    }
+    return { ok: response.ok, status: response.status, data };
+  } catch (error) {
+    return { ok: false, status: null, data: null, error: error.message };
+  }
 }

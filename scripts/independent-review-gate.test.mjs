@@ -1682,6 +1682,21 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
       { name: "Verify deployed site", conclusion: "failure" },
     ] }];
     assert.equal(await permitted(), false, "never replay the restored-away version");
+    // A historical green smoke is not enough: the serving receipt must bind
+    // the exact prior SHA, run and attempt. Missing, stale, or mismatched
+    // receipts cannot authorize an ordinary retry.
+    const failedSmoke = first;
+    for (const receipt of [null, `${pr.baseSha}/700/1`, `${merged}/701/1`, `${merged}/700/1`]) {
+      first = [{ name: "authorize", status: "completed", conclusion: "success", steps: [
+        { name: "Authorize immutable deployment source", conclusion: "success" },
+      ] }, { name: "deploy", status: "completed", conclusion: "success", steps: [
+        { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: "2026-08-23T20:04:00Z" },
+        { name: "Verify deployed site", conclusion: "success" },
+        ...(receipt ? [{ name: `Record production smoke ${receipt}`, conclusion: "success" }] : []),
+      ] }];
+      assert.equal(await permitted(), receipt === `${merged}/700/1`, "ordinary retry requires exact prior proof");
+    }
+    first = failedSmoke;
     const separate = { ...run, id: 702, status: "completed", conclusion: "failure", run_attempt: 2 };
     attempts.listDeployRunsForHead = async () => [restored, separate, run];
     originalId = separate.id;
