@@ -7,7 +7,7 @@ import { pagesArtifactName } from "./write-release-marker.mjs";
 import { readMergeSnapshot } from "./auto-merge.mjs";
 import { publicationProof } from "./promotion-chain.mjs";
 import { configuredPublicKeys, countedPaged, deriveStateEpoch, githubRequest, paged, relevantLabelsDigest, selectRequiredCiRun } from "./independent-review-gate.mjs";
-import { defaultRollbackApi, readRollbackSelection } from "./select-rollback-deployment.mjs";
+import { defaultRollbackApi, readRollbackSelection, safeMainRetry } from "./select-rollback-deployment.mjs";
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -78,6 +78,7 @@ export async function verifyBuiltArtifact({ ref, mode }, env, getArtifact) {
 // This runs on the deploy runner after the build, independently of the
 // merger and any queued review events. Both production entry points use it.
 export async function verifyPublication({ ref, prNumber, api, publicKeys }) {
+  if (!await safeMainRetry(ref, api)) return false;
   if (prNumber === undefined) {
     const pulls = (await api.listPulls(ref)).filter(p => p.merge_commit_sha === ref && p.base?.ref === "main");
     if (pulls.length !== 1) return false;
@@ -144,6 +145,8 @@ function defaultApi(env) {
     getMainRef: () => githubRequest(token, `/repos/${repository}/git/ref/heads/main`),
     getPr: (number) => githubRequest(token, `/repos/${repository}/pulls/${number}`),
     ...defaultRollbackApi(token, repository),
+    listDeployRunsForHead: sha => countedPaged(token,
+      `/repos/${repository}/actions/workflows/deploy.yml/runs?head_sha=${sha}`, "workflow_runs"),
     currentRunId: Number(env.GITHUB_RUN_ID),
     currentAttempt: Number(env.GITHUB_RUN_ATTEMPT),
   };
@@ -163,7 +166,7 @@ async function run(env = process.env) {
     if (result.mode !== "verified-rollback" && !await verifyPublication({
       ref: result.ref, prNumber: result.mode === "verified-auto-merge" ? event.client_payload.prNumber : undefined,
       api, publicKeys: configuredPublicKeys(env),
-    })) throw new Error("Live signed release approval is withdrawn, incomplete or stale. Publication refused.");
+    })) throw new Error("Unsafe deployment history or invalid signed approval. Publication refused.");
   }
   if (env.GITHUB_OUTPUT) await appendFile(env.GITHUB_OUTPUT, `ref=${result.ref}\nmode=${result.mode}\n`, "utf8");
   console.log(JSON.stringify(result));

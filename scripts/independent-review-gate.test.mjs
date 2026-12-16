@@ -1547,7 +1547,7 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
 // The merger can still own the review lane when a judge edits a carrier.
 // Publication must see the withdrawal even if the authorization status stays green.
 {
-  const { verifyPublication } = await import("./authorize-deployment.mjs");
+  const { verifyPublication, authorizeDeployment, verifyBuiltArtifact } = await import("./authorize-deployment.mjs");
   const pr = prFixture({ baseRef: "main", title: "Production fix", body: "Signed evidence" });
   const ci = ciFixture(pr, HIGH_FILES).result;
   const state = exactState(pr, ci, HIGH_FILES);
@@ -1570,7 +1570,12 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   const comment = (record, id) => ({ id, node_id: String(id), body: carrier(record, id).body,
     updated_at: record.reviewed_at, created_at: record.reviewed_at });
   const comments = signed.map((record, i) => comment(record, i + 1));
+  const current = { id: 700, run_attempt: 1, head_branch: "main", head_sha: merged,
+    event: "push", status: "in_progress", workflow_id: 777, path: ".github/workflows/deploy.yml" };
   const api = {
+    currentRunId: current.id, currentAttempt: current.run_attempt,
+    getMainRef: async () => ({ object: { sha: merged } }),
+    listDeployRunsForHead: async () => [current],
     getPr: async () => pull,
     listPulls: async () => [pull],
     getTimeline: async () => timeline,
@@ -1584,6 +1589,8 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   const publish = (changes = {}) => verifyPublication({ ref: merged, prNumber: pr.number,
     api: { ...api, ...changes }, publicKeys: PUBLIC_KEYS });
   assert.equal(await publish(), true);
+  assert.equal(await publish({ getMainRef: async () => ({ object: { sha: pr.baseSha } }) }), false);
+  assert.equal(await publish({ listDeployRunsForHead: async () => [] }), false);
   const old = signedRecord(PRIMARY, exactState({ ...pr, title: "Earlier title" }, ci, HIGH_FILES));
   assert.equal(await publish({ getComments: async () => [...comments, comment(old, 3)] }), true,
     "old PR wording cannot invalidate the current signed pair");
@@ -1641,6 +1648,47 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
   assert.equal(await publish({ getCiRuns: async () => [detached], getTimeline: async () => timeline.slice(0, 2) }),
     false, "no source deletion evidence");
   assert.equal(await verifyPublication({ ref: merged, api, publicKeys: PUBLIC_KEYS }), true, "push and dispatch use the same guard");
+
+  // Even valid signatures and a fresh attempt-specific artifact cannot put
+  // the smoke-failed SHA back on Pages after a verified restoration.
+  for (const eventName of ["push", "repository_dispatch"]) {
+    const event = eventName === "push" ? { ref: "refs/heads/main", after: merged } : {
+      action: "radulator-auto-merge-deploy", client_payload: { ref: merged, sourceHeadSha: pr.headSha, prNumber: pr.number },
+    };
+    const result = await authorizeDeployment({ eventName, event, api });
+    assert.equal(result.ok, true);
+    const run = { ...current, event: eventName, run_attempt: 3,
+      display_title: `Deploy radulator-auto-merge-deploy:${merged}` };
+    const restored = { ...current, id: 701, event: "repository_dispatch", status: "completed", conclusion: "success",
+      display_title: `Deploy radulator-verified-rollback-deploy:${pr.baseSha}` };
+    const name = `github-pages-${merged}-700-3`;
+    await verifyBuiltArtifact(result, { GITHUB_RUN_ID: "700", GITHUB_RUN_ATTEMPT: "3",
+      BUILT_REF: merged, BUILT_MODE: result.mode, BUILT_ARTIFACT: name, BUILT_ARTIFACT_ID: "999" },
+    async id => ({ id, name, workflow_run: { id: 700 }, expired: false }));
+    const build = [{ name: "build", status: "completed", conclusion: "failure" }];
+    let first = build;
+    let originalId = 700;
+    const attempts = { ...api, currentAttempt: 3, listDeployRunsForHead: async () => [run, restored],
+      getRunJobs(id, attempt) {
+        assert.ok([700, 702].includes(id) && [1, 2].includes(attempt));
+        const jobs = id === originalId && attempt === 1 ? first : build;
+        return jobs.map(job => ({ ...job, head_sha: merged, run_id: id, run_attempt: attempt }));
+      } };
+    const permitted = () => verifyPublication({ ref: merged, api: attempts, publicKeys: PUBLIC_KEYS,
+      prNumber: event.client_payload?.prNumber });
+    assert.equal(await permitted(), true, "a proven pre-publication retry remains available");
+    first = [{ name: "deploy", status: "completed", conclusion: "failure", steps: [
+      { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: mergedAt },
+      { name: "Verify deployed site", conclusion: "failure" },
+    ] }];
+    assert.equal(await permitted(), false, "never replay the restored-away version");
+    const separate = { ...run, id: 702, status: "completed", conclusion: "failure", run_attempt: 2 };
+    attempts.listDeployRunsForHead = async () => [restored, separate, run];
+    originalId = separate.id;
+    assert.equal(await permitted(), false, "another run's failed smoke also blocks");
+    first = [];
+    assert.equal(await permitted(), false, "missing history cannot establish a safe retry");
+  }
 }
 
 console.log("independent clinical exact-head gate tests passed");

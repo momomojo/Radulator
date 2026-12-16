@@ -121,6 +121,31 @@ function publishedAt(jobs, run, attempt, current = false) {
     ["failure", "cancelled", "timed_out"].includes(job.conclusion)) ? null : NaN;
 }
 
+// The Pages lock serializes writes but does not revoke a queued request.
+// Restoration leaves main at the failed SHA. Check every prior ordinary
+// attempt, including those hidden by a build-only retry of this same run.
+export async function safeMainRetry(ref, api) {
+  const [main, runs] = await Promise.all([api.getMainRef(), api.listDeployRunsForHead(ref)]);
+  const current = runs.find(run => run.id === api.currentRunId);
+  if (main?.object?.sha !== ref || !current || current.run_attempt !== api.currentAttempt ||
+      deploymentSourceRef(current) !== ref || current.status !== "in_progress") return false;
+  for (const run of runs) {
+    if (!isTrustedDeploymentRun(run, current.workflow_id) || run.head_sha !== ref ||
+        !validAttempt(run.id, run.run_attempt)) return false;
+    if (isRollbackDeploymentRun(run)) continue;
+    if (deploymentSourceRef(run) !== ref) return false;
+    const prior = run.id === current.id ? run.run_attempt - 1 : run.run_attempt;
+    for (let attempt = prior; attempt > 0; attempt--) {
+      const jobs = await api.getRunJobs(run.id, attempt);
+      if (jobs.some(job => job.run_id !== run.id || job.run_attempt !== attempt || job.head_sha !== ref)) return false;
+      const at = publishedAt(jobs, run, attempt);
+      if (at === null) continue;
+      if (!Number.isFinite(at) || liveSmokeFailed(jobs) || !liveSmokePassed(jobs)) return false;
+    }
+  }
+  return true;
+}
+
 // A failed action might have submitted Pages before losing its response.
 // Bound it only after the platform timeout and a terminal job readback.
 // Admission independently rechecks the newer live marker and smoke receipt.
