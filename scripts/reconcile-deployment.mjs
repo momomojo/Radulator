@@ -6,6 +6,8 @@ import { countedPaged, githubRequest, paged } from "./independent-review-gate.mj
 import { deploymentSourceRef } from "./deployment-run-identity.mjs";
 import {
   readPublicationHistory,
+  indexingOnlyFailure,
+  publicationAttempt,
   loadRunJobs,
   liveSmokeFailed,
   liveSmokePassed,
@@ -49,8 +51,12 @@ export async function reconcileCurrentMainDeployment({ api, now = Date.now() }) 
   if (pending) return { ...context, status: "deployment-pending" };
   if (latest) {
     if (!liveSmokePassed(latest.jobs)) return uncertain;
-    return { ...context, status: "already-satisfied", runId: latest.run.id, attempt: latest.attempt,
-      ancillaryFailure: latest.run.conclusion !== "success" && latest.attempt === latest.run.run_attempt };
+    const source = latest.attempt === latest.run.run_attempt ? latest.run :
+      await publicationAttempt(latest, api, latest.run.workflow_id);
+    if (!source || source.status !== "completed") return uncertain;
+    const ancillaryFailure = source.conclusion !== "success";
+    if (ancillaryFailure && !indexingOnlyFailure(source, latest.jobs)) return uncertain;
+    return { ...context, status: "already-satisfied", runId: latest.run.id, attempt: latest.attempt, ancillaryFailure };
   }
   if (relevant.some(run => run.conclusion === "success")) return uncertain;
   if (authorizedFailures.length >= 3) {
@@ -79,6 +85,7 @@ function defaultApi(env) {
       `/repos/${repository}/actions/workflows/deploy.yml/runs?head_sha=${sha}`,
       "workflow_runs",
     ),
+    getRun: (id, attempt) => githubRequest(token, `/repos/${repository}/actions/runs/${id}/attempts/${attempt}`),
     getRunJobs: (id, attempt) => loadRunJobs(token, repository, id, attempt),
     dispatchDeployment: async (payload) => {
       await githubRequest(token, `/repos/${repository}/dispatches`, {

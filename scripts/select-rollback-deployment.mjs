@@ -59,6 +59,29 @@ export function smokeReceiptRef(jobs, run) {
   return match && match[2] === String(run.id) && match[3] === String(run.run_attempt) ? match[1] : null;
 }
 
+// Only the optional search ping may fail after a verified publication.
+// Require the attempt-bound receipt even for ordinary pushes on this path.
+export function indexingOnlyFailure(run, jobs) {
+  if (run.status !== "completed" || run.conclusion !== "failure" || !Array.isArray(jobs)) return false;
+  const ref = smokeReceiptRef(jobs, run);
+  const deploy = jobs.filter(job => job.name === "deploy");
+  if (!ref || (isRollbackDeploymentRun(run)
+    ? run.display_title !== `Deploy ${ROLLBACK_DEPLOY_EVENT}:${ref}`
+    : deploymentSourceRef(run) !== ref)) return false;
+  if (deploy.length !== 1 || deploy[0].conclusion !== "failure" || !liveSmokePassed(deploy) ||
+      !verifiedJob(jobs, "authorize", deploymentAuthorizationSucceeded) ||
+      jobs.some(job => job.run_id !== run.id || job.run_attempt !== run.run_attempt ||
+        job.head_sha !== run.head_sha || job.status !== "completed" ||
+        (job !== deploy[0] && !["success", "skipped"].includes(job.conclusion)))) return false;
+  const steps = deploy[0].steps;
+  const receipt = steps.findIndex(step => step.name?.startsWith("Record production smoke "));
+  const pages = steps.findIndex(step => step.name === "Deploy to GitHub Pages");
+  const smoke = steps.findIndex(step => step.name === "Verify deployed site");
+  const failed = steps.filter(step => !["success", "skipped"].includes(step.conclusion));
+  return failed.length === 1 && failed[0].name === "Ping search indexes" && failed[0].conclusion === "failure" &&
+    pages < smoke && smoke < receipt && receipt < steps.indexOf(failed[0]);
+}
+
 function publicationRef(run, jobs) {
   if (!isRollbackDeploymentRun(run)) return deploymentSourceRef(run);
   // A rollback runs on main but publishes a different tree. Only its
@@ -208,8 +231,10 @@ export async function selectLastGoodDeployment(failed, runs, api, workflowId) {
       if (!liveSmokePassed(jobs)) continue;
       const source = await publicationAttempt({ run, attempt }, api, workflowId);
       if (!source) return null;
-      if (source.status !== "completed" || source.conclusion !== "success") continue;
-      const ref = publicationRef(source, jobs);
+      if (source.status !== "completed") continue;
+      const ancillary = indexingOnlyFailure(source, jobs);
+      if (source.conclusion !== "success" && !ancillary) continue;
+      const ref = ancillary ? smokeReceiptRef(jobs, source) : publicationRef(source, jobs);
       if (!ref) return null;
       if (ref === failed.head_sha) continue;
       latest = at;

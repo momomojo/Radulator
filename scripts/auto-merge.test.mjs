@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import { handleRollbackRequest } from "./select-rollback-deployment.mjs";
+import { authorizeDeployment } from "./authorize-deployment.mjs";
 import { reconcileCurrentMainDeployment } from "./reconcile-deployment.mjs";
 import * as merger from "./auto-merge.mjs";
 
@@ -380,6 +382,17 @@ for (const reverse of [true, false]) {
     assert.equal(await admitted(), open);
   };
   await check(true, "already-satisfied");
+  original = { ...lane.deployRun, conclusion: "failure" };
+  const deploy = lane.deployJobs[1];
+  deploy.conclusion = "failure";
+  deploy.steps.push({ name: "Ping search indexes", conclusion: "failure" });
+  await check(true, "already-satisfied");
+  deploy.steps[2].conclusion = "failure";
+  await check(false, "publication-uncertain");
+  deploy.steps[2].conclusion = "success";
+  deploy.steps.pop();
+  deploy.conclusion = "success";
+  original = lane.deployRun;
   // A terminal failure before a separate, verified publication must not
   // close the lane forever. Test time bounds in both inventory orders.
   const pages = lane.deployJobs[1].steps[0];
@@ -420,6 +433,51 @@ for (const reverse of [true, false]) {
     ] }];
     await check(conclusion === "skipped", conclusion === "skipped" ? "already-satisfied" :
       conclusion === "success" ? "rollback-required" : "publication-uncertain");
+  }
+}
+
+// Indexing follows the authenticated receipt. A later failure must recover
+// this publication, including when an older green fallback is available.
+{
+  const lane = productionLaneFixture();
+  const source = { ...lane.deployRun, conclusion: "failure", updated_at: "2026-08-23T20:05:00Z" };
+  const failed = { ...source, id: 8002, head_sha: HEAD, updated_at: "2026-08-23T21:05:00Z" };
+  const old = { ...lane.deployRun, id: 8000, head_sha: BASE, updated_at: "2026-08-23T19:05:00Z" };
+  const deploy = lane.deployJobs[1];
+  deploy.conclusion = "failure";
+  const ping = { name: "Ping search indexes", conclusion: "failure" };
+  deploy.steps.push(ping);
+  const api = {
+    getDeployWorkflow: () => lane.deployWorkflow,
+    getRun: () => failed,
+    listDeployRuns: () => [failed, old, source],
+    getRunJobs(id) {
+      if (id === source.id) return lane.deployJobs;
+      return [{ steps: [
+        { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: id === old.id ? old.updated_at : failed.updated_at },
+        { name: "Verify deployed site", conclusion: id === old.id ? "success" : "failure" },
+      ] }];
+    },
+  };
+  const event = { action: "radulator-verified-rollback-deploy", client_payload: {
+    ref: MAIN, sourceRunId: source.id, sourceAttempt: 1, failedRunId: failed.id, failedAttempt: 1,
+  } };
+  const check = async expected => {
+    const selected = await handleRollbackRequest({ api, failedRunId: failed.id, failedAttempt: 1 });
+    assert.equal(selected.sourceRunId, expected ? source.id : old.id);
+    assert.equal((await authorizeDeployment({ api, eventName: "repository_dispatch", event })).ok, expected);
+    assert.equal(evaluateProductionSingleFlight({ ...lane, deployRun: source }).ok, expected);
+  };
+  await check(true);
+  for (const [target, field, value] of [
+    [ping, "name", "Classify rollback requirement"], [deploy.steps[2], "conclusion", "failure"],
+    [deploy.steps[2], "name", `Record production smoke ${MAIN}/8001/2`],
+    [lane.deployJobs[0], "conclusion", "failure"], [deploy, "head_sha", BASE],
+  ]) {
+    const before = target[field];
+    target[field] = value;
+    await check(false);
+    target[field] = before;
   }
 }
 

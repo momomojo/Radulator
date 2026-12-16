@@ -178,10 +178,12 @@ function api(overrides = {}) {
       }];
     },
     async getRunJobs() {
-      return [{ steps: [
+      return [{ name: "authorize", status: "completed", conclusion: "success", steps: [
         { name: "Authorize immutable deployment source", conclusion: "success" },
+      ] }, { name: "deploy", status: "completed", conclusion: "failure", steps: [
         { name: "Deploy to GitHub Pages", conclusion: "success", completed_at: "2026-08-23T21:00:00Z" },
         { name: "Verify deployed site", conclusion: "success" },
+        { name: `Record production smoke ${MAIN_SHA}/521/1`, conclusion: "success" },
         { name: "Ping search indexes", conclusion: "failure" },
       ] }];
     },
@@ -189,6 +191,10 @@ function api(overrides = {}) {
   const result = await reconcileCurrentMainDeployment({ api: client });
   assert.equal(result.status, "already-satisfied", "post-smoke ancillary failure does not redeploy a healthy site");
   assert.equal(result.ancillaryFailure, true);
+  const jobs = await client.getRunJobs(521, 1);
+  jobs[1].steps.splice(2, 1);
+  client.getRunJobs = () => jobs;
+  assert.equal((await reconcileCurrentMainDeployment({ api: client })).status, "publication-uncertain");
   assert.equal(client.dispatches.length, 0);
 }
 

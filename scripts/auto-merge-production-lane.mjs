@@ -6,6 +6,7 @@ import {
 } from "./deployment-run-identity.mjs";
 import {
   deploymentAuthorizationSucceeded,
+  indexingOnlyFailure,
   liveSmokePassed,
   publicationAttempt,
   readPublicationHistory,
@@ -91,7 +92,8 @@ export function evaluateProductionSingleFlight({
   if (deployRun.status !== "completed" || pending) {
     return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_COMPLETE", "A deployment attempt for current main is still active.");
   }
-  if (deployRun.conclusion !== "success" || !Number.isSafeInteger(deployRun.id) || deployRun.id < 1 ||
+  const ancillary = indexingOnlyFailure(deployRun, deployJobs);
+  if ((deployRun.conclusion !== "success" && !ancillary) || !Number.isSafeInteger(deployRun.id) || deployRun.id < 1 ||
       !Number.isSafeInteger(deployRun.run_attempt) || deployRun.run_attempt < 1) {
     return blocked("MAIN_DEPLOYMENT_UNVERIFIED", "The exact production run and attempt must be successful.");
   }
@@ -102,7 +104,7 @@ export function evaluateProductionSingleFlight({
   if (!verifiedJob(deployJobs, "authorize", deploymentAuthorizationSucceeded)) {
     return blocked("CURRENT_MAIN_DEPLOYMENT_NOT_AUTHORIZED", "The serving deployment lacks successful authorization.");
   }
-  if (!verifiedJob(deployJobs, "deploy", liveSmokePassed)) {
+  if (!ancillary && !verifiedJob(deployJobs, "deploy", liveSmokePassed)) {
     return blocked("CURRENT_MAIN_LIVE_SMOKE_NOT_PASSING", "The serving deployment lacks successful Pages and live smoke proof.");
   }
   if (smokeReceiptRef(deployJobs, deployRun) !== mainSha) {
