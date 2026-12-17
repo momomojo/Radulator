@@ -410,28 +410,49 @@ function computeORADSUS(vals) {
     };
   }
 
-  // Simple cyst
+  // Simple cyst: ACR O-RADS US v2022 assessment categories, simple cyst rows.
+  // The result depends on size and menopausal status, so both are required.
   if (us_finding === "simple_cyst") {
-    if (size <= 10) {
-      return {
-        "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
-        "Malignancy Risk": "<1%",
-        Management:
-          us_menopausal === "premenopausal"
-            ? "No follow-up needed"
-            : "Consider 1-year follow-up",
-        Lesion: `Simple cyst ${size}cm`,
-        _severity: "success",
-      };
-    } else {
+    const premenopausal = us_menopausal === "premenopausal";
+    if (!premenopausal && us_menopausal !== "postmenopausal") {
+      return { Error: "Please select menopausal status." };
+    }
+    if (!(size > 0)) {
+      return { Error: "Please enter the lesion size in cm." };
+    }
+    // Uni- or bilocular cyst, smooth, >=10 cm: O-RADS US 3
+    if (size >= 10) {
       return {
         "O-RADS Category": "O-RADS US 3 - Low Risk",
-        "Malignancy Risk": "1-10%",
-        Management: "Gynecologist evaluation",
+        "Malignancy Risk": "1 to <10%",
+        Management:
+          "Gynecologist evaluation; if not surgically excised, consider follow-up US within 6 months",
         Lesion: `Large simple cyst ${size}cm`,
         _severity: "warning",
       };
     }
+    // Premenopausal simple cyst <=3 cm is a follicle: O-RADS US 1
+    if (premenopausal && size <= 3) {
+      return {
+        "O-RADS Category": "O-RADS US 1 - Normal/Physiologic",
+        "Malignancy Risk": "N/A",
+        Management: "No follow-up needed",
+        Lesion: `Follicle ${size}cm (simple cyst ≤3cm, premenopausal)`,
+        _severity: "success",
+      };
+    }
+    // O-RADS US 2: no imaging follow-up up to 5 cm premenopausal or 3 cm
+    // postmenopausal; above that, follow-up US in 12 months (below 10 cm).
+    return {
+      "O-RADS Category": "O-RADS US 2 - Almost Certainly Benign",
+      "Malignancy Risk": "<1%",
+      Management:
+        size <= (premenopausal ? 5 : 3)
+          ? "No follow-up needed"
+          : "Follow-up US in 12 months",
+      Lesion: `Simple cyst ${size}cm`,
+      _severity: "success",
+    };
   }
 
   // Classic benign

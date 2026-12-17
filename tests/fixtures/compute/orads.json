@@ -1,0 +1,411 @@
+{
+  "calculatorId": "orads",
+  "calculatorName": "ACR O-RADS",
+  "version": "compute-spotcheck-v1",
+  "scope": "Ultrasound simple cyst pathway only. Expected values were written from the cited chart rows, not from calculator output. Other O-RADS pathways and the peritoneal rule are not covered by this fixture.",
+  "sources": [
+    {
+      "id": "acr-orads-us-v2022-assessment",
+      "authority": "American College of Radiology",
+      "title": "O-RADS US v2022 Assessment Categories",
+      "releaseDate": "November 2022",
+      "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf"
+    }
+  ],
+  "cases": [
+    {
+      "id": "simple-cyst-premenopausal-2cm-follicle",
+      "description": "Premenopausal simple cyst of 3 cm or less is a follicle (O-RADS 1), with no follow-up.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2, Simple cyst, '≤3 cm', premenopausal 'N/A (see follicle)'; O-RADS 1 'Physiologic cyst: follicle (≤3 cm)', risk '[N/A]', management 'None'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "2",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 1 - Normal/Physiologic" },
+          { "key": "Malignancy Risk", "equals": "N/A" },
+          { "key": "Management", "equals": "No follow-up needed" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-premenopausal-3cm-follicle-boundary",
+      "description": "The follicle limit includes exactly 3 cm.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2, Simple cyst, '≤3 cm', premenopausal 'N/A (see follicle)'; O-RADS 1 'Physiologic cyst: follicle (≤3 cm)', management 'None'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "3",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 1 - Normal/Physiologic" },
+          { "key": "Malignancy Risk", "equals": "N/A" },
+          { "key": "Management", "equals": "No follow-up needed" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-premenopausal-3-1cm-no-follow-up",
+      "description": "Premenopausal simple cyst just above 3 cm is O-RADS 2 with no follow-up.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2 '[<1%]', Simple cyst, '>3 cm to 5 cm', premenopausal 'None'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "3.1",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
+          { "key": "Malignancy Risk", "equals": "<1%" },
+          { "key": "Management", "equals": "No follow-up needed" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-premenopausal-5cm-no-follow-up-boundary",
+      "description": "The premenopausal no-follow-up band includes exactly 5 cm.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2 '[<1%]', Simple cyst, '>3 cm to 5 cm', premenopausal 'None'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "5",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
+          { "key": "Malignancy Risk", "equals": "<1%" },
+          { "key": "Management", "equals": "No follow-up needed" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-premenopausal-5-1cm-follow-up-12-months",
+      "description": "Premenopausal simple cyst just above 5 cm needs follow-up ultrasound in 12 months.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2 '[<1%]', Simple cyst, '>5 cm but <10 cm', 'Follow-up US in 12 months*' (single entry across both columns)",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "5.1",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
+          { "key": "Malignancy Risk", "equals": "<1%" },
+          { "key": "Management", "equals": "Follow-up US in 12 months" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-premenopausal-8cm-follow-up-12-months",
+      "description": "The reported production error: an 8 cm premenopausal simple cyst returned no follow-up.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2 '[<1%]', Simple cyst, '>5 cm but <10 cm', 'Follow-up US in 12 months*' (single entry across both columns)",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "8",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
+          { "key": "Malignancy Risk", "equals": "<1%" },
+          { "key": "Management", "equals": "Follow-up US in 12 months" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-premenopausal-9-9cm-follow-up-12-months",
+      "description": "Just below 10 cm stays O-RADS 2 with follow-up in 12 months.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2 '[<1%]', Simple cyst, '>5 cm but <10 cm', 'Follow-up US in 12 months*' (single entry across both columns)",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "9.9",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
+          { "key": "Malignancy Risk", "equals": "<1%" },
+          { "key": "Management", "equals": "Follow-up US in 12 months" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-premenopausal-10cm-orads-3-boundary",
+      "description": "A smooth unilocular cyst of exactly 10 cm is O-RADS 3.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 3 'Low Risk [1 – <10%]', 'Uni- or bilocular cyst, smooth, ≥10 cm'; imaging 'If not surgically excised, consider follow-up US within 6 months**'; clinical 'Gynecologist'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "10",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk" },
+          { "key": "Malignancy Risk", "equals": "1 to <10%" },
+          { "key": "Management", "includes": "Gynecologist evaluation" },
+          { "key": "Management", "includes": "if not surgically excised, consider follow-up US within 6 months" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-premenopausal-12cm-orads-3",
+      "description": "A simple cyst above 10 cm is O-RADS 3.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 3 'Low Risk [1 – <10%]', 'Uni- or bilocular cyst, smooth, ≥10 cm'; imaging 'If not surgically excised, consider follow-up US within 6 months**'; clinical 'Gynecologist'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "12",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk" },
+          { "key": "Malignancy Risk", "equals": "1 to <10%" },
+          { "key": "Management", "includes": "Gynecologist evaluation" },
+          { "key": "Management", "includes": "if not surgically excised, consider follow-up US within 6 months" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-postmenopausal-2cm-no-follow-up",
+      "description": "Postmenopausal simple cyst of 3 cm or less is O-RADS 2 with no follow-up.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2 '[<1%]', Simple cyst, '≤3 cm', postmenopausal 'None'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "postmenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "2",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
+          { "key": "Malignancy Risk", "equals": "<1%" },
+          { "key": "Management", "equals": "No follow-up needed" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-postmenopausal-3cm-no-follow-up-boundary",
+      "description": "The postmenopausal no-follow-up band includes exactly 3 cm.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2 '[<1%]', Simple cyst, '≤3 cm', postmenopausal 'None'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "postmenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "3",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
+          { "key": "Malignancy Risk", "equals": "<1%" },
+          { "key": "Management", "equals": "No follow-up needed" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-postmenopausal-3-1cm-follow-up-12-months",
+      "description": "Postmenopausal simple cyst just above 3 cm needs follow-up ultrasound in 12 months.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2 '[<1%]', Simple cyst, '>3 cm to 5 cm', postmenopausal 'Follow-up US in 12 months*'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "postmenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "3.1",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
+          { "key": "Malignancy Risk", "equals": "<1%" },
+          { "key": "Management", "equals": "Follow-up US in 12 months" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-postmenopausal-5cm-follow-up-12-months",
+      "description": "Postmenopausal simple cyst of 5 cm needs follow-up ultrasound in 12 months.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2 '[<1%]', Simple cyst, '>3 cm to 5 cm', postmenopausal 'Follow-up US in 12 months*'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "postmenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "5",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
+          { "key": "Malignancy Risk", "equals": "<1%" },
+          { "key": "Management", "equals": "Follow-up US in 12 months" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-postmenopausal-8cm-follow-up-12-months",
+      "description": "Postmenopausal simple cyst between 5 and 10 cm needs follow-up ultrasound in 12 months.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2 '[<1%]', Simple cyst, '>5 cm but <10 cm', 'Follow-up US in 12 months*' (single entry across both columns)",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "postmenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "8",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
+          { "key": "Malignancy Risk", "equals": "<1%" },
+          { "key": "Management", "equals": "Follow-up US in 12 months" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-postmenopausal-9-9cm-follow-up-12-months",
+      "description": "Just below 10 cm stays O-RADS 2 with follow-up in 12 months.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 2 '[<1%]', Simple cyst, '>5 cm but <10 cm', 'Follow-up US in 12 months*' (single entry across both columns)",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "postmenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "9.9",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
+          { "key": "Malignancy Risk", "equals": "<1%" },
+          { "key": "Management", "equals": "Follow-up US in 12 months" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-postmenopausal-10cm-orads-3-boundary",
+      "description": "A smooth unilocular cyst of exactly 10 cm is O-RADS 3 after menopause as well.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 3 'Low Risk [1 – <10%]', 'Uni- or bilocular cyst, smooth, ≥10 cm'; imaging 'If not surgically excised, consider follow-up US within 6 months**'; clinical 'Gynecologist'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "postmenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "10",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk" },
+          { "key": "Malignancy Risk", "equals": "1 to <10%" },
+          { "key": "Management", "includes": "Gynecologist evaluation" },
+          { "key": "Management", "includes": "if not surgically excised, consider follow-up US within 6 months" }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-missing-size-asks-for-size",
+      "description": "The simple cyst rows are defined by size, so a blank size must ask for the size and not return a category.",
+      "source": "acr-orads-us-v2022-assessment: every Simple cyst row is defined by a size band ('≤3 cm', '>3 cm to 5 cm', '>5 cm but <10 cm'; O-RADS 3 '≥10 cm')",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": false,
+        "fields": [
+          { "key": "Error", "equals": "Please enter the lesion size in cm." }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-zero-size-asks-for-size",
+      "description": "A size of zero is not a measurement and must ask for the size.",
+      "source": "acr-orads-us-v2022-assessment: every Simple cyst row is defined by a size band ('≤3 cm', '>3 cm to 5 cm', '>5 cm but <10 cm'; O-RADS 3 '≥10 cm')",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "postmenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "0",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": false,
+        "fields": [
+          { "key": "Error", "equals": "Please enter the lesion size in cm." }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-missing-menopausal-status-asks-for-status",
+      "description": "Simple cyst management differs by menopausal status, so a blank status must ask for it and not default to postmenopausal.",
+      "source": "acr-orads-us-v2022-assessment: Simple cyst management is printed in separate 'Premenopausal' and 'Post-Menopausal' columns that differ for '≤3 cm' and '>3 cm to 5 cm'",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_finding": "simple_cyst",
+        "us_size": "4",
+        "peritoneal": "none"
+      },
+      "expect": {
+        "noError": false,
+        "fields": [
+          { "key": "Error", "equals": "Please select menopausal status." }
+        ]
+      }
+    }
+  ]
+}

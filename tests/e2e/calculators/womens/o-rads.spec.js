@@ -98,7 +98,7 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("O-RADS US Category 2 - Almost Certainly Benign", () => {
-    test("should return Category 2 for simple cyst <=10cm", async ({
+    test("should return Category 2 for simple cyst <10cm", async ({
       page,
     }) => {
       await page.locator('label[for="modality-us"]').click();
@@ -155,7 +155,7 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("O-RADS US Category 3 - Low Risk", () => {
-    test("should return Category 3 for large simple cyst >10cm", async ({
+    test("should return Category 3 for large simple cyst >=10cm", async ({
       page,
     }) => {
       await page.locator('label[for="modality-us"]').click();
@@ -168,7 +168,7 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       await expect(page.locator("text=O-RADS US 3 - Low Risk")).toBeVisible();
-      await expect(page.getByText("Malignancy Risk: 1-10%")).toBeVisible();
+      await expect(page.getByText("Malignancy Risk: 1 to <10%")).toBeVisible();
       await expect(page.locator("text=Gynecologist evaluation")).toBeVisible();
     });
 
@@ -410,6 +410,126 @@ test.describe("ACR O-RADS Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       await expect(page.locator("text=O-RADS US 5 - High Risk")).toBeVisible();
+    });
+  });
+
+  test.describe("O-RADS US simple cyst - ACR O-RADS US v2022 rows", () => {
+    // Expected results follow the simple cyst rows of the ACR O-RADS US v2022
+    // assessment categories chart (release date November 2022). The complete
+    // row set, with a citation per row, is in tests/fixtures/compute/orads.json.
+    async function enterSimpleCyst(page, { menopausal, size }) {
+      await page.locator('label[for="modality-us"]').click();
+      await page.locator('label[for="study_complete-yes"]').click();
+      if (menopausal) {
+        await page.locator(`label[for="us_menopausal-${menopausal}"]`).click();
+      }
+      await page.locator('label[for="us_finding-simple_cyst"]').click();
+      if (size) {
+        await page.fill('input[id="us_size"]', size);
+      }
+      await page.locator('label[for="peritoneal-none"]').click();
+      await page.click('button:has-text("Calculate")');
+    }
+
+    test("premenopausal 8 cm simple cyst needs follow-up US in 12 months", async ({
+      page,
+    }) => {
+      await enterSimpleCyst(page, { menopausal: "premenopausal", size: "8" });
+
+      await expect(
+        page.locator("text=O-RADS US 2 - Almost Certainly Benign"),
+      ).toBeVisible();
+      await expect(page.getByText("Malignancy Risk: <1%")).toBeVisible();
+      await expect(
+        page.getByText("Management: Follow-up US in 12 months"),
+      ).toBeVisible();
+      await expect(page.locator("text=No follow-up needed")).toHaveCount(0);
+    });
+
+    test("premenopausal 5 cm simple cyst needs no follow-up", async ({
+      page,
+    }) => {
+      await enterSimpleCyst(page, { menopausal: "premenopausal", size: "5" });
+
+      await expect(
+        page.locator("text=O-RADS US 2 - Almost Certainly Benign"),
+      ).toBeVisible();
+      await expect(
+        page.getByText("Management: No follow-up needed"),
+      ).toBeVisible();
+    });
+
+    test("premenopausal 3 cm simple cyst is a follicle (Category 1)", async ({
+      page,
+    }) => {
+      await enterSimpleCyst(page, { menopausal: "premenopausal", size: "3" });
+
+      await expect(
+        page.locator("text=O-RADS US 1 - Normal/Physiologic"),
+      ).toBeVisible();
+      await expect(page.getByText("Malignancy Risk: N/A")).toBeVisible();
+      await expect(
+        page.getByText("Management: No follow-up needed"),
+      ).toBeVisible();
+      await expect(page.getByText("Lesion: Follicle 3cm")).toBeVisible();
+    });
+
+    test("postmenopausal 3 cm simple cyst needs no follow-up", async ({
+      page,
+    }) => {
+      await enterSimpleCyst(page, { menopausal: "postmenopausal", size: "3" });
+
+      await expect(
+        page.locator("text=O-RADS US 2 - Almost Certainly Benign"),
+      ).toBeVisible();
+      await expect(
+        page.getByText("Management: No follow-up needed"),
+      ).toBeVisible();
+    });
+
+    test("postmenopausal 4 cm simple cyst needs follow-up US in 12 months", async ({
+      page,
+    }) => {
+      await enterSimpleCyst(page, { menopausal: "postmenopausal", size: "4" });
+
+      await expect(
+        page.locator("text=O-RADS US 2 - Almost Certainly Benign"),
+      ).toBeVisible();
+      await expect(
+        page.getByText("Management: Follow-up US in 12 months"),
+      ).toBeVisible();
+    });
+
+    test("simple cyst of exactly 10 cm is Category 3", async ({ page }) => {
+      await enterSimpleCyst(page, { menopausal: "premenopausal", size: "10" });
+
+      await expect(page.locator("text=O-RADS US 3 - Low Risk")).toBeVisible();
+      await expect(page.getByText("Malignancy Risk: 1 to <10%")).toBeVisible();
+      await expect(
+        page.getByText(
+          "Management: Gynecologist evaluation; if not surgically excised, consider follow-up US within 6 months",
+        ),
+      ).toBeVisible();
+    });
+
+    test("simple cyst without a size asks for the size", async ({ page }) => {
+      await enterSimpleCyst(page, { menopausal: "premenopausal" });
+
+      await expect(
+        page.locator("text=Please enter the lesion size in cm."),
+      ).toBeVisible();
+      await expect(page.getByText("Malignancy Risk:")).toHaveCount(0);
+    });
+
+    test("simple cyst without menopausal status asks for the status", async ({
+      page,
+    }) => {
+      await enterSimpleCyst(page, { size: "4" });
+
+      await expect(
+        page.locator("text=Please select menopausal status."),
+      ).toBeVisible();
+      await expect(page.getByText("Malignancy Risk:")).toHaveCount(0);
     });
   });
 

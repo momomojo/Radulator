@@ -19,8 +19,8 @@
       "other": 0
     },
     "compute": {
-      "fixtureFiles": 12,
-      "cases": 313
+      "fixtureFiles": 13,
+      "cases": 332
     },
     "browser": {
       "allSpecFiles": 48,
@@ -1513,8 +1513,10 @@
         "implementationEvidence": null
       },
       "compute": {
-        "fixturePaths": [],
-        "caseCount": 0
+        "fixturePaths": [
+          "tests/fixtures/compute/orads.json"
+        ],
+        "caseCount": 19
       },
       "browser": {
         "specPaths": [
@@ -1527,7 +1529,9 @@
       "sourcePointers": {
         "calculator": "src/components/calculators/ORADS.jsx",
         "registry": "ops/hermes/radulator/skills/radulator-operations/references/guideline-versions.json",
-        "computeFixtures": [],
+        "computeFixtures": [
+          "tests/fixtures/compute/orads.json"
+        ],
         "browserSpecs": [
           "tests/e2e/calculators/womens/o-rads.spec.js"
         ]
