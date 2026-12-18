@@ -1495,14 +1495,20 @@
       "id": "orads",
       "name": "ACR O-RADS",
       "category": "Women's Imaging",
-      "guidelineVersion": "ACR O-RADS 2020",
+      "guidelineVersion": "ACR O-RADS US v2022 for simple ovarian cysts only",
       "sourcePath": "src/components/calculators/ORADS.jsx",
       "registry": {
         "status": "seed-unverified",
         "lastVerified": null,
         "reviewScope": "registry row only; no implementation_evidence block",
-        "justification": "The code combines O-RADS ultrasound and MRI material under a 2020 claim; modality-specific current versions require authoritative reconciliation.",
+        "justification": "The v2022 assessment table is scoped to simple ovarian cysts on ultrasound. Other ultrasound and MRI pathways still require separate verification.",
         "sourceReferences": [
+          {
+            "authority": "American College of Radiology",
+            "title": "O-RADS US v2022 Assessment Categories",
+            "role": "official-authority",
+            "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf"
+          },
           {
             "authority": "American College of Radiology",
             "title": "O-RADS Ultrasound",

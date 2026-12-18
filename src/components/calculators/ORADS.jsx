@@ -5,17 +5,21 @@
  * Standardized risk stratification of adnexal lesions.
  *
  * Primary Sources:
+ * - ACR O-RADS US v2022 Assessment Categories (simple ovarian cysts)
  * - Andreotti RF, et al. Radiology. 2020 (O-RADS US)
  * - Thomassin-Naggara I, et al. Radiology. 2022 (O-RADS MRI)
  * - ACR O-RADS Resources
  */
+
+const simpleCystSource =
+  "ACR O-RADS US v2022, Assessment Categories, p. 1. See the first reference for surveillance guidance.";
 
 export const ORADS = {
   id: "orads",
   category: "Women's Imaging",
   name: "ACR O-RADS",
   desc: "Ovarian-Adnexal Reporting and Data System for US and MRI",
-  guidelineVersion: "ACR O-RADS 2020",
+  guidelineVersion: "ACR O-RADS US v2022 for simple ovarian cysts only",
   keywords: ["ovarian", "ovary", "adnexal", "ovarian mass", "cyst"],
   tags: ["Women's Imaging", "Radiology", "Oncology"],
   metaDesc:
@@ -24,7 +28,8 @@ export const ORADS = {
   info: {
     text: `O-RADS (Ovarian-Adnexal Reporting and Data System) is the ACR standardized system for risk-stratifying adnexal lesions.
 
-ULTRASOUND (O-RADS US v2022):
+ULTRASOUND (O-RADS US):
+• The v2022 guidance here covers simple ovarian cysts only.
 • Category 0: Incomplete evaluation
 • Category 1: Normal premenopausal ovary
 • Category 2: Almost certainly benign (<1% malignancy)
@@ -44,7 +49,7 @@ Key concepts:
 • US uses color score (1-4) for vascularity assessment
 • MRI uses time-intensity curves (TIC) for solid tissue
 • Solid tissue must be enhancing (not clot, fat, or debris)
-• Peritoneal findings upgrade to category 5`,
+• For simple ovarian cysts on US, Radulator requires “None” for peritoneal findings before giving routine guidance. If ascites or peritoneal nodules are present, assess other causes before considering category 5.`,
     link: {
       label: "View ACR O-RADS Resources",
       url: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS",
@@ -334,8 +339,22 @@ Key concepts:
       };
     }
 
-    // Peritoneal disease -> Category 5
     if (peritoneal === "present") {
+      // The combined answer cannot establish attribution (ACR US v2022, ††).
+      if (modality === "us" && vals.us_finding === "simple_cyst") {
+        return {
+          "Critical Finding": "Ascites or peritoneal nodules require assessment",
+          Attribution:
+            "Exclude other malignant and nonmalignant causes. In particular, consider other causes of ascites with an otherwise O-RADS US 1 or 2 finding.",
+          Management:
+            "If the findings are attributable to the adnexal lesion, classify as O-RADS US 5 (high risk, ≥50%) and refer to a gynecologic oncologist. If attribution is uncertain, reassess before assigning a category.",
+          Source:
+            "ACR O-RADS US v2022, Assessment Categories, p. 1, note †† (first reference).",
+          _severity: "danger",
+        };
+      }
+
+      // Preserve the existing override for other US findings and MRI.
       return {
         "O-RADS Category": `O-RADS ${modality.toUpperCase()} 5 - High Risk`,
         "Malignancy Risk": modality === "us" ? "≥50%" : "~90%",
@@ -361,16 +380,24 @@ Key concepts:
 
   refs: [
     {
+      t: "ACR O-RADS US v2022 Assessment Categories. Simple ovarian cysts and surveillance notes, page 1.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf",
+    },
+    {
       t: "Andreotti RF, Timmerman D, Strachowski LM, et al. O-RADS US Risk Stratification and Management System. Radiology. 2020;294(1):168-185.",
       u: "https://pubmed.ncbi.nlm.nih.gov/31687921/",
+    },
+    {
+      t: "Thomassin-Naggara I, Rockall A, Glanc P, et al. O-RADS MRI Risk Stratification System. Radiology. 2022;303(1):35-47.",
+      u: "https://pubmed.ncbi.nlm.nih.gov/35040672/",
     },
     {
       t: "Strachowski LM, Jha P, Phillips CH, et al. O-RADS US v2022: An Update. Radiology. 2023;308(3):e230685.",
       u: "https://pubmed.ncbi.nlm.nih.gov/37698472/",
     },
     {
-      t: "Thomassin-Naggara I, Rockall A, Glanc P, et al. O-RADS MRI Risk Stratification System. Radiology. 2022;303(1):35-47.",
-      u: "https://pubmed.ncbi.nlm.nih.gov/35040672/",
+      t: "ACR O-RADS US v2022 Governing Concepts. Measurement and management assumptions, items 7 and 9.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Governing-Concepts.pdf",
     },
     {
       t: "ACR O-RADS Ultrasound Resources.",
@@ -423,9 +450,8 @@ function computeORADSUS(vals) {
     if (!(size > 0)) {
       return { Error: "Please enter the lesion size in cm." };
     }
-    // The simple cyst rows are routine guidance for a cyst without ascites or
-    // peritoneal nodules, so that question needs an explicit "None". A positive
-    // answer is handled before this function is called and is not changed here.
+    // Radulator requires an explicit negative answer for routine guidance.
+    // This is a tool safeguard. The ACR chart requires clinical attribution.
     if (peritoneal !== "none") {
       return { Error: "Please select peritoneal/omental findings." };
     }
@@ -434,8 +460,11 @@ function computeORADSUS(vals) {
     // lesions table), the initial exam (the chart's * footnote covers follow-up
     // exams), average risk and no acute symptoms (governing concept 9), and
     // the single largest diameter (governing concept 7).
-    const guidanceAssumes =
-      "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter";
+    const guidance = {
+      "Guidance Assumes":
+        "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter",
+      Source: simpleCystSource,
+    };
     // Uni- or bilocular cyst, smooth, >=10 cm: O-RADS US 3
     if (size >= 10) {
       return {
@@ -444,7 +473,7 @@ function computeORADSUS(vals) {
         Management:
           "Gynecologist evaluation; if not surgically excised, consider follow-up US within 6 months",
         Lesion: `Large simple cyst ${size}cm`,
-        "Guidance Assumes": guidanceAssumes,
+        ...guidance,
         _severity: "warning",
       };
     }
@@ -455,7 +484,7 @@ function computeORADSUS(vals) {
         "Malignancy Risk": "N/A",
         Management: "No follow-up needed",
         Lesion: `Follicle ${size}cm (simple cyst ≤3cm, premenopausal)`,
-        "Guidance Assumes": guidanceAssumes,
+        ...guidance,
         _severity: "success",
       };
     }
@@ -467,9 +496,9 @@ function computeORADSUS(vals) {
       Management:
         size <= (premenopausal ? 5 : 3)
           ? "No follow-up needed"
-          : "Follow-up US in 12 months",
+          : "Follow-up US in 12 months is the default. Consider earlier imaging if clinical factors warrant it.",
       Lesion: `Simple cyst ${size}cm`,
-      "Guidance Assumes": guidanceAssumes,
+      ...guidance,
       _severity: "success",
     };
   }

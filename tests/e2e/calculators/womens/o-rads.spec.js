@@ -22,6 +22,7 @@ import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js
  * - 5: High risk (~90% PPV)
  *
  * Sources:
+ * - ACR O-RADS US v2022 Assessment Categories (simple ovarian cysts)
  * - Andreotti RF, et al. Radiology. 2020 (O-RADS US)
  * - Thomassin-Naggara I, et al. Radiology. 2022 (O-RADS MRI)
  */
@@ -58,7 +59,10 @@ test.describe("ACR O-RADS Calculator", () => {
         page.getByText("O-RADS (Ovarian-Adnexal Reporting and Data System)"),
       ).toBeVisible();
       await expect(
-        page.getByText("ULTRASOUND (O-RADS US v2022)"),
+        page.getByText("The v2022 guidance here covers simple ovarian cysts only."),
+      ).toBeVisible();
+      await expect(
+        page.getByText(/Radulator requires “None” for peritoneal findings/),
       ).toBeVisible();
       await expect(page.getByText("MRI (O-RADS MRI):")).toBeVisible();
     });
@@ -440,7 +444,7 @@ test.describe("ACR O-RADS Calculator", () => {
     const GUIDANCE_ASSUMES =
       "Guidance Assumes: Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter";
 
-    test("premenopausal 8 cm simple cyst needs follow-up US in 12 months", async ({
+    test("premenopausal 8 cm simple cyst defaults to 12 months with an earlier imaging option", async ({
       page,
     }) => {
       await enterSimpleCyst(page, { menopausal: "premenopausal", size: "8" });
@@ -450,7 +454,9 @@ test.describe("ACR O-RADS Calculator", () => {
       ).toBeVisible();
       await expect(page.getByText("Malignancy Risk: <1%")).toBeVisible();
       await expect(
-        page.getByText("Management: Follow-up US in 12 months"),
+        page.getByText(
+          "Management: Follow-up US in 12 months is the default. Consider earlier imaging if clinical factors warrant it.",
+        ),
       ).toBeVisible();
       await expect(page.locator("text=No follow-up needed")).toHaveCount(0);
     });
@@ -496,7 +502,7 @@ test.describe("ACR O-RADS Calculator", () => {
       ).toBeVisible();
     });
 
-    test("postmenopausal 4 cm simple cyst needs follow-up US in 12 months", async ({
+    test("postmenopausal 4 cm simple cyst defaults to 12 months with an earlier imaging option", async ({
       page,
     }) => {
       await enterSimpleCyst(page, { menopausal: "postmenopausal", size: "4" });
@@ -505,7 +511,9 @@ test.describe("ACR O-RADS Calculator", () => {
         page.locator("text=O-RADS US 2 - Almost Certainly Benign"),
       ).toBeVisible();
       await expect(
-        page.getByText("Management: Follow-up US in 12 months"),
+        page.getByText(
+          "Management: Follow-up US in 12 months is the default. Consider earlier imaging if clinical factors warrant it.",
+        ),
       ).toBeVisible();
     });
 
@@ -599,40 +607,46 @@ test.describe("ACR O-RADS Calculator", () => {
       ).toHaveCount(0);
     });
 
-    // Positive peritoneal findings are decided by an older rule that runs
-    // before the simple cyst checks. These two tests pin that the new
-    // peritoneal prompt leaves that rule, and its warning, as it was.
-    test("positive peritoneal findings still return Category 5 for a simple cyst", async ({
-      page,
-    }) => {
-      await enterSimpleCyst(page, {
-        menopausal: "postmenopausal",
-        size: "3",
-        peritoneal: "present",
+    // ACR assessment table, note ††. A combined positive answer does not
+    // establish that the cyst caused the finding, even when size is known.
+    for (const inputs of [
+      { menopausal: "postmenopausal", size: "3" },
+      { menopausal: "premenopausal" },
+      { size: "8" },
+    ]) {
+      test(`positive peritoneal findings require attribution (${inputs.menopausal ?? "no status"}, ${inputs.size ?? "no size"})`, async ({
+        page,
+      }) => {
+        await enterSimpleCyst(page, { ...inputs, peritoneal: "present" });
+        await expect(
+          page.getByText("Ascites or peritoneal nodules require assessment"),
+        ).toBeVisible();
+        await expect(
+          page.getByText(/other causes of ascites.*O-RADS US 1 or 2/),
+        ).toBeVisible();
+        await expect(
+          page.getByText(/If the findings are attributable.*O-RADS US 5.*refer to a gynecologic oncologist/),
+        ).toBeVisible();
+        await expect(page.getByText("O-RADS Category:")).toHaveCount(0);
+        await expect(page.getByText("Guidance Assumes:")).toHaveCount(0);
+        await expect(page.getByText(/Source:.*v2022.*††/)).toBeVisible();
       });
+    }
 
-      await expect(page.locator("text=O-RADS US 5 - High Risk")).toBeVisible();
-      await expect(page.getByText(/Malignancy Risk:.*50%/)).toBeVisible();
-      await expect(page.locator("text=Peritoneal disease")).toBeVisible();
-      await expect(page.getByText("Guidance Assumes:")).toHaveCount(0);
-      await expect(
-        page.locator("text=Please select peritoneal/omental findings."),
-      ).toHaveCount(0);
-    });
-
-    test("positive peritoneal findings still return Category 5 when the size is blank", async ({
+    test("clearing a positive answer restores routine guidance only after explicit None", async ({
       page,
     }) => {
       await enterSimpleCyst(page, {
         menopausal: "premenopausal",
+        size: "8",
         peritoneal: "present",
       });
-
-      await expect(page.locator("text=O-RADS US 5 - High Risk")).toBeVisible();
-      await expect(page.locator("text=Peritoneal disease")).toBeVisible();
-      await expect(
-        page.locator("text=Please enter the lesion size in cm."),
-      ).toHaveCount(0);
+      await expect(page.getByText("Attribution:")).toBeVisible();
+      await page.locator('label[for="peritoneal-none"]').click();
+      await page.click('button:has-text("Calculate")');
+      await expect(page.getByText("O-RADS US 2 - Almost Certainly Benign")).toBeVisible();
+      await expect(page.getByText("Attribution:")).toHaveCount(0);
+      await expect(page.getByText(/refer to a gynecologic oncologist/)).toHaveCount(0);
     });
 
     test("simple cyst option names a confirmed ovarian cyst and size is the largest diameter", async ({
@@ -676,6 +690,13 @@ test.describe("ACR O-RADS Calculator", () => {
         await enterSimpleCyst(page, simpleCyst);
         await expect(page.getByText(`Lesion: ${lesion}`)).toBeVisible();
         await expect(page.getByText(GUIDANCE_ASSUMES)).toHaveCount(1);
+        await expect(
+          page.getByText("Source: ACR O-RADS US v2022, Assessment Categories, p. 1. See the first reference for surveillance guidance."),
+        ).toBeVisible();
+        await expect(page.locator(".references-section a").first()).toHaveAttribute(
+          "href",
+          "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf",
+        );
       }
     });
   });
@@ -941,15 +962,17 @@ test.describe("ACR O-RADS Calculator", () => {
     });
   });
 
-  test.describe("Peritoneal Disease - Category 5", () => {
-    test("should return US Category 5 when peritoneal disease present", async ({
+  test.describe("Legacy peritoneal override outside US simple cysts (regression only)", () => {
+    test("retains the existing override for a non-simple US finding", async ({
       page,
     }) => {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       await page.locator('label[for="us_menopausal-premenopausal"]').click();
-      await page.locator('label[for="us_finding-simple_cyst"]').click();
+      await page.locator('label[for="us_finding-solid"]').click();
       await page.fill('input[id="us_size"]', "5");
+      await page.locator('label[for="us_solid_contour-smooth"]').click();
+      await page.locator('label[for="us_color_score-1"]').click();
       await page.locator('label[for="peritoneal-present"]').click();
 
       await page.click('button:has-text("Calculate")');
@@ -1025,7 +1048,7 @@ test.describe("ACR O-RADS Calculator", () => {
     });
 
     test("should have correct number of reference links", async ({ page }) => {
-      // Only the first 3 references render by default; expand to show all 5
+      // Expand the references to include the governing concepts.
       const expandBtn = page.locator(
         '.references-section button:has-text("more reference")',
       );
@@ -1033,10 +1056,12 @@ test.describe("ACR O-RADS Calculator", () => {
         await expandBtn.click();
       }
 
-      const refLinks = page.locator(
-        'a[href^="https://pubmed.ncbi.nlm.nih.gov"], a[href^="https://www.acr.org"]',
+      const refLinks = page.locator(".references-section a.reference-link");
+      await expect(refLinks).toHaveCount(7);
+      await expect(refLinks.filter({ hasText: "Governing Concepts" })).toHaveAttribute(
+        "href",
+        "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Governing-Concepts.pdf",
       );
-      await expect(refLinks).toHaveCount(5);
     });
 
     test("should have valid PubMed links for primary sources", async ({
@@ -1060,7 +1085,7 @@ test.describe("ACR O-RADS Calculator", () => {
     test("should have links to ACR O-RADS official resources", async ({
       page,
     }) => {
-      // ACR Ultrasound link is the 4th reference - expand collapsed references first
+      // Expand the references to expose the ACR resource page.
       const expandBtn = page.locator(
         '.references-section button:has-text("more reference")',
       );
