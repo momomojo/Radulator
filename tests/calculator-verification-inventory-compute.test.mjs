@@ -159,7 +159,7 @@ test("collectInventory reflects the checked-out source, registry, fixtures, and 
   assert.equal(inventory.summary.registry.verified, 10);
   assert.equal(inventory.summary.registry.seedUnverified, 32);
   assert.equal(inventory.summary.compute.fixtureFiles, 13);
-  assert.equal(inventory.summary.compute.cases, 332);
+  assert.equal(inventory.summary.compute.cases, 336);
   const dedicatedFiles = readdirSync("tests/e2e/calculators", { recursive: true })
     .filter(path => path.endsWith(".spec.js") && path.includes("/"));
   assert.equal(inventory.summary.browser.calculatorSpecificSpecFiles, dedicatedFiles.length);

@@ -2,7 +2,7 @@
   "calculatorId": "orads",
   "calculatorName": "ACR O-RADS",
   "version": "compute-spotcheck-v1",
-  "scope": "Ultrasound simple cyst pathway only. Expected values were written from the cited chart rows, not from calculator output. Other O-RADS pathways and the peritoneal rule are not covered by this fixture.",
+  "scope": "Ultrasound simple cyst pathway only. Expected values were written from the cited chart rows and governing concepts, not from calculator output. Other O-RADS pathways are not covered, and the result for positive peritoneal findings is not asserted here.",
   "sources": [
     {
       "id": "acr-orads-us-v2022-assessment",
@@ -10,8 +10,25 @@
       "title": "O-RADS US v2022 Assessment Categories",
       "releaseDate": "November 2022",
       "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS--Ultrasound-v2022-Assessment-Categories.pdf"
+    },
+    {
+      "id": "acr-orads-us-v2022-governing-concepts",
+      "authority": "American College of Radiology",
+      "title": "O-RADS Ultrasound v2022 Governing Concepts",
+      "releaseDate": "November 2022",
+      "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Governing-Concepts.pdf"
     }
   ],
+  "assumptions": {
+    "resultField": "Guidance Assumes",
+    "text": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter",
+    "sources": [
+      "acr-orads-us-v2022-assessment, Classic Benign Lesions table: 'Typical paraovarian cyst' is a 'Simple cyst separate from the ovary' with imaging 'None', so the simple cyst rows apply to a cyst of the ovary",
+      "acr-orads-us-v2022-assessment, * footnote: 'If stable, follow-up US at 24 months from initial exam.' The management column is the recommendation at the initial exam and the footnote governs follow-up exams",
+      "acr-orads-us-v2022-governing-concepts, concept 9: management recommendations are 'based on average risk and no acute symptoms'",
+      "acr-orads-us-v2022-governing-concepts, concept 7: 'Single largest diameter of a lesion is used for risk stratification (scoring) and management.'"
+    ]
+  },
   "cases": [
     {
       "id": "simple-cyst-premenopausal-2cm-follicle",
@@ -30,7 +47,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 1 - Normal/Physiologic" },
           { "key": "Malignancy Risk", "equals": "N/A" },
-          { "key": "Management", "equals": "No follow-up needed" }
+          { "key": "Management", "equals": "No follow-up needed" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -51,7 +69,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 1 - Normal/Physiologic" },
           { "key": "Malignancy Risk", "equals": "N/A" },
-          { "key": "Management", "equals": "No follow-up needed" }
+          { "key": "Management", "equals": "No follow-up needed" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -72,7 +91,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
           { "key": "Malignancy Risk", "equals": "<1%" },
-          { "key": "Management", "equals": "No follow-up needed" }
+          { "key": "Management", "equals": "No follow-up needed" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -93,7 +113,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
           { "key": "Malignancy Risk", "equals": "<1%" },
-          { "key": "Management", "equals": "No follow-up needed" }
+          { "key": "Management", "equals": "No follow-up needed" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -114,7 +135,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
           { "key": "Malignancy Risk", "equals": "<1%" },
-          { "key": "Management", "equals": "Follow-up US in 12 months" }
+          { "key": "Management", "equals": "Follow-up US in 12 months" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -135,7 +157,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
           { "key": "Malignancy Risk", "equals": "<1%" },
-          { "key": "Management", "equals": "Follow-up US in 12 months" }
+          { "key": "Management", "equals": "Follow-up US in 12 months" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -156,7 +179,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
           { "key": "Malignancy Risk", "equals": "<1%" },
-          { "key": "Management", "equals": "Follow-up US in 12 months" }
+          { "key": "Management", "equals": "Follow-up US in 12 months" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -178,7 +202,8 @@
           { "key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk" },
           { "key": "Malignancy Risk", "equals": "1 to <10%" },
           { "key": "Management", "includes": "Gynecologist evaluation" },
-          { "key": "Management", "includes": "if not surgically excised, consider follow-up US within 6 months" }
+          { "key": "Management", "includes": "if not surgically excised, consider follow-up US within 6 months" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -200,7 +225,8 @@
           { "key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk" },
           { "key": "Malignancy Risk", "equals": "1 to <10%" },
           { "key": "Management", "includes": "Gynecologist evaluation" },
-          { "key": "Management", "includes": "if not surgically excised, consider follow-up US within 6 months" }
+          { "key": "Management", "includes": "if not surgically excised, consider follow-up US within 6 months" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -221,7 +247,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
           { "key": "Malignancy Risk", "equals": "<1%" },
-          { "key": "Management", "equals": "No follow-up needed" }
+          { "key": "Management", "equals": "No follow-up needed" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -242,7 +269,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
           { "key": "Malignancy Risk", "equals": "<1%" },
-          { "key": "Management", "equals": "No follow-up needed" }
+          { "key": "Management", "equals": "No follow-up needed" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -263,7 +291,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
           { "key": "Malignancy Risk", "equals": "<1%" },
-          { "key": "Management", "equals": "Follow-up US in 12 months" }
+          { "key": "Management", "equals": "Follow-up US in 12 months" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -284,7 +313,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
           { "key": "Malignancy Risk", "equals": "<1%" },
-          { "key": "Management", "equals": "Follow-up US in 12 months" }
+          { "key": "Management", "equals": "Follow-up US in 12 months" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -305,7 +335,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
           { "key": "Malignancy Risk", "equals": "<1%" },
-          { "key": "Management", "equals": "Follow-up US in 12 months" }
+          { "key": "Management", "equals": "Follow-up US in 12 months" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -326,7 +357,8 @@
         "fields": [
           { "key": "O-RADS Category", "equals": "O-RADS US 2 - Almost Certainly Benign" },
           { "key": "Malignancy Risk", "equals": "<1%" },
-          { "key": "Management", "equals": "Follow-up US in 12 months" }
+          { "key": "Management", "equals": "Follow-up US in 12 months" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -348,7 +380,8 @@
           { "key": "O-RADS Category", "equals": "O-RADS US 3 - Low Risk" },
           { "key": "Malignancy Risk", "equals": "1 to <10%" },
           { "key": "Management", "includes": "Gynecologist evaluation" },
-          { "key": "Management", "includes": "if not surgically excised, consider follow-up US within 6 months" }
+          { "key": "Management", "includes": "if not surgically excised, consider follow-up US within 6 months" },
+          { "key": "Guidance Assumes", "equals": "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter" }
         ]
       }
     },
@@ -404,6 +437,78 @@
         "noError": false,
         "fields": [
           { "key": "Error", "equals": "Please select menopausal status." }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-postmenopausal-3cm-no-peritoneal-answer-asks",
+      "description": "A 3 cm postmenopausal simple cyst with the peritoneal question unanswered must ask for it and not return 'No follow-up needed'.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 5 lists 'Ascites and/or peritoneal nodules††'. The simple cyst rows are routine guidance that applies only when that finding is absent, so the question needs an explicit answer",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "postmenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "3"
+      },
+      "expect": {
+        "noError": false,
+        "fields": [
+          { "key": "Error", "equals": "Please select peritoneal/omental findings." }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-premenopausal-2cm-no-peritoneal-answer-asks",
+      "description": "The follicle result also needs the peritoneal question answered.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 5 lists 'Ascites and/or peritoneal nodules††'. The simple cyst rows are routine guidance that applies only when that finding is absent, so the question needs an explicit answer",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "2"
+      },
+      "expect": {
+        "noError": false,
+        "fields": [
+          { "key": "Error", "equals": "Please select peritoneal/omental findings." }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-premenopausal-8cm-no-peritoneal-answer-asks",
+      "description": "The 12-month follow-up result also needs the peritoneal question answered.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 5 lists 'Ascites and/or peritoneal nodules††'. The simple cyst rows are routine guidance that applies only when that finding is absent, so the question needs an explicit answer",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "premenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "8"
+      },
+      "expect": {
+        "noError": false,
+        "fields": [
+          { "key": "Error", "equals": "Please select peritoneal/omental findings." }
+        ]
+      }
+    },
+    {
+      "id": "simple-cyst-postmenopausal-12cm-no-peritoneal-answer-asks",
+      "description": "The O-RADS 3 result also needs the peritoneal question answered.",
+      "source": "acr-orads-us-v2022-assessment: O-RADS 5 lists 'Ascites and/or peritoneal nodules††'. The simple cyst rows are routine guidance that applies only when that finding is absent, so the question needs an explicit answer",
+      "inputs": {
+        "modality": "us",
+        "study_complete": "yes",
+        "us_menopausal": "postmenopausal",
+        "us_finding": "simple_cyst",
+        "us_size": "12"
+      },
+      "expect": {
+        "noError": false,
+        "fields": [
+          { "key": "Error", "equals": "Please select peritoneal/omental findings." }
         ]
       }
     }

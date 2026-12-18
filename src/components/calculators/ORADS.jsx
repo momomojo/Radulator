@@ -100,7 +100,8 @@ Key concepts:
         },
         {
           value: "simple_cyst",
-          label: "Simple cyst (anechoic, smooth thin wall)",
+          label:
+            "Simple ovarian cyst (confirmed ovarian, not paraovarian; unilocular, anechoic, smooth thin wall)",
         },
         {
           value: "classic_benign",
@@ -117,6 +118,7 @@ Key concepts:
     {
       id: "us_size",
       label: "Lesion Size (cm)",
+      subLabel: "Single largest diameter",
       type: "number",
       showIf: (vals) =>
         vals.modality === "us" &&
@@ -391,6 +393,7 @@ function computeORADSUS(vals) {
     us_solid_contour = "",
     us_color_score = "",
     us_shadowing = "",
+    peritoneal = "",
   } = vals;
 
   if (!us_finding) {
@@ -420,6 +423,19 @@ function computeORADSUS(vals) {
     if (!(size > 0)) {
       return { Error: "Please enter the lesion size in cm." };
     }
+    // The simple cyst rows are routine guidance for a cyst without ascites or
+    // peritoneal nodules, so that question needs an explicit "None". A positive
+    // answer is handled before this function is called and is not changed here.
+    if (peritoneal !== "none") {
+      return { Error: "Please select peritoneal/omental findings." };
+    }
+    // What the rows assume: a simple cyst of the ovary (a simple cyst separate
+    // from the ovary is a paraovarian cyst, managed in the classic benign
+    // lesions table), the initial exam (the chart's * footnote covers follow-up
+    // exams), average risk and no acute symptoms (governing concept 9), and
+    // the single largest diameter (governing concept 7).
+    const guidanceAssumes =
+      "Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter";
     // Uni- or bilocular cyst, smooth, >=10 cm: O-RADS US 3
     if (size >= 10) {
       return {
@@ -428,6 +444,7 @@ function computeORADSUS(vals) {
         Management:
           "Gynecologist evaluation; if not surgically excised, consider follow-up US within 6 months",
         Lesion: `Large simple cyst ${size}cm`,
+        "Guidance Assumes": guidanceAssumes,
         _severity: "warning",
       };
     }
@@ -438,6 +455,7 @@ function computeORADSUS(vals) {
         "Malignancy Risk": "N/A",
         Management: "No follow-up needed",
         Lesion: `Follicle ${size}cm (simple cyst ≤3cm, premenopausal)`,
+        "Guidance Assumes": guidanceAssumes,
         _severity: "success",
       };
     }
@@ -451,6 +469,7 @@ function computeORADSUS(vals) {
           ? "No follow-up needed"
           : "Follow-up US in 12 months",
       Lesion: `Simple cyst ${size}cm`,
+      "Guidance Assumes": guidanceAssumes,
       _severity: "success",
     };
   }

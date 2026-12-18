@@ -417,7 +417,11 @@ test.describe("ACR O-RADS Calculator", () => {
     // Expected results follow the simple cyst rows of the ACR O-RADS US v2022
     // assessment categories chart (release date November 2022). The complete
     // row set, with a citation per row, is in tests/fixtures/compute/orads.json.
-    async function enterSimpleCyst(page, { menopausal, size }) {
+    // Pass peritoneal: null to leave the peritoneal question unanswered.
+    async function enterSimpleCyst(
+      page,
+      { menopausal, size, peritoneal = "none" },
+    ) {
       await page.locator('label[for="modality-us"]').click();
       await page.locator('label[for="study_complete-yes"]').click();
       if (menopausal) {
@@ -427,9 +431,14 @@ test.describe("ACR O-RADS Calculator", () => {
       if (size) {
         await page.fill('input[id="us_size"]', size);
       }
-      await page.locator('label[for="peritoneal-none"]').click();
+      if (peritoneal) {
+        await page.locator(`label[for="peritoneal-${peritoneal}"]`).click();
+      }
       await page.click('button:has-text("Calculate")');
     }
+
+    const GUIDANCE_ASSUMES =
+      "Guidance Assumes: Initial exam of a confirmed ovarian simple cyst in an average-risk patient with no acute symptoms; size is the single largest diameter";
 
     test("premenopausal 8 cm simple cyst needs follow-up US in 12 months", async ({
       page,
@@ -530,6 +539,144 @@ test.describe("ACR O-RADS Calculator", () => {
         page.locator("text=Please select menopausal status."),
       ).toBeVisible();
       await expect(page.getByText("Malignancy Risk:")).toHaveCount(0);
+    });
+
+    test("postmenopausal 3 cm simple cyst without a peritoneal answer asks for it", async ({
+      page,
+    }) => {
+      await enterSimpleCyst(page, {
+        menopausal: "postmenopausal",
+        size: "3",
+        peritoneal: null,
+      });
+
+      await expect(
+        page.locator("text=Please select peritoneal/omental findings."),
+      ).toBeVisible();
+      await expect(page.getByText("Malignancy Risk:")).toHaveCount(0);
+      await expect(page.locator("text=No follow-up needed")).toHaveCount(0);
+    });
+
+    test("premenopausal 2 cm simple cyst without a peritoneal answer asks for it", async ({
+      page,
+    }) => {
+      await enterSimpleCyst(page, {
+        menopausal: "premenopausal",
+        size: "2",
+        peritoneal: null,
+      });
+
+      await expect(
+        page.locator("text=Please select peritoneal/omental findings."),
+      ).toBeVisible();
+      await expect(page.getByText("Malignancy Risk:")).toHaveCount(0);
+      await expect(page.locator("text=No follow-up needed")).toHaveCount(0);
+    });
+
+    test("answering None after the peritoneal prompt gives the routine result", async ({
+      page,
+    }) => {
+      await enterSimpleCyst(page, {
+        menopausal: "postmenopausal",
+        size: "3",
+        peritoneal: null,
+      });
+      await expect(
+        page.locator("text=Please select peritoneal/omental findings."),
+      ).toBeVisible();
+
+      await page.locator('label[for="peritoneal-none"]').click();
+      await page.click('button:has-text("Calculate")');
+
+      await expect(
+        page.locator("text=O-RADS US 2 - Almost Certainly Benign"),
+      ).toBeVisible();
+      await expect(
+        page.getByText("Management: No follow-up needed"),
+      ).toBeVisible();
+      await expect(
+        page.locator("text=Please select peritoneal/omental findings."),
+      ).toHaveCount(0);
+    });
+
+    // Positive peritoneal findings are decided by an older rule that runs
+    // before the simple cyst checks. These two tests pin that the new
+    // peritoneal prompt leaves that rule, and its warning, as it was.
+    test("positive peritoneal findings still return Category 5 for a simple cyst", async ({
+      page,
+    }) => {
+      await enterSimpleCyst(page, {
+        menopausal: "postmenopausal",
+        size: "3",
+        peritoneal: "present",
+      });
+
+      await expect(page.locator("text=O-RADS US 5 - High Risk")).toBeVisible();
+      await expect(page.getByText(/Malignancy Risk:.*50%/)).toBeVisible();
+      await expect(page.locator("text=Peritoneal disease")).toBeVisible();
+      await expect(page.getByText("Guidance Assumes:")).toHaveCount(0);
+      await expect(
+        page.locator("text=Please select peritoneal/omental findings."),
+      ).toHaveCount(0);
+    });
+
+    test("positive peritoneal findings still return Category 5 when the size is blank", async ({
+      page,
+    }) => {
+      await enterSimpleCyst(page, {
+        menopausal: "premenopausal",
+        peritoneal: "present",
+      });
+
+      await expect(page.locator("text=O-RADS US 5 - High Risk")).toBeVisible();
+      await expect(page.locator("text=Peritoneal disease")).toBeVisible();
+      await expect(
+        page.locator("text=Please enter the lesion size in cm."),
+      ).toHaveCount(0);
+    });
+
+    test("simple cyst option names a confirmed ovarian cyst and size is the largest diameter", async ({
+      page,
+    }) => {
+      await page.locator('label[for="modality-us"]').click();
+      await page.locator('label[for="study_complete-yes"]').click();
+
+      await expect(
+        page.locator('label[for="us_finding-simple_cyst"]'),
+      ).toHaveText(
+        "Simple ovarian cyst (confirmed ovarian, not paraovarian; unilocular, anechoic, smooth thin wall)",
+      );
+
+      await page.locator('label[for="us_finding-simple_cyst"]').click();
+
+      await expect(page.locator('label[for="us_size"]')).toContainText(
+        "Lesion Size (cm)",
+      );
+      await expect(page.locator('label[for="us_size"]')).toContainText(
+        "Single largest diameter",
+      );
+    });
+
+    test("every simple cyst result states what the guidance assumes", async ({
+      page,
+    }) => {
+      // One case per result type: follicle, no follow-up, 12 months, Category 3.
+      // The lesion line differs in every case, so each pass reads a new result.
+      const cases = [
+        { menopausal: "premenopausal", size: "2", lesion: "Follicle 2cm" },
+        { menopausal: "premenopausal", size: "4", lesion: "Simple cyst 4cm" },
+        { menopausal: "postmenopausal", size: "5", lesion: "Simple cyst 5cm" },
+        {
+          menopausal: "postmenopausal",
+          size: "10",
+          lesion: "Large simple cyst 10cm",
+        },
+      ];
+      for (const { lesion, ...simpleCyst } of cases) {
+        await enterSimpleCyst(page, simpleCyst);
+        await expect(page.getByText(`Lesion: ${lesion}`)).toBeVisible();
+        await expect(page.getByText(GUIDANCE_ASSUMES)).toHaveCount(1);
+      }
     });
   });
 
