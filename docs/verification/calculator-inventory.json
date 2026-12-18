@@ -1459,13 +1459,13 @@
         "status": "seed-unverified",
         "lastVerified": null,
         "reviewScope": "registry row only; no implementation_evidence block",
-        "justification": "Implements the 2018 NI-RADS classification; current ACR version and management recommendations remain queued for authoritative review.",
+        "justification": "Separate 2018 CT/PET-CT and MRI v2025 pathways. Comprehensive verification of management recommendations remains outstanding.",
         "sourceReferences": [
           {
             "authority": "American College of Radiology",
             "title": "Neck Imaging Reporting and Data System (NI-RADS)",
             "role": "official-authority",
-            "url": "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/NI-RADS"
+            "url": "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/NI-RADS"
           }
         ],
         "implementationEvidence": null
