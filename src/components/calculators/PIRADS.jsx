@@ -1,17 +1,12 @@
-/**
- * PI-RADS v2.1 Calculator
- * Prostate Imaging Reporting and Data System
- *
- * PI-RADS v2.1 is a standardized scoring system for prostate MRI that stratifies
- * the likelihood of clinically significant prostate cancer based on multiparametric
- * MRI findings. Scoring depends on the anatomic zone (Peripheral vs Transition Zone)
- * with different dominant sequences for each.
- *
- * Primary Sources:
- * - Turkbey B, et al. Radiology. 2019;290(2):525-530 (PI-RADS v2.1)
- * - Weinreb JC, et al. Eur Urol. 2016;69(1):16-40 (PI-RADS v2)
- * - ACR PI-RADS v2.1 Document (2019)
- */
+// PI-RADS v2.1 pp. 10–11 and 16. Combine diagnostic T2W and DWI scores
+// for one lesion. DCE affects only an equivocal peripheral-zone DWI score.
+const likelihood = {
+  1: ["Very Low", "Clinically significant cancer highly unlikely"],
+  2: ["Low", "Clinically significant cancer unlikely"],
+  3: ["Intermediate", "Equivocal for clinically significant cancer"],
+  4: ["High", "Clinically significant cancer likely"],
+  5: ["Very High", "Clinically significant cancer highly likely"],
+};
 
 export const PIRADS = {
   id: "pirads",
@@ -25,23 +20,15 @@ export const PIRADS = {
     "Free PI-RADS v2.1 Calculator. Prostate Imaging Reporting and Data System for MRI-based risk stratification of clinically significant prostate cancer.",
 
   info: {
-    text: `PI-RADS (Prostate Imaging Reporting and Data System) v2.1 is the standardized system for reporting prostate MRI findings.
+    text: `PI-RADS v2.1 combines clinician-assigned MRI scores for a single lesion in a treatment-naive prostate. Use diagnostic-quality T2W and DWI. Score each sequence before combining.
 
-Key Principles:
-• Peripheral Zone (PZ): DWI is the dominant sequence
-• Transition Zone (TZ): T2W is the dominant sequence
-• DCE can upgrade PZ lesions from PI-RADS 3 to 4
-• DWI can upgrade TZ lesions if score exceeds T2W
-
-Categories indicate likelihood of clinically significant cancer (Gleason ≥7):
-• PI-RADS 1-2: Biopsy generally not recommended
-• PI-RADS 3: Individualized decision based on clinical factors
-• PI-RADS 4-5: Biopsy recommended
-
-This calculator follows the 2019 PI-RADS v2.1 guidelines.`,
+• Peripheral Zone (PZ): DWI is the dominant sequence. Positive DCE raises DWI 3 to category 4.
+• Transition Zone (TZ): T2W is dominant. DWI 4 or 5 raises T2W 2 to category 3. Only DWI 5 raises T2W 3 to category 4.
+• Exclude a round, circumscribed, encapsulated extruded BPH nodule in the PZ or CZ from the general table. PI-RADS v2.1 assigns category 2 even with low ADC. Enhancement matching this morphology is DCE negative.
+• Assess extension separately. Clinical risk and local practice guide biopsy decisions.`,
     link: {
       label: "View PI-RADS v2.1 Guidelines",
-      url: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/PI-RADS",
+      url: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/PI-RADS",
     },
   },
 
@@ -50,14 +37,23 @@ This calculator follows the 2019 PI-RADS v2.1 guidelines.`,
     {
       id: "zone",
       label: "Anatomic Zone",
+      subLabel:
+        "Use the likely origin of a suspicious lesion. A typical extruded BPH nodule in the peripheral or central zone is PI-RADS 2 even with low ADC. Negative DCE alone does not establish BPH.",
       type: "radio",
       opts: [
-        { value: "pz", label: "Peripheral Zone (PZ)" },
-        { value: "tz", label: "Transition Zone (TZ)" },
-        { value: "cz", label: "Central Zone (CZ) - use PZ criteria" },
         {
-          value: "afs",
-          label: "Anterior Fibromuscular Stroma (AFS) - use TZ criteria",
+          value: "pz",
+          label: "Peripheral Zone (PZ) — excludes typical extruded BPH",
+        },
+        { value: "tz", label: "Transition Zone (TZ)" },
+        {
+          value: "extruded_bph",
+          label:
+            "Typical extruded BPH in PZ or CZ (encapsulated, circumscribed and round) — outside the general scoring table",
+        },
+        {
+          value: "uncertain",
+          label: "Origin uncertain or outside PZ/TZ",
         },
       ],
     },
@@ -65,8 +61,16 @@ This calculator follows the 2019 PI-RADS v2.1 guidelines.`,
     // SECTION 2: LESION SIZE
     {
       id: "lesion_size",
-      label: "Lesion Size (cm)",
-      subLabel: "Largest diameter on axial images",
+      label: "Lesion Size on T2W (cm)",
+      subLabel:
+        "Preferred for TZ. Measurements are optional. If only one is supplied, it is used to check both scores. Enter both greatest dimensions if they differ.",
+      type: "number",
+    },
+    {
+      id: "dwi_size",
+      label: "Lesion Size on DWI/ADC (cm)",
+      subLabel:
+        "Preferred for PZ. If the preferred sequence is limited, use the best depiction. Document the sequence and plane in the report.",
       type: "number",
     },
 
@@ -78,26 +82,28 @@ This calculator follows the 2019 PI-RADS v2.1 guidelines.`,
       opts: [
         {
           value: "1",
-          label: "1 - Normal (uniform hyperintense PZ / heterogeneous TZ)",
+          label:
+            "1 - Normal (uniform hyperintense PZ or normal TZ), or round fully encapsulated TZ nodule",
         },
         {
           value: "2",
-          label: "2 - Linear/wedge-shaped or indistinct hypointensity",
+          label:
+            "2 - Linear/wedge-shaped or indistinct mild diffuse low signal in PZ. TZ: mostly encapsulated nodule, circumscribed homogeneous nonencapsulated nodule or homogeneous mildly dark area between nodules",
         },
         {
           value: "3",
           label:
-            "3 - Heterogeneous or non-circumscribed, moderately hypointense",
+            "3 - Heterogeneous or non-circumscribed rounded moderately dark focus in PZ. TZ: heterogeneous with obscured margins. Includes other findings outside scores 1, 2, 4 and 5",
         },
         {
           value: "4",
           label:
-            "4 - Circumscribed, homogeneous, moderately hypointense, <1.5 cm",
+            "4 - Circumscribed, homogeneous moderately dark PZ focus confined to prostate, or lenticular or non-circumscribed homogeneous moderately dark TZ focus. Both <1.5 cm",
         },
         {
           value: "5",
           label:
-            "5 - Same as 4 but ≥1.5 cm, OR definite extraprostatic extension",
+            "5 - Same as 4 but ≥1.5 cm, or definite extraprostatic extension/invasion",
         },
       ],
     },
@@ -114,20 +120,23 @@ This calculator follows the 2019 PI-RADS v2.1 guidelines.`,
         },
         {
           value: "2",
-          label: "2 - Linear/wedge-shaped hypointensity on ADC",
+          label:
+            "2 - Linear/wedge-shaped hypointensity on ADC and/or high signal of this shape on high b-value DWI",
         },
         {
           value: "3",
-          label: "3 - Focal, mild-moderate hypointense on ADC",
+          label:
+            "3 - Focal low ADC and/or high signal on high b-value DWI. Marked on at most one",
         },
         {
           value: "4",
-          label: "4 - Focal, markedly hypointense on ADC, <1.5 cm",
+          label:
+            "4 - Focal, markedly hypointense on ADC AND markedly bright on high b-value DWI, <1.5 cm",
         },
         {
           value: "5",
           label:
-            "5 - Same as 4 but ≥1.5 cm, OR definite extraprostatic extension",
+            "5 - Same as 4 but ≥1.5 cm, or definite extraprostatic extension/invasion",
         },
       ],
     },
@@ -141,12 +150,12 @@ This calculator follows the 2019 PI-RADS v2.1 guidelines.`,
         {
           value: "negative",
           label:
-            "Negative - No early/contemporaneous enhancement, or diffuse enhancement",
+            "Negative - No early or contemporaneous enhancement, diffuse enhancement without a focal correlate, or focal enhancement corresponding to typical BPH morphology on T2W (including extruded PZ nodules)",
         },
         {
           value: "positive",
           label:
-            "Positive - Focal early enhancement corresponding to DWI/T2W finding",
+            "Positive - Focal early or contemporaneous enhancement corresponding to a suspicious DWI or T2W finding",
         },
         {
           value: "not_performed",
@@ -184,6 +193,7 @@ This calculator follows the 2019 PI-RADS v2.1 guidelines.`,
     const {
       zone = "",
       lesion_size = "",
+      dwi_size = "",
       t2w_score = "",
       dwi_score = "",
       dce = "",
@@ -191,181 +201,144 @@ This calculator follows the 2019 PI-RADS v2.1 guidelines.`,
       svi = "",
     } = vals;
 
-    // Validate required fields
-    if (!zone || !t2w_score || !dwi_score) {
+    // PI-RADS v2.1 pp. 21–22. A clinician must identify the morphology.
+    // Exclude this finding from table scoring and report generation.
+    if (zone === "extruded_bph") {
+      if (
+        !["", "negative", "not_performed"].includes(dce) ||
+        !["", "no"].includes(epe) ||
+        !["", "no"].includes(svi) ||
+        Number(t2w_score) >= 4
+      ) {
+        return {
+          Error:
+            "Reconcile the suspicious findings with the selected BPH morphology. Enhancement matching typical BPH is DCE negative. Assess any separate suspicious focus independently.",
+        };
+      }
       return {
         Error:
-          "Please select the anatomic zone and provide T2W and DWI scores to calculate PI-RADS category.",
+          "Outside the general table. PI-RADS v2.1 p. 21 assigns PI-RADS 2 to an encapsulated, circumscribed, round PZ or CZ nodule even with low ADC. Confirm this typical extruded BPH morphology on T2W.",
       };
     }
+    if (!zone || !t2w_score || !dwi_score) {
+      return {
+        Error: "Please select the anatomic zone and both sequence scores.",
+      };
+    }
+    if (zone !== "pz" && zone !== "tz") {
+      return {
+        Error:
+          "Review the zone of origin. This calculator requires PZ or TZ criteria.",
+      };
+    }
+    if (
+      ![t2w_score, dwi_score].every((score) => /^[1-5]$/.test(String(score)))
+    ) {
+      return { Error: "Use diagnostic T2W and DWI scores from 1 to 5." };
+    }
 
-    const t2w = parseInt(t2w_score);
-    const dwi = parseInt(dwi_score);
-    const size = parseFloat(lesion_size) || 0;
-
-    // Determine if this is PZ-type or TZ-type scoring
-    const isPZ = zone === "pz" || zone === "cz";
-    const isTZ = zone === "tz" || zone === "afs";
-
-    let piradsCategory = 0;
-    let dominantSequence = "";
-    let scoringExplanation = "";
-
-    if (isPZ) {
-      // Peripheral Zone: DWI is dominant
-      dominantSequence = "DWI (Peripheral Zone)";
-      piradsCategory = dwi;
-
-      // DCE can upgrade from PI-RADS 3 to 4 in PZ
-      if (dwi === 3 && dce === "positive") {
-        piradsCategory = 4;
-        scoringExplanation =
-          "DWI score 3 upgraded to PI-RADS 4 due to positive DCE";
-      } else {
-        scoringExplanation = `PI-RADS category based on DWI score (${dwi})`;
-      }
-    } else if (isTZ) {
-      // Transition Zone: T2W is dominant
-      dominantSequence = "T2W (Transition Zone)";
-      piradsCategory = t2w;
-
-      // DWI can upgrade the category if DWI score is higher
-      if (dwi > t2w) {
-        if (t2w === 3 && dwi >= 4) {
-          piradsCategory = 4;
-          scoringExplanation = `T2W score 3 upgraded to PI-RADS 4 due to DWI score ${dwi}`;
-        } else if (t2w < 3 && dwi >= 4) {
-          piradsCategory = dwi;
-          scoringExplanation = `PI-RADS category based on DWI score (${dwi}) which exceeds T2W score (${t2w})`;
-        } else {
-          scoringExplanation = `PI-RADS category based on T2W score (${t2w})`;
-        }
-      } else {
-        scoringExplanation = `PI-RADS category based on T2W score (${t2w})`;
+    const pz = zone === "pz";
+    const t2w = Number(t2w_score);
+    const dwi = Number(dwi_score);
+    const dominant = pz ? dwi : t2w;
+    for (const measurement of [lesion_size, dwi_size]) {
+      if (
+        measurement !== "" &&
+        (!/^(?:\d+\.?\d*|\.\d+)$/.test(String(measurement).trim()) ||
+          !Number.isFinite(Number(measurement)) ||
+          Number(measurement) <= 0)
+      ) {
+        return {
+          Error:
+            "Enter a positive size in cm or leave the optional measurement blank.",
+        };
       }
     }
 
-    // Handle extraprostatic extension - upgrades to PI-RADS 5
-    if (epe === "definite" || svi === "definite") {
-      if (piradsCategory < 5) {
-        piradsCategory = 5;
-        scoringExplanation +=
-          "; Upgraded to PI-RADS 5 due to definite extraprostatic extension or SVI";
+    if (
+      ![epe, svi].every((value) =>
+        ["", "no", "suspected", "definite"].includes(value),
+      )
+    ) {
+      return { Error: "Review the extension and invasion entries." };
+    }
+    const invasion = epe === "definite" || svi === "definite";
+    if (invasion && dominant !== 5) {
+      return {
+        Error:
+          "Definite invasion reported. Reconcile the dominant sequence score with the invasive findings before scoring.",
+      };
+    }
+    // PI-RADS v2.1 pp. 12–13, 18 and 20. The sequence extents can
+    // differ. Ask for reconciliation without changing an assigned score.
+    for (const [sequence, score, size] of [
+      ["DWI", dwi, Number(dwi_size || lesion_size)],
+      ["T2W", t2w, Number(lesion_size || dwi_size)],
+    ]) {
+      if (score === 4 && (size >= 1.5 || invasion)) {
+        return {
+          Error:
+            sequence +
+            " 4 requires less than 1.5 cm without definite invasion. Check the score or enter separate measurements if they differ.",
+        };
+      }
+      if (score === 5 && size > 0 && size < 1.5 && !invasion) {
+        return {
+          Error:
+            sequence +
+            " 5 below 1.5 cm requires definite extension or invasion. Check the score or enter separate measurements if they differ.",
+        };
       }
     }
-
-    // Determine category description and cancer probability
-    let categoryDescription = "";
-    let cancerProbability = "";
-    let biopsyRecommendation = "";
-
-    switch (piradsCategory) {
-      case 1:
-        categoryDescription = "Very Low";
-        cancerProbability =
-          "Clinically significant cancer highly unlikely (<3%)";
-        biopsyRecommendation = "Biopsy not recommended";
-        break;
-      case 2:
-        categoryDescription = "Low";
-        cancerProbability = "Clinically significant cancer unlikely (3-10%)";
-        biopsyRecommendation = "Biopsy generally not recommended";
-        break;
-      case 3:
-        categoryDescription = "Intermediate";
-        cancerProbability =
-          "Equivocal - clinically significant cancer possible (10-20%)";
-        biopsyRecommendation =
-          "Individualized decision based on PSA density, prior biopsy, clinical factors";
-        break;
-      case 4:
-        categoryDescription = "High";
-        cancerProbability = "Clinically significant cancer likely (25-50%)";
-        biopsyRecommendation = "Biopsy recommended (MRI-targeted)";
-        break;
-      case 5:
-        categoryDescription = "Very High";
-        cancerProbability =
-          "Clinically significant cancer highly likely (50-90%)";
-        biopsyRecommendation = "Biopsy strongly recommended (MRI-targeted)";
-        break;
+    if (
+      (dce || (pz && dwi === 3)) &&
+      !["negative", "positive", "not_performed"].includes(dce)
+    ) {
+      return { Error: "Please select DCE status, including if unavailable." };
     }
 
-    // Build result object
+    let category = dominant;
+    let reason = `Based on ${pz ? "DWI" : "T2W"} score ${dominant}`;
+    if (pz && dwi === 3 && dce === "positive") {
+      category = 4;
+      reason = "DWI score 3 upgraded to PI-RADS 4 due to positive DCE";
+    } else if (!pz && ((t2w === 2 && dwi >= 4) || (t2w === 3 && dwi === 5))) {
+      category = t2w + 1;
+      reason = `T2W score ${t2w} upgraded to PI-RADS ${category} due to DWI score ${dwi}`;
+    }
+
+    const [description, interpretation] = likelihood[category];
+    const biopsy =
+      category >= 4
+        ? "Consider biopsy."
+        : category === 3
+          ? "Biopsy may or may not be appropriate."
+          : "Biopsy generally not recommended on this imaging assessment alone.";
     const result = {
-      "PI-RADS Category": `${piradsCategory} - ${categoryDescription}`,
-      "Dominant Sequence": dominantSequence,
-      "Scoring Logic": scoringExplanation,
-      "Cancer Probability": cancerProbability,
-      "Biopsy Recommendation": biopsyRecommendation,
+      "PI-RADS Category": `${category} - ${description}`,
+      "Dominant Sequence": pz
+        ? "DWI (Peripheral Zone)"
+        : "T2W (Transition Zone)",
+      "Scoring Logic": reason,
+      "MRI Assessment": interpretation,
+      "Biopsy Context": `${biopsy} Individualize using clinical factors, laboratory findings and local standards.`,
+      "T2W Score": String(t2w),
+      "DWI/ADC Score": String(dwi),
+      _severity:
+        category < 3 ? "success" : category === 3 ? "warning" : "danger",
     };
-
-    // Add component scores
-    result["T2W Score"] = t2w.toString();
-    result["DWI/ADC Score"] = dwi.toString();
-
-    if (dce && dce !== "not_performed") {
-      result["DCE Status"] = dce === "positive" ? "Positive" : "Negative";
+    if (dce) {
+      result["DCE Status"] =
+        dce === "not_performed"
+          ? "Unavailable. Assessment based on T2W and DWI."
+          : dce === "positive"
+            ? "Positive"
+            : "Negative";
     }
-
-    // Add size if provided
-    if (size > 0) {
-      result["Lesion Size"] = `${size} cm`;
-      if (size >= 1.5) {
-        result["Size Note"] = "≥1.5 cm (size criterion for score 5)";
-      }
-    }
-
-    // Add staging information if EPE or SVI present
-    const stagingNotes = [];
-    if (epe === "definite") {
-      stagingNotes.push("Definite EPE present (≥T3a)");
-    } else if (epe === "suspected") {
-      stagingNotes.push("EPE suspected - requires clinical correlation");
-    }
-
-    if (svi === "definite") {
-      stagingNotes.push("Definite SVI present (T3b)");
-    } else if (svi === "suspected") {
-      stagingNotes.push("SVI suspected - requires clinical correlation");
-    }
-
-    if (stagingNotes.length > 0) {
-      result["Staging Notes"] = stagingNotes.join("; ");
-    }
-
-    // Add clinical notes
-    const clinicalNotes = [];
-
-    if (isPZ && dce === "not_performed") {
-      clinicalNotes.push(
-        "DCE not performed - cannot assess for upgrade from PI-RADS 3 to 4",
-      );
-    }
-
-    if (piradsCategory === 3) {
-      clinicalNotes.push(
-        "Consider PSA density (≥0.15 ng/mL/cc favors biopsy), prior negative biopsy history, family history",
-      );
-    }
-
-    if (piradsCategory >= 4) {
-      clinicalNotes.push(
-        "MRI-targeted biopsy (cognitive or software fusion) recommended over systematic biopsy alone",
-      );
-    }
-
-    if (clinicalNotes.length > 0) {
-      result["Clinical Notes"] = clinicalNotes.join("; ");
-    }
-
-    result._severity =
-      piradsCategory <= 2
-        ? "success"
-        : piradsCategory === 3
-          ? "warning"
-          : "danger";
-
+    if (lesion_size) result["T2W Size"] = Number(lesion_size) + " cm";
+    if (dwi_size) result["DWI/ADC Size"] = Number(dwi_size) + " cm";
+    if (epe) result["Extraprostatic Extension"] = epe;
+    if (svi) result["Seminal Vesicle Invasion"] = svi;
     return result;
   },
 
@@ -380,7 +353,7 @@ This calculator follows the 2019 PI-RADS v2.1 guidelines.`,
     },
     {
       t: "American College of Radiology. PI-RADS v2.1 Document.",
-      u: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/PI-RADS",
+      u: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/PI-RADS",
     },
     {
       t: "Kasivisvanathan V, Rannikko AS, Borghi M, et al. MRI-Targeted or Standard Biopsy for Prostate-Cancer Diagnosis (PRECISION). N Engl J Med. 2018;378(19):1767-1777.",
