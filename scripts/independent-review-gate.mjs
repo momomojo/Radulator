@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import {
   isPromotionPr,
@@ -659,6 +660,64 @@ export function checkRunsPath(owner, repo, headSha) {
   return `/repos/${owner}/${repo}/commits/${headSha}/check-runs?filter=all`;
 }
 
+// GitHub can omit entire suites from an otherwise complete ref response.
+// Stay below the 1,000-suite ceiling and the same-name retention limit.
+// https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference
+async function headCheckInventory(token, owner, repo, headSha, request = githubRequest) {
+  const rows = await countedPaged(token, checkRunsPath(owner, repo, headSha), "check_runs", request);
+  const suites = await countedPaged(token, `/repos/${owner}/${repo}/commits/${headSha}/check-suites`, "check_suites", request);
+  if (suites.length >= 1000) throw new Error("Cannot establish check suite coverage at the GitHub limit.");
+  const counts = new Map();
+  for (const suite of suites) {
+    if (suite?.head_sha !== headSha || !positiveInteger(suite.id) || counts.has(suite.id) ||
+        !Number.isSafeInteger(suite.latest_check_runs_count) || suite.latest_check_runs_count < 0) {
+      throw new Error("Missing or inconsistent check suite identity or count.");
+    }
+    counts.set(suite.id, { latest: suite.latest_check_runs_count, total: 0, gates: 0 });
+  }
+  const seen = new Set();
+  for (const row of rows) {
+    const suite = counts.get(row?.check_suite?.id);
+    if (!suite || row.head_sha !== headSha || !positiveInteger(row.id) || seen.has(row.id)) {
+      throw new Error("Check list has a missing, mismatched or duplicate identity.");
+    }
+    seen.add(row.id);
+    suite.total++;
+    if (row.name === REQUIRED_CONTEXT && ++suite.gates >= 1000) {
+      throw new Error("Cannot establish gate history at the GitHub retention limit.");
+    }
+  }
+  // filter=all includes reruns. The latest-only count is a lower bound.
+  for (const { latest, total } of counts.values()) {
+    if (total < latest) throw new Error("Check suite is missing reported runs.");
+  }
+  return { rows, suites };
+}
+
+// The gate checks CI by job ID. Only the merger needs to order previous gate
+// publications. For that decision reconcile both histories, even on the final read.
+export async function listHeadChecks(token, owner, repo, headSha, request = githubRequest) {
+  const { rows, suites } = await headCheckInventory(token, owner, repo, headSha, request);
+  const expected = new Map(rows.filter(row => row.name === REQUIRED_CONTEXT).map(row => [row.id, row]));
+  for (const suite of suites) {
+    const path = `/repos/${owner}/${repo}/check-suites/${suite.id}/check-runs?filter=all&check_name=${encodeURIComponent(REQUIRED_CONTEXT)}`;
+    const history = await countedPaged(token, path, "check_runs", request);
+    if (history.length >= 1000) throw new Error("Cannot establish gate history at the GitHub retention limit.");
+    for (const row of history) {
+      const ref = expected.get(row?.id);
+      if (!ref || row.check_suite?.id !== suite.id || ref.check_suite.id !== suite.id ||
+          !checkIdentity(row, owner, repo, headSha, row.id) || !checkIdentity(ref, owner, repo, headSha, row.id) ||
+          ["status", "conclusion", "completed_at", "external_id"]
+            .some(field => row[field] !== ref[field])) {
+        throw new Error("Gate history differs between the suite and commit.");
+      }
+      expected.delete(row.id);
+    }
+  }
+  if (expected.size) throw new Error("Gate history is missing a commit check in its suite.");
+  return rows;
+}
+
 export function attemptJobsPath(owner, repo, runId, runAttempt) {
   if (!owner || !repo || !positiveInteger(runId) || !positiveInteger(runAttempt)) {
     throw new Error("Workflow-attempt jobs query identity is malformed.");
@@ -721,11 +780,11 @@ function normalizeFile(file) {
 export async function loadGateState(token, owner, repo, prNumber, config) {
   const prData = await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`);
   const basePr = normalizePr(prData);
-  const [comments, timeline, workflowRuns, checkRuns, files] = await Promise.all([
+  const [comments, timeline, workflowRuns, { rows: checkRuns }, files] = await Promise.all([
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/comments`),
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/timeline`),
     paged(token, `/repos/${owner}/${repo}/actions/workflows/${E2E_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${basePr.headSha}`, "workflow_runs"),
-    paged(token, checkRunsPath(owner, repo, basePr.headSha), "check_runs"),
+    headCheckInventory(token, owner, repo, basePr.headSha),
     paged(token, `/repos/${owner}/${repo}/pulls/${prNumber}/files`),
   ]);
   const stateEpoch = deriveStateEpoch(timeline, basePr.createdAt);
@@ -787,20 +846,42 @@ export function configuredPublicKeys(env = process.env) {
   return parsed;
 }
 
-async function createPendingCheck(token, owner, repo, headSha, prNumber) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs`, {
-    method: "POST",
-    body: JSON.stringify({
-      name: REQUIRED_CONTEXT,
-      head_sha: headSha,
-      status: "in_progress",
-      external_id: `radulator-clinical-gate/v1/pending/${process.env.GITHUB_RUN_ID || "manual"}/${prNumber}`,
-      output: {
-        title: "Clinical release evaluation in progress",
-        summary: "A fresh exact-state risk and judge evaluation is running.",
-      },
-    }),
+function checkIdentity(row, owner, repo, headSha, id) {
+  return positiveInteger(id) && row?.id === id && row.name === REQUIRED_CONTEXT && row.head_sha === headSha &&
+    row.html_url === `https://github.com/${owner}/${repo}/runs/${id}` &&
+    row.url === `https://api.github.com/repos/${owner}/${repo}/check-runs/${id}` &&
+    row.app?.id === PUBLISHER_APP_ID && row.app.slug === "github-actions";
+}
+
+function sameCheckState(row, expected) {
+  return row.status === expected.status && row.conclusion === (expected.conclusion ?? null) &&
+    row.external_id === expected.external_id && row.output?.title === expected.output.title &&
+    row.output?.summary === expected.output.summary && (row.output?.text ?? null) === (expected.output.text ?? null);
+}
+
+function pendingCheckPayload(headSha, prNumber, runId, runAttempt) {
+  if (![runId, runAttempt, prNumber].every(positiveInteger)) throw new Error("Missing publishing workflow attempt or PR identity.");
+  return {
+    name: REQUIRED_CONTEXT,
+    head_sha: headSha,
+    status: "in_progress",
+    external_id: `radulator-clinical-gate/v2/pending/${runId}/${runAttempt}/${prNumber}`,
+    output: {
+      title: "Clinical release evaluation in progress",
+      summary: "A fresh exact-state risk and judge evaluation is running.",
+    },
+  };
+}
+
+export async function createPendingCheck(token, owner, repo, headSha, prNumber, runId, runAttempt, request = githubRequest) {
+  const pending = pendingCheckPayload(headSha, prNumber, runId, runAttempt);
+  const row = await request(token, `/repos/${owner}/${repo}/check-runs`, {
+    method: "POST", body: JSON.stringify(pending),
   });
+  if (!checkIdentity(row, owner, repo, headSha, row?.id) || !sameCheckState(row, pending)) {
+    throw new Error("Pending gate check creation returned an unexpected receipt.");
+  }
+  return row;
 }
 
 export function checkCompletionPayload(result) {
@@ -850,7 +931,68 @@ export function pendingAuthorizationStatusPayload(targetUrl, prNumber, runId) {
   };
 }
 
-export async function publishAuthorizationStatus(token, owner, repo, headSha, payload, api = null) {
+class UnconfirmedStatusPublication extends Error {}
+class ConflictingCheckReceipt extends Error {}
+
+// Only the GET belongs in this loop. An absent record can be replication
+// lag. A conflicting identity, permission denial or rate limit must stop.
+async function readPublished(read, message, wait = sleep, { afterWrite = true } = {}) {
+  for (const delay of [0, 500, 1500, 3000]) {
+    if (delay) await wait(delay);
+    try {
+      const record = await read();
+      if (record) return record;
+    } catch (error) {
+      const temporary = (afterWrite && error.status === 404) || [408, 500, 502, 503, 504].includes(error.status) ||
+        (!error.status && ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]
+          .includes(error.cause?.code));
+      if (!temporary) throw error;
+    }
+  }
+  throw new Error(message);
+}
+
+export function publicationTime(value) {
+  if (!timestamp(value)) return NaN;
+  const ms = Date.parse(value);
+  const canonical = new Date(ms).toISOString();
+  return value === canonical || value === canonical.replace(".000Z", "Z") ? ms : NaN;
+}
+
+function statusIdentity(row) {
+  return JSON.stringify([row.id, row.url, row.context, row.created_at, row.state, row.description,
+    row.target_url, row.creator?.id, row.creator?.login]);
+}
+
+// GitHub lists statuses newest first. IDs identify records, not their
+// order. Equal-second timestamps must retain the server's order.
+// https://docs.github.com/en/rest/commits/statuses#list-commit-statuses-for-a-reference
+// A valid list can have no authorization yet. A contradictory list is
+// never evidence of propagation lag, even when the new ID is missing.
+function authorizationHistory(statuses, expectedUrl, observed = new Map()) {
+  const seen = new Set();
+  const records = [];
+  let previous = Infinity;
+  for (const row of statuses) {
+    if (!positiveInteger(row?.id) || seen.has(row.id) || typeof row.context !== "string") return null;
+    seen.add(row.id);
+    const identity = statusIdentity(row);
+    if (observed.has(row.id) && observed.get(row.id) !== identity) return null;
+    observed.set(row.id, identity);
+    if (row.context.toLowerCase() !== ENFORCEMENT_CONTEXT.toLowerCase()) continue;
+    const time = publicationTime(row.created_at);
+    if (!Number.isFinite(time) || time > previous || (expectedUrl && row.url !== expectedUrl)) return null;
+    records.push(row);
+    previous = time;
+  }
+  return records;
+}
+
+export function latestAuthorizationStatus(statuses) {
+  return authorizationHistory(statuses)?.[0] ?? null;
+}
+
+export async function publishAuthorizationStatus(token, owner, repo, headSha, payload, api = null, previous = null) {
   if (!owner || !repo || !sha(headSha)) throw new Error("Authorization status repository/head identity is malformed.");
   if (
     !payload ||
@@ -866,23 +1008,62 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
     request: githubRequest,
     list: (authToken, path) => paged(authToken, path),
   };
-  const created = await client.request(token, `/repos/${owner}/${repo}/statuses/${headSha}`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-  if (!positiveInteger(created?.id)) throw new Error("Authorization status creation returned a malformed identity.");
-  const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
-  const readback = statuses.find((status) => status.id === created.id);
-  if (
-    !readback ||
-    readback.state !== payload.state ||
-    readback.context !== payload.context ||
-    readback.description !== payload.description ||
-    readback.target_url !== payload.target_url ||
-    readback.creator?.id !== PUBLISHER_USER_ID ||
-    readback.creator?.login !== "github-actions[bot]"
-  ) throw new Error(`Published authorization status ${created.id} failed exact readback verification.`);
-  return readback;
+  const path = `/repos/${owner}/${repo}/statuses/${headSha}`;
+  const matchesPublication = row => row?.url === `https://api.github.com${path}` &&
+    row.state === payload.state && row.context === payload.context && row.description === payload.description &&
+    row.target_url === payload.target_url && row.creator?.id === PUBLISHER_USER_ID &&
+    row.creator?.login === "github-actions[bot]";
+  const observed = new Map();
+  const list = () => client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
+  try {
+    // A concurrent evaluator may have taken over since our last receipt.
+    // Recheck before terminal or cleanup writes. GitHub provides no atomic
+    // compare-and-set here, so readback and the independent check still apply.
+    if (previous) {
+      const ownershipError = "Cannot verify ownership of the latest authorization status.";
+      await readPublished(async () => {
+        const current = authorizationHistory(await list(), `https://api.github.com${path}`, observed)?.[0];
+        if (!current || statusIdentity(current) !== statusIdentity(previous)) throw new Error(ownershipError);
+        return current;
+      }, ownershipError, client.wait, { afterWrite: false });
+    }
+    const created = await client.request(token, path, { method: "POST", body: JSON.stringify(payload) });
+    if (!positiveInteger(created?.id) || !matchesPublication(created) || !Number.isFinite(publicationTime(created.created_at))) {
+      throw new Error("Authorization status creation returned an invalid receipt.");
+    }
+    const createdAt = Date.parse(created.created_at);
+    const tied = new Set();
+    const message = `Published authorization status ${created.id} failed exact readback verification.`;
+    const superseded = message + " A competing status superseded the publication.";
+    return await readPublished(async () => {
+      const statuses = await list();
+      const history = authorizationHistory(statuses, created.url, observed);
+      if (!history) throw new Error(message + " Ambiguous publication history.");
+      const [latest] = history;
+      const row = statuses.find(item => item.id === created.id);
+      if (!row) {
+        // A newer status already supersedes our receipt even if this view omits our ID.
+        // When timestamps tie, wait for both records so GitHub can resolve their order.
+        if (latest && Date.parse(latest.created_at) > createdAt) throw new Error(superseded);
+        for (const item of history) {
+          if (Date.parse(item.created_at) === createdAt) tied.add(item.id);
+        }
+        return null;
+      }
+      if (!matchesPublication(row) || Date.parse(row.created_at) !== createdAt) throw new Error(message);
+      if (latest !== row) throw new Error(superseded);
+      // A different replica may show only our status. That does not resolve
+      // the order of same-second decisions seen on an earlier read.
+      for (const id of tied) {
+        if (!history.some(item => item.id === id && Date.parse(item.created_at) === createdAt)) return null;
+      }
+      return row;
+    }, message, client.wait);
+  } catch (error) {
+    // Once POST is attempted, a failed receipt or readback cannot establish
+    // that we still own the latest authorization in the shared status context.
+    throw new UnconfirmedStatusPublication(error.message, { cause: error });
+  }
 }
 
 export async function runGateForPullRequest({
@@ -905,13 +1086,22 @@ export async function runGateForPullRequest({
     headSha: initial.headSha,
     baseSha: initial.baseSha,
     check: null,
+    status: null,
+    passAttempted: false,
+    pass: null,
+    blockingAttempted: false,
+    blockingVerified: false,
   };
 
   async function beginPublication(headSha, baseSha) {
     active.headSha = headSha;
     active.baseSha = baseSha;
     active.check = null;
-    await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
+    active.passAttempted = false;
+    active.pass = null;
+    active.blockingAttempted = false;
+    active.blockingVerified = false;
+    active.status = await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
     active.check = await api.createCheck(headSha);
     if (!active.check || active.check.head_sha !== headSha || !positiveInteger(active.check.id)) {
       throw new Error("Pending gate check creation returned the wrong head or identity.");
@@ -922,8 +1112,14 @@ export async function runGateForPullRequest({
     if (!active.check || result.headSha !== active.headSha || result.baseSha !== active.baseSha) {
       throw new Error("Terminal gate publication does not match the active head/base.");
     }
-    const verifiedCheck = await api.completeAndVerify(active.check, result);
-    await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
+    // Once a non-passing PATCH has been attempted, do not overwrite it
+    // on ambiguous delivery. Error cleanup can still block the status.
+    active.blockingAttempted = result.conclusion !== "success";
+    if (!active.blockingAttempted) active.passAttempted = true;
+    const verifiedCheck = await api.completeAndVerify(active.check, result, active.pass);
+    if (active.blockingAttempted) active.blockingVerified = true;
+    else active.pass = verifiedCheck;
+    active.status = await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck), active.status);
     return verifiedCheck;
   }
 
@@ -983,34 +1179,56 @@ export async function runGateForPullRequest({
     );
     let publicationError = null;
     if (!dryRun && active.check) {
-      try {
-        await completePublication(result);
-      } catch (publishError) {
-        publicationError = publishError;
+      // A prior PASS must be revoked even if one API is unavailable.
+      // An unconfirmed status publication must not write into the shared context again.
+      const skipStatus = error instanceof UnconfirmedStatusPublication;
+      // A contrary check receipt invalidates ownership of that check ID.
+      const skipCheck = active.blockingAttempted || error instanceof ConflictingCheckReceipt;
+      const [check, status] = await Promise.allSettled([
+        skipCheck ? null : api.completeAndVerify(active.check, result, active.pass),
+        skipStatus ? null :
+          api.publishStatus(active.headSha, authorizationStatusPayload(result, active.check), active.status),
+      ]);
+      publicationError = check.reason ?? status.reason ?? null;
+      // If neither channel confirmed revocation, do not blindly PATCH the
+      // same record again. Complete a distinct blocking check on this head.
+      const checkBlocked = active.blockingVerified || (!skipCheck && check.status === "fulfilled");
+      const statusBlocked = !skipStatus && status.status === "fulfilled";
+      if (active.passAttempted && !checkBlocked && !statusBlocked) {
+        try {
+          const replacement = await api.createCheck(active.headSha);
+          if (replacement?.head_sha !== active.headSha || !positiveInteger(replacement.id) ||
+              replacement.id === active.check.id) throw new Error("Invalid replacement check identity.");
+          await api.completeAndVerify(replacement, result);
+        } catch (replacementError) {
+          publicationError = new AggregateError([publicationError, replacementError], "Could not confirm PASS revocation.");
+        }
       }
     }
     return { result, error, publicationError };
   }
 }
 
-async function completeCheck(token, owner, repo, checkId, result) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`, {
-    method: "PATCH",
-    body: JSON.stringify(checkCompletionPayload(result)),
-  });
-}
+export async function completeAndVerifyCheck(token, owner, repo, pending, result, { request = githubRequest, wait, priorPass } = {}) {
+  const path = `/repos/${owner}/${repo}/check-runs/${pending.id}`;
+  const payload = checkCompletionPayload(result);
+  const message = `Published check ${pending.id} failed exact readback verification.`;
+  const belongs = row => checkIdentity(row, owner, repo, result.headSha, pending.id);
+  if (!belongs(pending) || pending.status !== "in_progress" || pending.conclusion !== null) throw new ConflictingCheckReceipt(message);
 
-async function verifyCheck(token, owner, repo, checkId, result) {
-  const check = await githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`);
-  if (
-    check.name !== REQUIRED_CONTEXT ||
-    check.head_sha !== result.headSha ||
-    check.app?.id !== PUBLISHER_APP_ID ||
-    check.status !== "completed" ||
-    check.conclusion !== result.conclusion ||
-    check.external_id !== `radulator-clinical-gate/v1/${result.fingerprint}`
-  ) throw new Error(`Published check ${checkId} failed exact readback verification.`);
-  return check;
+  function observe(row) {
+    if (!belongs(row)) throw new ConflictingCheckReceipt(message);
+    if (sameCheckState(row, payload)) return row;
+    // The POST and any verified PASS are the only earlier states this
+    // invocation can attest to. A different writer is never propagation lag.
+    if (sameCheckState(row, pending)) return null;
+    if (priorPass && result.conclusion === "failure" && belongs(priorPass) &&
+        priorPass.status === "completed" && priorPass.conclusion === "success" &&
+        sameCheckState(row, priorPass)) return null;
+    throw new ConflictingCheckReceipt(message);
+  }
+  observe(await request(token, path, { method: "PATCH", body: JSON.stringify(payload) }));
+  return readPublished(async () => observe(await request(token, path)), message, wait);
 }
 
 export async function findPullNumbers(token, owner, repo, env = process.env) {
@@ -1039,8 +1257,12 @@ async function run() {
   const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
   const [owner, repo] = repository.split("/");
   const prNumbers = await findPullNumbers(token, owner, repo, process.env);
-  const runId = process.env.GITHUB_RUN_ID || "manual";
-  const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
+  const runId = Number(process.env.GITHUB_RUN_ID);
+  const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+  if (!dryRun && (!positiveInteger(runId) || !positiveInteger(runAttempt))) {
+    throw new Error("Publishing requires the exact GitHub workflow run and attempt.");
+  }
+  const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}/attempts/${runAttempt}`;
 
   for (const prNumber of prNumbers) {
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
@@ -1052,12 +1274,11 @@ async function run() {
       dryRun,
       api: {
         loadState: () => loadGateState(token, owner, repo, prNumber, config),
-        publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
-        createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
-        completeAndVerify: async (check, result) => {
-          await completeCheck(token, owner, repo, check.id, result);
-          return verifyCheck(token, owner, repo, check.id, result);
-        },
+        publishStatus: (headSha, payload, previous) =>
+          publishAuthorizationStatus(token, owner, repo, headSha, payload, null, previous),
+        createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber, runId, runAttempt),
+        completeAndVerify: (check, result, priorPass) =>
+          completeAndVerifyCheck(token, owner, repo, check, result, { priorPass }),
       },
     });
     const { result } = outcome;

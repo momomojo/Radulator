@@ -324,6 +324,8 @@ function expectWaiting(reasonCode, options = {}) {
   const created = {
     id: 7001,
     ...payload,
+    url: `https://api.github.com/repos/${REPOSITORY}/statuses/${HEAD}`,
+    created_at: "2026-08-23T20:10:01Z",
     creator: { id: 41898282, login: "github-actions[bot]" },
   };
   const calls = [];
@@ -350,6 +352,16 @@ function expectWaiting(reasonCode, options = {}) {
   assert.equal(calls[0].options.method, "POST");
   assert.deepEqual(JSON.parse(calls[0].options.body), payload);
   assert.equal(calls[1].path, `/repos/momomojo/Radulator/commits/${HEAD}/statuses`);
+  for (const change of [
+    { id: undefined }, { url: created.url.replace(HEAD, BASE) }, { created_at: "invalid" },
+    { state: "failure" }, { description: "OTHER" }, { context: "Other" },
+    { target_url: "https://github.com/other/repo/runs/5001" }, { creator: { ...created.creator, id: 1 } },
+  ]) {
+    await assert.rejects(independentGate.publishAuthorizationStatus("test", "momomojo", "Radulator", HEAD, payload, {
+      request: async () => ({ ...created, ...change }),
+      list: async () => assert.fail("a malformed POST receipt must stop before readback"),
+    }), /invalid receipt/);
+  }
 }
 
 {
@@ -362,6 +374,8 @@ function expectWaiting(reasonCode, options = {}) {
   const created = {
     id: 7002,
     ...payload,
+    url: `https://api.github.com/repos/${REPOSITORY}/statuses/${HEAD}`,
+    created_at: "2026-08-23T20:10:01Z",
     creator: { id: 1, login: "untrusted-bot" },
   };
   await assert.rejects(
@@ -372,13 +386,462 @@ function expectWaiting(reasonCode, options = {}) {
       HEAD,
       payload,
       {
-        async request() { return created; },
+        async request() { return { ...created, creator: { id: 41898282, login: "github-actions[bot]" } }; },
         async list() { return [created]; },
       },
     ),
     /failed exact readback verification/,
     "a status whose readback source is not GitHub Actions must fail closed",
   );
+}
+
+// GitHub may return an older view after a successful write. Observe each
+// method and delay so a second write or a retry past a denial fails the test.
+{
+  const pass = evaluateGate(gateFixture());
+  const denied = evaluateGate(gateFixture({ pr: { labels: ["hold"] } }));
+  const check = {
+    ...checkCompletionPayload(pass), id: 5001, head_sha: HEAD,
+    url: `https://api.github.com/repos/${REPOSITORY}/check-runs/5001`,
+    html_url: `https://github.com/${REPOSITORY}/runs/5001`, app: { id: CI_APP_ID, slug: "github-actions" },
+  };
+  const pending = {
+    ...check, status: "in_progress", conclusion: null, external_id: "radulator-clinical-gate/v2/pending/45/2/99",
+    output: { title: "Clinical release evaluation in progress",
+      summary: "A fresh exact-state risk and judge evaluation is running.", text: null },
+  };
+  const newCheck = id => ({ ...pending, id, html_url: `https://github.com/${REPOSITORY}/runs/${id}`,
+    url: `https://api.github.com/repos/${REPOSITORY}/check-runs/${id}` });
+  const create = row => independentGate.createPendingCheck("test", "momomojo", "Radulator", HEAD, 99, 45, 2,
+    async (_auth, path, options) => {
+      assert.equal(path, `/repos/${REPOSITORY}/check-runs`);
+      assert.equal(options.method, "POST");
+      const sent = JSON.parse(options.body);
+      assert.equal(sent.external_id, pending.external_id);
+      assert.equal(sent.head_sha, HEAD);
+      return row;
+    });
+  assert.deepEqual(await create(pending), pending);
+  for (const attempt of [undefined, 0, "1", -1, 1.5]) {
+    await assert.rejects(independentGate.createPendingCheck("test", "momomojo", "Radulator", HEAD, 99, 45,
+      attempt, async () => assert.fail("invalid attempt must not create a check")), /publishing workflow attempt/i);
+  }
+  const pendingConflicts = [
+    { external_id: "radulator-clinical-gate/v1/pending/45/99" },
+    { external_id: "radulator-clinical-gate/v2/pending/45/1/99" },
+    { external_id: "radulator-clinical-gate/v2/pending/46/2/99" }, { external_id: undefined },
+    { conclusion: undefined }, { conclusion: "failure" }, { status: "queued" }, { output: check.output },
+    { output: { ...pending.output, title: "Foreign" } }, { output: { ...pending.output, summary: "Other evaluation" } },
+    { output: { ...pending.output, text: "{}" } }, { url: pending.url.replace("5001", "5010") },
+  ];
+  for (const change of [...pendingConflicts, { head_sha: BASE }, { id: 0 }, { app: { id: 9 } }]) {
+    await assert.rejects(create({ ...pending, ...change }), /unexpected receipt/);
+  }
+  const payload = independentGate.authorizationStatusPayload(pass, check);
+  const status = {
+    ...payload, id: 7001, url: `https://api.github.com/repos/${REPOSITORY}/statuses/${HEAD}`,
+    created_at: "2026-08-23T20:10:01Z", creator: { id: 41898282, login: "github-actions[bot]" },
+  };
+  async function verify(kind, snapshots, expected, decision = pass) {
+    const methods = [];
+    const delays = [];
+    const read = () => {
+      methods.push("GET");
+      const snapshot = snapshots[methods.length - 2];
+      if (snapshot instanceof Error) throw snapshot;
+      return snapshot;
+    };
+    const api = {
+      async request(_auth, path, options) {
+        if (!options?.method || options.method === "GET") return read();
+        methods.push(options.method);
+        if (kind === "status") return status;
+        assert.equal(path, `/repos/${REPOSITORY}/check-runs/5001`);
+        assert.deepEqual(JSON.parse(options.body), checkCompletionPayload(decision));
+        return { ...check, ...checkCompletionPayload(decision) };
+      },
+      list: read,
+      wait: async delay => delays.push(delay),
+    };
+    const outcome = kind === "status"
+      ? independentGate.publishAuthorizationStatus("test", "momomojo", "Radulator", HEAD, payload, api)
+      : independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", pending, decision, api);
+    if (expected instanceof RegExp) await assert.rejects(outcome, expected);
+    else assert.deepEqual(await outcome, expected);
+    assert.deepEqual(methods, [kind === "status" ? "POST" : "PATCH", ...snapshots.map(() => "GET")]);
+    assert.equal(delays.length, snapshots.length - 1);
+    assert.ok(delays.every((delay, index) => delay > (delays[index - 1] ?? 0)));
+  }
+  const transient = status => Object.assign(new Error("transient"), { status });
+  const transport = Object.assign(new Error("network"), { cause: { code: "ECONNRESET" } });
+  const invalid = /failed exact readback/;
+  await verify("check", [pending, check], check);
+  for (const change of pendingConflicts) await verify("check", [{ ...pending, ...change }], invalid);
+  for (const change of pendingConflicts) {
+    let calls = 0;
+    await assert.rejects(independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", pending, pass, {
+      request: async () => ++calls === 1 ? { ...pending, ...change } : check,
+    }), invalid);
+    assert.equal(calls, 1, "A contradictory PATCH receipt cannot be repaired by a later GET");
+  }
+  await verify("status", [[], [status]], status);
+  for (const [kind, stale, ready, expected] of [["check", pending, check, check], ["status", [], [status], status]]) {
+    await verify(kind, [transient(404), transient(503), transport, ready], expected);
+    await verify(kind, Array(4).fill(stale), invalid);
+    for (const code of [403, 429]) await verify(kind, [transient(code)], /transient/);
+  }
+  for (const change of [
+    { id: 5002 }, { head_sha: BASE }, { html_url: "https://github.com/other/repo/runs/5001" },
+    { app: { ...check.app, slug: "other" } }, { app: { ...check.app, id: 9 } },
+    { external_id: "other" }, { output: { ...check.output, text: "{}" } }, checkCompletionPayload(denied),
+  ]) await verify("check", [{ ...check, ...change }], invalid);
+  await verify("check", [check], invalid, denied);
+  for (const change of [
+    { state: "failure" }, { creator: { ...status.creator, id: 1 } }, { url: status.url.replace(HEAD, BASE) },
+    { description: "OTHER" }, { target_url: "https://github.com/other/repo/runs/5001" },
+    { created_at: "2026-08-23T20:10:02Z" },
+  ]) await verify("status", [[{ ...status, ...change }]], invalid);
+  // Only this invocation's own pending check may precede its completion.
+  // A later matching result must never hide contradictory evidence.
+  for (const mode of ["lag", "conflict", "conflict-and-status-outage"]) {
+    const conflict = mode !== "lag";
+    const state = gateFixture();
+    const writes = [];
+    const delays = [];
+    const patches = [];
+    let id = 5001;
+    let observations = 0;
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 45, runUrl: "https://github.com/test/run/45",
+      evaluateGateImpl: () => pass,
+      api: {
+        loadState: async () => state,
+        createCheck: async () => newCheck(id++),
+        async publishStatus(_head, next) {
+          writes.push(next.state);
+          if (mode === "conflict-and-status-outage" && next.state === "failure") throw new Error("status unavailable");
+        },
+        async completeAndVerify(started, result) {
+          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started, result, {
+            wait: async delay => delays.push(delay),
+            async request(_auth, _path, options) {
+              if (options?.method === "PATCH") patches.push([started.id, result.conclusion]);
+              const completed = { ...started, ...checkCompletionPayload(result) };
+              if (!options && result.conclusion === "success" && ++observations === 1) {
+                return conflict ? { ...pending, external_id: "radulator-clinical-gate/v2/pending/46/2/99" } : pending;
+              }
+              return completed;
+            },
+          });
+        },
+      },
+    });
+    assert.equal(outcome.result.eligible, !conflict);
+    assert.equal(observations, conflict ? 1 : 2);
+    assert.deepEqual(delays, conflict ? [] : [500]);
+    assert.deepEqual(writes, ["pending", conflict ? "failure" : "success"]);
+    const expected = [[5001, "success"]];
+    if (mode === "conflict-and-status-outage") expected.push([5002, "failure"]);
+    assert.deepEqual(patches, expected, "cleanup must never modify a disputed check");
+  }
+  // The surrounding lifecycle may revoke a PASS but must never repeat a
+  // blocking PATCH, or overwrite a competing evaluator's newer status.
+  for (const [decision, superseded] of [[denied, false], [pass, false], [pass, true]]) {
+    const writes = [];
+    const checks = [];
+    const state = gateFixture();
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 45, runUrl: "https://github.com/test/run/45",
+      evaluateGateImpl: () => decision,
+      api: {
+        loadState: async () => state,
+        createCheck: async () => pending,
+        async publishStatus(_head, next) {
+          writes.push(next.state);
+          if (next.state === "success") {
+            return independentGate.publishAuthorizationStatus("test", "momomojo", "Radulator", HEAD, next, {
+              request: async () => status, list: async () => [{ ...status, id: 6999, state: "failure" }, status],
+            });
+          }
+        },
+        async completeAndVerify(started, result) {
+          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started, result, {
+            wait: async () => {},
+            async request(_auth, _path, options) {
+              if (options?.method === "PATCH") checks.push(result.conclusion);
+              if (!superseded && checks.length === 1) return pending;
+              return { ...check, ...checkCompletionPayload(result) };
+            },
+          });
+        },
+      },
+    });
+    assert.ok(outcome.error && !outcome.result.eligible);
+    assert.deepEqual(checks, decision === pass ? ["success", "failure"] : ["failure"]);
+    assert.deepEqual(writes, superseded ? ["pending", "success"] : ["pending", "failure"]);
+  }
+  // A verified PASS becomes stale after publication. A status outage
+  // must not suppress its revocation, or cause a blind second PATCH.
+  for (const mode of ["stale", "lost", "contradiction", "exhausted"]) {
+    const state = gateFixture();
+    const calls = [];
+    let id = check.id;
+    let reads = 0;
+    let statusFailures = 0;
+    let observations = 0;
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 46, runUrl: "https://github.com/test/run/46",
+      fingerprintImpl: s => s.snapshot,
+      evaluateGateImpl: () => pass,
+      api: {
+        loadState: async () => ({ ...state, snapshot: ++reads === 3 ? "changed" : "stable" }),
+        createCheck: async () => newCheck(id++),
+        async publishStatus(_head, next) {
+          if (next.state === "failure") {
+            statusFailures++;
+            throw new Error("status unavailable");
+          }
+        },
+        async completeAndVerify(started, result, priorPass) {
+          const row = { ...started, ...checkCompletionPayload(result),
+            html_url: `https://github.com/${REPOSITORY}/runs/${started.id}` };
+          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started, result, {
+            priorPass, wait: async () => {},
+            async request(_auth, _path, options) {
+              if (options?.method === "PATCH") {
+                calls.push([started.id, result.conclusion]);
+                if (priorPass && mode === "lost") throw new Error("revocation lost");
+              } else if (priorPass) {
+                observations++;
+                if (mode === "contradiction") return { ...priorPass, external_id: "other" };
+                if (mode === "exhausted" || observations === 1) return priorPass;
+              }
+              return row;
+            },
+          });
+        },
+      },
+    });
+    assert.ok(outcome.error && outcome.publicationError && !outcome.result.eligible);
+    assert.ok(statusFailures > 0);
+    assert.equal(observations, { stale: 2, lost: 0, contradiction: 1, exhausted: 4 }[mode]);
+    const expected = [[5001, "success"], [5001, "failure"]];
+    if (mode !== "stale") expected.push([5002, "failure"]);
+    assert.deepEqual(calls, expected);
+  }
+  // An attempted PASS might be live without any successful read. A skipped
+  // status write is never proof of revocation, even after supersession.
+  for (const mode of ["unreadable", "superseded", "ambiguous", "unavailable"]) {
+    const state = gateFixture();
+    const writes = [];
+    const ids = [];
+    let id = 5001;
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 47, runUrl: "https://github.com/test/run/47",
+      evaluateGateImpl: () => pass,
+      api: {
+        loadState: async () => state,
+        createCheck: async () => newCheck(id++),
+        async publishStatus(_head, next) {
+          writes.push(next.state);
+          if (next.state === "failure") throw new Error("status failure");
+          if (next.state === "success") return independentGate.publishAuthorizationStatus(
+            "test", "momomojo", "Radulator", HEAD, next, {
+              request: async () => status,
+              list: async () => mode === "ambiguous" ? [status, status] : [{ ...status, id: 6999, state: "failure" }, status],
+            });
+        },
+        async completeAndVerify(started, result) {
+          return independentGate.completeAndVerifyCheck("test", "momomojo", "Radulator", started, result, {
+            wait: async () => {},
+            async request(_auth, _path, options) {
+              if (options?.method === "PATCH") ids.push([started.id, result.conclusion]);
+              if (mode === "unavailable" || (started.id === 5001 && result.conclusion === "failure")) throw new Error("lost write");
+              if (!options && mode === "unreadable" && result.conclusion === "success") return pending;
+              return { ...started, ...checkCompletionPayload(result),
+                html_url: `https://github.com/${REPOSITORY}/runs/${started.id}` };
+            },
+          });
+        },
+      },
+    });
+    assert.ok(outcome.error && !outcome.result.eligible);
+    assert.deepEqual(ids, [[5001, "success"], [5001, "failure"], [5002, "failure"]]);
+    assert.deepEqual(writes, ["pending", ["unreadable", "unavailable"].includes(mode) ? "failure" : "success"]);
+    if (mode === "unavailable") assert.match(outcome.publicationError.message, /Could not confirm PASS revocation/);
+    else assert.match(outcome.publicationError.message, /lost write/);
+  }
+  await verify("status", [[status, status]], invalid);
+  await verify("status", [[status, { ...status, id: 6999, created_at: "2026-08-23T20:11:01Z" }]], invalid);
+  for (const context of [status.context, status.context.toUpperCase()]) {
+    const other = { ...status, id: 6999, context, state: "failure" };
+    await verify("status", [[other, status]], /superseded/);
+    await verify("status", [[status, { ...other, id: 7002 }]], status);
+  }
+  const newer = { ...status, id: 6999, created_at: "2026-08-23T20:10:02Z", description: "newer authorized decision" };
+  const sameSecond = { ...newer, created_at: status.created_at };
+  const older = { ...newer, created_at: "2026-08-23T20:10:00Z" };
+  await verify("status", [[older], [status, older]], status);
+  await verify("status", [[sameSecond], [status, sameSecond]], status);
+  await verify("status", [[sameSecond], [status], [status, sameSecond]], status);
+  await verify("status", [[sameSecond], [status], [status], [status]], invalid);
+  await verify("status", [[sameSecond], [status], [sameSecond, status]], /superseded/);
+  await verify("status", [[older], [status, older, { ...older, context: "unrelated" }]], invalid);
+  await verify("status", [[{ ...older, context: "unrelated" }], [status]], status);
+
+  // A delayed GET can show a newer decision while omitting the ID we posted.
+  // Protect the shared authorization context when ordering is still unknown, too.
+  await verify("status", [[older], [status, { ...older, state: "failure" }]], invalid);
+  await verify("status", [[{ ...older, created_at: "1" }]], invalid);
+  await verify("status", [[{ ...older, created_at: "2026-02-30T20:10:00Z" }]], invalid);
+  // The first contradictory response must stop publication even when
+  // a later clean read would include the posted ID and appear to pass.
+  const earlier = { ...older, id: 6998, created_at: "2026-08-23T20:09:59Z" };
+  for (const [visible, expectedReads, reason] of [
+    [[newer], 1, /superseded/], [[sameSecond], 4, invalid], [[], 4, invalid],
+    [[older, older], 1, /Ambiguous publication history/],
+    [[older, { ...older, context: "other" }], 1, /Ambiguous publication history/],
+    [[{ ...older, context: "other" }, older], 1, /Ambiguous publication history/],
+    [[{ ...older, url: older.url.replace(HEAD, BASE) }], 1, /Ambiguous publication history/],
+    [[earlier, older], 1, /Ambiguous publication history/],
+    [[{ ...older, created_at: "invalid" }], 1, /Ambiguous publication history/],
+    [[{ ...older, id: 0 }], 1, /Ambiguous publication history/],
+    [[older, { ...older, context: older.context.toUpperCase() }], 1, /Ambiguous publication history/],
+  ]) {
+    const state = gateFixture();
+    const writes = [];
+    const checkDecisions = [];
+    let reads = 0;
+    let waits = 0;
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 48, runUrl: "https://github.com/test/run/48",
+      evaluateGateImpl: () => pass,
+      api: {
+        loadState: async () => state,
+        createCheck: async () => pending,
+        async completeAndVerify(_started, result) {
+          checkDecisions.push(result.conclusion);
+          return check;
+        },
+        async publishStatus(head, next) {
+          writes.push(next.state);
+          if (next.state === "success") return independentGate.publishAuthorizationStatus(
+            "test", "momomojo", "Radulator", head, next, {
+              request: async () => status,
+              list: async () => ++reads > expectedReads ? [status] : visible,
+              wait: async () => { waits++; },
+            });
+        },
+      },
+    });
+    assert.equal(outcome.result.eligible, false);
+    assert.match(outcome.error.message, reason);
+    assert.equal(reads, expectedReads);
+    assert.equal(waits, expectedReads - 1);
+    assert.deepEqual(writes, ["pending", "success"], "cleanup must leave the shared status untouched");
+    assert.deepEqual(checkDecisions, ["success", "failure"], "cleanup must revoke its own check");
+  }
+  // The pre-write GET must prove current ownership after any transient
+  // error. A conflicting observation cannot be ignored in favor of a later one.
+  for (const [faults, recovers] of [
+    [[transient(503)], true], [[transport, transient(408), transient(502)], true],
+    [Array(4).fill(transient(503)), false],
+    [[transient(401)], false], [[transient(403)], false], [[transient(404)], false], [[transient(429)], false],
+    [[transient(503), [newer]], false], [[[older, older]], false], [[[]], false],
+  ]) {
+    const state = gateFixture();
+    const events = [];
+    const checks = [];
+    const visible = [];
+    const remaining = [...faults];
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 50, runUrl: "https://github.com/test/run/50",
+      evaluateGateImpl: () => pass,
+      api: {
+        loadState: async () => state,
+        createCheck: async () => pending,
+        async completeAndVerify(_started, result) {
+          checks.push(result.conclusion);
+          return { ...check, ...checkCompletionPayload(result) };
+        },
+        async publishStatus(head, next, previous) {
+          return independentGate.publishAuthorizationStatus(null, "momomojo", "Radulator", head, next, {
+            async request(_auth, _path, options) {
+              assert.equal(options.method, "POST");
+              events.push("POST " + next.state);
+              const row = { ...status, ...next, id: 7200 + visible.length };
+              visible.unshift(row);
+              return row;
+            },
+            async list() {
+              if (next.state === "success" && visible.length === 1) {
+                events.push("ownership");
+                const fault = remaining.shift();
+                if (fault instanceof Error) throw fault;
+                if (fault) return fault;
+              } else events.push("readback");
+              return visible.slice();
+            },
+            wait: async () => {},
+          }, previous);
+        },
+      },
+    });
+    assert.equal(outcome.result.eligible, recovers);
+    assert.deepEqual(checks, recovers ? ["success"] : ["success", "failure"]);
+    assert.deepEqual(events, ["POST pending", "readback", ...faults.map(() => "ownership"),
+      ...(recovers ? ["ownership", "POST success", "readback"] : [])]);
+  }
+  // Once our PASS was visible a later evaluator can publish on the same
+  // commit before the final state read fails. Do not overwrite its decision.
+  for (const mode of ["competing", "available", "temporary", "unavailable"]) {
+    const competing = mode === "competing";
+    const outages = { competing: 0, available: 0, temporary: 1, unavailable: 4 }[mode];
+    let ownershipReads = 0;
+    const delays = [];
+    const state = gateFixture();
+    const writes = [];
+    const checks = [];
+    const visible = [];
+    let states = 0;
+    const outcome = await independentGate.runGateForPullRequest({
+      prNumber: state.pr.number, initial: state.pr, runId: 49, runUrl: "https://github.com/test/run/49",
+      evaluateGateImpl: () => pass,
+      api: {
+        async loadState() {
+          if (++states < 3) return state;
+          if (competing) visible.unshift(newer);
+          throw transient(503);
+        },
+        createCheck: async () => pending,
+        async completeAndVerify(_started, result) {
+          checks.push(result.conclusion);
+          return { ...check, ...checkCompletionPayload(result) };
+        },
+        async publishStatus(head, next, previous) {
+          return independentGate.publishAuthorizationStatus(null, "momomojo", "Radulator", head, next, {
+            async request() {
+              const row = { ...status, ...next, id: 7100 + writes.length };
+              writes.push(next.state);
+              visible.unshift(row);
+              return row;
+            },
+            async list() {
+              if (next.state === "failure" && writes.length === 2 && ++ownershipReads <= outages) throw transient(503);
+              return visible.slice();
+            },
+            wait: async delay => delays.push(delay),
+          }, previous);
+        },
+      },
+    });
+    assert.equal(outcome.result.eligible, false);
+    assert.deepEqual(checks, ["success", "failure"]);
+    assert.equal(ownershipReads, Math.min(outages + 1, 4));
+    assert.deepEqual(delays, [500, 1500, 3000].slice(0, outages));
+    assert.deepEqual(writes, competing || mode === "unavailable" ? ["pending", "success"] : ["pending", "success", "failure"]);
+    if (competing) assert.equal(visible[0], newer);
+  }
 }
 
 {
@@ -490,9 +953,10 @@ function expectWaiting(reasonCode, options = {}) {
   assert.equal(outcome.publicationError, null);
   assert.equal(outcome.result.reasonCode, "EVALUATION_ERROR");
   assert.equal(outcome.result.headSha, nextHead, "catch publication must stay bound to the current head");
-  assert.ok(
-    log.some((entry) => entry.operation === "complete-check" && entry.headSha === nextHead && entry.reasonCode === "EVALUATION_ERROR"),
-    "the current-head check must be terminally failed after a transient publication error",
+  assert.deepEqual(
+    log.filter(entry => entry.operation === "complete-check" && entry.headSha === nextHead).map(entry => entry.reasonCode),
+    ["POST_PUBLISH_STATE_CHANGE"],
+    "a failed status read cannot replay or overwrite the blocking check",
   );
   assert.ok(
     log.some((entry) => entry.operation === "status" && entry.headSha === nextHead && entry.description.startsWith("EVALUATION_ERROR ")),
@@ -837,6 +1301,41 @@ expectWaiting("MISSING_JUDGE_ROLE", { reviews: [] });
     `/repos/momomojo/Radulator/commits/${HEAD}/check-runs?filter=all`,
   );
   assert.throws(() => checkRunsPath("momomojo", "Radulator", "not-a-sha"), /malformed/);
+
+  const pass = { id: 9, head_sha: HEAD, check_suite: { id: 3 }, status: "completed", conclusion: "success" };
+  const pending = { id: 8, head_sha: HEAD, check_suite: { id: 3 }, status: "in_progress", conclusion: null };
+  const suite = { id: 3, head_sha: HEAD, latest_check_runs_count: 1 };
+  const readChecks = (rows, suites = [suite]) => independentGate.listHeadChecks("test", "momomojo", "Radulator", HEAD,
+    async (_auth, path) => {
+      if (path.includes("/check-suites?")) return { total_count: suites.length, check_suites: suites };
+      if (path.includes("/check-suites/")) return { total_count: 0, check_runs: [] };
+      assert.equal(path, checkRunsPath("momomojo", "Radulator", HEAD) + "&per_page=100&page=1");
+      return { total_count: 2, check_runs: rows };
+    });
+  assert.deepEqual(await readChecks([pass, pending]), [pass, pending]);
+  await assert.rejects(readChecks([pass]), /total_count/);
+  await assert.rejects(readChecks([pass, pass]), /identity/);
+  await assert.rejects(readChecks([pass, pending], [suite, suite]), /identity/);
+  await assert.rejects(readChecks([pass, pending], [{ ...suite, head_sha: BASE }]), /identity/);
+  await assert.rejects(readChecks([pass, pending], [{ ...suite, id: 7 }]), /identity/);
+  await assert.rejects(readChecks([pass, pending], [{ ...suite, latest_check_runs_count: 3 }]), /missing reported runs/);
+  await assert.rejects(readChecks([pass, { ...pending, head_sha: BASE }]), /identity/);
+
+  const gateHistory = (count) => independentGate.listHeadChecks("test", "momomojo", "Radulator", HEAD,
+    async (_auth, path) => {
+      if (path.includes("/check-suites?")) return { total_count: 1, check_suites: [suite] };
+      const page = Number(new URL(path, "https://api.github.com").searchParams.get("page"));
+      const offset = (page - 1) * 100;
+      const check_runs = Array.from({ length: Math.min(100, count - offset) }, (_, i) => ({
+        ...pass, id: offset + i + 1, name: independentGate.REQUIRED_CONTEXT,
+        app: { id: CI_APP_ID, slug: "github-actions" },
+        url: `https://api.github.com/repos/${REPOSITORY}/check-runs/${offset + i + 1}`,
+        html_url: `https://github.com/${REPOSITORY}/runs/${offset + i + 1}`,
+      }));
+      return { total_count: count, check_runs };
+    });
+  assert.equal((await gateHistory(999)).length, 999);
+  await assert.rejects(gateHistory(1000), /retention limit/);
   assert.equal(
     independentGate.attemptJobsPath("momomojo", "Radulator", 33534334936, 2),
     "/repos/momomojo/Radulator/actions/runs/33534334936/attempts/2/jobs",
@@ -1371,7 +1870,8 @@ function promotionFixture({ labels = ["ready-for-gate", "promotion"], promotionC
     if (routes.has(parsed.pathname)) return new Response(JSON.stringify(routes.get(parsed.pathname)), { status: 200 });
     if (/\/(comments|timeline|files)$/.test(parsed.pathname)) return new Response("[]", { status: 200 });
     if (parsed.pathname.endsWith("/runs")) return new Response(JSON.stringify({ workflow_runs: [] }), { status: 200 });
-    if (parsed.pathname.endsWith("/check-runs")) return new Response(JSON.stringify({ check_runs: [] }), { status: 200 });
+    if (parsed.pathname.endsWith("/check-suites")) return new Response(JSON.stringify({ total_count: 0, check_suites: [] }), { status: 200 });
+    if (parsed.pathname.endsWith("/check-runs")) return new Response(JSON.stringify({ total_count: 0, check_runs: [] }), { status: 200 });
     return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
   };
   try {
