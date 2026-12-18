@@ -20,16 +20,17 @@ const weightBasisLabels = {
 };
 
 function parseFiniteNumber(value) {
-  if (value === null || value === undefined) return NaN;
+  if (typeof value !== "string" && typeof value !== "number") return NaN;
   const text = String(value).trim();
-  if (!text) return NaN;
+  if (!/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(text)) return NaN;
   const number = Number(text);
   return Number.isFinite(number) ? number : NaN;
 }
 
 function formatInput(value, decimals = 1) {
   const number = parseFiniteNumber(value);
-  return Number.isFinite(number) ? number.toFixed(decimals) : String(value);
+  const fixed = number.toFixed(decimals);
+  return Number(fixed) === number ? fixed : String(number);
 }
 
 export function formatOneDecimalHalfUp(value) {
@@ -46,14 +47,14 @@ export function computeCockcroftGault(vals) {
     weight_basis,
     scr_unit,
     serum_creatinine,
-  } = vals;
+  } = vals ?? {};
 
   const age = parseFiniteNumber(age_years);
   const weightInput = parseFiniteNumber(formula_weight);
   const scrInput = parseFiniteNumber(serum_creatinine);
 
   if (!Number.isFinite(age)) {
-    return { Error: "Enter a valid finite age in years." };
+    return { Error: "Enter a valid finite age in years. Use a period for decimals." };
   }
 
   if (age < 18) {
@@ -63,7 +64,7 @@ export function computeCockcroftGault(vals) {
     };
   }
 
-  if (!coefficientOptions[coefficient]) {
+  if (typeof coefficient !== "string" || !Object.hasOwn(coefficientOptions, coefficient)) {
     return {
       Error:
         "Select the historical male x1.00 or historical female x0.85 formula coefficient. This calculator does not infer or map sex coefficients automatically.",
@@ -75,10 +76,10 @@ export function computeCockcroftGault(vals) {
   }
 
   if (!Number.isFinite(weightInput) || weightInput <= 0) {
-    return { Error: "Enter a valid positive formula weight." };
+    return { Error: "Enter a valid positive formula weight. Use a period for decimals." };
   }
 
-  if (!weightBasisLabels[weight_basis]) {
+  if (typeof weight_basis !== "string" || !Object.hasOwn(weightBasisLabels, weight_basis)) {
     return {
       Error:
         "Select the visible formula weight basis: actual, ideal, adjusted, or other clinician-selected.",
@@ -93,7 +94,7 @@ export function computeCockcroftGault(vals) {
   }
 
   if (!Number.isFinite(scrInput) || scrInput <= 0) {
-    return { Error: "Enter a valid positive serum creatinine value." };
+    return { Error: "Enter a valid positive serum creatinine value. Use a period for decimals." };
   }
 
   const formulaWeightKg =
@@ -105,26 +106,33 @@ export function computeCockcroftGault(vals) {
     ((140 - age) * formulaWeightKg * coefficientDef.factor) /
     (72 * serumCreatinineMgDl);
 
-  if (!Number.isFinite(rawCrCl) || rawCrCl <= 0) {
+  // The one-decimal formatter also needs a finite value after scaling.
+  if (!Number.isFinite(rawCrCl * 10) || rawCrCl <= 0) {
     return {
       Error:
         "The Cockcroft-Gault calculation could not produce a finite positive estimate. Check age, weight, and serum creatinine entries.",
     };
   }
 
+  // Use the shortest decimal that round-trips to the actual conversion.
+  // A second rounding here can change the reported CrCl after re-entry.
   const result = {
     "Estimated creatinine clearance (Cockcroft-Gault)": `${formatOneDecimalHalfUp(rawCrCl)} mL/min`,
-    "Formula Weight": `${formulaWeightKg.toFixed(1)} kg${
-      weight_unit === "lb" ? ` (${formatInput(formula_weight, 1)} lb input)` : ""
-    }`,
+    Age: `${formatInput(age_years, 0)} years`,
+    "Formula Weight": weight_unit === "lb"
+      ? `Entered: ${formatInput(formula_weight)} lb. Working value: ${formulaWeightKg} kg (${formatInput(formula_weight)} × ${LB_TO_KG} kg/lb)`
+      : `${formatInput(formula_weight)} kg`,
     "Formula Weight Basis": `${weightBasisLabels[weight_basis]}; clinician-selected, no automatic weight selection applied.`,
     "Serum Creatinine Input": `${formatInput(serum_creatinine, scr_unit === "umol_l" ? 0 : 2)} ${
       scr_unit === "umol_l" ? "µmol/L" : "mg/dL"
     }`,
     "Serum Creatinine Used":
       scr_unit === "umol_l"
-        ? `${serumCreatinineMgDl.toFixed(4)} mg/dL (converted internally with /88.4)`
-        : `${serumCreatinineMgDl.toFixed(2)} mg/dL`,
+        ? `Entered: ${formatInput(serum_creatinine, 0)} µmol/L. Working value: ${serumCreatinineMgDl} mg/dL (${formatInput(serum_creatinine, 0)} ÷ ${UMOL_PER_MG_DL})`
+        : `${formatInput(serum_creatinine, 2)} mg/dL`,
+    ...((weight_unit === "lb" || scr_unit === "umol_l") && {
+      "Conversion Note": "Extra digits preserve the calculation. The precision of the original measurement is unchanged.",
+    }),
     "Formula Coefficient": coefficientDef.label,
     "Coefficient Limitation":
       "The 1976 equation was derived in men and uses historical binary coefficients; its x0.85 female factor was an estimated adjustment. A later study in 279 women aged 40-95 validated the approach and estimated a 0.84 factor (95% CI 0.83-0.86), supporting the historical 15% correction. Applicability outside the studied population remains uncertain. Do not silently map unknown, transgender, or intersex patients to x1.00.",
@@ -193,8 +201,10 @@ Use only when serum creatinine is stable. Results may be misleading in acute kid
     {
       id: "age_years",
       label: "Age",
-      type: "number",
-      subLabel: "years; adult use only",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
+      subLabel: "Years, adults only. Use a period for decimals.",
     },
     {
       id: "coefficient",
@@ -207,6 +217,7 @@ Use only when serum creatinine is stable. Results may be misleading in acute kid
     },
     {
       id: "weight_unit",
+      clearOnChange: (values) => values.weight_unit ? ["formula_weight"] : [],
       label: "Formula Weight Unit",
       type: "radio",
       opts: [
@@ -217,11 +228,14 @@ Use only when serum creatinine is stable. Results may be misleading in acute kid
     {
       id: "formula_weight",
       label: "Formula Weight",
-      type: "number",
-      subLabel: "clinician-selected",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
+      subLabel: "Clinician-selected. Use a period for decimals.",
     },
     {
       id: "weight_basis",
+      clearOnChange: (values) => values.weight_basis ? ["formula_weight"] : [],
       label: "Formula Weight Basis",
       type: "select",
       opts: [
@@ -233,6 +247,7 @@ Use only when serum creatinine is stable. Results may be misleading in acute kid
     },
     {
       id: "scr_unit",
+      clearOnChange: (values) => values.scr_unit ? ["serum_creatinine"] : [],
       label: "Serum Creatinine Unit",
       type: "radio",
       opts: [
@@ -243,8 +258,10 @@ Use only when serum creatinine is stable. Results may be misleading in acute kid
     {
       id: "serum_creatinine",
       label: "Serum Creatinine",
-      type: "number",
-      subLabel: "stable value only",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
+      subLabel: "Stable value only. Use a period for decimals.",
     },
   ],
   compute: computeCockcroftGault,

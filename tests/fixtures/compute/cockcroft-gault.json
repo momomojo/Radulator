@@ -100,11 +100,11 @@
           },
           {
             "key": "Serum Creatinine Used",
-            "includes": "converted internally with /88.4"
+            "includes": "120 ÷ 88.4"
           },
           {
             "key": "Serum Creatinine Used",
-            "includes": "1.3575 mg/dL"
+            "includes": "1.3574660633484161 mg/dL"
           }
         ]
       }
@@ -182,11 +182,11 @@
           },
           {
             "key": "Formula Weight",
-            "includes": "70.0 kg"
+            "includes": "Working value: 69.989302691 kg"
           },
           {
             "key": "Formula Weight",
-            "includes": "154.3 lb input"
+            "includes": "Entered: 154.3 lb"
           }
         ]
       }
