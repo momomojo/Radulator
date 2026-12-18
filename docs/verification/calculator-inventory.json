@@ -1495,13 +1495,13 @@
       "id": "orads",
       "name": "ACR O-RADS",
       "category": "Women's Imaging",
-      "guidelineVersion": "ACR O-RADS US v2022 for simple ovarian cysts only",
+      "guidelineVersion": "ACR O-RADS US v2022 for simple cysts and selected non-simple lesions",
       "sourcePath": "src/components/calculators/ORADS.jsx",
       "registry": {
         "status": "seed-unverified",
         "lastVerified": null,
         "reviewScope": "registry row only; no implementation_evidence block",
-        "justification": "The v2022 assessment table is scoped to simple ovarian cysts on ultrasound. Other ultrasound and MRI pathways still require separate verification.",
+        "justification": "The v2022 assessment table applies to simple ovarian cysts and selected non-simple cystic and solid US lesions. Classic benign subtypes require the separate ACR table. MRI requires separate verification.",
         "sourceReferences": [
           {
             "authority": "American College of Radiology",
@@ -1511,9 +1511,15 @@
           },
           {
             "authority": "American College of Radiology",
-            "title": "O-RADS Ultrasound",
+            "title": "O-RADS US v2022 Governing Concepts",
             "role": "official-authority",
-            "url": "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS/Ultrasound"
+            "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-Ultrasound-v2022-Governing-Concepts.pdf"
+          },
+          {
+            "authority": "American College of Radiology",
+            "title": "O-RADS US Lexicon Descriptors and Definitions, FAQs 209–216",
+            "role": "official-authority",
+            "url": "https://radssupport.acr.org/support/solutions/articles/11000124644-lexicon-descriptors-and-definitions"
           }
         ],
         "implementationEvidence": null
