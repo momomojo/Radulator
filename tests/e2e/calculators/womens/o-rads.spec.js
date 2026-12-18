@@ -720,19 +720,34 @@ test.describe("ACR O-RADS Calculator", () => {
   });
 
   test.describe("O-RADS MRI Category 1 - Normal", () => {
-    test("should return Category 1 for normal ovaries on MRI", async ({
-      page,
-    }) => {
-      await page.locator('label[for="modality-mri"]').click();
-      await page.locator('label[for="study_complete-yes"]').click();
-      await page.locator('label[for="mri_finding-normal"]').click();
+    // ACR MRI table, p. 1, scores 1 and 5. Normal ovaries do not
+    // exclude extraovarian disease. Start each case with a fresh exam.
+    for (const [answer, message] of [
+      ["", "Please assess peritoneal disease"],
+      ["present", "without an established adnexal lesion"],
+      ["uncertain", "Reassess reported ascites"],
+      ["none", "No ovarian follow-up indicated"],
+    ]) {
+      test(`normal ovaries first, peritoneal answer ${answer || "blank"}`, async ({ page }) => {
+        const select = (id) => page.locator(`label[for="${id}"]`).click();
+        await select("modality-mri");
+        await select("study_complete-yes");
+        await select("mri_finding-normal");
+        await expect(page.locator('label[for="mri_peritoneal-present"]')).toBeVisible();
+        if (answer) await select(`mri_peritoneal-${answer}`);
+        await page.getByRole("button", { name: "Calculate", exact: true }).click();
 
-      await page.click('button:has-text("Calculate")');
-
-      await expect(page.locator("text=O-RADS MRI 1 - Normal")).toBeVisible();
-      await expect(page.getByText("PPV: N/A")).toBeVisible();
-      await expect(page.locator("text=No follow-up needed")).toBeVisible();
-    });
+        const card = page.getByRole("status", { name: "Calculator results" });
+        await expect(card).toContainText(message);
+        await expect(card).not.toContainText(/No follow-up needed|~90%|Referral/);
+        if (answer === "none") {
+          await expect(card).toContainText("O-RADS MRI 1 - Normal");
+          await expect(card).toContainText("PPV: N/A");
+        } else {
+          await expect(card).not.toContainText(/O-RADS Category|PPV|No ovarian follow-up/);
+        }
+      });
+    }
   });
 
   test.describe("O-RADS MRI Category 2 - Almost Certainly Benign", () => {

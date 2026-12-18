@@ -323,12 +323,7 @@ Key concepts:
         "Review any earlier ascites or nodularity. Ascites alone does not establish peritoneal disease.",
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "mri" &&
-        vals.study_complete === "yes" &&
-        ((vals.mri_finding && vals.mri_finding !== "normal") ||
-          vals.peritoneal === "present" ||
-          vals.mri_peritoneal === "present" ||
-          vals.mri_peritoneal === "uncertain"),
+        vals.modality === "mri" && vals.study_complete === "yes",
       opts: [
         {
           value: "none",
@@ -710,7 +705,7 @@ function computeORADSMRI(vals) {
     return { Error: "Please select the primary MRI finding." };
   }
 
-  if (hasLesion && !mri_peritoneal) {
+  if (!mri_peritoneal) {
     return { Error: "Please assess peritoneal disease on the current MRI." };
   }
 
@@ -732,7 +727,7 @@ function computeORADSMRI(vals) {
       PPV: "N/A",
       Management: priorPositive
         ? "No ovarian follow-up indicated. Evaluate previously reported ascites or nodularity separately."
-        : "No follow-up needed",
+        : "No ovarian follow-up indicated. Assess other findings separately.",
       _severity: "success",
     };
   }
