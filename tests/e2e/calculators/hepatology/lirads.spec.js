@@ -29,6 +29,11 @@ import {
 
 const CALCULATOR_NAME = "LI-RADS v2018";
 
+async function selectDiagnosticInputs(page) {
+  await page.locator('label[for="study_adequate-adequate"]').click();
+  await page.locator('label[for="observation_context-untreated_unproven"]').click();
+}
+
 test.describe("LI-RADS v2018 Calculator", () => {
   test.beforeEach(async ({ page }) => {
     await navigateToCalculator(page, CALCULATOR_NAME);
@@ -65,21 +70,62 @@ test.describe("LI-RADS v2018 Calculator", () => {
   });
 
   test.describe("LR-NC - Not Categorizable (Inadequate Study)", () => {
-    test("should show LR-NC when study is technically inadequate", async ({
-      page,
-    }) => {
-      const results = page.getByRole('status', { name: 'Calculator results' });
-
-      // Enable at-risk population
+    test("requires an eligible observation even with inadequate images", async ({ page }) => {
+      const results = page.getByRole("status", { name: "Calculator results" });
       await page.locator('label[for="high_risk_population"]').click();
-
-      // Leave study_adequate unchecked (not adequate)
-      await page.click('button:has-text("Calculate")');
-
-      await expect(results.locator("text=LR-NC")).toBeVisible();
-      await expect(results.locator("text=Not Categorizable")).toBeVisible();
-      await expect(results.locator("text=Repeat imaging")).toBeVisible();
+      await page.locator('label[for="study_adequate-inadequate"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText("Select the observation context");
+      await expect(results).not.toContainText("LR-NC");
+      await page.locator('label[for="observation_context-untreated_unproven"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText("LR-NC (Not Categorizable)");
+      await expect(results).toContainText("alternative diagnostic imaging within 3 months");
     });
+
+    test("single-phase selection withdraws a previous score or LR-NC and disables export", async ({ page }) => {
+      const result = page.getByRole("status", { name: "Calculator results" });
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const exports = page.getByRole("button", { name: /^(Copy results|Print Results)$/i });
+      await page.locator('label[for="high_risk_population"]').click();
+      await selectDiagnosticInputs(page);
+      await page.locator('label[for="benign_status-definitely_benign"]').click();
+      for (const [quality, category] of [["adequate", "LR-1"], ["inadequate", "LR-NC"]]) {
+        await page.locator("#study_adequate-" + quality).check();
+        await calculate.click();
+        await expect(result).toContainText(category);
+        await expect(exports).toHaveCount(2);
+        await page.locator("#study_adequate-not_eligible").check();
+        await expect(exports).toHaveCount(0);
+        await calculate.click();
+        await expect(result).toContainText("single-phase or noncontrast study is not eligible");
+        await expect(result).not.toContainText("LI-RADS Category");
+        await expect(exports).toHaveCount(0);
+      }
+    });
+
+    for (const [context, route] of [
+      ["treated", "Treatment Response"],
+      ["path_proven_malignancy", "pathology diagnosis"],
+      ["path_proven_nonhepatocellular_benign", "pathology diagnosis"],
+    ]) {
+      test(`quality changes preserve the exclusion for ${context}`, async ({ page }) => {
+        const results = page.getByRole("status", { name: "Calculator results" });
+        const observation = page.locator(`#observation_context-${context}`);
+        await page.locator('label[for="high_risk_population"]').click();
+        await page.locator('label[for="study_adequate-adequate"]').click();
+        await observation.check();
+        for (const quality of ["adequate", "inadequate", "adequate"]) {
+          await page.locator(`#study_adequate-${quality}`).check();
+          await expect(observation).toBeVisible();
+          await expect(observation).toBeChecked();
+          await page.getByRole("button", { name: "Calculate", exact: true }).click();
+          await expect(results).toContainText(route);
+          await expect(results).not.toContainText("LI-RADS Category");
+          await expect(page.getByRole("button", { name: /Copy results|Print Results/ })).toHaveCount(0);
+        }
+      });
+    }
   });
 
   test.describe("LR-TIV - Tumor in Vein", () => {
@@ -90,7 +136,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
 
       // Enable at-risk population and adequate study
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
 
       // Select tumor in vein
       await page.locator('label[for="tumor_in_vein"]').click();
@@ -116,7 +162,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
 
       // Select definitely benign
       await page.locator('label[for="benign_status-definitely_benign"]').click();
@@ -139,16 +185,39 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
 
       // Select probably benign
       await page.locator('label[for="benign_status-probably_benign"]').click();
 
       await page.click('button:has-text("Calculate")');
 
-      await expect(results.locator("text=LR-2")).toBeVisible();
-      await expect(results.locator("text=Probably Benign")).toBeVisible();
+      await expect(
+        results.getByText("LR-2 (Probably Benign)", { exact: true }),
+      ).toBeVisible();
+      await expect(results).toContainText("already clinically assessed as LR-2");
       await expect(results.locator("text=~14%")).toBeVisible();
+    });
+
+    test("should require explicit distinctive-nodule assessment before ancillary upgrade", async ({
+      page,
+    }) => {
+      const results = page.getByRole('status', { name: 'Calculator results' });
+
+      await page.locator('label[for="high_risk_population"]').click();
+      await selectDiagnosticInputs(page);
+      await page.locator('label[for="benign_status-distinctive_nodule"]').click();
+      await page.fill('input[id="observation_size"]', "15");
+      await page.locator('label[for="aphe-none"]').click();
+      await page.locator('label[for="washout-absent"]').click();
+      await page.locator('label[for="capsule-absent"]').click();
+      await page.locator('label[for="threshold_growth-absent"]').click();
+      await page.locator('select[id="ancillary_malignancy"]').selectOption("restricted_diffusion");
+      await page.click('button:has-text("Calculate")');
+
+      await expect(results.locator("text=LR-3").first()).toBeVisible();
+      await expect(results.locator("text=Base Category (before ancillary)")).toBeVisible();
+      await expect(results.locator("text=LR-2").first()).toBeVisible();
     });
   });
 
@@ -159,7 +228,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
 
       // Select indeterminate for benign status
       await page.locator('label[for="benign_status-indeterminate"]').click();
@@ -192,7 +261,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
       await page.locator('label[for="has_lrm_features"]').click();
       await page.locator('label[for="lrm_necrosis"]').click();
@@ -226,7 +295,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
       await page.locator('label[for="has_lrm_features"]').click();
       await page.locator('label[for="lrm_infiltrative"]').click();
@@ -255,7 +324,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
       await page.locator('label[for="has_lrm_features"]').click();
 
@@ -276,7 +345,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Diagnostic table LR-4 (>=20 mm, nonrim APHE, no additional feature)
@@ -305,7 +374,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Fill in size
@@ -330,7 +399,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Size <20mm, no APHE
@@ -356,7 +425,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Size <10mm with APHE
@@ -379,7 +448,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Size <10mm with APHE + washout
@@ -402,7 +471,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Size >=20mm with APHE only
@@ -423,7 +492,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Size 10-19mm with APHE + capsule (no washout or threshold growth)
@@ -451,7 +520,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Size >=20mm with APHE + washout
@@ -467,7 +536,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       await expect(results.locator("text=Definitely HCC")).toBeVisible();
       await expect(results.locator("text=92-95%")).toBeVisible();
       await expect(
-        results.locator("text=Treat as HCC without biopsy"),
+        results.locator("text=Multidisciplinary discussion for consensus management"),
       ).toBeVisible();
     });
 
@@ -477,7 +546,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Size 10-19mm with APHE + washout
@@ -498,7 +567,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Size 10-19mm with APHE + threshold growth
@@ -522,7 +591,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Set up LR-3 scenario
@@ -551,7 +620,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Set up LR-5 scenario
@@ -580,7 +649,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // LR-3 from the diagnostic table (<20 mm, no APHE, no additional feature)
@@ -611,7 +680,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Set up LR-3 scenario
@@ -645,7 +714,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
   });
 
   test.describe("Edge Cases and Validation", () => {
-    test("should show error when not in at-risk population", async ({
+    test("should require explicit at-risk population assessment", async ({
       page,
     }) => {
       const results = page.getByRole('status', { name: 'Calculator results' });
@@ -653,9 +722,8 @@ test.describe("LI-RADS v2018 Calculator", () => {
       // Don't enable at-risk population
       await page.click('button:has-text("Calculate")');
 
-      await expect(results.locator("text=LI-RADS not applicable")).toBeVisible();
       await expect(
-        results.locator("text=Patient must be in at-risk population"),
+        results.locator("text=Confirm whether the patient meets the LI-RADS at-risk population criteria"),
       ).toBeVisible();
     });
 
@@ -665,7 +733,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Don't fill in size or APHE
@@ -678,11 +746,56 @@ test.describe("LI-RADS v2018 Calculator", () => {
       ).toBeVisible();
     });
 
+    test("requires a real measurement and distinguishes uncertainty from missing answers", async ({ page }) => {
+      const results = page.getByRole("status", { name: "Calculator results" });
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const size = page.locator("#observation_size");
+      await page.locator('label[for="high_risk_population"]').click();
+      await selectDiagnosticInputs(page);
+      await page.locator('label[for="benign_status-indeterminate"]').click();
+      await size.fill("-1");
+      await page.locator('label[for="aphe-nonrim"]').click();
+      await calculate.click();
+      await expect(results).toContainText("positive observation size");
+      await size.fill("15");
+      await calculate.click();
+      await expect(results).toContainText('Nonperipheral "Washout"');
+      await expect(results).not.toContainText("HCC Probability");
+      await expect(page.getByRole("button", { name: "Copy results" })).toHaveCount(0);
+      await page.locator('label[for="washout-uncertain"]').click();
+      await page.locator('label[for="capsule-present"]').click();
+      await calculate.click();
+      await expect(results).toContainText("Complete the assessment for Threshold Growth");
+      await page.locator('label[for="threshold_growth-no_prior"]').click();
+      await calculate.click();
+      await expect(results).toContainText("LR-4 (Probably HCC)");
+      await expect(results).toContainText("Washout: Uncertain (counted as absent)");
+      await expect(results).toContainText("No adequate prior CT/MRI");
+      await expect(results).not.toContainText("Threshold Growth: Absent");
+
+      await page.locator('label[for="washout-present"]').click();
+      await calculate.click();
+      await expect(results).toContainText("LR-5 (Definitely HCC)");
+      await size.selectText();
+      await size.pressSequentially("1,7");
+      await expect(size).toHaveValue("1,7");
+      await expect(results).toHaveCount(0);
+      await calculate.click();
+      await expect(results).toContainText("positive observation size");
+      await size.fill("1.7");
+      await calculate.click();
+      await expect(results).toContainText("LR-4 (Probably HCC)");
+      await page.locator('label[for="aphe-rim"]').click();
+      await calculate.click();
+      await expect(results).toContainText("LR-M");
+      await expect(results).not.toContainText("No adequate prior CT/MRI");
+    });
+
     test("should note that <10mm cannot be LR-5", async ({ page }) => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // Size <10mm with multiple features (would be LR-5 if larger)
@@ -705,14 +818,15 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
-      // The field itself says a new >=10 mm observation is subthreshold growth
+      // The field distinguishes the serial-comparison intervals and does not
+      // impose a 10 mm minimum on subthreshold growth.
       await expect(
-        page.getByText(/is subthreshold growth \(ancillary feature\), not threshold growth/),
+        page.getByText(/Subthreshold growth is unequivocal growth below threshold/),
       ).toBeVisible();
-      await expect(page.getByText(/or new observation ≥10mm/)).toHaveCount(0);
+      await expect(page.getByText(/new mass of any size at any interval/).first()).toBeVisible();
 
       await page.fill('input[id="observation_size"]', "20");
       await page.locator('label[for="aphe-nonrim"]').click();
@@ -722,9 +836,9 @@ test.describe("LI-RADS v2018 Calculator", () => {
 
       await page.click('button:has-text("Calculate")');
 
-      await expect(results.locator("text=grew ≥50% within ≤6 months")).toBeVisible();
+      await expect(results.locator("text=≥50% size increase of a mass within ≤6 months")).toBeVisible();
       await expect(
-        results.locator("text=is subthreshold growth instead"),
+        results.locator("text=Unequivocal growth below threshold is subthreshold growth"),
       ).toBeVisible();
       await expect(results.locator("text=new observation ≥10mm")).toHaveCount(0);
     });
@@ -735,7 +849,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       // 15 mm with nonrim APHE only (washout, capsule, threshold growth absent): LR-3
@@ -745,7 +859,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       await page.locator('label[for="capsule-absent"]').click();
       await page.locator('label[for="threshold_growth-absent"]').click();
 
-      // New observation: subthreshold growth, an ancillary feature favoring malignancy
+      // Documented subthreshold growth is an ancillary feature favoring malignancy.
       await page
         .locator('select[id="ancillary_malignancy"]')
         .selectOption("subthreshold_growth");
@@ -756,6 +870,127 @@ test.describe("LI-RADS v2018 Calculator", () => {
       await expect(results.locator("text=Upgraded from LR-3 to LR-4")).toBeVisible();
       await expect(results.locator("text=Definitely HCC")).toHaveCount(0);
     });
+
+    test("should reject comparison-dependent ancillary features without a prior CT or MRI", async ({ page }) => {
+      const results = page.getByRole("status", { name: "Calculator results" });
+
+      await page.locator('label[for="high_risk_population"]').click();
+      await selectDiagnosticInputs(page);
+      await page.locator('label[for="benign_status-indeterminate"]').click();
+      await page.fill('input[id="observation_size"]', "15");
+      await page.locator('label[for="aphe-nonrim"]').click();
+      await page.locator('label[for="washout-absent"]').click();
+      await page.locator('label[for="capsule-absent"]').click();
+      await page.locator('label[for="threshold_growth-no_prior"]').click();
+      await page.locator('select[id="ancillary_malignancy"]').selectOption("subthreshold_growth");
+
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("require a suitable prior CT/MRI comparison");
+      await expect(results.locator("text=LR-3 (Intermediate Probability)")).toHaveCount(0);
+      await expect(results.locator("text=LR-4 (Probably HCC)")).toHaveCount(0);
+    });
+
+    test("should keep a decimal just below 10 mm below LR-5", async ({ page }) => {
+      const results = page.getByRole("status", { name: "Calculator results" });
+
+      await page.locator('label[for="high_risk_population"]').click();
+      await selectDiagnosticInputs(page);
+      await page.locator('label[for="benign_status-indeterminate"]').click();
+      await page.fill('input[id="observation_size"]', "9.9999999999999999");
+      await page.locator('label[for="aphe-nonrim"]').click();
+      await page.locator('label[for="washout-present"]').click();
+      await page.locator('label[for="capsule-absent"]').click();
+      await page.locator('label[for="threshold_growth-absent"]').click();
+
+      await page.click('button:has-text("Calculate")');
+      await expect(results.getByText("LR-4 (Probably HCC)", { exact: true })).toBeVisible();
+      await expect(results.getByText("LR-5 (Definitely HCC)", { exact: true })).toHaveCount(0);
+    });
+
+    test("should preserve capsule subtype guidance and report the conflicting selection", async ({ page }) => {
+      const results = page.getByRole("status", { name: "Calculator results" });
+
+      await page.locator('label[for="high_risk_population"]').click();
+      await selectDiagnosticInputs(page);
+      await page.locator('label[for="benign_status-indeterminate"]').click();
+      await page.fill('input[id="observation_size"]', "15");
+      await page.locator('label[for="aphe-none"]').click();
+      await page.locator('label[for="washout-absent"]').click();
+      await page.locator('label[for="capsule-present"]').click();
+      await page.locator('label[for="threshold_growth-absent"]').click();
+      await page.locator('select[id="ancillary_hcc"]').selectOption("nonenhancing_capsule");
+
+      await expect(page.locator('option[value="nonenhancing_capsule"]')).toContainText("only when no enhancing rim is visible");
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      await expect(results.getByText("LR-3 (Intermediate Probability)", { exact: true })).toBeVisible();
+      await expect(results).not.toContainText("Upgraded from LR-3");
+      await expect(results).toContainText("mutually exclusive subtypes");
+      await expect(results).toContainText("characterize it as an enhancing capsule");
+
+      await page.locator("#ancillary_hcc").selectOption("none");
+      await page.locator('label[for="capsule-absent"]').click();
+      await page.locator('label[for="threshold_growth-present"]').click();
+      await page.locator("#ancillary_malignancy").selectOption("subthreshold_growth");
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText("LR-3 (Intermediate Probability)");
+      await expect(results).toContainText("Only threshold growth is counted");
+      const confirm = page.getByRole("radio", { name: "Yes, distinct comparisons" });
+      await confirm.check();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText("Upgraded from LR-3 to LR-4");
+      await page.locator("#ancillary_malignancy").selectOption("none");
+      await expect(confirm).toHaveCount(0);
+      await page.locator("#ancillary_malignancy").selectOption("subthreshold_growth");
+      await expect(confirm).not.toBeChecked();
+    });
+
+    test("should preserve LR-M while warning that threshold and subthreshold growth need different comparisons", async ({ page }) => {
+      const results = page.getByRole("status", { name: "Calculator results" });
+
+      await page.locator('label[for="high_risk_population"]').click();
+      await selectDiagnosticInputs(page);
+      await page.locator('label[for="benign_status-indeterminate"]').click();
+      await page.locator('label[for="has_lrm_features"]').click();
+      await page.locator('label[for="lrm_necrosis"]').click();
+      await page.fill('input[id="observation_size"]', "15");
+      await page.locator('label[for="aphe-none"]').click();
+      await page.locator('label[for="washout-absent"]').click();
+      await page.locator('label[for="capsule-absent"]').click();
+      await page.locator('label[for="threshold_growth-present"]').click();
+      await page.locator('select[id="ancillary_malignancy"]').selectOption("subthreshold_growth");
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      await expect(results.getByText("LR-M (Probably/Definitely Malignant, Not HCC-Specific)", { exact: true })).toBeVisible();
+      await expect(results).toContainText("different comparisons");
+      await expect(results).toContainText("LR-M category is preserved");
+    });
+  });
+
+  test.describe("Pathology and treatment-response scope", () => {
+    test("should retain pathology reporting reminders for LR-5 and LR-NC precursor observations", async ({ page }) => {
+      const results = page.getByRole("status", { name: "Calculator results" });
+
+      await page.locator('label[for="high_risk_population"]').click();
+      await selectDiagnosticInputs(page);
+      await page.locator('label[for="observation_context-path_proven_hepatocellular_benign"]').click();
+      await page.locator('label[for="benign_status-indeterminate"]').click();
+      await page.fill('input[id="observation_size"]', "15");
+      await page.locator('label[for="aphe-nonrim"]').click();
+      await page.locator('label[for="washout-present"]').click();
+      await page.locator('label[for="capsule-absent"]').click();
+      await page.locator('label[for="threshold_growth-no_prior"]').click();
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("LR-5 (Definitely HCC)");
+      await expect(results).toContainText("Pathology Reminder");
+      await expect(results).toContainText("change since prior");
+      await expect(results).toContainText("discordant");
+
+      await page.locator('label[for="study_adequate-inadequate"]').click();
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("LR-NC (Not Categorizable)");
+      await expect(results).toContainText("which imaging features could not be characterized");
+    });
   });
 
   test.describe("Clinical Notes", () => {
@@ -763,7 +998,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
 
       await page.locator('label[for="high_risk_population"]').click();
-      await page.locator('label[for="study_adequate"]').click();
+      await selectDiagnosticInputs(page);
       await page.locator('label[for="benign_status-indeterminate"]').click();
 
       await page.fill('input[id="observation_size"]', "25");
@@ -775,7 +1010,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       await expect(
-        results.locator("text=treatment without biopsy per AASLD"),
+        results.locator("text=LR-5 is an imaging category; confirm consensus management in a multidisciplinary discussion"),
       ).toBeVisible();
       await expect(results.locator("text=OPTN criteria")).toBeVisible();
     });

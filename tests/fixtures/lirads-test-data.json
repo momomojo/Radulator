@@ -38,18 +38,19 @@
     {
       "testName": "LR-NC - Inadequate Study Quality",
       "category": "LR-NC",
-      "description": "Patient in at-risk population but study technically inadequate",
+      "description": "Untreated, unproven observation in an at-risk patient. Missing phases prevent meaningful categorization.",
       "inputs": {
         "high_risk_population": true,
-        "study_adequate": false
+        "study_adequate": false,
+        "observation_context": "untreated_unproven"
       },
       "expectedOutputs": {
         "LI-RADS Category": "LR-NC (Not Categorizable)",
         "Definition": "Image omission or degradation precludes adequate evaluation",
-        "Recommendation": "Repeat imaging with adequate technique"
+        "Recommendation": "Repeat or obtain alternative diagnostic imaging within 3 months. Report the technical limitation and whether a change in modality or contrast could resolve it."
       },
-      "calculationSteps": "Step 1: Check high_risk_population = true (pass). Step 2: Check study_adequate = false. Step 3: Return LR-NC due to inadequate study quality.",
-      "medicalReference": "LI-RADS v2018 - LR-NC definition"
+      "calculationSteps": "Step 1: Check high_risk_population = true (pass). Step 2: Check study_adequate = false. Step 3: Confirm an untreated observation without pathological proof. Return LR-NC.",
+      "medicalReference": "ACR CT/MRI LI-RADS v2018 Core, printed pages 6, 8, 14 and 38"
     },
     {
       "testName": "LR-TIV - Tumor in Portal Vein",
@@ -58,6 +59,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": true
       },
       "expectedOutputs": {
@@ -78,6 +80,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "definitely_benign"
       },
@@ -97,13 +100,14 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "probably_benign"
       },
       "expectedOutputs": {
         "LI-RADS Category": "LR-2 (Probably Benign)",
         "HCC Probability": "~14%",
-        "Definition": "High probability benign; distinctive nodule <20mm without major HCC features",
+        "Definition": "High probability benign; use this shortcut only for an observation already clinically assessed as LR-2",
         "Recommendation": "Return to surveillance in 6 months; consider repeat diagnostic imaging in ≤6 months"
       },
       "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Check benign_status = 'probably_benign'. Step 3: Return LR-2 category with ~14% HCC probability.",
@@ -116,6 +120,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -141,6 +146,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": true,
@@ -173,6 +179,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": true,
@@ -184,7 +191,12 @@
         "lrm_infiltrative": true,
         "lrm_marked_restriction": false,
         "lrm_necrosis": false,
-        "lrm_other": false
+        "lrm_other": false,
+        "observation_size": "15",
+        "aphe": "none",
+        "washout": "absent",
+        "capsule": "absent",
+        "threshold_growth": "absent"
       },
       "expectedOutputs": {
         "LI-RADS Category": "LR-M (Probably/Definitely Malignant, Not HCC-Specific)",
@@ -205,6 +217,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -234,6 +247,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -263,6 +277,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -292,6 +307,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -321,6 +337,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -350,6 +367,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -379,6 +397,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -396,8 +415,7 @@
         "HCC Probability": "67-74%",
         "Major Features": "Nonrim APHE: Present | Size: 9 mm | Washout: Present | Enhancing Capsule: Absent | Threshold Growth: Absent",
         "Additional Major Features Count": "1 of 3 (washout, capsule, threshold growth)",
-        "Recommendation": "Multidisciplinary discussion; consider biopsy or short-term follow-up",
-        "Clinical Notes": "Observation <10mm cannot be categorized as LR-5 regardless of other features"
+        "Recommendation": "Multidisciplinary discussion; consider biopsy or short-term follow-up"
       },
       "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Size = 9mm (<10mm boundary), has nonrim APHE. Step 3: Additional features = 1 (washout). Step 4: APHE + <10mm + 1 feature = LR-4 (max for <10mm). Step 5: Note added about <10mm LR-5 restriction.",
       "medicalReference": "LI-RADS v2018 - Observations <10mm cannot be LR-5"
@@ -409,6 +427,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -427,7 +446,7 @@
         "Major Features": "Nonrim APHE: Present | Size: 8 mm | Washout: Present | Enhancing Capsule: Present | Threshold Growth: Present",
         "Additional Major Features Count": "3 of 3 (washout, capsule, threshold growth)",
         "Recommendation": "Multidisciplinary discussion; consider biopsy or short-term follow-up",
-        "Clinical Notes": "Observation <10mm cannot be categorized as LR-5 regardless of other features"
+        "Clinical Notes": "Observation <10mm cannot be categorized as LR-5 regardless of other features; Threshold growth (v2018): ≥50% size increase of a mass within ≤6 months on serial CT/MRI. Once established, retain it as present on later exams even if the latest interval does not meet the threshold (ACR FAQ-092). Unequivocal growth below threshold is subthreshold growth: <50% in ≤6 months, any unequivocal growth >6 months, or a new mass of any size at any interval (including ≥10 mm in ≤24 months). Subthreshold growth is ancillary and can upgrade at most to LR-4"
       },
       "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Size = 8mm (<10mm), has nonrim APHE. Step 3: Additional features = 3 (all present). Step 4: APHE + <10mm + 3 features = LR-4 (cannot be LR-5). Step 5: Clinical note added.",
       "medicalReference": "LI-RADS v2018 - Size restriction for LR-5 diagnosis"
@@ -439,6 +458,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -468,6 +488,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -485,8 +506,8 @@
         "HCC Probability": "92-95%",
         "Major Features": "Nonrim APHE: Present | Size: 15 mm | Washout: Present | Enhancing Capsule: Absent | Threshold Growth: Absent",
         "Additional Major Features Count": "1 of 3 (washout, capsule, threshold growth)",
-        "Recommendation": "Treat as HCC without biopsy; proceed to staging and treatment planning",
-        "Clinical Notes": "LR-5 allows treatment without biopsy per AASLD guidelines; Verify OPTN criteria separately if patient is a transplant candidate"
+        "Recommendation": "Multidisciplinary discussion for consensus management",
+        "Clinical Notes": "LR-5 is an imaging category; confirm consensus management in a multidisciplinary discussion; Verify OPTN criteria separately if patient is a transplant candidate"
       },
       "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Size = 15mm (10-19mm range), has nonrim APHE. Step 3: Additional features = 1 (washout). Step 4: APHE + 10-19mm + washout = LR-5 (key v2018 update). Step 5: Clinical notes added.",
       "medicalReference": "Chernyak V, et al. Radiology 2018 - v2018 removed US visibility requirement for 10-19mm + APHE + washout"
@@ -498,6 +519,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -515,11 +537,11 @@
         "HCC Probability": "92-95%",
         "Major Features": "Nonrim APHE: Present | Size: 12 mm | Washout: Absent | Enhancing Capsule: Absent | Threshold Growth: Present",
         "Additional Major Features Count": "1 of 3 (washout, capsule, threshold growth)",
-        "Recommendation": "Treat as HCC without biopsy; proceed to staging and treatment planning",
-        "Clinical Notes": "Threshold growth defined as >=50% size increase in <=6 months or new observation >=10mm; LR-5 allows treatment without biopsy per AASLD guidelines; Verify OPTN criteria separately if patient is a transplant candidate"
+        "Recommendation": "Multidisciplinary discussion for consensus management",
+        "Clinical Notes": "Threshold growth (v2018): ≥50% size increase of a mass within ≤6 months on serial CT/MRI. Once established, retain it as present on later exams even if the latest interval does not meet the threshold (ACR FAQ-092). Unequivocal growth below threshold is subthreshold growth: <50% in ≤6 months, any unequivocal growth >6 months, or a new mass of any size at any interval (including ≥10 mm in ≤24 months). Subthreshold growth is ancillary and can upgrade at most to LR-4; LR-5 is an imaging category; confirm consensus management in a multidisciplinary discussion; Verify OPTN criteria separately if patient is a transplant candidate"
       },
       "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Size = 12mm (10-19mm range), has nonrim APHE. Step 3: Additional features = 1 (threshold growth). Step 4: APHE + 10-19mm + threshold growth = LR-5. Step 5: Clinical notes added about threshold growth definition.",
-      "medicalReference": "LI-RADS v2018 - Threshold growth >= 50% in <= 6 months or new >= 10mm"
+      "medicalReference": "ACR CT/MRI LI-RADS v2018 Core, printed p. 4 - threshold growth is ≥50% in ≤6 months; a new mass of any size is subthreshold growth"
     },
     {
       "testName": "LR-4 - With APHE, 10-19mm, Capsule Only (Edge: 19mm)",
@@ -528,6 +550,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -558,6 +581,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -575,8 +599,8 @@
         "HCC Probability": "92-95%",
         "Major Features": "Nonrim APHE: Present | Size: 14 mm | Washout: Present | Enhancing Capsule: Present | Threshold Growth: Absent",
         "Additional Major Features Count": "2 of 3 (washout, capsule, threshold growth)",
-        "Recommendation": "Treat as HCC without biopsy; proceed to staging and treatment planning",
-        "Clinical Notes": "LR-5 allows treatment without biopsy per AASLD guidelines; Verify OPTN criteria separately if patient is a transplant candidate"
+        "Recommendation": "Multidisciplinary discussion for consensus management",
+        "Clinical Notes": "LR-5 is an imaging category; confirm consensus management in a multidisciplinary discussion; Verify OPTN criteria separately if patient is a transplant candidate"
       },
       "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Size = 14mm (10-19mm range), has nonrim APHE. Step 3: Additional features = 2 (washout + capsule). Step 4: APHE + 10-19mm + 2 features = LR-5. Step 5: Clinical notes added.",
       "medicalReference": "LI-RADS v2018 Diagnostic Table"
@@ -588,6 +612,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -617,6 +642,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -634,8 +660,8 @@
         "HCC Probability": "92-95%",
         "Major Features": "Nonrim APHE: Present | Size: 35 mm | Washout: Absent | Enhancing Capsule: Present | Threshold Growth: Absent",
         "Additional Major Features Count": "1 of 3 (washout, capsule, threshold growth)",
-        "Recommendation": "Treat as HCC without biopsy; proceed to staging and treatment planning",
-        "Clinical Notes": "LR-5 allows treatment without biopsy per AASLD guidelines; Verify OPTN criteria separately if patient is a transplant candidate"
+        "Recommendation": "Multidisciplinary discussion for consensus management",
+        "Clinical Notes": "LR-5 is an imaging category; confirm consensus management in a multidisciplinary discussion; Verify OPTN criteria separately if patient is a transplant candidate"
       },
       "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Size = 35mm (>=20mm), has nonrim APHE. Step 3: Additional features = 1 (capsule). Step 4: APHE + >=20mm + 1 feature = LR-5. Step 5: Clinical notes added.",
       "medicalReference": "LI-RADS v2018 - Large lesions (>=20mm) with APHE need only 1 additional feature for LR-5"
@@ -647,6 +673,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -678,6 +705,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -709,6 +737,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -726,8 +755,7 @@
         "HCC Probability": "67-74%",
         "Major Features": "Nonrim APHE: Present | Size: 9 mm | Washout: Present | Enhancing Capsule: Absent | Threshold Growth: Absent",
         "Additional Major Features Count": "1 of 3 (washout, capsule, threshold growth)",
-        "Recommendation": "Multidisciplinary discussion; consider biopsy or short-term follow-up",
-        "Clinical Notes": "Observation <10mm cannot be categorized as LR-5 regardless of other features"
+        "Recommendation": "Multidisciplinary discussion; consider biopsy or short-term follow-up"
       },
       "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Size = 9mm (<10mm), APHE + washout = base LR-4. Step 3: Multiple ancillary malignancy/HCC features present. Step 4: Cannot upgrade beyond LR-4 (ancillary rule). Step 5: Category remains LR-4.",
       "medicalReference": "LI-RADS v2018 - Ancillary features cannot upgrade to LR-5"
@@ -739,6 +767,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -770,6 +799,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -801,6 +831,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -824,12 +855,13 @@
       "medicalReference": "LI-RADS v2018 - Conflicting ancillary features cancel out"
     },
     {
-      "testName": "Ancillary No Downgrade Below LR-3",
+      "testName": "Ancillary Downgrade - LR-3 to LR-2",
       "category": "Ancillary Features",
-      "description": "LR-3 cannot be downgraded further by benign features",
+      "description": "LR-3 is downgraded one category by an ancillary feature favoring benignity",
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -843,14 +875,16 @@
         "ancillary_benign": "hbp_iso"
       },
       "expectedOutputs": {
-        "LI-RADS Category": "LR-3 (Intermediate Probability)",
-        "HCC Probability": "38-40%",
+        "LI-RADS Category": "LR-2 (Probably Benign)",
+        "HCC Probability": "~14%",
         "Major Features": "Nonrim APHE: Present | Size: 12 mm | Washout: Absent | Enhancing Capsule: Absent | Threshold Growth: Absent",
         "Additional Major Features Count": "0 of 3 (washout, capsule, threshold growth)",
-        "Recommendation": "Repeat imaging in 3-6 months (same or alternate modality)"
+        "Recommendation": "Return to surveillance in 6 months; consider repeat diagnostic imaging in ≤6 months",
+        "Base Category (before ancillary)": "LR-3",
+        "Ancillary Adjustment": "Downgraded from LR-3 to LR-2 based on ancillary features favoring benignity"
       },
-      "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Size = 12mm (10-19mm), APHE present, 0 features = base LR-3. Step 3: Benign feature present (HBP isointensity). Step 4: Already LR-3 - cannot downgrade further. Step 5: Category remains LR-3.",
-      "medicalReference": "LI-RADS v2018 - LR-3 is minimum category from diagnostic table"
+      "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Size = 12mm (10-19mm), APHE present, 0 features = base LR-3. Step 3: Benign feature present (HBP isointensity). Step 4: Downgrade one category to LR-2 per the ancillary-feature rule.",
+      "medicalReference": "ACR CT/MRI LI-RADS v2018 Core, printed p. 9 - ancillary benignity features downgrade by one category"
     },
     {
       "testName": "Complete Case - All Major Features Present, Large Lesion",
@@ -859,6 +893,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -876,8 +911,8 @@
         "HCC Probability": "92-95%",
         "Major Features": "Nonrim APHE: Present | Size: 45 mm | Washout: Present | Enhancing Capsule: Present | Threshold Growth: Present",
         "Additional Major Features Count": "3 of 3 (washout, capsule, threshold growth)",
-        "Recommendation": "Treat as HCC without biopsy; proceed to staging and treatment planning",
-        "Clinical Notes": "Threshold growth defined as >=50% size increase in <=6 months or new observation >=10mm; LR-5 allows treatment without biopsy per AASLD guidelines; Verify OPTN criteria separately if patient is a transplant candidate"
+        "Recommendation": "Multidisciplinary discussion for consensus management",
+        "Clinical Notes": "Threshold growth (v2018): ≥50% size increase of a mass within ≤6 months on serial CT/MRI. Once established, retain it as present on later exams even if the latest interval does not meet the threshold (ACR FAQ-092). Unequivocal growth below threshold is subthreshold growth: <50% in ≤6 months, any unequivocal growth >6 months, or a new mass of any size at any interval (including ≥10 mm in ≤24 months). Subthreshold growth is ancillary and can upgrade at most to LR-4; LR-5 is an imaging category; confirm consensus management in a multidisciplinary discussion; Verify OPTN criteria separately if patient is a transplant candidate"
       },
       "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Size = 45mm (>=20mm), APHE present, 3 additional features. Step 3: APHE + >=20mm + 1+ features = LR-5. Step 4: No ancillary adjustments needed. Step 5: All clinical notes added.",
       "medicalReference": "LI-RADS v2018 Diagnostic Table"
@@ -889,6 +924,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -908,6 +944,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": true,
@@ -930,14 +967,9 @@
         "ancillary_benign": "none"
       },
       "expectedOutputs": {
-        "LI-RADS Category": "LR-5 (Definitely HCC)",
-        "HCC Probability": "92-95%",
-        "Major Features": "Nonrim APHE: Present | Size: 20 mm | Washout: Present | Enhancing Capsule: Absent | Threshold Growth: Absent",
-        "Additional Major Features Count": "1 of 3 (washout, capsule, threshold growth)",
-        "Recommendation": "Treat as HCC without biopsy; proceed to staging and treatment planning",
-        "Clinical Notes": "LR-5 allows treatment without biopsy per AASLD guidelines; Verify OPTN criteria separately if patient is a transplant candidate"
+        "Error": "\"LR-M Features Present\" is checked but no LR-M feature is selected. Select each LR-M feature present, or uncheck \"LR-M Features Present\" to use the diagnostic table."
       },
-      "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: has_lrm_features = true but no individual features checked = 0 LR-M features. Step 3: Falls through to diagnostic table. Step 4: Size = 20mm (>=20mm), APHE + washout = LR-5. Step 5: Clinical notes added.",
+      "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: has_lrm_features = true but no individual feature is selected. Step 3: Return an actionable error rather than categorizing from the diagnostic table.",
       "medicalReference": "LI-RADS v2018 - LR-M requires at least one targetoid or non-targetoid feature"
     },
     {
@@ -947,6 +979,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": true,
@@ -958,7 +991,12 @@
         "lrm_infiltrative": true,
         "lrm_marked_restriction": true,
         "lrm_necrosis": true,
-        "lrm_other": true
+        "lrm_other": true,
+        "observation_size": "15",
+        "aphe": "none",
+        "washout": "absent",
+        "capsule": "absent",
+        "threshold_growth": "absent"
       },
       "expectedOutputs": {
         "LI-RADS Category": "LR-M (Probably/Definitely Malignant, Not HCC-Specific)",
@@ -979,6 +1017,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -997,7 +1036,7 @@
         "Major Features": "Nonrim APHE: Present | Size: 9.9 mm | Washout: Present | Enhancing Capsule: Present | Threshold Growth: Present",
         "Additional Major Features Count": "3 of 3 (washout, capsule, threshold growth)",
         "Recommendation": "Multidisciplinary discussion; consider biopsy or short-term follow-up",
-        "Clinical Notes": "Observation <10mm cannot be categorized as LR-5 regardless of other features"
+        "Clinical Notes": "Observation <10mm cannot be categorized as LR-5 regardless of other features; Threshold growth (v2018): ≥50% size increase of a mass within ≤6 months on serial CT/MRI. Once established, retain it as present on later exams even if the latest interval does not meet the threshold (ACR FAQ-092). Unequivocal growth below threshold is subthreshold growth: <50% in ≤6 months, any unequivocal growth >6 months, or a new mass of any size at any interval (including ≥10 mm in ≤24 months). Subthreshold growth is ancillary and can upgrade at most to LR-4"
       },
       "calculationSteps": "Step 1: Check prerequisites - all pass. Step 2: Size = 9.9mm (< 10mm), APHE present. Step 3: All 3 additional features present. Step 4: <10mm cap at LR-4 regardless of features. Step 5: Clinical note added.",
       "medicalReference": "LI-RADS v2018 - Size precision handling"
@@ -1009,6 +1048,7 @@
       "inputs": {
         "high_risk_population": true,
         "study_adequate": true,
+        "observation_context": "untreated_unproven",
         "tumor_in_vein": false,
         "benign_status": "indeterminate",
         "has_lrm_features": false,
@@ -1039,7 +1079,7 @@
     "Size thresholds: <10mm (cannot be LR-5), 10-19mm (intermediate criteria), >=20mm (simplified criteria)",
     "Major features: nonrim APHE, observation size, nonperipheral washout, enhancing capsule, threshold growth",
     "v2018 key change: 10-19mm observations with APHE + washout now categorized as LR-5 (removed US visibility requirement)",
-    "Threshold growth defined as >=50% size increase in <=6 months OR new observation >=10mm (matches OPTN)",
+    "Threshold growth is ≥50% size increase in ≤6 months; a new mass of any size is subthreshold growth and is ancillary (ACR CT/MRI LI-RADS v2018 Core, printed p. 4)",
     "At 10-19mm with APHE: washout OR threshold growth = LR-5; capsule alone = LR-4; >=2 features = LR-5",
     "At >=20mm with APHE: 0 features = LR-4; >=1 feature = LR-5",
     "Without APHE at <20mm: >=2 features = LR-4; <2 features = LR-3",
