@@ -24,6 +24,7 @@ export const PIRADS = {
 
 • Peripheral Zone (PZ): DWI is the dominant sequence. Positive DCE raises DWI 3 to category 4.
 • Transition Zone (TZ): T2W is dominant. DWI 4 or 5 raises T2W 2 to category 3. Only DWI 5 raises T2W 3 to category 4.
+• Exclude a round, circumscribed, encapsulated extruded BPH nodule in the PZ or CZ from the general table. PI-RADS v2.1 assigns category 2 even with low ADC. Enhancement matching this morphology is DCE negative.
 • Assess extension separately. Clinical risk and local practice guide biopsy decisions.`,
     link: {
       label: "View PI-RADS v2.1 Guidelines",
@@ -37,11 +38,19 @@ export const PIRADS = {
       id: "zone",
       label: "Anatomic Zone",
       subLabel:
-        "Choose the likely zone of origin, including for lesions extending into the central zone or anterior fibromuscular stroma.",
+        "Use the likely origin of a suspicious lesion. A typical extruded BPH nodule in the peripheral or central zone is PI-RADS 2 even with low ADC. Negative DCE alone does not establish BPH.",
       type: "radio",
       opts: [
-        { value: "pz", label: "Peripheral Zone (PZ)" },
+        {
+          value: "pz",
+          label: "Peripheral Zone (PZ) — excludes typical extruded BPH",
+        },
         { value: "tz", label: "Transition Zone (TZ)" },
+        {
+          value: "extruded_bph",
+          label:
+            "Typical extruded BPH in PZ or CZ (encapsulated, circumscribed and round) — outside the general scoring table",
+        },
         {
           value: "uncertain",
           label: "Origin uncertain or outside PZ/TZ",
@@ -52,9 +61,16 @@ export const PIRADS = {
     // SECTION 2: LESION SIZE
     {
       id: "lesion_size",
-      label: "Lesion Size (cm)",
+      label: "Lesion Size on T2W (cm)",
       subLabel:
-        "Optional greatest dimension on ADC for PZ or T2W for TZ. Use the best depicting sequence if needed.",
+        "Preferred for TZ. Measurements are optional. If only one is supplied, it is used to check both scores. Enter both greatest dimensions if they differ.",
+      type: "number",
+    },
+    {
+      id: "dwi_size",
+      label: "Lesion Size on DWI/ADC (cm)",
+      subLabel:
+        "Preferred for PZ. If the preferred sequence is limited, use the best depiction. Document the sequence and plane in the report.",
       type: "number",
     },
 
@@ -134,7 +150,7 @@ export const PIRADS = {
         {
           value: "negative",
           label:
-            "Negative - No early or contemporaneous enhancement, diffuse enhancement without a focal correlate, or enhancement matching typical BPH",
+            "Negative - No early or contemporaneous enhancement, diffuse enhancement without a focal correlate, or focal enhancement corresponding to typical BPH morphology on T2W (including extruded PZ nodules)",
         },
         {
           value: "positive",
@@ -177,6 +193,7 @@ export const PIRADS = {
     const {
       zone = "",
       lesion_size = "",
+      dwi_size = "",
       t2w_score = "",
       dwi_score = "",
       dce = "",
@@ -184,6 +201,25 @@ export const PIRADS = {
       svi = "",
     } = vals;
 
+    // PI-RADS v2.1 pp. 21–22. A clinician must identify the morphology.
+    // Exclude this finding from table scoring and report generation.
+    if (zone === "extruded_bph") {
+      if (
+        !["", "negative", "not_performed"].includes(dce) ||
+        !["", "no"].includes(epe) ||
+        !["", "no"].includes(svi) ||
+        Number(t2w_score) >= 4
+      ) {
+        return {
+          Error:
+            "Reconcile the suspicious findings with the selected BPH morphology. Enhancement matching typical BPH is DCE negative. Assess any separate suspicious focus independently.",
+        };
+      }
+      return {
+        Error:
+          "Outside the general table. PI-RADS v2.1 p. 21 assigns PI-RADS 2 to an encapsulated, circumscribed, round PZ or CZ nodule even with low ADC. Confirm this typical extruded BPH morphology on T2W.",
+      };
+    }
     if (!zone || !t2w_score || !dwi_score) {
       return {
         Error: "Please select the anatomic zone and both sequence scores.",
@@ -205,17 +241,18 @@ export const PIRADS = {
     const t2w = Number(t2w_score);
     const dwi = Number(dwi_score);
     const dominant = pz ? dwi : t2w;
-    const size = Number(lesion_size);
-    if (
-      lesion_size !== "" &&
-      (!/^(?:\d+\.?\d*|\.\d+)$/.test(String(lesion_size).trim()) ||
-        !Number.isFinite(size) ||
-        size <= 0)
-    ) {
-      return {
-        Error:
-          "Enter a positive size in cm or leave the optional measurement blank.",
-      };
+    for (const measurement of [lesion_size, dwi_size]) {
+      if (
+        measurement !== "" &&
+        (!/^(?:\d+\.?\d*|\.\d+)$/.test(String(measurement).trim()) ||
+          !Number.isFinite(Number(measurement)) ||
+          Number(measurement) <= 0)
+      ) {
+        return {
+          Error:
+            "Enter a positive size in cm or leave the optional measurement blank.",
+        };
+      }
     }
 
     if (
@@ -232,17 +269,26 @@ export const PIRADS = {
           "Definite invasion reported. Reconcile the dominant sequence score with the invasive findings before scoring.",
       };
     }
-    if (dominant === 4 && size >= 1.5) {
-      return {
-        Error:
-          "Check the dominant score. A score 4 lesion must measure less than 1.5 cm.",
-      };
-    }
-    if (dominant === 5 && size > 0 && size < 1.5 && !invasion) {
-      return {
-        Error:
-          "Reconcile the size and invasion findings. Score 5 below 1.5 cm requires definite extension or invasion.",
-      };
+    // PI-RADS v2.1 pp. 12–13, 18 and 20. The sequence extents can
+    // differ. Ask for reconciliation without changing an assigned score.
+    for (const [sequence, score, size] of [
+      ["DWI", dwi, Number(dwi_size || lesion_size)],
+      ["T2W", t2w, Number(lesion_size || dwi_size)],
+    ]) {
+      if (score === 4 && (size >= 1.5 || invasion)) {
+        return {
+          Error:
+            sequence +
+            " 4 requires less than 1.5 cm without definite invasion. Check the score or enter separate measurements if they differ.",
+        };
+      }
+      if (score === 5 && size > 0 && size < 1.5 && !invasion) {
+        return {
+          Error:
+            sequence +
+            " 5 below 1.5 cm requires definite extension or invasion. Check the score or enter separate measurements if they differ.",
+        };
+      }
     }
     if (
       (dce || (pz && dwi === 3)) &&
@@ -289,7 +335,8 @@ export const PIRADS = {
             ? "Positive"
             : "Negative";
     }
-    if (size) result["Lesion Size"] = `${size} cm`;
+    if (lesion_size) result["T2W Size"] = Number(lesion_size) + " cm";
+    if (dwi_size) result["DWI/ADC Size"] = Number(dwi_size) + " cm";
     if (epe) result["Extraprostatic Extension"] = epe;
     if (svi) result["Seminal Vesicle Invasion"] = svi;
     return result;
