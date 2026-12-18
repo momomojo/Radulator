@@ -1118,10 +1118,10 @@ def reconcile_trackers(
         )
         if action_event is not None:
             result["blocked_recoveries"].append(task_id)
-            actions = actions_for_event(action_event)
+            actions = actions_for_event(action_event, replay.events)
             rendered_event = action_event
         elif terminal_mismatch and current.state == "needs_fix":
-            actions = actions_for_event(current)
+            actions = actions_for_event(current, replay.events)
             rendered_event = current
         elif terminal_mismatch:
             actions = [_reconciliation_action(current)]
@@ -1239,7 +1239,32 @@ def reconcile_trackers(
     return result
 
 
-def actions_for_event(event: LifecycleEvent) -> list[dict[str, Any]]:
+def _rework_stop(event: LifecycleEvent, history: tuple[LifecycleEvent, ...]) -> str:
+    """Count rejected revisions across trackers. A restart cannot clear a PR hold."""
+    rejected = [item for item in history if item.state == "needs_fix" and item.pr == event.pr]
+    if not rejected or rejected[-1].event_hash != event.event_hash:
+        return "missing history or superseded verdict"
+    others = rejected[:-1]
+    heads = {item.head_sha for item in others}
+    if len(heads | {event.head_sha}) >= 3:
+        return "owner architecture decision required"
+    if event.head_sha in heads:
+        return "this revision already has a rework record"
+
+    def category_of(item: LifecycleEvent) -> str:
+        value = item.evidence.get("category")
+        return value.strip().casefold() if isinstance(value, str) else ""
+
+    category = category_of(event)
+    previous = {category_of(item) for item in others}
+    if others and (not category or "" in previous or category in previous):
+        return "root cause and design review required before another revision"
+    return ""
+
+
+def actions_for_event(
+    event: LifecycleEvent, history: tuple[LifecycleEvent, ...] = (),
+) -> list[dict[str, Any]]:
     """Return deterministic Kanban actions; the caller performs and reads them back."""
     if event.state == "needs_fix":
         verdict_id = str(event.evidence.get("verdict_id", "")).strip()
@@ -1247,6 +1272,14 @@ def actions_for_event(event: LifecycleEvent) -> list[dict[str, Any]]:
         if not verdict_id or not reason or not event.pr or not event.head_sha:
             raise LedgerError("needs_fix actions require verdict_id, reason, PR, and exact head SHA.")
         action_key = f"radulator-rework:{event.task_id}:{verdict_id}"
+        stop = _rework_stop(event, history)
+        if stop:
+            return [{
+                "kind": "comment",
+                "idempotency_key": f"{action_key}:stop",
+                "task_id": event.task_id,
+                "body": f"Rework stopped on PR #{event.pr} at {event.head_sha}. {stop.capitalize()}.",
+            }]
         return [
             {
                 "kind": "create_prerequisite",
@@ -1255,7 +1288,7 @@ def actions_for_event(event: LifecycleEvent) -> list[dict[str, Any]]:
                 "title": f"Rework Radulator PR #{event.pr} after clinical verdict",
                 "body": (
                     f"Rework exact PR #{event.pr} at {event.head_sha}. "
-                    f"Judge verdict {verdict_id}: {reason} Push a corrected commit to the same PR and rerun exact-head tests."
+                    f"Judge verdict {verdict_id}: {reason} Reproduce the cause and test adjacent cases locally. Follow AGENTS.md before any push. Do not request readiness."
                 ),
                 "pr": event.pr,
                 "head_sha": event.head_sha,
@@ -2014,7 +2047,7 @@ def main() -> None:
         current = state.current_by_task.get(args.task_id)
         if not current:
             raise LedgerError(f"No lifecycle state for task {args.task_id!r}.")
-        rendered = actions_for_event(current)
+        rendered = actions_for_event(current, state.events)
         if args.command == "apply-actions":
             print(_canonical(execute_actions(rendered, HermesKanbanCLI(args.hermes))))
         else:
