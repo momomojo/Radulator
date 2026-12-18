@@ -10,8 +10,148 @@
  * - ACR Manual on Contrast Media 2026
  * - ESUR Guidelines on Contrast Media Version 10.0
  * - Davenport MS, et al. Radiology. 2020;294(3):660-668 (ACR/NKF Consensus)
- * - de Bucourt M, et al. Insights Imaging. 2020;11:117 (LBW-based dosing)
+ * - Zanardo et al., Insights Imaging 2020;11:132 (measured LBW in abdominal CT)
  */
+
+// Exact NIST conversions to kg and cm. Keep the decimal ratio for the BMI
+// boundary too, since 76.8 / (1.6 * 1.6) otherwise falls just below 30.
+const metricUnits = {
+  kg: [1n, 1n], lbs: [45359237n, 100000000n],
+  cm: [1n, 1n], in: [254n, 100n],
+};
+
+function strictDecimal(value) {
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  const text = String(value).trim();
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text)) return null;
+  const amount = Number(text);
+  if (!Number.isFinite(amount)) return null;
+  const [whole, fraction = ""] = text.split(".");
+  const numerator = BigInt(`${whole || "0"}${fraction}`);
+  const denominator = 10n ** BigInt(fraction.length);
+  return { text, numerator, denominator, amount };
+}
+
+// Compare the entered digits before display rounding, including values
+// that would otherwise be silently coerced to the neighboring threshold.
+function compareDecimal(value, limit) {
+  const maximum = strictDecimal(limit);
+  return value.numerator * maximum.denominator - maximum.numerator * value.denominator;
+}
+
+function metric(value, unit) {
+  const parsed = strictDecimal(value);
+  if (!parsed || parsed.amount <= 0) return null;
+  const [multiplier, divisor] = metricUnits[unit];
+  const numerator = parsed.numerator * multiplier;
+  const denominator = parsed.denominator * divisor;
+  const amount = Number(numerator) / Number(denominator);
+  return Number.isFinite(amount) && amount > 0 ? { amount, numerator, denominator } : null;
+}
+
+// All ratios here are nonnegative. Compare against the cap and round reported
+// amounts using the entered decimal values, even at exact half-unit ties.
+function rounded(numerator, denominator) {
+  return (2n * numerator + denominator) / (2n * denominator);
+}
+
+// Boer equation (Zanardo et al., 2018, Eq. 2) with the existing 40–100% bounds.
+// Put kg and cm over one denominator and express the coefficients in thousandths.
+function leanWeight(mass, stature, sex) {
+  const scale = mass.denominator * stature.denominator;
+  const kg = mass.numerator * stature.denominator;
+  const cm = stature.numerator * mass.denominator;
+  const estimate = sex === "male"
+    ? 407n * kg + 267n * cm - 19200n * scale
+    : 252n * kg + 473n * cm - 48300n * scale;
+  const lower = 400n * kg;
+  const upper = 1000n * kg;
+  const numerator = estimate < lower ? lower : estimate > upper ? upper : estimate;
+  return { numerator, denominator: 1000n * scale, limited: numerator !== estimate };
+}
+
+const iodineTargets = { routine: 400, hepatic: 550, cta: 350, coronary: 300, multiphase: 500 };
+// Each peripheral option binds one site and gauge. Never infer the site from a gauge alone.
+const handLimit = 1.5;
+const accessOptions = [
+  { value: "18g_arm", label: "18G — Antecubital or large forearm vein", maxRate: 6 },
+  { value: "20g_arm", label: "20G — Antecubital or large forearm vein", maxRate: 5 },
+  { value: "22g_arm", label: "22G — Antecubital vein", maxRate: 5 },
+  { value: "18g_hand", label: "18G — Hand or wrist", maxRate: handLimit },
+  { value: "20g_hand", label: "20G — Hand or wrist", maxRate: handLimit },
+  { value: "22g_hand", label: "22G — Hand or wrist", maxRate: handLimit },
+  { value: "other_peripheral", label: "Other or uncertain peripheral site or gauge" },
+  { value: "power_port", label: "Power Port (verify device limits)" },
+  { value: "central", label: "Central Line (verify device limits)" },
+];
+const studyMax = { routine: 3, hepatic: 5, cta: 5, coronary: 5, multiphase: 4 };
+const studyNames = {
+  routine: "Routine Enhanced CT",
+  hepatic: "Hepatic/Solid Organ CT",
+  cta: "CT Angiography",
+  coronary: "Coronary CTA",
+  multiphase: "Multiphase CT",
+};
+const studyLabel = (study) => `${studyNames[study]} (${iodineTargets[study]} mg I/kg)`;
+
+const volumeConcern = "heart_failure_or_hypervolemia";
+
+function needsVolumeAssessment({ renal_status, egfr, volume_expansion_risk }) {
+  // Keep a reported concern visible and editable even on a different renal pathway.
+  if (volume_expansion_risk) return true;
+  if (renal_status === "aki" || renal_status === "dialysis_residual") return true;
+  const value = strictDecimal(egfr);
+  return renal_status === "stable" && !!value && compareDecimal(value, 45) <= 0n;
+}
+
+function reassessVolumeRisk({ volume_expansion_risk }) {
+  // An eGFR edit can cross the threshold mid-keystroke. Only explicit reassessment
+  // or resetting the exam can withdraw an affirmative safety finding.
+  return volume_expansion_risk === volumeConcern ? [] : ["volume_expansion_risk"];
+}
+
+function isKnownPeripheral(accessValue) {
+  return accessOptions.some(option => option.value === accessValue && option.maxRate);
+}
+
+function clearInjectionPlan() {
+  return ["planned_injection_rate", "injection_system_confirmed"];
+}
+
+// ACR 2026, Injection of Contrast Media, PDF p. 16. A generic catheter
+// designation cannot establish power-injection compatibility or flow limits.
+function injectionPlan(access, study, concentration, volume, plannedRate, systemConfirmed) {
+  if (!access.maxRate) {
+    return {
+      "Injection Rate": access.value === "other_peripheral"
+        ? "Withheld. Review the peripheral site, catheter gauge and device limits with the radiology team. Reduce hand or wrist flow when feasible."
+        : "Withheld. Verify power-injection compatibility, flow and pressure limits for the entire access system with the manufacturer before planning injection.",
+    };
+  }
+  if (!plannedRate || !systemConfirmed) {
+    return {
+      "Injection System": plannedRate ? "Not confirmed for the entered rate" : "No rate entered",
+      "Injection Rate": "Withheld. Enter an exact local protocol rate only after confirming the entire system (site, gauge, pressure limit, contrast agent, temperature and device labeling). The site/gauge preset is an application ceiling only, not a recommended rate or minimum.",
+    };
+  }
+  const rate = plannedRate.amount;
+  const idr = (concentration * rate) / 1000;
+  const angiography = study === "cta" || study === "coronary";
+  const target = angiography ? 1.5 : 1;
+  const delta = plannedRate.numerator * BigInt(concentration) - BigInt(1000 * target) * plannedRate.denominator;
+  const rounded = Number(idr.toPrecision(5));
+  const relation = rounded === target && delta !== 0n ? (delta < 0n ? "<" : ">") : "";
+  const duration = volume / rate;
+  return {
+    "Injection System": "Confirmed by user for the entered rate",
+    "Injection Rate": `${plannedRate.text} mL/s`,
+    "Iodine Delivery Rate (IDR)": `${relation}${rounded} g I/s` + (delta < 0n
+      ? ` — Below the ${angiography ? "CTA" : "CT"} planning target. Review the protocol and access with the radiologist.`
+      : ""),
+    "Injection Duration": duration < 0.01 ? "<0.01 seconds" : `~${Number(duration.toFixed(2))} seconds`,
+    "Saline Flush": `30 mL example at ${plannedRate.text} mL/s. Follow the diagnostic protocol and access limits.`,
+  };
+}
 
 export const ContrastDosing = {
   id: "contrast-dosing",
@@ -25,21 +165,21 @@ export const ContrastDosing = {
     "Free IV contrast protocol-planning aid for CT. Weight-based iodinated contrast dosing with lean body weight adjustment, iodine delivery rate (IDR), and eGFR/AKI/dialysis renal-safety context.",
 
   info: {
-    text: `This calculator provides iodinated contrast protocol-planning support for CT imaging, with renal-safety and warming context from the ACR Manual on Contrast Media 2026.
+    text: `This calculator provides iodinated contrast protocol-planning support for adult CT imaging, with renal-safety and warming context from the ACR Manual on Contrast Media 2026.
 
-The study-type iodine targets, volume cap, IV-access flow ranges, and saline-flush volume are encoded planning defaults, not universal ACR requirements. Confirm the diagnostic protocol, catheter and power-injector limits, contrast labeling, and institutional policy before administration.
+The study-type iodine targets, BMI switch, 150 mL cap, flow ceilings and saline flush are encoded planning defaults. No injection rate is selected by default. These are adult examples only. ACR renal and warming guidance does not establish the dosing presets. Confirm the diagnostic protocol, catheter and power-injector limits, contrast labeling, and institutional policy before administration.
 
 Key Features:
 • Weight-based dosing with lean body weight (LBW) adjustment for BMI ≥30
-• Iodine Delivery Rate (IDR) calculation based on flow rate and concentration
+• Iodine Delivery Rate (IDR), duration and flush estimates require an entered local protocol rate and confirmation of the entire injection system. The app ceiling cannot establish device compatibility.
 • eGFR, AKI, and dialysis-specific renal-safety pathways
-• Encoded IV-access flow ranges with device and protocol verification reminders
-• Saline flush volume recommendations
+• ACR prefers antecubital or large forearm veins for power injection. For a hand or wrist IV, reduce flow when feasible regardless of gauge.
+• Peripheral saline flush example
 
 Dosing Approach:
 • Standard TBW dosing: 300-550 mg I/kg based on study type
-• LBW dosing (obese patients): 630 mg I/kg using Boer formula
-• IDR targets: 1.0-2.0 g I/s depending on application
+• At BMI ≥30, the preset substitutes 630 mg I/kg estimated LBW for the study target. Zanardo et al. (2020) studied measured LBW in abdominal CT and did not establish this substitution for other exams.
+• IDR planning thresholds for review are 1.5 g I/s for CTA and 1.0 g I/s otherwise.
 
 ACR 2026 renal-safety boundaries for IV iodinated contrast:
 • Stable eGFR ≥30 without major risk factors: routine prophylaxis is not indicated
@@ -59,6 +199,7 @@ Acute reactions require an emergency response protocol; use the official ACR adu
     // SECTION 1: PATIENT DEMOGRAPHICS
     {
       id: "weight_unit",
+      clearOnChange: (values) => values.weight_unit ? ["weight"] : [],
       label: "Weight Unit",
       type: "radio",
       opts: [
@@ -74,6 +215,7 @@ Acute reactions require an emergency response protocol; use the official ACR adu
     },
     {
       id: "height_unit",
+      clearOnChange: (values) => values.height_unit ? ["height"] : [],
       label: "Height Unit",
       type: "radio",
       opts: [
@@ -100,12 +242,14 @@ Acute reactions require an emergency response protocol; use the official ACR adu
     // SECTION 2: RENAL FUNCTION
     {
       id: "egfr",
+      clearOnChange: reassessVolumeRisk,
       label: "eGFR",
       type: "number",
       subLabel: "mL/min/1.73m² when known; eGFR is not reliable for AKI risk stratification",
     },
     {
       id: "renal_status",
+      clearOnChange: reassessVolumeRisk,
       label: "Renal Function Status",
       type: "radio",
       opts: [
@@ -129,21 +273,14 @@ Acute reactions require an emergency response protocol; use the official ACR adu
       type: "radio",
       subLabel:
         "Assess before prophylaxis; volume expansion can be harmful in heart failure or hypervolemia",
-      showIf: (vals) =>
-        vals.renal_status === "aki" ||
-        vals.renal_status === "dialysis_residual" ||
-        (vals.renal_status === "stable" &&
-          vals.egfr !== "" &&
-          Number.isFinite(Number(vals.egfr)) &&
-          Number(vals.egfr) >= 0 &&
-          Number(vals.egfr) < 30),
+      showIf: needsVolumeAssessment,
       opts: [
         {
           value: "none_known",
           label: "No known heart failure or hypervolemic condition",
         },
         {
-          value: "heart_failure_or_hypervolemia",
+          value: volumeConcern,
           label: "Heart failure, hypervolemia, or uncertain volume tolerance",
         },
         { value: "uncertain", label: "Not yet assessed" },
@@ -153,53 +290,66 @@ Acute reactions require an emergency response protocol; use the official ACR adu
     // SECTION 3: CONTRAST SELECTION
     {
       id: "contrast_agent",
+      clearOnChange: clearInjectionPlan,
       label: "Contrast Agent / Concentration",
+      subLabel: "Confirm the iodine concentration on the product label.",
       type: "select",
       opts: [
-        { value: "300", label: "Iohexol/Iopamidol 300 mg I/mL (Standard CT)" },
-        { value: "320", label: "Iodixanol 320 mg I/mL (IOCM)" },
-        { value: "350", label: "Iohexol/Iopamidol 350 mg I/mL (Enhanced CT)" },
-        { value: "370", label: "Iopromide/Ioversol 370 mg I/mL (CTA)" },
+        { value: "300", label: "300 mg I/mL" },
+        { value: "320", label: "320 mg I/mL" },
+        { value: "350", label: "350 mg I/mL" },
+        { value: "370", label: "370 mg I/mL" },
       ],
     },
 
     // SECTION 4: STUDY TYPE
     {
       id: "study_type",
+      clearOnChange: clearInjectionPlan,
       label: "Study Type",
+      subLabel: "Targets use total body weight below BMI 30. At BMI ≥30 the preset uses estimated lean weight instead.",
       type: "select",
-      opts: [
-        { value: "routine", label: "Routine Enhanced CT (400 mg I/kg)" },
-        { value: "hepatic", label: "Hepatic/Solid Organ CT (550 mg I/kg)" },
-        { value: "cta", label: "CT Angiography (350 mg I/kg)" },
-        { value: "coronary", label: "Coronary CTA (300 mg I/kg)" },
-        { value: "multiphase", label: "Multiphase CT (500 mg I/kg)" },
-      ],
+      opts: Object.keys(studyNames).map((value) => ({ value, label: studyNames[value] })),
     },
 
     // SECTION 5: IV ACCESS
     {
       id: "iv_access",
+      clearOnChange: clearInjectionPlan,
       label: "IV Access Type",
       type: "select",
       subLabel:
-        "Encoded planning defaults only; verify catheter, injection site, power-injector labeling, and local protocol",
-      opts: [
-        { value: "18g", label: "Peripheral 18G (max 5+ mL/s)" },
-        { value: "20g", label: "Peripheral 20G (max 3-5 mL/s)" },
-        { value: "22g", label: "Peripheral 22G (max 5 mL/s antecubital)" },
-        { value: "22g_hand", label: "22G Hand/Wrist (max 1.5 mL/s)" },
-        { value: "power_port", label: "Power Port (max 5 mL/s)" },
-        { value: "central", label: "Central Line (per manufacturer specs)" },
-      ],
+        "Select the actual site and gauge. For hand or wrist access, use the lower-flow option even with a larger catheter. Verify local protocol and device limits.",
+      opts: accessOptions,
+    },
+    {
+      id: "planned_injection_rate",
+      clearOnChange: () => ["injection_system_confirmed"],
+      label: "Exact Local Protocol Injection Rate (mL/s)",
+      // Some browsers strip a comma from a number before the first input
+      // event, so preserve the exact text for validation (0,4 must not become 04).
+      type: "text",
+      inputMode: "decimal",
+      showIf: (vals) => isKnownPeripheral(vals.iv_access),
+      subLabel:
+        "Optional. Use a period for decimals. Confirm the site, gauge, pressure limit, agent, temperature and device labeling.",
+    },
+    {
+      id: "injection_system_confirmed",
+      label: "Do the site, gauge, pressure limit, agent, temperature and device labeling support this rate?",
+      type: "checkbox",
+      showIf: (vals) =>
+        isKnownPeripheral(vals.iv_access) && strictDecimal(vals.planned_injection_rate)?.amount > 0,
+      helpText:
+        "Dependent flow outputs remain withheld until the exact local rate and the entire injection system have been confirmed.",
     },
   ],
 
   compute: (vals) => {
     const {
-      weight_unit = "kg",
+      weight_unit,
       weight = "",
-      height_unit = "cm",
+      height_unit,
       height = "",
       sex = "",
       egfr = "",
@@ -208,132 +358,88 @@ Acute reactions require an emergency response protocol; use the official ACR adu
       contrast_agent = "",
       study_type = "",
       iv_access = "",
-    } = vals;
+      planned_injection_rate = "",
+      injection_system_confirmed = false,
+    } = vals ?? {};
 
     // Validate required fields
-    if (!weight || !height || !sex) {
-      return {
-        Error:
-          "Please enter patient weight, height, and sex to calculate contrast dosing.",
-      };
+    if (!weight || !height || !["male", "female"].includes(sex)) {
+      return { Error: "Please enter patient weight, height, and sex to calculate contrast dosing." };
     }
-
-    if (!contrast_agent || !study_type || !iv_access) {
-      return {
-        Error:
-          "Please select contrast agent, study type, and IV access to calculate dosing.",
-      };
+    if (!["kg", "lbs"].includes(weight_unit) || !["cm", "in"].includes(height_unit)) {
+      return { Error: "Select both weight and height units before calculating." };
     }
-
-    // Convert units to metric
-    const weightKg =
-      weight_unit === "lbs"
-        ? parseFloat(weight) * 0.453592
-        : parseFloat(weight);
-
-    const heightCm =
-      height_unit === "in" ? parseFloat(height) * 2.54 : parseFloat(height);
-
-    // Validate numeric values
-    if (isNaN(weightKg) || weightKg <= 0 || isNaN(heightCm) || heightCm <= 0) {
-      return {
-        Error: "Please enter valid positive values for weight and height.",
-      };
+    const access = accessOptions.find(option => option.value === iv_access);
+    if (!["300", "320", "350", "370"].includes(contrast_agent) ||
+        typeof study_type !== "string" || !Object.hasOwn(iodineTargets, study_type) ||
+        !access) {
+      return { Error: "Please select contrast agent, study type, and IV access to calculate dosing." };
     }
-
-    // Calculate BMI
-    const heightM = heightCm / 100;
-    const bmi = weightKg / (heightM * heightM);
-
-    // Calculate Lean Body Weight using Boer formula
-    // Boer formula is recommended for obese patients per research
-    let lbw;
-    if (sex === "male") {
-      lbw = 0.407 * weightKg + 0.267 * heightCm - 19.2;
-    } else {
-      lbw = 0.252 * weightKg + 0.473 * heightCm - 48.3;
+    if (!["", "stable", "aki", "dialysis_anuric", "dialysis_residual", "unknown"].includes(renal_status)) {
+      return { Error: "Select a listed renal function status or leave it blank." };
     }
-
-    // Ensure LBW is reasonable (not negative or greater than total weight)
-    lbw = Math.max(lbw, weightKg * 0.4);
-    lbw = Math.min(lbw, weightKg);
-
-    // Determine iodine dose based on study type (mg I/kg)
-    const iodineDoseMap = {
-      routine: 400,
-      hepatic: 550,
-      cta: 350,
-      coronary: 300,
-      multiphase: 500,
-    };
-    const targetIodineDosePerKg = iodineDoseMap[study_type];
-
-    // Get contrast concentration
-    const concentration = parseInt(contrast_agent);
-
-    // Determine which weight to use for dosing
-    // Use LBW for BMI >= 30 per de Bucourt et al. 2020
-    const useObese = bmi >= 30;
-    const dosingWeight = useObese ? lbw : weightKg;
-    const dosingBasis = useObese ? "LBW (BMI ≥30)" : "Total Body Weight";
-
-    // For obese patients, use 630 mg I/kg LBW as per research
-    const effectiveIodineDosePerKg = useObese ? 630 : targetIodineDosePerKg;
-
-    // Calculate total iodine dose and contrast volume
-    const totalIodineDose = effectiveIodineDosePerKg * dosingWeight;
-    let contrastVolume = totalIodineDose / concentration;
-
-    // Apply maximum volume cap (150 mL for routine)
-    const maxVolume = 150;
-    const volumeCapped = contrastVolume > maxVolume;
-    if (volumeCapped) {
-      contrastVolume = maxVolume;
+    const mass = metric(weight, weight_unit);
+    const stature = metric(height, height_unit);
+    if (!mass || !stature) {
+      return { Error: "Please enter valid positive values for weight and height." };
     }
-    const plannedIodineDose = volumeCapped
-      ? contrastVolume * concentration
-      : totalIodineDose;
-
-    // Determine flow rate based on IV access and study type
-    const flowRateMap = {
-      "18g": { min: 4, max: 6 },
-      "20g": { min: 3, max: 5 },
-      "22g": { min: 3, max: 5 },
-      "22g_hand": { min: 1, max: 1.5 },
-      power_port: { min: 4, max: 5 },
-      central: { min: 2, max: 4 },
-    };
-
-    const studyFlowMap = {
-      routine: { min: 2, max: 3 },
-      hepatic: { min: 4, max: 5 },
-      cta: { min: 4, max: 5 },
-      coronary: { min: 4, max: 5 },
-      multiphase: { min: 3, max: 4 },
-    };
-
-    const ivFlow = flowRateMap[iv_access];
-    const studyFlow = studyFlowMap[study_type];
-
-    // Use the minimum of IV capacity and study requirement
-    const recommendedFlowMin = Math.min(ivFlow.min, studyFlow.max);
-    const recommendedFlowMax = Math.min(ivFlow.max, studyFlow.max);
-    const recommendedFlow = (recommendedFlowMin + recommendedFlowMax) / 2;
-
-    // Calculate Iodine Delivery Rate (IDR)
-    // IDR (g I/s) = [Concentration (mg I/mL) / 1000] × Flow Rate (mL/s)
-    const idr = (concentration / 1000) * recommendedFlow;
-
-    // Calculate injection duration
-    const injectionDuration = contrastVolume / recommendedFlow;
-
-    // Calculate saline flush volume (typically 20-50 mL at same rate)
-    const salineFlush = 30; // Standard 30 mL saline flush
-
-    const egfrProvided = egfr !== "" && egfr !== null && egfr !== undefined;
-    const egfrValue = parseFloat(egfr);
-    if (egfrProvided && (isNaN(egfrValue) || egfrValue < 0)) {
+    const egfrProvided = egfr !== "" && egfr !== null;
+    const renalValue = strictDecimal(egfr);
+    if (egfrProvided && !renalValue) {
       return { Error: "Please enter a non-negative eGFR value or leave it blank." };
+    }
+
+    const stableValue = renal_status === "stable" && egfrProvided;
+    const atLeast30 = stableValue && compareDecimal(renalValue, 30) >= 0n;
+    const conditionalProphylaxisPathway = atLeast30 && compareDecimal(renalValue, 45) <= 0n;
+
+    const weightKg = mass.amount;
+    const heightCm = stature.amount;
+    const bmi = weightKg * 10000 / (heightCm * heightCm);
+    // kg / (cm / 100)² ≥ 30 simplifies to 1000 × kg ≥ 3 × cm².
+    const useLeanWeight = 1000n * mass.numerator * stature.denominator ** 2n >=
+      3n * mass.denominator * stature.numerator ** 2n;
+
+    const lean = leanWeight(mass, stature, sex);
+    const dosingWeight = useLeanWeight ? lean : mass;
+    const dosingBasis = useLeanWeight ? "LBW (BMI ≥30)" : "Total Body Weight";
+    // Existing local preset. The Zanardo trial used measured lean mass.
+    const targetPerKg = useLeanWeight ? 630 : iodineTargets[study_type];
+    const concentration = Number(contrast_agent);
+    const target = dosingWeight.numerator * BigInt(targetPerKg);
+    const volumeDenominator = dosingWeight.denominator * BigInt(concentration);
+    const targetVolume = rounded(target, volumeDenominator);
+    const maxVolume = 150n;
+    const volumeCapped = target > maxVolume * volumeDenominator;
+    const contrastVolume = volumeCapped ? Number(maxVolume) : Number(target) / Number(volumeDenominator);
+    if (!Number.isFinite(bmi) || bmi <= 0 || !Number.isFinite(contrastVolume) ||
+        contrastVolume <= 0 || targetVolume < 1n) {
+      return { Error: "Verify adult measurements and units before calculating a planning volume." };
+    }
+
+    const cappedDose = maxVolume * BigInt(concentration);
+    const targetDose = rounded(target, dosingWeight.denominator);
+    const plannedDose = volumeCapped ? cappedDose : targetDose;
+    const plannedPerKg = volumeCapped
+      ? rounded(cappedDose * dosingWeight.denominator, dosingWeight.numerator)
+      : targetPerKg;
+
+    let plannedRate = null;
+    if (access.maxRate && planned_injection_rate !== "" && planned_injection_rate !== null && planned_injection_rate !== undefined) {
+      plannedRate = strictDecimal(planned_injection_rate);
+      const ceiling = Math.min(access.maxRate, studyMax[study_type]);
+      if (!plannedRate || plannedRate.amount <= 0) {
+        return { Error: "Enter a positive local protocol injection rate. Use a period for decimals and no grouping separators." };
+      }
+      if (plannedRate.amount < Number.EPSILON) {
+        return { Error: "This rate is too small for a reliable numerical calculation. Check the rate and units." };
+      }
+      if (compareDecimal(plannedRate, ceiling) > 0n) {
+        return { Error: `The local protocol rate must not exceed the ${ceiling} mL/s application ceiling for this study and site. Verify the entire injection system.` };
+      }
+      if (!Number.isFinite(contrastVolume / plannedRate.amount)) {
+        return { Error: "The local protocol injection rate is too small to produce a finite planning duration. Verify the local protocol rate." };
+      }
     }
 
     // Renal-safety context from ACR Manual on Contrast Media 2026.
@@ -361,24 +467,24 @@ Acute reactions require an emergency response protocol; use the official ACR adu
         "Maintenance dialysis with residual kidney function or uncertain urine output should be managed as a higher-risk renal state because loss of residual function remains possible.";
       renalRecommendation =
         "Confirm residual urine output. If residual kidney function is present, prophylaxis is recommended. Consult the treating team about the amount of isotonic fluid, if any, given the patient’s volume tolerance.";
-    } else if (renal_status === "stable" && egfrProvided) {
-      if (egfrValue >= 30) {
-        renalContext = `Stable eGFR ${egfrValue} mL/min/1.73m²: `;
-        if (egfrValue >= 45) {
+    } else if (stableValue) {
+      if (atLeast30) {
+        renalContext = `Stable eGFR ${renalValue.text} mL/min/1.73m²: `;
+        if (compareDecimal(renalValue, 45) >= 0n) {
           renalContext += "there is no evidence of elevated CI-AKI risk from IV iodinated contrast at eGFR ≥45.";
-        } else if (egfrValue <= 44) {
+        } else if (compareDecimal(renalValue, 44) <= 0n) {
           renalContext += "CI-AKI risk is low, if present, in this range.";
         } else {
           renalContext += "The ACR manual does not assign a CI-AKI risk estimate between eGFR 44 and 45.";
         }
         renalRecommendation = "Prophylaxis is not indicated for stable eGFR ≥30 without major risk factors.";
-        if (egfrValue <= 45) {
+        if (conditionalProphylaxisPathway) {
           renalRecommendation += " It may be considered only in individual high-risk circumstances, such as ICU care or recent AKI that has resolved.";
         }
       } else {
         higherRiskRenalPathway = true;
         renalContext =
-          `Stable eGFR ${egfrValue} mL/min/1.73m² is within the higher-risk <30 threshold. Contrast concern is relative, not absolute; weigh diagnostic benefit, alternatives, and renal risk.`;
+          `Stable eGFR ${renalValue.text} mL/min/1.73m² is within the higher-risk <30 threshold. Contrast concern is relative, not absolute; weigh diagnostic benefit, alternatives, and renal risk.`;
         renalRecommendation =
           "IV isotonic volume expansion is indicated when clinically feasible; 0.9% normal saline is preferred, but the ideal infusion rate and volume are unknown. Use an individualized institutional regimen.";
       }
@@ -397,13 +503,21 @@ Acute reactions require an emergency response protocol; use the official ACR adu
     if (higherRiskRenalPathway) {
       diagnosticDoseNote =
         "Do not reduce the diagnostic contrast dose solely to mitigate CI-AKI risk. If IV contrast is clinically necessary, use a standard diagnostic dose after individualized risk-benefit assessment.";
+    }
+
+    const reportedVolumeRisk = volume_expansion_risk === volumeConcern;
+    if (reportedVolumeRisk) {
+      volumeExpansionSafety =
+        "Heart failure or hypervolemia may make volume expansion harmful. If prophylaxis is considered, individualize or defer it with the responsible clinical team before initiation.";
+    } else if (conditionalProphylaxisPathway) {
+      volumeExpansionSafety = volume_expansion_risk === "none_known"
+        ? "No known heart failure or hypervolemic condition was selected. If prophylaxis is considered for an individual high-risk circumstance, apply an institutional isotonic-fluid protocol and monitor volume tolerance."
+        : "If prophylaxis is considered for an individual high-risk circumstance, assess volume tolerance, including heart failure and other hypervolemic conditions, before volume expansion.";
+    } else if (higherRiskRenalPathway) {
       if (volume_expansion_risk === "none_known") {
         volumeExpansionSafety = renal_status === "dialysis_residual"
           ? "Confirm residual kidney function and agree with the treating team on whether fluid is appropriate and how much to give."
-          : "No known heart failure or hypervolemic condition was selected; apply the institutional isotonic-fluid protocol and monitor volume tolerance.";
-      } else if (volume_expansion_risk === "heart_failure_or_hypervolemia") {
-        volumeExpansionSafety =
-          "Heart failure or hypervolemia may make volume expansion harmful; individualize or defer prophylaxis with the responsible clinical team before initiation.";
+          : "No known heart failure or hypervolemic condition was selected. Apply the institutional isotonic-fluid protocol and monitor volume tolerance.";
       } else {
         volumeExpansionSafety =
           "Assess volume tolerance, including heart failure and other hypervolemic conditions, before volume expansion.";
@@ -412,76 +526,55 @@ Acute reactions require an emergency response protocol; use the official ACR adu
 
     // Additional warnings
     if (volumeCapped) {
+      const excess = targetVolume === maxVolume ? ">" : "";
       warnings.push(
-        `Volume capped at ${maxVolume} mL (uncapped target: ${Math.round(totalIodineDose / concentration)} mL; the cap reduces planned iodine below target). Confirm diagnostic adequacy against the local protocol. This is a planning value, not proof of an administered dose.`,
+        `Volume capped at ${maxVolume} mL (uncapped target: ${excess}${targetVolume} mL; the cap reduces planned iodine below target). Confirm diagnostic adequacy against the local protocol. This is a planning value, not proof of an administered dose.`,
       );
     }
 
-    if (iv_access === "22g_hand") {
+    if (iv_access.endsWith("_hand")) {
       warnings.push(
-        "Hand/wrist IV: Flow rate limited to 1.5 mL/s - may be suboptimal for CTA protocols",
+        "Hand/wrist IV selected. ACR advises reducing flow when feasible. Verify site, catheter and entire injection-system limits.",
       );
     }
 
-    // IDR assessment based on study type
-    let idrAssessment = "";
-    if (study_type === "cta" || study_type === "coronary") {
-      if (idr < 1.5) {
-        idrAssessment = "Below optimal for CTA (target: 1.5-2.0 g I/s)";
-        warnings.push(
-          "IDR below optimal for angiography - consider higher concentration or flow rate",
-        );
-      } else if (idr >= 1.5 && idr <= 2.0) {
-        idrAssessment = "Optimal for CTA";
-      } else {
-        idrAssessment = "Good";
-      }
-    } else {
-      if (idr >= 1.0 && idr <= 1.5) {
-        idrAssessment = "Optimal for standard CT";
-      } else if (idr > 1.5) {
-        idrAssessment = "Good (above minimum)";
-      } else {
-        idrAssessment = "Low - may result in suboptimal enhancement";
-      }
+    if (iv_access === "22g_arm") {
+      warnings.push("For rates of 3 mL/s or more, ACR prefers a 20G or larger catheter. Verify site and device limits.");
     }
 
-    // Build result object
-    const injectionRate =
-      recommendedFlowMin === recommendedFlowMax
-        ? `${recommendedFlowMin} mL/s`
-        : `${recommendedFlowMin}-${recommendedFlowMax} mL/s (recommended: ${recommendedFlow.toFixed(1)} mL/s)`;
     const contrastWarming =
       concentration === 300
         ? "Routine warming is not supported for lower-viscosity 300 mg I/mL agents; ACR 2026 found insufficient supportive evidence."
         : "Warming may be considered selectively to reduce viscosity and injection pressure for higher-viscosity agents or high-risk injections; it is not established as a routine requirement and must follow local handling policy.";
 
     const result = {
-      "Recommended Contrast Volume": `${Math.round(contrastVolume)} mL`,
-      "Total Iodine Dose": `${Math.round(plannedIodineDose).toLocaleString()} mg I (${Math.round(plannedIodineDose / dosingWeight)} mg I/kg ${dosingBasis})`,
-      "Injection Rate": injectionRate,
-      "Iodine Delivery Rate (IDR)": `${idr.toFixed(2)} g I/s - ${idrAssessment}`,
-      "Injection Duration": `~${Math.round(injectionDuration)} seconds`,
-      "Saline Flush": `${salineFlush} mL example at same rate; follow the diagnostic protocol and access limits`,
+      "Planned Contrast Volume": `${volumeCapped ? maxVolume : targetVolume} mL`,
+      "Total Iodine Dose": `${plannedDose.toLocaleString()} mg I (${plannedPerKg} mg I/kg ${dosingBasis})`,
+      "Planning Basis": `Adult CT example at ${concentration} mg I/mL. Iodine reflects the unrounded planned volume after any cap. Verify the preset, product, access and injector limits against the local protocol before use.`,
+      "Study Type": useLeanWeight ? studyNames[study_type] : studyLabel(study_type),
+      "IV Access": access.label,
+      ...injectionPlan(access, study_type, concentration, contrastVolume, plannedRate, injection_system_confirmed === true),
       "Contrast Warming": contrastWarming,
       "Acute Reaction Resources":
         "For a suspected acute reaction, activate the local emergency response and use the official ACR Adult or Pediatric Contrast Reaction Card linked in References; this dosing calculator is not a treatment algorithm.",
     };
 
     if (volumeCapped) {
-      result["Uncapped Iodine Target"] = `${Math.round(totalIodineDose).toLocaleString()} mg I (${Math.round(totalIodineDose / dosingWeight)} mg I/kg ${dosingBasis}; before ${maxVolume} mL cap)`;
+      result["Uncapped Iodine Target"] = `${targetDose === cappedDose ? ">" : ""}${targetDose.toLocaleString()} mg I (${targetPerKg} mg I/kg ${dosingBasis}; before ${maxVolume} mL cap)`;
     }
 
     // Add body composition info
+    const displayedBmi = bmi.toFixed(1);
+    const leanTenths = rounded(lean.numerator * 10n, lean.denominator);
+    const nearThreshold = !useLeanWeight && displayedBmi === "30.0" ? " (unrounded BMI below 30)" : "";
     result["Body Composition"] =
-      `BMI: ${bmi.toFixed(1)} kg/m² | LBW: ${lbw.toFixed(1)} kg | TBW: ${weightKg.toFixed(1)} kg`;
-
-    if (useObese) {
-      const volumeSaved = Math.round(
-        (targetIodineDosePerKg * weightKg) / concentration - contrastVolume,
-      );
+      `BMI: ${displayedBmi} kg/m²${nearThreshold} | LBW: ${leanTenths / 10n}.${leanTenths % 10n} kg | TBW: ${weightKg.toFixed(1)} kg`;
+    if (lean.limited) {
+      warnings.push("The Boer estimate was limited to 40–100% of total weight by the preset. Verify measurements, units and suitability before use.");
+    }
+    if (useLeanWeight) {
       result["LBW Dosing Applied"] =
-        `Volume reduced by ~${volumeSaved > 0 ? volumeSaved : 0} mL vs TBW dosing`;
+        "The BMI ≥30 preset uses estimated LBW instead of the study target. Zanardo et al. (2020) studied measured LBW in abdominal CT. Confirm this preset is appropriate for this exam.";
     }
 
     if (renalContext) {
@@ -504,7 +597,7 @@ Acute reactions require an emergency response protocol; use the official ACR adu
     const protocolNotes = [];
     if (study_type === "hepatic") {
       protocolNotes.push(
-        "Hepatic CT: High flow rate for optimal parenchymal enhancement",
+        "Hepatic CT: Verify flow and phase timing against the local protocol and access limits",
       );
     }
     if (study_type === "cta" || study_type === "coronary") {
@@ -518,6 +611,10 @@ Acute reactions require an emergency response protocol; use the official ACR adu
 
     result["Protocol Notes"] = protocolNotes.join("; ");
 
+    // The shared text fallback reads "normal saline" as a reassuring result.
+    const flowWithheld = !access.maxRate || !plannedRate || injection_system_confirmed !== true;
+    result._severity = higherRiskRenalPathway || reportedVolumeRisk || conditionalProphylaxisPathway || warnings.length || flowWithheld
+      ? "warning" : "neutral";
     return result;
   },
 
@@ -543,8 +640,12 @@ Acute reactions require an emergency response protocol; use the official ACR adu
       u: "https://doi.org/10.1148/radiol.2019192094",
     },
     {
-      t: "de Bucourt M, et al. Lean body weight versus total body weight to calculate the iodinated contrast media volume in abdominal CT: a randomised controlled trial. Insights into Imaging. 2020;11:117.",
+      t: "Zanardo M, et al. Lean body weight versus total body weight to calculate the iodinated contrast media volume in abdominal CT. Insights Imaging. 2020;11:132. Adult multiphasic abdominal CT with measured lean mass.",
       u: "https://doi.org/10.1186/s13244-020-00920-4",
+    },
+    {
+      t: "Zanardo M, et al. Abdominal CT contrast dose adjustment and lean body weight. Eur Radiol Exp. 2018;2:41. Equation 2, Boer estimates.",
+      u: "https://doi.org/10.1186/s41747-018-0074-1",
     },
     {
       t: "Bae KT. Intravenous contrast medium administration and scan timing at CT: considerations and approaches. Radiology. 2010;256(1):32-61.",
@@ -555,8 +656,8 @@ Acute reactions require an emergency response protocol; use the official ACR adu
       u: "https://doi.org/10.1016/j.jacc.2016.05.099",
     },
     {
-      t: "Baerlocher MO, et al. Intravenous contrast medium extravasation: systematic review and updated ESUR Contrast Media Safety Committee Guidelines. Eur Radiol. 2022;32(7):4500-4508.",
-      u: "https://doi.org/10.1007/s00330-022-08701-5",
+      t: "Roditi G, et al. Intravenous contrast medium extravasation: systematic review and updated ESUR Contrast Media Safety Committee Guidelines. Eur Radiol. 2022;32(5):3056-3066.",
+      u: "https://doi.org/10.1007/s00330-021-08433-4",
     },
   ],
 };

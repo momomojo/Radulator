@@ -8,7 +8,7 @@
       "description": "A single eGFR cannot select the prophylaxis pathway when AKI/stability status was not assessed.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
-        "egfr": "25", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+        "egfr": "25", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g_arm"
       },
       "expect": {
         "noError": true,
@@ -23,7 +23,7 @@
       "description": "Stable eGFR exactly 45 has no evidence of elevated CI-AKI risk; prophylaxis may still be considered if major risk factors are present.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
-        "egfr": "45", "renal_status": "stable", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+        "egfr": "45", "renal_status": "stable", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g_arm"
       },
       "expect": {
         "noError": true,
@@ -41,7 +41,7 @@
       "description": "Stable eGFR exactly 30 remains outside routine prophylaxis for the general population.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
-        "egfr": "30", "renal_status": "stable", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+        "egfr": "30", "renal_status": "stable", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g_arm"
       },
       "expect": {
         "noError": true,
@@ -56,7 +56,7 @@
       "description": "Stable eGFR 44 may receive prophylaxis only after an individualized high-risk assessment.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "female",
-        "egfr": "44", "renal_status": "stable", "contrast_agent": "350", "study_type": "hepatic", "iv_access": "18g"
+        "egfr": "44", "renal_status": "stable", "contrast_agent": "350", "study_type": "hepatic", "iv_access": "18g_arm"
       },
       "expect": {
         "noError": true,
@@ -74,7 +74,7 @@
       "description": "Stable eGFR below 30 enters the prophylaxis pathway without inventing one fixed regimen.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
-        "egfr": "29", "renal_status": "stable", "volume_expansion_risk": "none_known", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+        "egfr": "29", "renal_status": "stable", "volume_expansion_risk": "none_known", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g_arm"
       },
       "expect": {
         "noError": true,
@@ -92,7 +92,7 @@
       "description": "Known or suspected AKI follows the high-risk pathway regardless of the displayed eGFR.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
-        "egfr": "45", "renal_status": "aki", "volume_expansion_risk": "heart_failure_or_hypervolemia", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+        "egfr": "45", "renal_status": "aki", "volume_expansion_risk": "heart_failure_or_hypervolemia", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g_arm"
       },
       "expect": {
         "noError": true,
@@ -109,7 +109,7 @@
       "description": "Anuric maintenance dialysis without a functioning transplant has no additional renal injury to prevent.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "female",
-        "renal_status": "dialysis_anuric", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+        "renal_status": "dialysis_anuric", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g_arm"
       },
       "expect": {
         "noError": true,
@@ -124,7 +124,7 @@
       "description": "Dialysis with residual kidney function is treated like other high-risk renal states.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "female",
-        "renal_status": "dialysis_residual", "volume_expansion_risk": "uncertain", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+        "renal_status": "dialysis_residual", "volume_expansion_risk": "uncertain", "contrast_agent": "300", "study_type": "routine", "iv_access": "20g_arm"
       },
       "expect": {
         "noError": true,
@@ -142,7 +142,7 @@
       "description": "The ACR 2026 warming chapter does not support routine warming of lower-viscosity 300 mg I/mL agents.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
-        "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+        "contrast_agent": "300", "study_type": "routine", "iv_access": "20g_arm"
       },
       "expect": {
         "noError": true,
@@ -158,7 +158,7 @@
       "description": "Higher-viscosity warming is a selective consideration, not a routine requirement.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
-        "contrast_agent": "370", "study_type": "cta", "iv_access": "18g"
+        "contrast_agent": "370", "study_type": "cta", "iv_access": "18g_arm"
       },
       "expect": {
         "noError": true,
@@ -173,7 +173,7 @@
       "description": "When protocol and access intersect at one rate, render one value rather than 3-3.",
       "inputs": {
         "weight_unit": "kg", "weight": "70", "height_unit": "cm", "height": "175", "sex": "male",
-        "contrast_agent": "300", "study_type": "routine", "iv_access": "20g"
+        "contrast_agent": "300", "study_type": "routine", "iv_access": "20g_arm", "planned_injection_rate": "3", "injection_system_confirmed": true
       },
       "expect": {
         "noError": true,
