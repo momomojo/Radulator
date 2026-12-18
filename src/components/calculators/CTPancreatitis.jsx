@@ -1,300 +1,211 @@
-/**
- * CT Severity Index (CTSI) / Balthazar Score Calculator
- *
- * The CT Severity Index combines the Balthazar grade of acute pancreatitis
- * with pancreatic necrosis extent to predict morbidity and mortality.
- * Also known as the Modified CT Severity Index (MCTSI).
- *
- * Primary Sources:
- * - Balthazar EJ, et al. Radiology. 1985;156(3):767-772 (Original Balthazar grade)
- * - Balthazar EJ, et al. Radiology. 1990;174(2):331-336 (CTSI with necrosis)
- * - Mortele KJ, et al. Radiology. 2004;233(3):728-735 (Modified CTSI)
- */
+// Ortiz Morales et al., Radiología 2019, p. 460, Tables 5 and 6.
+// Original CTSI uses <30% and modified CTSI uses ≤30%.
+const necrosis = [
+  { value: "none", label: "None", original: 0, modified: 0 },
+  {
+    value: "under30",
+    label: "Present, less than 30%",
+    original: 2,
+    modified: 2,
+  },
+  { value: "exact30", label: "Exactly 30%", original: 4, modified: 2 },
+  {
+    value: "through50",
+    label: "Over 30% through 50%",
+    original: 4,
+    modified: 4,
+  },
+  { value: "over50", label: "Over 50%", original: 6, modified: 4 },
+];
+
+const grades = [
+  {
+    value: "A",
+    label: "Normal pancreas without surrounding changes",
+    points: 0,
+  },
+  {
+    value: "B",
+    label:
+      "Focal or diffuse pancreatic enlargement without surrounding changes",
+    points: 1,
+  },
+  { value: "C", label: "Peripancreatic inflammation", points: 2 },
+  { value: "D", label: "One peripancreatic fluid collection", points: 3 },
+  {
+    value: "E",
+    label:
+      "Multiple peripancreatic collections or gas in or adjacent to the pancreas",
+    points: 4,
+  },
+];
+
+const inflammation = [
+  {
+    value: "normal",
+    label: "Normal pancreas without surrounding changes",
+    points: 0,
+  },
+  {
+    value: "abnormal",
+    label:
+      "Abnormal pancreas with or without fat inflammation, no fluid collection or fat necrosis",
+    points: 2,
+  },
+  {
+    value: "collection",
+    label:
+      "Fluid collection in or around the pancreas, or peripancreatic fat necrosis",
+    points: 4,
+  },
+];
+
+const tables =
+  "https://sirm.org/wp-content/uploads/2021/11/Radiology-of-acute-pancreatitis-today-Radiologia-20191-1.pdf#page=8";
 
 export const CTPancreatitis = {
   id: "ct-pancreatitis",
   category: "Hepatology/Liver",
   name: "CT Severity Index (CTSI)",
-  desc: "Balthazar score with necrosis grading for acute pancreatitis severity",
-  guidelineVersion: "Balthazar CTSI (2004)",
-  keywords: ["pancreatitis", "Balthazar", "CTSI", "pancreatic necrosis"],
+  desc: "Original and modified CT severity indices for acute pancreatitis",
+  guidelineVersion: "Balthazar CTSI (1990) and Mortele modified CTSI (2004)",
+  keywords: [
+    "pancreatitis",
+    "Balthazar",
+    "CTSI",
+    "mCTSI",
+    "pancreatic necrosis",
+  ],
   tags: ["Hepatology", "Gastroenterology", "Radiology"],
   metaDesc:
-    "Free CT Severity Index (CTSI) Calculator. Balthazar grade with pancreatic necrosis extent for acute pancreatitis severity assessment and prognosis.",
+    "Calculate original and modified CT severity indices for acute pancreatitis from contrast-enhanced CT findings.",
 
   info: {
-    text: `The CT Severity Index (CTSI) combines the Balthazar CT grade with pancreatic necrosis extent to predict acute pancreatitis severity.
+    text: `Use contrast-enhanced CT to assess parenchymal necrosis. An early scan may underestimate its extent.
 
-BALTHAZAR GRADE (0-4 points):
-• Grade A (0 pts): Normal pancreas
-• Grade B (1 pt): Pancreatic enlargement only
-• Grade C (2 pts): Peripancreatic fat stranding
-• Grade D (3 pts): Single peripancreatic fluid collection
-• Grade E (4 pts): ≥2 fluid collections or gas in/around pancreas
+Original CTSI adds the Balthazar grade and necrosis points. Imaging severity is mild at 0–3, moderate at 4–6 and severe at 7–10.
 
-NECROSIS SCORE (0-6 points):
-• None (0 pts): No necrosis
-• ≤30% (2 pts): Minor necrosis
-• 30-50% (4 pts): Moderate necrosis
-• >50% (6 pts): Extensive necrosis
+Modified CTSI scores inflammation and necrosis separately and adds 2 points once for any extrapancreatic complications. Imaging severity is mild at 0–2, moderate at 4–6 and severe at 8–10.
 
-CTSI = Balthazar Grade + Necrosis Score (0-10 points)
-
-Severity Categories:
-• Mild (0-3): 3% morbidity, 3% mortality
-• Moderate (4-6): 35% morbidity, 6% mortality
-• Severe (7-10): 92% morbidity, 17% mortality
-
-Note: CT should be performed 48-72 hours after symptom onset for accurate necrosis assessment.`,
-    link: {
-      label: "View Balthazar CT Classification",
-      url: "https://radiopaedia.org/articles/ct-severity-index-acute-pancreatitis",
-    },
+At exactly 30% necrosis, the tables below assign 4 original points and 2 modified points. Neither index determines clinical severity under the revised Atlanta classification.`,
+    link: { label: "Compare CTSI scoring tables 5 and 6", url: tables },
   },
 
   fields: [
-    // TIMING
     {
       id: "timing",
-      label: "Time from symptom onset",
+      label: "Time from symptom onset to CT (optional)",
       type: "radio",
       opts: [
-        {
-          value: "early",
-          label: "<48 hours (early - necrosis may not be visible)",
-        },
-        { value: "optimal", label: "48-72 hours (optimal timing for CTSI)" },
-        { value: "late", label: ">72 hours" },
+        { value: "early", label: "Under 48 hours" },
+        { value: "middle", label: "48–72 hours" },
+        { value: "late", label: "Over 72 hours" },
       ],
     },
-
-    // BALTHAZAR GRADE
     {
       id: "balthazar_grade",
-      label: "Balthazar CT Grade",
+      label: "Balthazar CT grade",
+      subLabel: "Select the highest applicable grade.",
       type: "radio",
-      opts: [
-        { value: "A", label: "Grade A - Normal pancreas (0 points)" },
-        {
-          value: "B",
-          label: "Grade B - Focal or diffuse pancreatic enlargement (1 point)",
-        },
-        {
-          value: "C",
-          label:
-            "Grade C - Peripancreatic fat stranding/inflammatory changes (2 points)",
-        },
-        {
-          value: "D",
-          label: "Grade D - Single peripancreatic fluid collection (3 points)",
-        },
-        {
-          value: "E",
-          label:
-            "Grade E - ≥2 fluid collections or retroperitoneal gas (4 points)",
-        },
-      ],
+      opts: grades.map(({ value, label }) => ({
+        value,
+        label: `Grade ${value} — ${label}`,
+      })),
     },
-
-    // PANCREATIC NECROSIS
     {
       id: "necrosis_extent",
-      label: "Pancreatic Necrosis Extent",
-      subLabel: "Non-enhancing pancreatic parenchyma on contrast-enhanced CT",
+      label: "Pancreatic parenchymal necrosis",
+      subLabel:
+        "Estimate the nonenhancing fraction on contrast-enhanced CT. Exclude peripancreatic fat necrosis.",
       type: "radio",
-      opts: [
-        {
-          value: "none",
-          label: "No necrosis - pancreas enhances normally (0 points)",
-        },
-        { value: "30", label: "≤30% necrosis (2 points)" },
-        { value: "50", label: "30-50% necrosis (4 points)" },
-        { value: "over50", label: ">50% necrosis (6 points)" },
-      ],
+      opts: [...necrosis, { value: "unknown", label: "Cannot assess" }],
     },
-
-    // EXTRAPANCREATIC COMPLICATIONS (for Modified CTSI)
+    {
+      id: "modified_inflammation",
+      label: "Inflammation for modified CTSI",
+      subLabel:
+        "Assess separately. A fluid collection or fat necrosis takes precedence.",
+      type: "radio",
+      opts: [...inflammation, { value: "unknown", label: "Cannot assess" }],
+    },
     {
       id: "extrapancreatic",
-      label: "Extrapancreatic Complications (Modified CTSI)",
-      subLabel: "Select all that apply",
+      label: "Extrapancreatic complications for modified CTSI",
+      subLabel:
+        "Include pleural effusion, ascites, vascular or other organ parenchymal complications, or gastrointestinal involvement.",
       type: "radio",
       opts: [
         { value: "none", label: "None" },
-        {
-          value: "one_or_more",
-          label:
-            "One or more: Ascites, pleural effusion, vascular/GI complications",
-        },
+        { value: "one_or_more", label: "One or more present" },
+        { value: "unknown", label: "Cannot assess" },
       ],
     },
   ],
 
   compute: (vals) => {
-    const {
-      timing = "",
-      balthazar_grade = "",
-      necrosis_extent = "",
-      extrapancreatic = "none",
-    } = vals;
-
-    // Validate required fields
-    if (!balthazar_grade) {
+    const grade = grades.find((item) => item.value === vals.balthazar_grade);
+    const extent = necrosis.find((item) => item.value === vals.necrosis_extent);
+    const findings = inflammation.find(
+      (item) => item.value === vals.modified_inflammation,
+    );
+    if (!grade) return { Error: "Select a Balthazar CT grade." };
+    if (!extent) {
       return {
-        Error: "Please select a Balthazar CT grade.",
+        Error:
+          "Both indices require an assessable extent of pancreatic necrosis on contrast-enhanced CT.",
+      };
+    }
+    if (grade.value === "A" && extent.original > 0) {
+      return {
+        Error:
+          "Grade A describes a normal pancreas. Reconcile the reported necrosis with the CT grade.",
+      };
+    }
+    // Grade C can include fat necrosis. Grade E can reflect gas alone.
+    if (
+      findings &&
+      ((grade.value === "A") !== (findings.value === "normal") ||
+        (grade.value === "B" && findings.value === "collection") ||
+        (grade.value === "D" && findings.value !== "collection"))
+    ) {
+      return {
+        Error:
+          "The Balthazar grade and modified inflammation findings conflict. Review both selections.",
       };
     }
 
-    if (!necrosis_extent) {
-      return {
-        Error: "Please select pancreatic necrosis extent.",
-      };
-    }
-
-    // Calculate Balthazar grade points
-    const balthazarPoints = {
-      A: 0,
-      B: 1,
-      C: 2,
-      D: 3,
-      E: 4,
-    };
-    const gradePoints = balthazarPoints[balthazar_grade];
-
-    // Calculate necrosis points
-    const necrosisPoints = {
-      none: 0,
-      30: 2,
-      50: 4,
-      over50: 6,
-    };
-    const necPoints = necrosisPoints[necrosis_extent];
-
-    // Calculate CTSI (Original)
-    const ctsi = gradePoints + necPoints;
-
-    // Calculate Modified CTSI (adds extrapancreatic complications)
-    const extrapancreaticPoints = extrapancreatic === "one_or_more" ? 2 : 0;
-    const mctsi = gradePoints + necPoints + extrapancreaticPoints;
-
-    // Determine severity category (Original CTSI)
-    let severity = "";
-    let morbidityRisk = "";
-    let mortalityRisk = "";
-
-    if (ctsi <= 3) {
-      severity = "Mild";
-      morbidityRisk = "~8%";
-      mortalityRisk = "~3%";
-    } else if (ctsi <= 6) {
-      severity = "Moderate";
-      morbidityRisk = "~35%";
-      mortalityRisk = "~6%";
-    } else {
-      severity = "Severe";
-      morbidityRisk = "~92%";
-      mortalityRisk = "~17%";
-    }
-
-    // Modified CTSI severity
-    let mctsiSeverity = "";
-    if (mctsi <= 2) {
-      mctsiSeverity = "Mild";
-    } else if (mctsi <= 4) {
-      mctsiSeverity = "Moderate";
-    } else {
-      mctsiSeverity = "Severe";
-    }
-
-    // Necrosis type description
-    const necrosisDescriptions = {
-      none: "Interstitial edematous pancreatitis",
-      30: "Necrotizing pancreatitis (minor)",
-      50: "Necrotizing pancreatitis (moderate)",
-      over50: "Necrotizing pancreatitis (extensive)",
-    };
-
-    // Build result
+    const original = grade.points + extent.original;
+    const severity =
+      original <= 3 ? "Mild" : original <= 6 ? "Moderate" : "Severe";
     const result = {
-      "CT Severity Index (CTSI)": `${ctsi} points - ${severity}`,
-      "Balthazar Grade": `Grade ${balthazar_grade} (${gradePoints} points)`,
-      "Necrosis Score": `${necPoints} points (${necrosis_extent === "none" ? "none" : necrosis_extent === "30" ? "≤30%" : necrosis_extent === "50" ? "30-50%" : ">50%"})`,
-      "Pancreatitis Type": necrosisDescriptions[necrosis_extent],
-      "Morbidity Risk": morbidityRisk,
-      "Mortality Risk": mortalityRisk,
+      "CT Severity Index (CTSI)": `${original}/10 ${severity}`,
+      _severity: original >= 7 ? "danger" : original >= 4 ? "warning" : "info",
+      "Original components": `Grade ${grade.value} (${grade.points}) + parenchymal necrosis (${extent.original})`,
+      "Necrosis extent": extent.label,
+      "Modified CTSI":
+        "Not scored. Assess both inflammation and extrapancreatic complications.",
     };
-
-    // Add Modified CTSI
-    result["Modified CTSI"] = `${mctsi} points - ${mctsiSeverity}`;
-    if (extrapancreatic === "one_or_more") {
-      result["Extrapancreatic Complications"] = "Present (+2 points)";
+    const extra = vals.extrapancreatic;
+    if (findings && (extra === "one_or_more" || extra === "none")) {
+      const extraPoints = extra === "one_or_more" ? 2 : 0;
+      const modified = findings.points + extent.modified + extraPoints;
+      const band =
+        modified <= 2 ? "Mild" : modified <= 6 ? "Moderate" : "Severe";
+      result["Modified CTSI"] = `${modified}/10 ${band}`;
+      result["Modified components"] =
+        `Inflammation (${findings.points}) + parenchymal necrosis (${extent.modified}) + extrapancreatic complications (${extraPoints})`;
     }
 
-    // Clinical implications
-    const implications = [];
-
-    if (necPoints === 0) {
-      implications.push(
-        "Interstitial edematous pancreatitis typically resolves within 1-2 weeks",
-      );
-      implications.push("Low risk of infected necrosis or organ failure");
-    } else {
-      implications.push(
-        "Necrotizing pancreatitis requires close monitoring for infection",
-      );
-      implications.push("Consider repeat imaging if clinical deterioration");
+    if (vals.timing !== "late") {
+      result["Timing note"] =
+        "Early CT may underestimate the extent of necrosis.";
     }
-
-    if (necPoints >= 4) {
-      implications.push(
-        "High risk of infected necrosis (~30-40% with >30% necrosis)",
-      );
-      implications.push("Consider ICU admission and early nutrition support");
-      implications.push(
-        "Surgical/interventional consultation may be needed for infected necrosis",
-      );
-    }
-
-    if (balthazar_grade === "E") {
-      implications.push(
-        "Multiple fluid collections may evolve into walled-off necrosis (WON) or pseudocysts",
-      );
-      implications.push("Gas in collections suggests infected necrosis");
-    }
-
-    if (implications.length > 0) {
-      result["Clinical Implications"] = implications.join("; ");
-    }
-
-    // Timing warnings
-    if (timing === "early") {
-      result["Timing Note"] =
-        "CT performed <48 hours may underestimate necrosis extent. Consider repeat CT at 48-72 hours if clinical concern for severe pancreatitis.";
-    }
-
-    // Atlanta Classification integration
-    let atlantaSeverity = "Mild acute pancreatitis";
-    if (necPoints > 0 || extrapancreatic === "one_or_more") {
-      if (ctsi >= 7 || mctsi >= 6) {
-        atlantaSeverity =
-          "Severe acute pancreatitis (persistent organ failure likely)";
-      } else {
-        atlantaSeverity =
-          "Moderately severe acute pancreatitis (local complications, transient organ failure)";
-      }
-    }
-    result["Revised Atlanta Classification"] = atlantaSeverity;
-
-    result._severity = ctsi <= 3 ? "success" : ctsi <= 6 ? "warning" : "danger";
-
+    result.Interpretation =
+      "These are imaging severity scores. Revised Atlanta clinical severity requires assessment of complications and organ failure, including its duration. Severe acute pancreatitis requires organ failure persisting over 48 hours.";
     return result;
   },
 
   refs: [
-    {
-      t: "Balthazar EJ, Ranson JH, Naidich DP, et al. Acute pancreatitis: prognostic value of CT. Radiology. 1985;156(3):767-772.",
-      u: "https://doi.org/10.1148/radiology.156.3.4023241",
-    },
     {
       t: "Balthazar EJ, Robinson DL, Megibow AJ, Ranson JH. Acute pancreatitis: value of CT in establishing prognosis. Radiology. 1990;174(2):331-336.",
       u: "https://doi.org/10.1148/radiology.174.2.2296641",
@@ -304,12 +215,16 @@ Note: CT should be performed 48-72 hours after symptom onset for accurate necros
       u: "https://doi.org/10.2214/ajr.183.5.1831261",
     },
     {
+      t: "Ortiz Morales CM, et al. Radiology of acute pancreatitis today. Radiología. 2019;61(6):453-466. Tables 5 and 6, p. 460.",
+      u: tables,
+    },
+    {
       t: "Banks PA, Bollen TL, Dervenis C, et al. Classification of acute pancreatitis—2012: revision of the Atlanta classification and definitions by international consensus. Gut. 2013;62(1):102-111.",
       u: "https://doi.org/10.1136/gutjnl-2012-302779",
     },
     {
-      t: "Defined guidelines Working Group: ACR Appropriateness Criteria - Acute Pancreatitis. J Am Coll Radiol. 2019;16(5S):S427-S440.",
-      u: "https://doi.org/10.1016/j.jacr.2019.02.013",
+      t: "Balthazar EJ, Ranson JH, Naidich DP, et al. Acute pancreatitis: prognostic value of CT. Radiology. 1985;156(3):767-772.",
+      u: "https://doi.org/10.1148/radiology.156.3.4023241",
     },
   ],
 };
