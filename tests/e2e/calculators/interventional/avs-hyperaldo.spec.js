@@ -111,7 +111,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
   });
 
   test.describe("User Usefulness - Clinical Scenarios", () => {
-    test("Scenario 1: Unilateral left aldosteronism (post-ACTH)", async ({
+    test("Scenario 1: Numerical left asymmetry (post-ACTH)", async ({
       page,
     }) => {
       // Fill patient metadata
@@ -173,11 +173,11 @@ test.describe("AVS Hyperaldo Calculator", () => {
         timeout: 2000,
       });
       await expect(
-        page.locator("text=/Bilateral successful cannulation/i"),
+        page.locator("text=/SI ≥5 — left met, right met/i"),
       ).toBeVisible();
       await expect(
         page.locator(
-          "text=/Unilateral aldosterone hypersecretion on Left side/i",
+          "text=/Numerically higher A.C on the left/i",
         ),
       ).toBeVisible();
 
@@ -190,7 +190,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
 
       // Verify CSI/RASI criteria visible
       await expect(
-        page.locator("text=Chow 2024 Unilateral Criteria"),
+        page.locator("text=Interpretation by protocol"),
       ).toBeVisible();
       await expect(page.locator("text=/CSI:/i")).toBeVisible();
       await expect(page.locator("text=/RASI:/i")).toBeVisible();
@@ -199,7 +199,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
       await takeScreenshot(page, "avs-hyperaldo", "unilateral-left");
     });
 
-    test("Scenario 2: Bilateral disease (equivocal LI)", async ({ page }) => {
+    test("Scenario 2: Low LI alone does not diagnose bilateral disease", async ({ page }) => {
       // Select post-ACTH protocol
       await page.locator('input[type="radio"][value="post"]').check();
 
@@ -248,19 +248,27 @@ test.describe("AVS Hyperaldo Calculator", () => {
       // Calculate
       await page.getByRole('button', { name: 'Calculate' }).click();
 
-      // Verify bilateral disease interpretation
+      // Check the numeric criterion
       await expect(page.locator("text=Post-ACTH Results")).toBeVisible({
         timeout: 2000,
       });
+      // Both adrenal A/C ratios are below the IVC ratio of 4.5.
+      await expect(page.getByText(/Both adrenal A\/C ratios are below IVC/i)).toBeVisible();
+      await expect(page.getByText(/ANZ 2024 · LI ≥4 unavailable/i)).toBeVisible();
+
+      // Lower just the IVC ratio. The same low LI can now be compared.
+      await page.getByLabel("Post infrarenal IVC aldosterone", { exact: true }).fill("30");
+      await page.getByRole("button", { name: "Calculate" }).click();
+      await expect(page.getByText(/Both adrenal A\/C ratios are below IVC/i)).toHaveCount(0);
       await expect(
-        page.locator("text=/Bilateral disease likely/i"),
+        page.locator("text=/ANZ 2024 · LI ≥4 not met/i"),
       ).toBeVisible();
 
       // Take screenshot
       await takeScreenshot(page, "avs-hyperaldo", "bilateral-disease");
     });
 
-    test("Scenario 3: Cannulation failure with CSI/RASI rescue", async ({
+    test("Scenario 3: Failed selectivity prevents lateralization", async ({
       page,
     }) => {
       // Select post-ACTH protocol
@@ -311,17 +319,16 @@ test.describe("AVS Hyperaldo Calculator", () => {
       // Calculate
       await page.getByRole('button', { name: 'Calculate' }).click();
 
-      // Verify cannulation failure warning (text appears in both the status
-      // line and the interpretation paragraph, so scope to the first match)
+      // One nonselective sample prevents interpretation of lateralization.
       await expect(
-        page.locator("text=/Cannulation failure/i").first(),
+        page.locator("text=/SI ≥5 — left met, right not met/i").first(),
       ).toBeVisible({
         timeout: 2000,
       });
 
-      // Verify CSI/RASI rescue criteria mentioned
+      // Ratios must not substitute for selectivity
       await expect(
-        page.locator("text=/unilateral-cannulating criteria/i"),
+        page.locator("text=/Lateralization assessment unavailable/i"),
       ).toBeVisible();
 
       // Take screenshot
@@ -423,7 +430,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
       await takeScreenshot(page, "avs-hyperaldo", "pre-post-comparison");
     });
 
-    test("Scenario 5: Multi-sample averaging (2 left, 4 right)", async ({
+    test("Scenario 5: Explicit sample comparison (2 left, 4 right)", async ({
       page,
     }) => {
       // Select post-ACTH protocol
@@ -488,13 +495,20 @@ test.describe("AVS Hyperaldo Calculator", () => {
       // Calculate
       await page.getByRole('button', { name: 'Calculate' }).click();
 
-      // Verify averaging occurred
+      await expect(page.getByText("LI: Unavailable", {exact:false}).first()).toBeVisible();
+      await page.getByLabel("Post Left draw for comparison").selectOption("1");
+      await page.getByLabel("Post Right draw for comparison").selectOption("3");
+      await page.getByRole("button",{ name: "Calculate",exact:true }).click();
+      const result = page.locator('div[role="status"][aria-atomic="false"]');
+      await expect(result).toContainText(/Left AV 2 .*Right AV 4/);
+      await expect(result).not.toContainText("LI: Unavailable");
+      // No silent pooling of separate draws
       await expect(page.locator("text=Post-ACTH Results")).toBeVisible({
         timeout: 2000,
       });
 
       // Take screenshot
-      await takeScreenshot(page, "avs-hyperaldo", "multi-sample-averaging");
+      await takeScreenshot(page, "avs-hyperaldo", "multi-sample-review");
     });
 
     test("should allow removal of samples except when one remains", async ({
@@ -654,7 +668,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
         timeout: 2000,
       });
       await expect(
-        page.locator("text=/Unilateral aldosterone hypersecretion/i"),
+        page.locator("text=/Numerically higher A.C on the left/i"),
       ).toBeVisible();
 
       // Take screenshot
@@ -723,7 +737,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
       await takeScreenshot(page, "avs-hyperaldo", "validation-warnings");
     });
 
-    test("should detect conflicting criteria", async ({ page }) => {
+    test("should retain individual criteria without forcing a diagnosis", async ({ page }) => {
       // This test would need specific values that create conflict
       // between LI and CSI/RASI criteria (implementation-dependent)
 
@@ -774,17 +788,9 @@ test.describe("AVS Hyperaldo Calculator", () => {
       // Calculate
       await page.getByRole('button', { name: 'Calculate' }).click();
 
-      // Check if conflict detection appears (may or may not with these values)
-      const conflictSection = page.locator(
-        "text=Conflicting Criteria Detected",
-      );
-      const isVisible = await conflictSection
-        .isVisible({ timeout: 1000 })
-        .catch(() => false);
-
-      if (isVisible) {
-        await takeScreenshot(page, "avs-hyperaldo", "conflicting-criteria");
-      }
+      const report = page.locator('div[role="status"][aria-atomic="false"]');
+      await expect(report).toContainText("ANZ 2024 · LI ≥4 not met");
+      await expect(report).not.toContainText(/adrenalectomy|disease likely/i);
     });
 
     test("should handle missing data gracefully", async ({ page }) => {
@@ -918,7 +924,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
       // Scroll to references section
       await page.locator('h3:has-text("References")').scrollIntoViewIfNeeded();
 
-      // References collapse when there are more than 3; expand to reveal all 4.
+      // References collapse when there are more than 3; expand to reveal all sources.
       const showMore = page.getByRole("button", {
         name: /Show \d+ more reference/i,
       });
@@ -926,18 +932,18 @@ test.describe("AVS Hyperaldo Calculator", () => {
         await showMore.click();
       }
 
-      // Verify all 4 references are present
+      // Verify the protocol references are present
       const referenceLinks = await page
         .locator('section.references-section a[href^="http"]')
         .all();
       expect(referenceLinks.length).toBeGreaterThanOrEqual(4);
 
       // Verify specific references exist
-      await expect(page.locator('a[href*="EnM.2021.1192"]')).toBeVisible();
+      await expect(page.locator('a[href*="PMC8566130"]')).toBeVisible();
       await expect(page.locator('a:has-text("Naruse")')).toBeVisible();
-      await expect(page.locator('a:has-text("Williams")')).toBeVisible();
+      await expect(page.locator('a:has-text("Yang")')).toBeVisible();
       await expect(page.locator('a:has-text("Chow")')).toBeVisible();
-      await expect(page.locator('a:has-text("Kahn")')).toBeVisible();
+      await expect(page.locator('a:has-text("Endocrine Society")')).toBeVisible();
     });
 
     test("should validate reference URLs are accessible", async ({ page }) => {
