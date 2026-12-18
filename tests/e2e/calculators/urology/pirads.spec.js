@@ -9,7 +9,7 @@ import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js
  * - Peripheral Zone (PZ): DWI is the dominant sequence
  * - Transition Zone (TZ): T2W is the dominant sequence
  * - DCE can upgrade PZ lesions from PI-RADS 3 to 4
- * - DWI can upgrade TZ lesions if score exceeds T2W
+ * - TZ upgrades apply to T2W 2 with DWI 4–5 and T2W 3 with DWI 5
  *
  * Categories:
  * - PI-RADS 1: Very low (clinically significant cancer highly unlikely)
@@ -103,7 +103,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
       page,
     }) => {
       await page.getByText("Peripheral Zone (PZ)", { exact: true }).click();
-      await page.locator('label:has-text("3 - Focal, mild-moderate")').click(); // DWI = 3
+      await page.locator('label:has-text("3 - Focal low ADC")').click(); // DWI = 3
       await page
         .locator('label:has-text("3 - Heterogeneous or non-circumscribed")')
         .click(); // T2W = 3
@@ -119,7 +119,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
       page,
     }) => {
       await page.getByText("Peripheral Zone (PZ)", { exact: true }).click();
-      await page.locator('label:has-text("3 - Focal, mild-moderate")').click(); // DWI = 3
+      await page.locator('label:has-text("3 - Focal low ADC")').click(); // DWI = 3
       await page
         .locator('label:has-text("3 - Heterogeneous or non-circumscribed")')
         .click(); // T2W = 3
@@ -178,7 +178,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
   test.describe("Transition Zone (TZ) Scoring - T2W Dominant", () => {
     test("should use T2W as dominant sequence for TZ", async ({ page }) => {
       await page.getByText("Transition Zone (TZ)", { exact: true }).click();
-      await page.locator('label:has-text("3 - Focal, mild-moderate")').click(); // DWI = 3
+      await page.locator('label:has-text("3 - Focal low ADC")').click(); // DWI = 3
       await page
         .locator('label:has-text("3 - Heterogeneous or non-circumscribed")')
         .click(); // T2W = 3
@@ -208,7 +208,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
       await expect(page.getByText("PI-RADS Category: 2").first()).toBeVisible();
     });
 
-    test("should allow DWI to upgrade TZ score if higher than T2W", async ({
+    test("should upgrade TZ T2W 3 with DWI 5", async ({
       page,
     }) => {
       await page.getByText("Transition Zone (TZ)", { exact: true }).click();
@@ -233,6 +233,19 @@ test.describe("PI-RADS v2.1 Calculator", () => {
     });
   });
 
+  for (const [t2w, dwi, expected] of [[1,4,1], [1,5,1], [2,4,3], [2,5,3], [3,4,3]]) {
+    test(`TZ T2W ${t2w} and DWI ${dwi} give category ${expected}`, async ({ page }) => {
+      for (const id of ["zone-tz", `t2w_score-${t2w}`, `dwi_score-${dwi}`, "dce-positive"]) {
+        await page.locator(`label[for="${id}"]`).click();
+      }
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      const result = page.getByRole("status", { name: "Calculator results" });
+      await expect(result).toContainText(`PI-RADS Category: ${expected}`);
+      await expect(result).not.toContainText("Consider biopsy.");
+      await expect(result).not.toContainText("%");
+    });
+  }
+
   test.describe("EPE/SVI Staging", () => {
     test("should show EPE staging options", async ({ page }) => {
       await expect(
@@ -240,7 +253,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
       ).toBeVisible();
     });
 
-    test("should upgrade to PI-RADS 5 with definite EPE", async ({ page }) => {
+    test("should reconcile discordant EPE and dominant-component scores", async ({ page }) => {
       await page.getByText("Peripheral Zone (PZ)", { exact: true }).click();
       await page
         .locator('label:has-text("4 - Focal, markedly hypointense")')
@@ -256,12 +269,17 @@ test.describe("PI-RADS v2.1 Calculator", () => {
 
       await page.click('button:has-text("Calculate")');
 
-      await expect(page.getByText("PI-RADS Category: 5").first()).toBeVisible();
+      const card = page.getByRole("status", { name: "Calculator results" });
+      await expect(card).toContainText("Definite invasion reported");
+      await expect(card).not.toContainText("PI-RADS Category");
+      await page.locator('label[for="dwi_score-5"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(card).toContainText("PI-RADS Category: 5");
     });
   });
 
   test.describe("Lesion Size Assessment", () => {
-    test("should display size categorization", async ({ page }) => {
+    test("should flag discordance between size and the dominant score", async ({ page }) => {
       await page.getByText("Peripheral Zone (PZ)", { exact: true }).click();
       await page
         .locator('label:has-text("4 - Focal, markedly hypointense")')
@@ -274,7 +292,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
 
       await page.click('button:has-text("Calculate")');
 
-      await expect(page.getByText("1.5 cm").first()).toBeVisible();
+      await expect(page.getByRole("status", { name: "Calculator results" })).toContainText("less than 1.5 cm");
     });
   });
 
@@ -297,7 +315,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
 
     test("should handle DCE not performed", async ({ page }) => {
       await page.getByText("Peripheral Zone (PZ)", { exact: true }).click();
-      await page.locator('label:has-text("3 - Focal, mild-moderate")').click();
+      await page.locator('label:has-text("3 - Focal low ADC")').click();
       await page
         .locator('label:has-text("3 - Heterogeneous or non-circumscribed")')
         .click();
@@ -348,7 +366,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
       page,
     }) => {
       await page.getByText("Peripheral Zone (PZ)", { exact: true }).click();
-      await page.locator('label:has-text("3 - Focal, mild-moderate")').click();
+      await page.locator('label:has-text("3 - Focal low ADC")').click();
       await page
         .locator('label:has-text("3 - Heterogeneous or non-circumscribed")')
         .click();
@@ -359,7 +377,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
       await expect(page.getByText("clinical factors").first()).toBeVisible();
     });
 
-    test("should recommend biopsy for PI-RADS 4-5", async ({ page }) => {
+    test("should contextualize biopsy for PI-RADS 4-5", async ({ page }) => {
       await page.getByText("Peripheral Zone (PZ)", { exact: true }).click();
       await page
         .locator('label:has-text("4 - Focal, markedly hypointense")')
@@ -371,7 +389,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
 
       await page.click('button:has-text("Calculate")');
 
-      await expect(page.getByText("biopsy").first()).toBeVisible();
+      await expect(page.getByRole("status", { name: "Calculator results" })).toContainText("Consider biopsy.");
     });
   });
 
@@ -443,7 +461,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
       }
 
       const acrLink = page.locator(
-        'a[href="https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/PI-RADS"]',
+        'a[href="https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/PI-RADS"]',
       );
       await expect(acrLink).toBeVisible();
       await expect(acrLink).toContainText("American College of Radiology");
