@@ -135,13 +135,13 @@ test.describe("AVS Cortisol Calculator", () => {
     await expect(addRightButton).toBeDisabled();
   });
 
-  test("should calculate unilateral left adrenal adenoma (Test Case 1)", async ({
+  test("should calculate left-predominant pattern (Test Case 1)", async ({
     page,
   }) => {
     // Patient metadata
     await fillInput(page, "Patient Initials", "TC1");
     await page.locator('input[type="date"]').first().fill("2024-01-15");
-    await selectOption(page, "Side of Nodule", "Left");
+    await selectOption(page, "Side of Nodule", "Bilateral");
 
     // IVC measurements (µg/dL)
     await page
@@ -175,6 +175,7 @@ test.describe("AVS Cortisol Calculator", () => {
     await rightCortInputs.first().fill("30"); // 30 µg/dL (AV/PV = 2.0)
     await rightEpiInputs.first().fill("200"); // Delta = 150 pg/mL (>100)
 
+    await page.getByRole("checkbox", { name: /ACTH-independent/ }).check();
     // Calculate
     await page.getByRole('button', { name: 'Calculate' }).click();
 
@@ -210,18 +211,18 @@ test.describe("AVS Cortisol Calculator", () => {
 
     // Verify interpretation
     const interpretation = page.locator(
-      "text=Unilateral cortisol-secreting adenoma on LEFT side",
+      "text=Criteria met for a LEFT-predominant cortisol pattern",
     );
     await expect(interpretation).toBeVisible();
   });
 
-  test("should calculate unilateral right adrenal adenoma (Test Case 2)", async ({
+  test("should calculate right-predominant pattern (Test Case 2)", async ({
     page,
   }) => {
     // Patient metadata
     await fillInput(page, "Patient Initials", "TC2");
     await page.locator('input[type="date"]').first().fill("2024-02-20");
-    await selectOption(page, "Side of Nodule", "Right");
+    await selectOption(page, "Side of Nodule", "Bilateral");
 
     // IVC measurements
     await page
@@ -255,23 +256,24 @@ test.describe("AVS Cortisol Calculator", () => {
     await rightCortInputs.first().fill("100"); // AV/PV = 8.33
     await rightEpiInputs.first().fill("220"); // Delta = 180 (>100)
 
+    await page.getByRole("checkbox", { name: /ACTH-independent/ }).check();
     // Calculate
     await page.getByRole('button', { name: 'Calculate' }).click();
 
     // Verify interpretation
     const interpretation = page.locator(
-      "text=Unilateral cortisol-secreting adenoma on RIGHT side",
+      "text=Criteria met for a RIGHT-predominant cortisol pattern",
     );
     await expect(interpretation).toBeVisible();
 
     // Verify dominant side
     const dominantText = await page
-      .locator("p", { hasText: "Dominant Side" })
+      .locator("p", { hasText: "Numerically higher side" })
       .textContent();
     expect(dominantText).toContain("RIGHT");
   });
 
-  test("should detect bilateral cortisol hypersecretion (Test Case 3)", async ({
+  test("should avoid diagnosing bilateral disease on CLR alone (Test Case 3)", async ({
     page,
   }) => {
     // Patient metadata
@@ -310,6 +312,7 @@ test.describe("AVS Cortisol Calculator", () => {
     await rightCortInputs.first().fill("70"); // AV/PV = 7.0
     await rightEpiInputs.first().fill("190"); // Delta = 160 (>100)
 
+    await page.getByRole("checkbox", { name: /ACTH-independent/ }).check();
     // Calculate
     await page.getByRole('button', { name: 'Calculate' }).click();
 
@@ -330,7 +333,7 @@ test.describe("AVS Cortisol Calculator", () => {
       .locator("p")
       .first()
       .textContent();
-    expect(interpretation.toLowerCase()).toContain("bilateral");
+    expect(interpretation).toContain("does not establish bilateral hypersecretion");
   });
 
   test("should detect failed cannulation when epinephrine delta <100 (Test Case 4)", async ({
@@ -514,7 +517,7 @@ test.describe("AVS Cortisol Calculator", () => {
     expect(rightRatioText).toContain("2.0");
   });
 
-  test("should prefer suprarenal IVC over infrarenal when both provided", async ({
+  test("should require an explicit peripheral reference when both are entered", async ({
     page,
   }) => {
     // Provide both infrarenal and suprarenal IVC values
@@ -561,7 +564,11 @@ test.describe("AVS Cortisol Calculator", () => {
     // Calculate
     await page.getByRole('button', { name: 'Calculate' }).click();
 
-    // Left AV/PV ratio should be 120/15 = 8.0 (using suprarenal, not infrarenal)
+    await expect(page.getByRole("alert").filter({hasText:"single IVC site"})).toBeVisible();
+    await page.getByLabel("IVC reference site").selectOption("Suprarenal IVC");
+    await page.getByRole("button",{name:"Calculate",exact:true}).click();
+    await expect(page.locator('div[role="status"][aria-atomic="false"]')).toContainText("Reference — Suprarenal IVC");
+    // A single paired suprarenal draw gives 120/15 = 8.0.
     const leftRatioText = await page
       .locator("p", { hasText: "Left AV/PV Cortisol Ratio" })
       .textContent();
@@ -677,7 +684,10 @@ test.describe("AVS Cortisol Calculator", () => {
     // Scroll to references section (at bottom of calculator)
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
 
-    // Verify specific DOI links are present (these match the component refs)
+    await page.getByRole("button", { name: /Show 1 more reference/i }).click();
+    await expect(page.locator('a[href*="S1051044321005820"]')).toBeVisible();
+    await expect(page.locator('a[href*="10.1111/cen.14833"]')).toBeVisible();
+    // Check the original protocol and cohort links as well.
     const acharyaLink = page.locator('a[href*="10.1007/s00268-018-4788-2"]');
     await expect(acharyaLink).toBeVisible();
 
@@ -693,7 +703,7 @@ test.describe("AVS Cortisol Calculator", () => {
           rel: a.getAttribute("rel"),
         })),
       );
-    expect(referenceLinks.length).toBe(2);
+    expect(referenceLinks.length).toBe(4);
     for (const link of referenceLinks) {
       expect(link.href).toMatch(/^https?:\/\/.+/);
       expect(link.target).toBe("_blank");
@@ -735,7 +745,7 @@ test.describe("AVS Cortisol Calculator", () => {
   test("should display interpretation based on Young et al. criteria", async ({
     page,
   }) => {
-    // Test interpretation for classic unilateral adenoma
+    // Bilateral nodules with a unilateral biochemical pattern under the historical protocol
     await page
       .locator('label:has-text("Infrarenal IVC Cortisol") ~ input')
       .first()
@@ -767,6 +777,8 @@ test.describe("AVS Cortisol Calculator", () => {
     await rightCortInputs.first().fill("30");
     await rightEpiInputs.first().fill("180");
 
+    await selectOption(page, "Side of Nodule", "Bilateral");
+    await page.getByRole("checkbox", { name: /ACTH-independent/ }).check();
     // Calculate
     await page.getByRole('button', { name: 'Calculate' }).click();
 
