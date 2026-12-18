@@ -6,6 +6,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Check, ClipboardList } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { singleMeasurementEvents } from "@/lib/measurementTransfer";
 import { Button } from "@/components/ui/button";
 import { FieldsWithSections } from "@/components/forms";
 import {
@@ -471,60 +472,15 @@ function AppContent() {
     }
   };
 
-  // Allow calculators to require complete input before calculation. MRE keeps
-  // its legacy ROI-specific readiness check below.
-  const canRun = useMemo(() => {
-    if (typeof def?.canRun === "function" && !def.canRun(vals)) return false;
-    if (def?.id !== "mr-elastography") return true;
-    const parseValue = (val) => {
-      if (val === undefined || val === null || val === "") return NaN;
-      const parsed = parseFloat(String(val).replace(",", "."));
-      return Number.isFinite(parsed) && parsed >= 0 ? parsed : NaN;
-    };
-    const roisFromFields = [
-      {
-        kpa: parseValue(vals["roi1_kpa"]),
-        area: parseValue(vals["roi1_area"]),
-      },
-      {
-        kpa: parseValue(vals["roi2_kpa"]),
-        area: parseValue(vals["roi2_area"]),
-      },
-      {
-        kpa: parseValue(vals["roi3_kpa"]),
-        area: parseValue(vals["roi3_area"]),
-      },
-      {
-        kpa: parseValue(vals["roi4_kpa"]),
-        area: parseValue(vals["roi4_area"]),
-      },
-    ].filter(
-      (r) => Number.isFinite(r.kpa) && Number.isFinite(r.area) && r.area > 0,
-    );
-    const csv = String(vals["roi_csv"] || "");
-    const roisFromCsv = csv
-      .split(/\n+/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-      .map((line) => {
-        const parts = line.split(/[;,\s]+/).filter(Boolean);
-        const kpa = parseValue(parts[0]);
-        const area = parseValue(parts[1]);
-        return { kpa, area };
-      })
-      .filter(
-        (r) => Number.isFinite(r.kpa) && Number.isFinite(r.area) && r.area > 0,
-      );
-    const roisFromRows = Array.isArray(mreRows)
-      ? mreRows
-          .map((r) => ({ kpa: parseValue(r?.kpa), area: parseValue(r?.area) }))
-          .filter(
-            (r) =>
-              Number.isFinite(r.kpa) && Number.isFinite(r.area) && r.area > 0,
-          )
-      : [];
-    return roisFromFields.length + roisFromCsv.length + roisFromRows.length > 0;
-  }, [def, vals, mreRows]);
+  const mreIssue = useMemo(
+    () => def?.id === "mr-elastography" ? def.inputIssue(vals) : "",
+    [def, vals],
+  );
+  const canRun = useMemo(
+    () => !mreIssue && (typeof def?.canRun !== "function" || Boolean(def.canRun(vals))),
+    [def, vals, mreIssue],
+  );
+  const canRunMessage = mreIssue || def?.canRunMessage;
 
   const prostateVolumeMl = useMemo(() => {
     if (def?.id !== "prostate-volume" || !out) return NaN;
@@ -1205,30 +1161,18 @@ function AppContent() {
                     Tip: You can paste multiple pairs in the CSV box above, or
                     add rows here. Use decimals and consistent units.
                   </p>
-                  <div className="grid grid-cols-3 gap-4 font-medium text-foreground">
+                  <div className="grid grid-cols-[3rem_minmax(0,1fr)_minmax(0,1fr)] gap-2 sm:grid-cols-3 sm:gap-4 font-medium text-foreground">
                     <div>Slice / ROI</div>
                     <div>Stiffness (kPa)</div>
-                    <div>ROI Area</div>
+                    <div>ROI Area (cm²)</div>
                   </div>
                   {mreRows.map((r, i) => {
-                    const parseValue = (val) => {
-                      if (val === undefined || val === null || val === "")
-                        return NaN;
-                      const parsed = parseFloat(String(val).replace(",", "."));
-                      return Number.isFinite(parsed) && parsed >= 0
-                        ? parsed
-                        : NaN;
-                    };
-                    const kpaNum = parseValue(r.kpa);
-                    const areaNum = parseValue(r.area);
-                    const kpaInvalid = r.kpa !== "" && !Number.isFinite(kpaNum);
-                    const areaInvalid =
-                      r.area !== "" &&
-                      (!Number.isFinite(areaNum) || areaNum <= 0);
+                    const kpaInvalid = r.kpa !== "" && !def.validMeasurement(r.kpa);
+                    const areaInvalid = r.area !== "" && !def.validMeasurement(r.area);
                     return (
                       <div
                         key={i}
-                        className="grid grid-cols-3 gap-4 items-center"
+                        className="grid grid-cols-[3rem_minmax(0,1fr)_minmax(0,1fr)] gap-2 sm:grid-cols-3 sm:gap-4 sm:items-center"
                       >
                         <div className="text-muted-foreground">#{i + 1}</div>
                         <Input
@@ -1238,11 +1182,9 @@ function AppContent() {
                           className={kpaInvalid ? "border-red-500" : ""}
                           aria-invalid={kpaInvalid ? "true" : "false"}
                           aria-label={`ROI ${i + 1} stiffness in kPa`}
-                          onChange={(e) =>
-                            updateMreRow(i, { kpa: e.target.value })
-                          }
+                          {...singleMeasurementEvents((kpa) => updateMreRow(i, { kpa }))}
                         />
-                        <div className="flex gap-2">
+                        <div className="flex flex-col gap-2 sm:flex-row">
                           <Input
                             placeholder="e.g., 50.0"
                             value={r.area}
@@ -1250,9 +1192,7 @@ function AppContent() {
                             className={areaInvalid ? "border-red-500" : ""}
                             aria-invalid={areaInvalid ? "true" : "false"}
                             aria-label={`ROI ${i + 1} area in cm²`}
-                            onChange={(e) =>
-                              updateMreRow(i, { area: e.target.value })
-                            }
+                            {...singleMeasurementEvents((area) => updateMreRow(i, { area }))}
                           />
                           <Button
                             variant="secondary"
@@ -1388,19 +1328,13 @@ function AppContent() {
                 </div>
               )}
 
-              {!canRun && def.id === "mr-elastography" && (
-                <p className="text-xs text-muted-foreground" role="note">
-                  Enter at least one valid ROI (kPa and area &gt; 0) in fields,
-                  CSV, or dynamic rows to enable Calculate.
-                </p>
-              )}
-              {!canRun && def.canRunMessage && (
+              {!canRun && canRunMessage && (
                 <p
                   id={`${def.id}-calculate-requirements`}
                   className="text-xs text-muted-foreground"
                   role="status"
                 >
-                  {def.canRunMessage}
+                  {canRunMessage}
                 </p>
               )}
               {numericInputError && !def.isCustomComponent && (
@@ -1452,7 +1386,7 @@ function AppContent() {
                     disabled={!canRun}
                     aria-disabled={!canRun}
                     aria-describedby={
-                      !canRun && def.canRunMessage
+                      !canRun && canRunMessage
                         ? `${def.id}-calculate-requirements`
                         : undefined
                     }
