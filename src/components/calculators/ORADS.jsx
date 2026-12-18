@@ -301,24 +301,40 @@ Key concepts:
       ],
     },
 
-    // ========== COMMON FIELD ==========
-    // PERITONEAL FINDINGS
+    // Keep the original ID for US and saved combined answers.
     {
       id: "peritoneal",
       label: "Peritoneal/Omental Findings",
       type: "radio",
       showIf: (vals) =>
+        vals.modality === "us" &&
         vals.study_complete === "yes" &&
-        vals.modality &&
-        ((vals.modality === "us" &&
-          vals.us_finding &&
-          vals.us_finding !== "normal") ||
-          (vals.modality === "mri" &&
-            vals.mri_finding &&
-            vals.mri_finding !== "normal")),
+        vals.us_finding &&
+        vals.us_finding !== "normal",
       opts: [
         { value: "none", label: "None" },
         { value: "present", label: "Ascites and/or peritoneal nodularity" },
+      ],
+    },
+    {
+      id: "mri_peritoneal",
+      label: "Peritoneal disease on the current MRI",
+      subLabel:
+        "Review any earlier ascites or nodularity. Ascites alone does not establish peritoneal disease.",
+      type: "radio",
+      showIf: (vals) =>
+        vals.modality === "mri" && vals.study_complete === "yes",
+      opts: [
+        {
+          value: "none",
+          label: "No qualifying nodularity or irregular thickening",
+        },
+        {
+          value: "present",
+          label:
+            "Peritoneal, mesenteric or omental nodularity or irregular thickening, with or without ascites",
+        },
+        { value: "uncertain", label: "Uncertain — reassess before scoring" },
       ],
     },
   ],
@@ -339,9 +355,9 @@ Key concepts:
       };
     }
 
-    if (peritoneal === "present") {
+    if (modality === "us" && peritoneal === "present") {
       // The combined answer cannot establish attribution (ACR US v2022, ††).
-      if (modality === "us" && vals.us_finding === "simple_cyst") {
+      if (vals.us_finding === "simple_cyst") {
         return {
           "Critical Finding": "Ascites or peritoneal nodules require assessment",
           Attribution:
@@ -354,10 +370,10 @@ Key concepts:
         };
       }
 
-      // Preserve the existing override for other US findings and MRI.
+      // Preserve the existing override for other US findings.
       return {
-        "O-RADS Category": `O-RADS ${modality.toUpperCase()} 5 - High Risk`,
-        "Malignancy Risk": modality === "us" ? "≥50%" : "~90%",
+        "O-RADS Category": "O-RADS US 5 - High Risk",
+        "Malignancy Risk": "≥50%",
         Management: "Referral to gynecologic oncologist",
         "Critical Finding":
           "Peritoneal disease (ascites/nodularity) indicates high malignancy risk",
@@ -406,6 +422,10 @@ Key concepts:
     {
       t: "ACR O-RADS MRI Resources.",
       u: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/O-RADS/MRI",
+    },
+    {
+      t: "ACR O-RADS MRI Risk Stratification and Management System. Scores 1 and 5, page 1.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/O-RADS/O-RADS-MRI-Risk-Score-Assessment.pdf",
     },
   ],
 };
@@ -648,22 +668,66 @@ function computeORADSUS(vals) {
 function computeORADSMRI(vals) {
   const {
     mri_finding = "",
+    mri_peritoneal = "",
     mri_wall_enhancement = "",
     mri_solid_tissue = "",
     mri_lipid_solid = "",
     mri_tic = "",
   } = vals;
 
+  // An earlier combined answer may represent ascites alone. It cannot
+  // establish the MRI 5 criterion or be silently dismissed as normal.
+  const priorPositive = vals.peritoneal === "present";
+  if (vals.study_complete !== "yes") {
+    return { Error: "Please confirm whether the MRI study is complete." };
+  }
+  const hasLesion = mri_finding && mri_finding !== "normal";
+  const confirmed = mri_peritoneal === "present";
+  if (
+    (priorPositive && !mri_peritoneal) ||
+    mri_peritoneal === "uncertain" ||
+    (confirmed && !hasLesion)
+  ) {
+    return {
+      "Critical Finding": confirmed
+        ? "Peritoneal disease reported without an established adnexal lesion"
+        : "Reassess reported ascites or possible peritoneal disease",
+      Management:
+        "Review the current MRI for an adnexal lesion and peritoneal disease. Evaluate concerning findings promptly, even with normal ovaries. Ascites alone does not establish peritoneal disease.",
+      "Next step": !mri_finding
+        ? "Please select the primary MRI finding and reconcile the peritoneal findings before scoring."
+        : "Reconcile the MRI findings before assigning a category.",
+      _severity: "danger",
+    };
+  }
+
   if (!mri_finding) {
     return { Error: "Please select the primary MRI finding." };
+  }
+
+  if (!mri_peritoneal) {
+    return { Error: "Please assess peritoneal disease on the current MRI." };
+  }
+
+  // ACR O-RADS MRI assessment categories, p. 1, score 5.
+  if (confirmed) {
+    return {
+      "O-RADS Category": "O-RADS MRI 5 - High Risk",
+      "Category PPV": "~90%",
+      "Critical Finding": "Peritoneal disease with an adnexal lesion on MRI",
+      Management: "Referral to gynecologic oncologist",
+      _severity: "danger",
+    };
   }
 
   // Category 1: Normal
   if (mri_finding === "normal") {
     return {
       "O-RADS Category": "O-RADS MRI 1 - Normal",
-      PPV: "0%",
-      Management: "No follow-up needed",
+      PPV: "N/A",
+      Management: priorPositive
+        ? "No ovarian follow-up indicated. Evaluate previously reported ascites or nodularity separately."
+        : "No ovarian follow-up indicated. Assess other findings separately.",
       _severity: "success",
     };
   }
