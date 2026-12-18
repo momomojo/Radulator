@@ -1,30 +1,29 @@
-/**
- * ASPECTS (Alberta Stroke Program Early CT Score) Calculator
- *
- * A validated 10-point quantitative topographic CT scan scoring system
- * developed to assess early ischemic changes in acute middle cerebral
- * artery (MCA) territory stroke.
- *
- * Primary Sources:
- * - Barber PA, et al. Lancet. 2000;355(9216):1670-1674 (Original ASPECTS)
- * - Powers WJ, et al. Stroke. 2019;50:e344-e418 (AHA/ASA Guidelines)
- * - Nogueira RG, et al. N Engl J Med. 2018;378:11-21 (DAWN Trial)
- * - Albers GW, et al. N Engl J Med. 2018;378:708-718 (DEFUSE 3 Trial)
- */
+// Barber 2000 and Pexman 2001. M1–M6 are cortical regions, not vessel segments.
+const subcortical = ["caudate", "lentiform", "internal_capsule"];
+const ganglionicCortex = ["insular", "m1", "m2", "m3"];
+const supraganglionic = ["m4", "m5", "m6"];
+const regions = [...subcortical, ...ganglionicCortex, ...supraganglionic];
+const names = {
+  caudate: "C (Caudate)",
+  lentiform: "L (Lentiform)",
+  internal_capsule: "IC (Internal Capsule)",
+  insular: "I (Insula)",
+};
 
 export const ASPECTSScore = {
   category: "Neuroradiology",
   id: "aspects-score",
   name: "ASPECTS Score",
+  showReset: true,
   desc: "Alberta Stroke Program Early CT Score for acute MCA stroke assessment",
   guidelineVersion: "ASPECTS (Barber 2000)",
-  keywords: ["stroke", "MCA", "ischemic", "ASPECTS", "thrombolysis"],
+  keywords: ["stroke", "MCA", "ischemic", "ASPECTS", "noncontrast CT"],
   tags: ["Neuroradiology", "Stroke", "Neurology"],
   metaDesc:
-    "Free ASPECTS Calculator. Alberta Stroke Program Early CT Score for assessing early ischemic changes in acute MCA stroke. Evidence-based thrombectomy eligibility assessment with DAWN and DEFUSE-3 trial thresholds.",
+    "Calculate ASPECTS from ten regions on noncontrast CT for suspected acute middle cerebral artery stroke. Treatment decisions require urgent clinical and vascular assessment.",
 
   info: {
-    text: `ASPECTS (Alberta Stroke Program Early CT Score) is a 10-point quantitative CT scoring system for acute MCA territory stroke.
+    text: `For suspected acute stroke, activate the urgent stroke pathway. ASPECTS describes early ischemic change on noncontrast CT in one middle cerebral artery (MCA) territory. It cannot determine thrombectomy eligibility.
 
 The MCA territory is divided into 10 regions assessed at two levels:
 
@@ -44,7 +43,7 @@ SUPRAGANGLIONIC LEVEL (above basal ganglia):
 
 SCORING: Start with 10, subtract 1 point for each region showing early ischemic change (hypodensity, loss of gray-white differentiation, sulcal effacement).
 
-Note: ASPECTS applies only to MCA territory strokes. For posterior circulation, use pc-ASPECTS.`,
+Mark every affected region on the same side. M1–M6 here are cortical regions. The score does not identify an occluded artery or measure infarct volume. This form applies only to the MCA territory.`,
     link: {
       label: "View Original ASPECTS Publication (Barber et al. 2000)",
       url: "https://doi.org/10.1016/S0140-6736(00)02237-6",
@@ -52,18 +51,6 @@ Note: ASPECTS applies only to MCA territory strokes. For posterior circulation, 
   },
 
   fields: [
-    // LATERALITY SELECTOR
-    {
-      id: "laterality",
-      label: "Affected Hemisphere",
-      type: "radio",
-      subLabel: "Side of suspected MCA territory stroke",
-      opts: [
-        { value: "left", label: "Left hemisphere" },
-        { value: "right", label: "Right hemisphere" },
-      ],
-    },
-
     // REGION CHECKBOXES. Each affected region subtracts 1 point (see info text).
     // FieldLabel renders a subLabel as "label (subLabel)", so region subLabels
     // carry no parentheses and do not repeat the level named in the label.
@@ -136,216 +123,77 @@ Note: ASPECTS applies only to MCA territory strokes. For posterior circulation, 
       subLabel: "Immediately superior to M3",
     },
 
-    // TIME FROM SYMPTOM ONSET (optional, for clinical context)
+    {
+      id: "laterality",
+      label: "Confirm review of all 10 regions on one side",
+      type: "radio",
+      required: true,
+      subLabel:
+        "This form scores the posterior limb of the internal capsule. Some readers in Pexman et al. assessed both limbs. Confirm your protocol before scoring. Unchecked regions count as unaffected. Changing the side keeps the marked regions. Use Reset before assessing another hemisphere.",
+      opts: [
+        { value: "left", label: "Left hemisphere reviewed" },
+        { value: "right", label: "Right hemisphere reviewed" },
+        {
+          value: "incomplete",
+          label: "Review incomplete or region unassessable",
+        },
+      ],
+    },
     {
       id: "time_from_onset",
-      label: "Time from Symptom Onset (hours)",
+      label: "Time from symptom onset (hours)",
       type: "number",
-      subLabel: "Optional - helps determine treatment window eligibility",
+      min: 0,
+      step: "any",
+      subLabel:
+        "Optional. Leave blank if unknown. Entering a time does not change ASPECTS.",
     },
   ],
 
   compute: (vals) => {
-    const {
-      laterality = "",
-      caudate = false,
-      lentiform = false,
-      internal_capsule = false,
-      insular = false,
-      m1 = false,
-      m2 = false,
-      m3 = false,
-      m4 = false,
-      m5 = false,
-      m6 = false,
-      time_from_onset = "",
-    } = vals;
-
-    // Count affected regions
-    const affectedRegions = [];
-    let totalAffected = 0;
-
-    // Subcortical structures (C, L, IC)
-    if (caudate) {
-      affectedRegions.push("C (Caudate)");
-      totalAffected++;
+    const { laterality, time_from_onset: time } = vals;
+    if (laterality !== "left" && laterality !== "right") {
+      return {
+        Error:
+          "Complete the 10-region review and confirm the hemisphere before scoring. Suspected acute stroke requires urgent stroke assessment.",
+      };
     }
-    if (lentiform) {
-      affectedRegions.push("L (Lentiform)");
-      totalAffected++;
+    if (
+      regions.some(
+        (id) => vals[id] !== undefined && typeof vals[id] !== "boolean",
+      )
+    ) {
+      return { Error: "Review all 10 region selections before scoring." };
     }
-    if (internal_capsule) {
-      affectedRegions.push("IC (Internal Capsule)");
-      totalAffected++;
+    const hasTime = time !== undefined && time !== null && time !== "";
+    if (
+      hasTime &&
+      (!["string", "number"].includes(typeof time) ||
+        !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(String(time)) ||
+        !Number.isFinite(Number(time)))
+    ) {
+      return {
+        Error:
+          "Enter a nonnegative time in hours or leave it blank if unknown.",
+      };
     }
 
-    // Ganglionic level cortical regions (I, M1-M3)
-    if (insular) {
-      affectedRegions.push("I (Insular)");
-      totalAffected++;
-    }
-    if (m1) {
-      affectedRegions.push("M1");
-      totalAffected++;
-    }
-    if (m2) {
-      affectedRegions.push("M2");
-      totalAffected++;
-    }
-    if (m3) {
-      affectedRegions.push("M3");
-      totalAffected++;
-    }
-
-    // Supraganglionic level cortical regions
-    if (m4) {
-      affectedRegions.push("M4");
-      totalAffected++;
-    }
-    if (m5) {
-      affectedRegions.push("M5");
-      totalAffected++;
-    }
-    if (m6) {
-      affectedRegions.push("M6");
-      totalAffected++;
-    }
-
-    // Calculate ASPECTS score (10 minus affected regions)
-    const aspectsScore = 10 - totalAffected;
-
-    // Determine interpretation and treatment eligibility
-    let interpretation = "";
-    let thrombectomyEligibility = "";
-    let prognosticImplication = "";
-
-    if (aspectsScore >= 8) {
-      interpretation = "Small or no early ischemic changes";
-      thrombectomyEligibility = "Good candidate for mechanical thrombectomy";
-      prognosticImplication = "Favorable prognosis with reperfusion therapy";
-    } else if (aspectsScore >= 6) {
-      interpretation = "Moderate early ischemic changes";
-      thrombectomyEligibility =
-        "May benefit from mechanical thrombectomy (meets standard threshold of ASPECTS >= 6)";
-      prognosticImplication =
-        "Moderate prognosis; treatment benefit supported by 2015 landmark trials (MR CLEAN, ESCAPE, SWIFT PRIME)";
-    } else if (aspectsScore >= 3) {
-      interpretation = "Large infarct core (ASPECTS 3-5)";
-      thrombectomyEligibility =
-        "Consider thrombectomy based on recent large core trials (SELECT2, ANGEL-ASPECT, RESCUE-Japan LIMIT)";
-      prognosticImplication =
-        "Higher risk of symptomatic hemorrhage, but EVT still shows benefit in recent RCTs";
-    } else {
-      interpretation = "Very large infarct core (ASPECTS 0-2)";
-      thrombectomyEligibility =
-        "Historically excluded from EVT trials; emerging data suggests some patients may benefit (individualized decision)";
-      prognosticImplication =
-        "Poor prognosis; high risk of hemorrhagic transformation; consider goals of care discussion";
-    }
-
-    // Build result object
-    const result = {
-      "ASPECTS Score": `${aspectsScore} / 10`,
-      Interpretation: interpretation,
+    const selected = (id) => vals[id] === true;
+    const affected = regions.filter(selected);
+    const count = (group) => group.filter(selected).length;
+    return {
+      "ASPECTS Score": `${10 - affected.length} / 10`,
+      "Hemisphere reviewed": laterality === "left" ? "Left" : "Right",
+      "Internal capsule convention": "Posterior limb only",
+      "Regions Affected": affected.length
+        ? affected.map((id) => names[id] ?? id.toUpperCase()).join(", ")
+        : "No early ischemic changes marked in the reviewed MCA regions. This does not exclude stroke.",
+      "Regional Breakdown": `Subcortical (C, L, IC): ${count(subcortical)}/3 | Ganglionic cortical (I, M1-M3): ${count(ganglionicCortex)}/4 | Supraganglionic (M4-M6): ${count(supraganglionic)}/3`,
+      ...(hasTime ? { "Time from onset": `${Number(time)} h` } : {}),
+      "Clinical context":
+        "Suspected acute stroke requires urgent stroke team assessment. ASPECTS and elapsed time alone cannot determine thrombectomy eligibility. Review vascular imaging, neurologic deficit, baseline function, age and time last known well.",
+      _severity: "info",
     };
-
-    // Add laterality if specified
-    if (laterality) {
-      result["Affected Hemisphere"] = laterality === "left" ? "Left" : "Right";
-    }
-
-    // Add affected regions breakdown
-    result["Regions Affected"] =
-      totalAffected > 0
-        ? `${totalAffected} region(s): ${affectedRegions.join(", ")}`
-        : "No regions affected (normal CT)";
-
-    // Add category breakdown. The ASPECTS developers allot 3 points to
-    // subcortical structures (C, L, IC) and 7 to MCA cortex (insular cortex and
-    // M1-M6); the insular ribbon is cortex scored on the ganglionic cut.
-    const subcorticalAffected = [caudate, lentiform, internal_capsule].filter(
-      Boolean,
-    ).length;
-    const ganglionicCorticalAffected = [insular, m1, m2, m3].filter(
-      Boolean,
-    ).length;
-    const supraganglionicCorticalAffected = [m4, m5, m6].filter(Boolean).length;
-
-    result["Regional Breakdown"] =
-      `Subcortical (C, L, IC): ${subcorticalAffected}/3 | Ganglionic cortical (I, M1-M3): ${ganglionicCorticalAffected}/4 | Supraganglionic (M4-M6): ${supraganglionicCorticalAffected}/3`;
-
-    // Treatment eligibility
-    result["Thrombectomy Eligibility"] = thrombectomyEligibility;
-
-    // Time window considerations
-    const timeHours = parseFloat(time_from_onset);
-    if (!isNaN(timeHours) && timeHours > 0) {
-      result["Time from Onset"] = `${timeHours} hours`;
-
-      let timeWindowNote = "";
-      if (timeHours <= 6) {
-        timeWindowNote = "Within standard 6-hour window for thrombectomy";
-        if (aspectsScore >= 6) {
-          timeWindowNote +=
-            " - Standard eligibility criteria met (per 2015 landmark trials)";
-        } else if (aspectsScore >= 3) {
-          timeWindowNote +=
-            " - Large core: consider SELECT2/ANGEL-ASPECT criteria";
-        }
-      } else if (timeHours <= 16) {
-        timeWindowNote =
-          "Extended window (6-16 hours): DEFUSE-3 criteria may apply";
-        if (aspectsScore < 6) {
-          timeWindowNote += " - Note: DEFUSE-3 excluded ASPECTS < 6";
-        }
-      } else if (timeHours <= 24) {
-        timeWindowNote =
-          "Extended window (6-24 hours): DAWN trial criteria may apply";
-        timeWindowNote += " - Requires clinical-imaging mismatch assessment";
-      } else {
-        timeWindowNote =
-          "Beyond standard thrombectomy time windows (>24 hours)";
-      }
-      result["Time Window Assessment"] = timeWindowNote;
-    }
-
-    // Prognostic implication
-    result["Prognostic Implication"] = prognosticImplication;
-
-    // Add clinical notes for specific patterns
-    const clinicalNotes = [];
-
-    // Check for specific patterns
-    if (insular && lentiform) {
-      clinicalNotes.push(
-        "Involvement of both insular ribbon and lentiform nucleus suggests proximal M1 occlusion with poor collaterals",
-      );
-    }
-
-    if (caudate && internal_capsule) {
-      clinicalNotes.push(
-        "Caudate and internal capsule involvement may indicate lenticulostriate artery territory infarction",
-      );
-    }
-
-    if (totalAffected === 0) {
-      clinicalNotes.push(
-        "Normal ASPECTS (10/10) - No early ischemic changes visible on NCCT. Note: Subtle changes may be missed within first 3 hours of symptom onset",
-      );
-    }
-
-    if (clinicalNotes.length > 0) {
-      result["Clinical Notes"] = clinicalNotes.join("; ");
-    }
-
-    // Add guideline references
-    result["Guideline Thresholds"] =
-      "Standard EVT: ASPECTS >= 6 (2019 AHA/ASA) | Large Core EVT: ASPECTS 3-5 (SELECT2, ANGEL-ASPECT, RESCUE-Japan LIMIT 2022-2023)";
-
-    result._severity =
-      aspectsScore >= 8 ? "success" : aspectsScore >= 6 ? "warning" : "danger";
-
-    return result;
   },
 
   refs: [
@@ -354,40 +202,16 @@ Note: ASPECTS applies only to MCA territory strokes. For posterior circulation, 
       u: "https://doi.org/10.1016/S0140-6736(00)02237-6",
     },
     {
-      t: "Powers WJ, Rabinstein AA, Ackerson T, et al. Guidelines for the Early Management of Patients With Acute Ischemic Stroke: 2019 Update. Stroke. 2019;50:e344-e418.",
-      u: "https://doi.org/10.1161/STR.0000000000000211",
-    },
-    {
-      t: "Nogueira RG, Jadhav AP, Haussen DC, et al. Thrombectomy 6 to 24 Hours after Stroke with a Mismatch between Deficit and Infarct (DAWN Trial). N Engl J Med. 2018;378:11-21.",
-      u: "https://doi.org/10.1056/NEJMoa1706442",
-    },
-    {
-      t: "Albers GW, Marks MP, Kemp S, et al. Thrombectomy for Stroke at 6 to 16 Hours with Selection by Perfusion Imaging (DEFUSE 3). N Engl J Med. 2018;378:708-718.",
-      u: "https://doi.org/10.1056/NEJMoa1713973",
-    },
-    {
-      t: "Sarraj A, Hassan AE, Abraham MG, et al. Trial of Endovascular Thrombectomy for Large Ischemic Strokes (SELECT2). N Engl J Med. 2023;388:1259-1271.",
-      u: "https://doi.org/10.1056/NEJMoa2214403",
-    },
-    {
-      t: "Huo X, Ma G, Tong X, et al. Trial of Endovascular Therapy for Acute Ischemic Stroke with Large Infarct (ANGEL-ASPECT). N Engl J Med. 2023;388:1272-1283.",
-      u: "https://doi.org/10.1056/NEJMoa2213379",
-    },
-    {
-      t: "Yoshimura S, Sakai N, Yamagami H, et al. Endovascular Therapy for Acute Stroke with a Large Ischemic Region (RESCUE-Japan LIMIT). N Engl J Med. 2022;386:1303-1313.",
-      u: "https://doi.org/10.1056/NEJMoa2118191",
-    },
-    {
-      t: "Goyal M, Demchuk AM, Menon BK, et al. Randomized assessment of rapid endovascular treatment of ischemic stroke (ESCAPE). N Engl J Med. 2015;372:1019-1030.",
-      u: "https://doi.org/10.1056/NEJMoa1414905",
-    },
-    {
       t: "Pexman JH, Barber PA, Hill MD, et al. Use of the Alberta Stroke Program Early CT Score (ASPECTS) for assessing CT scans in patients with acute stroke. AJNR Am J Neuroradiol. 2001;22(8):1534-1542.",
       u: "https://pubmed.ncbi.nlm.nih.gov/11559501/",
     },
     {
-      t: "Menon BK, Puetz V, Kochar P, Bhatt A. ASPECTS and other neuroimaging scores in the triage and prediction of outcome in acute stroke patients. Neuroimaging Clin N Am. 2011;21(2):407-423.",
-      u: "https://doi.org/10.1016/j.nic.2011.01.007",
+      t: "Prabhakaran S, et al. 2026 AHA/ASA guideline for the early management of patients with acute ischemic stroke. Stroke. 2026. Endovascular thrombectomy selection.",
+      u: "https://doi.org/10.1161/STR.0000000000000513",
+    },
+    {
+      t: "Chalela JA, et al. Magnetic resonance imaging and computed tomography in emergency assessment of patients with suspected acute stroke. Lancet. 2007;369:293-298.",
+      u: "https://doi.org/10.1016/S0140-6736(07)60151-2",
     },
   ],
 };
