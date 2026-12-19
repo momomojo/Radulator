@@ -1,5 +1,4 @@
 import { test, expect } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
 
 // ACR Lung-RADS v2026, assessment table pp. 1–2 and companion notes.
@@ -39,10 +38,24 @@ async function printedText(page) {
     printBackground: true,
     preferCSSPageSize: true,
   });
-  return execFileSync("pdftotext", ["-layout", "-", "-"], {
-    input: pdf,
-    encoding: "utf8",
-  });
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const document = await getDocument({
+    data: new Uint8Array(pdf),
+    isEvalSupported: false,
+  }).promise;
+  try {
+    const pages = [];
+    for (let number = 1; number <= document.numPages; number++) {
+      const content = await (await document.getPage(number)).getTextContent();
+      pages.push(content.items.map((item) => item.str).join(""));
+    }
+    // Chromium can split a word into several positioned PDF text runs.
+    const text = pages.join("").replace(/\s+/g, "");
+    expect(text).toContain("Lung-RADS");
+    return text;
+  } finally {
+    await document.destroy();
+  }
 }
 
 test.describe("Lung-RADS v2026 screening CT", () => {
@@ -95,10 +108,13 @@ test.describe("Lung-RADS v2026 screening CT", () => {
       suspicious_features: "none",
     });
     await assess(page, "3", "6 months");
+    const print = await printedText(page);
+    expect(print).toContain("Lung-RADSCategory:");
+    expect(print).toContain("Low-doseCTin6months");
     await page.locator("#ggn_size").fill("31");
     await expect(result(page)).toHaveCount(0);
     await hold(page, "Recheck the 1–3 month comparison");
-    expect(await printedText(page)).not.toContain("Lung-RADS Category:");
+    expect(await printedText(page)).not.toMatch(/Lung-RADSCategory:|Management:/);
     await select(page, "ggn_change", "growing");
     await assess(page, "4B", "multidisciplinary discussion");
   });
@@ -116,7 +132,7 @@ test.describe("Lung-RADS v2026 screening CT", () => {
     await expect(result(page)).toContainText("below 2 mm");
     await expect(result(page)).not.toContainText("Lung-RADS Category:");
     await expect(copy(page)).toHaveCount(0);
-    expect(await printedText(page)).not.toContain("Lung-RADS Category:");
+    expect(await printedText(page)).not.toMatch(/Lung-RADSCategory:|Management:/);
 
     await page.locator("#solid_size").fill("2");
     await assess(page, "4A", "3 months");
@@ -133,7 +149,7 @@ test.describe("Lung-RADS v2026 screening CT", () => {
     await expect(result(page)).toContainText("below 2 mm");
     await expect(result(page)).not.toContainText("Lung-RADS Category:");
     await expect(copy(page)).toHaveCount(0);
-    expect(await printedText(page)).not.toContain("Lung-RADS Category:");
+    expect(await printedText(page)).not.toMatch(/Lung-RADSCategory:|Management:/);
 
     await page.locator("#part_solid_solid").fill("2");
     await assess(page, "4A", "3 months");
