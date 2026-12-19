@@ -21,6 +21,7 @@
  */
 
 import { test, expect } from "@playwright/test";
+import { checkMeasurementTransfers } from "../../../helpers/measurement-transfer.js";
 import {
   navigateToCalculator,
   verifyThemeConsistency,
@@ -785,6 +786,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
       await size.fill("1.7");
       await calculate.click();
       await expect(results).toContainText("LR-4 (Probably HCC)");
+      await checkMeasurementTransfers(page, ["observation_size"], "LR-4 (Probably HCC)");
       await page.locator('label[for="aphe-rim"]').click();
       await calculate.click();
       await expect(results).toContainText("LR-M");
