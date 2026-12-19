@@ -164,10 +164,17 @@ for (const calculatorId of ["lirads", "nirads"]) {
     "seed-unverified",
     `${calculatorId}: future-review item must remain unverified`,
   );
-  assert.ok(
-    roadmap.includes(record.implemented_version),
-    `${calculatorId}: roadmap must preserve the current runtime version`,
-  );
+  if (calculatorId === "nirads") {
+    // The roadmap lists the CT and MRI references separately.
+    assert.equal(record.implemented_version, "ACR NI-RADS 2018 / MRI v2025");
+    assert.ok(roadmap.includes("ACR NI-RADS 2018"));
+    assert.ok(roadmap.includes("NI-RADS MRI v2025"));
+  } else {
+    assert.ok(
+      roadmap.includes(record.implemented_version),
+      `${calculatorId}: roadmap must preserve the current runtime version`,
+    );
+  }
 }
 
 assert.match(roadmap, /\*\*Implemented and source-verified\*\*:/);

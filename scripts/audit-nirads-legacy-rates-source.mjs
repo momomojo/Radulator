@@ -2,8 +2,8 @@
 // NI-RADS legacy recurrence rates: exact-head primary-source audit.
 //
 // The NI-RADS information text shows legacy recurrence rates by category and scopes them away from
-// MRI v2025. This audit binds that text, and the 2018 CT/PET-CT "Estimated Recurrence Risk" output, to
-// two PubMed records:
+// MRI v2025. This audit binds that text to two PubMed records and verifies that the calculator does not
+// turn site-level rates into a pooled patient-level output:
 //   - Krieger DA et al., AJNR Am J Neuroradiol 2017;38(6):1193-1199 (PMID 28364010,
 //     DOI 10.3174/ajnr.A5157): abstract RESULTS give the target counts and the positive-disease rate
 //     for NI-RADS 1, 2 and 3;
@@ -213,19 +213,19 @@ export function extractFacts(records, spans) {
 }
 
 export const LEGACY_VECTORS = Object.freeze([
-  ["1", { modality: "cect", prior_available: "yes", primary_ct_finding: "expected", neck_ct_finding: "no_abnormal" }],
-  ["2", { modality: "cect", prior_available: "yes", primary_ct_finding: "deep_soft_tissue", neck_ct_finding: "residual_new_enlarging" }],
-  ["3", { modality: "cect", prior_available: "yes", primary_ct_finding: "discrete_mass", primary_bone: "yes", neck_ct_finding: "new_necrosis" }],
+  ["1", { modality: "cect", during_treatment: "no", prior_available: "yes", primary_ct_finding: "expected", neck_ct_finding: "no_abnormal" }],
+  ["2", { modality: "cect", during_treatment: "no", prior_available: "yes", primary_ct_finding: "deep_soft_tissue", neck_ct_finding: "residual_new_enlarging" }],
+  ["3", { modality: "cect", during_treatment: "no", prior_available: "yes", primary_ct_finding: "discrete_mass", primary_bone: "yes", neck_ct_finding: "new_necrosis" }],
 ]);
 
 export const LEGACY_MRI_VECTORS = Object.freeze([
-  { modality: "mri", prior_available: "yes", primary_ct_finding: "discrete_mass", primary_bone: "yes", neck_ct_finding: "new_necrosis" },
-  { nirads_version: "ct_pet_2018", modality: "mri", prior_available: "yes", primary_ct_finding: "expected", neck_ct_finding: "no_abnormal" },
+  { modality: "mri", during_treatment: "no", prior_available: "yes", primary_ct_finding: "discrete_mass", primary_bone: "yes", neck_ct_finding: "new_necrosis" },
+  { nirads_version: "ct_pet_2018", modality: "mri", during_treatment: "no", prior_available: "yes", primary_ct_finding: "expected", neck_ct_finding: "no_abnormal" },
 ]);
 
 export const LEGACY_NO_MODALITY_VECTORS = Object.freeze([
-  { prior_available: "yes", primary_ct_finding: "discrete_mass", primary_bone: "yes", neck_ct_finding: "new_necrosis" },
-  { nirads_version: "ct_pet_2018", modality: "", prior_available: "yes", primary_ct_finding: "expected", neck_ct_finding: "no_abnormal" },
+  { during_treatment: "no", prior_available: "yes", primary_ct_finding: "discrete_mass", primary_bone: "yes", neck_ct_finding: "new_necrosis" },
+  { nirads_version: "ct_pet_2018", modality: "", during_treatment: "no", prior_available: "yes", primary_ct_finding: "expected", neck_ct_finding: "no_abnormal" },
 ]);
 
 export const MRI_VECTORS = Object.freeze([
@@ -277,14 +277,12 @@ export function bindRuntime(nirads, facts) {
     assert.equal(result["Overall Assessment"], undefined, "input without a modality must never receive a 2018 category");
   }
 
-  LEGACY_VECTORS.forEach(([category, inputs], index) => {
+  LEGACY_VECTORS.forEach(([category, inputs]) => {
     const result = nirads.compute(inputs);
-    assert.match(result["Overall Assessment"] ?? "", new RegExp(`^NI-RADS ${category} `), `2018 vector ${category} category`);
-    assert.equal(
-      result["Estimated Recurrence Risk"],
-      `~${Math.round(facts.rates[index])}%`,
-      `2018 CT/PET-CT risk output for NI-RADS ${category} must equal the rounded Krieger rate`,
-    );
+    assert.match(result["Primary Site NI-RADS"] ?? "", new RegExp(`^${category}(?:a|b)? `), `2018 vector ${category} primary category`);
+    assert.ok(result["Neck NI-RADS"], `2018 vector ${category} must retain a separate neck category`);
+    assert.equal(result["Overall Assessment"], undefined, `2018 vector ${category} must not synthesize a pooled category`);
+    assert.equal(result["Estimated Recurrence Risk"], undefined, `2018 vector ${category} must not synthesize a patient-level risk`);
   });
   MRI_VECTORS.forEach((inputs, index) => {
     const result = nirads.compute(inputs);
@@ -371,7 +369,7 @@ export function passLine({ facts, binding }) {
   return (
     `NI-RADS legacy-rate source audit PASS: ${pins} (text/plain, raw bytes); ${STATEMENTS.length} digest-pinned statements; ` +
     `Krieger ${facts.kriegerYear} rates ${facts.rates.join("/")}% over ${facts.total} targets ` +
-    `-> info ${binding.lines.map((line) => line.split(": ")[1]).join("/")} and 2018 risk output ` +
+    `-> info ${binding.lines.map((line) => line.split(": ")[1]).join("/")} and 2018 site-specific output with no pooled risk ` +
     `(${binding.legacyVectors} vectors); MRI v2025 (${facts.mriYear}) output carries no risk (${binding.mriVectors} vectors); ` +
     `2018 path offers CT/PET-CT only and rejects MRI (${binding.legacyMriRejected} vectors) ` +
     `and a missing modality (${binding.legacyNoModalityRejected} vectors)`
