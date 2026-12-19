@@ -350,7 +350,7 @@ test.describe("Adrenal MRI Chemical Shift Calculator - UI/UX Quality", () => {
     await expect(card).toBeVisible();
 
     // Verify input fields have consistent styling
-    const inputs = page.locator('input[type="number"]');
+    const inputs = page.locator('input[role="spinbutton"]');
     const inputCount = await inputs.count();
     expect(inputCount).toBe(4); // Should have 4 number inputs
 

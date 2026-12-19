@@ -146,7 +146,7 @@ test.describe("Prostate Volume Calculator", () => {
       await expect(card).toBeVisible();
 
       // Check input fields have consistent styling
-      const inputs = page.locator('input[type="number"]');
+      const inputs = page.locator('input[role="spinbutton"]');
       expect(await inputs.count()).toBe(4);
 
       for (let i = 0; i < 4; i++) {

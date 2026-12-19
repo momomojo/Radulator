@@ -7,12 +7,13 @@ const results = (page) =>
 const calculate = (page) =>
   page.getByRole("button", { name: "Calculate", exact: true }).click();
 
-async function enterNativeBadNumber(page, input, raw = "-") {
+async function enterUnfinishedNumber(page, input, raw = "-") {
   await input.focus();
   await input.selectText();
   if (raw === "1e") await page.keyboard.insertText(raw);
   else await page.keyboard.type(raw);
-  await expect.poll(() => input.evaluate((element) => element.validity.badInput)).toBe(true);
+  await expect(input).toHaveValue(raw);
+  await expect.poll(() => input.evaluate((element) => element.validity.customError)).toBe(true);
 }
 
 async function clearBadNumberAndType(page, input, value) {
@@ -22,7 +23,7 @@ async function clearBadNumberAndType(page, input, value) {
   await expect(input).toHaveValue(value);
 }
 
-test.describe("shared native number entry guard", () => {
+test.describe("shared number entry guard", () => {
   test("blocks a bad CAC age edit from retaining exports and recovers", async ({ page }) => {
     await navigateToCalculator(page, "CAC/MESA Calculator");
 
@@ -31,7 +32,7 @@ test.describe("shared native number entry guard", () => {
     await expect(results(page)).toBeVisible();
 
     const age = page.locator("#age");
-    await enterNativeBadNumber(page, age);
+    await enterUnfinishedNumber(page, age);
 
     await expect(results(page)).not.toBeVisible();
     await expect(
@@ -69,8 +70,8 @@ test.describe("shared native number entry guard", () => {
     await calculate(page);
     await expect(results(page)).toBeVisible();
 
-    await enterNativeBadNumber(page, age);
-    await enterNativeBadNumber(page, score, "1e");
+    await enterUnfinishedNumber(page, age);
+    await enterUnfinishedNumber(page, score, "1e");
     await expect(results(page)).not.toBeVisible();
 
     await clearBadNumberAndType(page, score, "253");
@@ -99,7 +100,7 @@ test.describe("shared native number entry guard", () => {
     await expect(results(page)).toContainText("1.4 mSv");
 
     const ctdi = page.locator("#ctdi_vol");
-    await enterNativeBadNumber(page, ctdi);
+    await enterUnfinishedNumber(page, ctdi);
     await expect(results(page)).not.toBeVisible();
     await expect(
       page.getByRole("button", { name: "Copy results", exact: true }),
@@ -123,7 +124,7 @@ test.describe("shared native number entry guard", () => {
     await page.locator("#absorbed_unit").selectOption("Gy");
     const includeCT = page.locator('label[for="include_ct_dose"]');
     await includeCT.click();
-    await enterNativeBadNumber(page, page.locator("#ctdi_vol"));
+    await enterUnfinishedNumber(page, page.locator("#ctdi_vol"));
     const error = page.getByRole("alert").filter({ hasText: "Enter a valid number" });
     await expect(error).toBeVisible();
     await includeCT.click();
@@ -138,7 +139,7 @@ test.describe("shared native number entry guard", () => {
     await navigateToCalculator(page, "PESI Score");
     const section = page.getByRole("button", { name: /^Vital Signs/ });
     const pulse = page.locator("#pulse");
-    await enterNativeBadNumber(page, pulse, "1e");
+    await enterUnfinishedNumber(page, pulse, "1e");
     await section.click();
     await expect(section).toHaveAttribute("aria-expanded", "true");
     await expect(pulse).toBeFocused();
@@ -150,13 +151,13 @@ test.describe("shared native number entry guard", () => {
     await expect(pulse).toHaveValue("90");
   });
 
-  test("reset clears an incomplete number even if its DOM value was already empty", async ({ page }) => {
+  test("reset clears an incomplete number and its validity error", async ({ page }) => {
     await navigateToCalculator(page, "ALBI Score");
-    await enterNativeBadNumber(page, page.locator("#albumin"));
+    await enterUnfinishedNumber(page, page.locator("#albumin"));
     await page.getByRole("button", { name: "Reset", exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: "Enter a valid number" })).not.toBeVisible();
     await expect(page.locator("#albumin")).toHaveValue("");
-    expect(await page.locator("#albumin").evaluate((el) => el.validity.badInput)).toBe(false);
+    expect(await page.locator("#albumin").evaluate((el) => el.validity.customError)).toBe(false);
   });
 
   test("a measurement reset also clears unfinished digits in its dependent field", async ({ page }) => {
@@ -172,11 +173,11 @@ test.describe("shared native number entry guard", () => {
     }
     await page.locator("#nodule_size").fill("10");
     const axis = page.locator("#nodule_long_axis");
-    await enterNativeBadNumber(page, axis, "1e");
+    await enterUnfinishedNumber(page, axis, "1e");
     // Both measurements leave the axis field mounted. The old digits must go.
     await page.locator("#nodule_size").fill("12");
     await expect(axis).toHaveValue("");
-    expect(await axis.evaluate((el) => el.validity.badInput)).toBe(false);
+    expect(await axis.evaluate((el) => el.validity.customError)).toBe(false);
     await axis.press("End");
     await axis.press("2");
     await expect(axis).toHaveValue("2");

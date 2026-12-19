@@ -8,7 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { FieldsWithSections } from "@/components/forms";
-import { guardNumberEntries, incompleteEntry, incompleteNumber } from "@/components/forms/numberInputSafety";
+import { clearNumberIssue, guardNumberEntries, incompleteEntry, incompleteNumber } from "@/components/forms/numberInputSafety";
 import {
   ResultDisplay,
   CollapsibleReferences,
@@ -388,10 +388,10 @@ function AppContent() {
   // React may skip a reset when the DOM value is already "". Clear only
   // incomplete edits explicitly targeted by Reset or a dependent-field reset.
   const clearIncompleteNumbers = (updates, editedId) => {
-    for (const input of calculatorContentRef.current.querySelectorAll('input[type="number"]')) {
+    for (const input of calculatorContentRef.current.querySelectorAll("input[data-number-entry]")) {
       if (!incompleteEntry(input)) continue;
       if (!updates || (input.id !== editedId && updates[input.id] === "")) {
-        input.setCustomValidity("");
+        clearNumberIssue(input);
         input.value = "";
       }
     }
@@ -402,7 +402,7 @@ function AppContent() {
     // rejected prefix in the same update before it can be scored or restored.
     if (numericInputError) {
       const next = { ...vals, ...updates };
-      for (const input of calculatorContentRef.current.querySelectorAll('input[type="number"]')) {
+      for (const input of calculatorContentRef.current.querySelectorAll("input[data-number-entry]")) {
         if (!incompleteEntry(input) || Object.hasOwn(updates, input.id)) continue;
         const field = def.fields.find((f) => f.id === input.id);
         if (field?.showIf && !field.showIf(next)) updates = { ...updates, [input.id]: "" };
@@ -1117,7 +1117,7 @@ function AppContent() {
             <CardContent
               ref={calculatorContentRef}
               onInput={(event) => {
-                if (!def?.isCustomComponent && event.target.type === "number") checkNumberEntry();
+                if (!def?.isCustomComponent && event.target.hasAttribute("data-number-entry")) checkNumberEntry();
               }}
               className="space-y-6 p-8"
             >
@@ -1205,7 +1205,9 @@ function AppContent() {
               ) : (
                 <FieldsWithSections
                   findIncompleteNumber={incompleteNumber}
-                  fields={def.fields}
+                  fields={numericInputError
+                    ? def.fields.filter((field) => field.type !== "derived")
+                    : def.fields}
                   vals={vals}
                   onFieldChange={(id, value) => {
                     if (numericInputError) applyFieldUpdates({ [id]: value }, id);

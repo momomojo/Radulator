@@ -77,8 +77,8 @@ test.describe('ALBI Score Calculator', () => {
       await expect(usRadio).not.toBeChecked();
       await expect(page.getByRole('radiogroup', { name: 'Unit System' })).toHaveAttribute('aria-required', 'true');
 
-      await page.locator('input[type="number"]').first().fill('40');
-      await page.locator('input[type="number"]').nth(1).fill('10');
+      await page.locator('input[role="spinbutton"]').first().fill('40');
+      await page.locator('input[role="spinbutton"]').nth(1).fill('10');
       await page.getByRole('button', { name: 'Calculate' }).click();
       await expectResultText(page, /select SI or US units before calculating/i);
     });
@@ -104,17 +104,17 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       const usRadio = page.locator('input[type="radio"][value="US"]');
       await siRadio.check();
-      await page.locator('input[type="number"]').first().fill('40');
-      await page.locator('input[type="number"]').nth(1).fill('10');
+      await page.locator('input[role="spinbutton"]').first().fill('40');
+      await page.locator('input[role="spinbutton"]').nth(1).fill('10');
       await page.getByRole('button', { name: 'Calculate' }).click();
       await expectResultText(page, /ALBI Score:\s*-2\.740/);
 
       await usRadio.check();
       await expect(resultsRegion(page)).toHaveCount(0);
-      await expect(page.locator('input[type="number"]').first()).toHaveValue('40');
-      await expect(page.locator('input[type="number"]').nth(1)).toHaveValue('10');
-      await page.locator('input[type="number"]').first().fill('4');
-      await page.locator('input[type="number"]').nth(1).fill('1');
+      await expect(page.locator('input[role="spinbutton"]').first()).toHaveValue('40');
+      await expect(page.locator('input[role="spinbutton"]').nth(1)).toHaveValue('10');
+      await page.locator('input[role="spinbutton"]').first().fill('4');
+      await page.locator('input[role="spinbutton"]').nth(1).fill('1');
       await page.getByRole('button', { name: 'Calculate' }).click();
       await expectResultText(page, /ALBI Score:\s*-2\.586/);
       await expectResultText(page, /Input Units:\s*US \(albumin g\/dL; bilirubin mg\/dL\)/);
@@ -124,13 +124,13 @@ test.describe('ALBI Score Calculator', () => {
   test.describe('Input Validation', () => {
 
     test('should accept valid albumin values', async ({ page }) => {
-      const albuminInput = page.locator('input[type="number"]').first();
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
       await albuminInput.fill('35');
       await expect(albuminInput).toHaveValue('35');
     });
 
     test('should accept valid bilirubin values', async ({ page }) => {
-      const inputs = page.locator('input[type="number"]');
+      const inputs = page.locator('input[role="spinbutton"]');
       const bilirubinInput = inputs.nth(1);
       await bilirubinInput.fill('17');
       await expect(bilirubinInput).toHaveValue('17');
@@ -138,8 +138,8 @@ test.describe('ALBI Score Calculator', () => {
 
     test('should reject negative values', async ({ page }) => {
       await page.locator('input[type="radio"][value="SI"]').check();
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       // Try to enter negative values
       await albuminInput.fill('-10');
@@ -155,8 +155,8 @@ test.describe('ALBI Score Calculator', () => {
 
     test('retains the numerical grade with an input review warning outside software thresholds', async ({ page }) => {
       await page.locator('input[type="radio"][value="SI"]').check();
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       // Software review thresholds are not model eligibility exclusions.
       await albuminInput.fill('100');
@@ -236,8 +236,8 @@ test.describe('ALBI Score Calculator', () => {
       await siRadio.check();
 
       // Enter values
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('40');
       await bilirubinInput.fill('10');
@@ -265,8 +265,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('35');
       await bilirubinInput.fill('17');
@@ -289,8 +289,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('25');
       await bilirubinInput.fill('50');
@@ -312,8 +312,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('38.35294117647059');
       await bilirubinInput.fill('10');
@@ -332,8 +332,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('24.11764705882353');
       await bilirubinInput.fill('10');
@@ -356,8 +356,8 @@ test.describe('ALBI Score Calculator', () => {
       const usRadio = page.locator('input[type="radio"][value="US"]');
       await usRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('4.0');
       await bilirubinInput.fill('0.5');
@@ -380,8 +380,8 @@ test.describe('ALBI Score Calculator', () => {
       const usRadio = page.locator('input[type="radio"][value="US"]');
       await usRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('3.5');
       await bilirubinInput.fill('1.0');
@@ -403,8 +403,8 @@ test.describe('ALBI Score Calculator', () => {
       const usRadio = page.locator('input[type="radio"][value="US"]');
       await usRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('2.5');
       await bilirubinInput.fill('3.0');
@@ -421,8 +421,8 @@ test.describe('ALBI Score Calculator', () => {
 
     test('should handle zero values', async ({ page }) => {
       await page.locator('input[type="radio"][value="SI"]').check();
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('0');
       await bilirubinInput.fill('20');
@@ -438,8 +438,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       // High bilirubin: 500 μmol/L (severe cholestasis)
       await albuminInput.fill('30');
@@ -456,8 +456,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       // Low albumin: 15 g/L (severe hypoalbuminemia)
       await albuminInput.fill('15');
@@ -474,8 +474,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       // Precise values
       await albuminInput.fill('37.8');
@@ -496,8 +496,8 @@ test.describe('ALBI Score Calculator', () => {
       await siRadio.check();
 
       // Test Grade 1
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('40');
       await bilirubinInput.fill('10');
@@ -514,8 +514,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       // Grade 3 case
       await albuminInput.fill('25');
@@ -590,8 +590,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('40');
       await bilirubinInput.fill('10');
@@ -609,8 +609,8 @@ test.describe('ALBI Score Calculator', () => {
       const usRadio = page.locator('input[type="radio"][value="US"]');
       await usRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('input[role="spinbutton"]').first();
+      const bilirubinInput = page.locator('input[role="spinbutton"]').nth(1);
 
       await albuminInput.fill('3.5');
       await bilirubinInput.fill('1.0');
@@ -627,8 +627,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      await page.locator('input[type="number"]').first().fill('40');
-      await page.locator('input[type="number"]').nth(1).fill('10');
+      await page.locator('input[role="spinbutton"]').first().fill('40');
+      await page.locator('input[role="spinbutton"]').nth(1).fill('10');
 
       const computeButton = page.locator('button:has-text("Compute"), button:has-text("Calculate")').first();
       await computeButton.click();

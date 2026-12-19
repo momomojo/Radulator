@@ -249,7 +249,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
         .locator('label:has-text("4 - Circumscribed, homogeneous")')
         .click(); // T2W = 4
       await page.locator('label:has-text("Positive - Focal early")').click();
-      await page.locator('input[type="number"]').first().fill("1.2");
+      await page.locator('input[role="spinbutton"]').first().fill("1.2");
 
       // Select definite EPE
       await page.getByText("Definite EPE", { exact: true }).click();
@@ -270,7 +270,7 @@ test.describe("PI-RADS v2.1 Calculator", () => {
         .locator('label:has-text("4 - Circumscribed, homogeneous")')
         .click();
       await page.locator('label:has-text("Positive - Focal early")').click();
-      await page.locator('input[type="number"]').first().fill("1.8");
+      await page.locator('input[role="spinbutton"]').first().fill("1.8");
 
       await page.click('button:has-text("Calculate")');
 
