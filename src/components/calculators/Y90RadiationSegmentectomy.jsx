@@ -20,7 +20,7 @@ const GUIDANCE_SCOPE =
 
 const isNumericInput = (value) => {
   if (typeof value === "number") return Number.isFinite(value);
-  if (typeof value !== "string" || value.trim() === "") return false;
+  if (typeof value !== "string" || /[\t\r\n\u0085\u2028\u2029]/.test(value) || value.trim() === "") return false;
   const normalized = value.trim();
   if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(normalized)) {
     return false;
@@ -116,7 +116,13 @@ function lungReport(volume, tumor, ratio, target, shunt, lungDose) {
 }
 
 // Preserve the input for validation before interpreting dose or volume.
-const decimalInput = { type: "text", inputMode: "decimal" };
+const decimalInput = {
+  type: "text",
+  inputMode: "decimal",
+  singleMeasurement: true,
+};
+
+const isBlankMeasurement = (value) => value === "" || value === undefined;
 
 export const Y90RadiationSegmentectomy = {
   id: "y90-radiation-segmentectomy",
@@ -241,6 +247,16 @@ ${GUIDANCE_SCOPE}`,
     },
   ],
 
+  // Use the same visibility rules for input validation and rendering. Ignore
+  // hidden partition values, but never silently omit an edited BSA field.
+  canRun: (values = {}) =>
+    Y90RadiationSegmentectomy.fields.every(({ id, singleMeasurement, showIf }) =>
+      !singleMeasurement || (showIf && !showIf(values)) ||
+      isBlankMeasurement(values[id]) || isNumericInput(values[id])
+    ),
+  canRunMessage:
+    "Enter one valid number per field. Paste one measurement at a time, use a period for decimals, or clear an optional weight/height field if unavailable.",
+
   compute: ({
     treatment_intent = "",
     dosimetry_model = "",
@@ -329,23 +345,28 @@ ${GUIDANCE_SCOPE}`,
       }
     }
 
-    const hasWeight = patient_weight !== "" && patient_weight !== undefined;
-    const hasHeight = patient_height !== "" && patient_height !== undefined;
+    const hasWeight = !isBlankMeasurement(patient_weight);
+    const hasHeight = !isBlankMeasurement(patient_height);
 
     let bsa = "";
-    if (hasWeight && hasHeight) {
-      if (!isNumericInput(patient_weight) || !isNumericInput(patient_height)) {
+    if (hasWeight || hasHeight) {
+      if (
+        (hasWeight && !isNumericInput(patient_weight)) ||
+        (hasHeight && !isNumericInput(patient_height))
+      ) {
         return { Error: "Patient weight and height must be finite numbers if provided" };
       }
-      const weight = numericValue(patient_weight);
-      const height = numericValue(patient_height);
-      if (weight <= 0 || weight > 500) {
+      const weight = hasWeight ? numericValue(patient_weight) : null;
+      const height = hasHeight ? numericValue(patient_height) : null;
+      if (hasWeight && (weight <= 0 || weight > 500)) {
         return { Error: "Patient weight must be between 0-500 kg if provided" };
       }
-      if (height <= 0 || height > 300) {
+      if (hasHeight && (height <= 0 || height > 300)) {
         return { Error: "Patient height must be between 0-300 cm if provided" };
       }
-      bsa = `${Math.sqrt((height * weight) / 3600).toFixed(2)} m²`;
+      if (hasWeight && hasHeight) {
+        bsa = `${Math.sqrt((height * weight) / 3600).toFixed(2)} m²`;
+      }
     }
 
     const segmentMass = segVol * LIVER_DENSITY_KG_PER_ML;

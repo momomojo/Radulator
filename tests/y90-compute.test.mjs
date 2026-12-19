@@ -119,6 +119,57 @@ test("uniform mode ignores partition-only values and fields are exact supported 
   }
 });
 
+test("single-measurement fields reject transfer drafts without changing hidden partition behavior", () => {
+  const decimalFields = Y90RadiationSegmentectomy.fields.filter(
+    (field) => field.type === "text" && field.inputMode === "decimal",
+  );
+  assert.equal(decimalFields.length, 8);
+  assert.ok(decimalFields.every((field) => field.singleMeasurement === true));
+
+  for (const raw of ["1 7", "10\r\n", "1\n7", "1\r7", "1\t7", "1\u20287", "1\u20297", "1\u00857", "↵"]) {
+    assert.ok(compute({ segment_volume: raw }).Error, JSON.stringify(raw));
+  }
+
+  assert.equal(
+    Y90RadiationSegmentectomy.canRun({ ...base, segment_volume: "↵" }),
+    false,
+  );
+  assert.equal(
+    Y90RadiationSegmentectomy.canRun({ ...base, tumor_volume: "↵", tn_ratio: "↵" }),
+    true,
+    "hidden partition drafts remain irrelevant in uniform mode",
+  );
+  assert.equal(
+    Y90RadiationSegmentectomy.canRun({ ...base, dosimetry_model: "partition", tumor_volume: "↵" }),
+    false,
+  );
+});
+
+test("optional BSA values reject malformed unpaired entries but retain valid unpaired behavior", () => {
+  for (const [field, other] of [["patient_weight", "patient_height"], ["patient_height", "patient_weight"]]) {
+    const malformed = compute({ [field]: "1,7", [other]: "" });
+    assert.match(malformed.Error, /weight and height must be finite numbers/i);
+
+    const validUnpaired = compute({ [field]: field === "patient_weight" ? "70" : "175", [other]: "" });
+    assert.equal(validUnpaired.Error, undefined);
+    assert.equal(validUnpaired["Body Surface Area"], undefined);
+  }
+
+  for (const [field, other, values, message] of [
+    ["patient_weight", "patient_height", ["0", "501"], /Patient weight must be between/],
+    ["patient_height", "patient_weight", ["0", "301"], /Patient height must be between/],
+  ]) {
+    for (const value of values) {
+      assert.match(compute({ [field]: value, [other]: "" }).Error, message);
+    }
+  }
+
+  const recovered = compute({ patient_weight: "70", patient_height: "175" });
+  assert.equal(recovered["Body Surface Area"], "1.84 m²");
+  assert.equal(Y90RadiationSegmentectomy.canRun({ ...base, patient_weight: "1,7" }), false);
+  assert.equal(Y90RadiationSegmentectomy.canRun({ ...base, patient_weight: "70" }), true);
+});
+
 test("numeric inputs reject malformed values instead of parseFloat prefixes", () => {
   for (const [field, value] of [
     ["segment_volume", "100mL"],

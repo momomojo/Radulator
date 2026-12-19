@@ -38,6 +38,18 @@ async function fillPartition(page, values = {}) {
   await page.locator('input[value="glass"]').click();
 }
 
+async function rejectTransfer(field, kind, value) {
+  const prevented = await field.evaluate((element, [eventKind, text]) => {
+    const event = new Event(eventKind, { bubbles: true, cancelable: true });
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    Object.defineProperty(event, eventKind === "paste" ? "clipboardData" : "dataTransfer", { value: data });
+    return !element.dispatchEvent(event);
+  }, [kind, value]);
+  expect(prevented).toBe(true);
+  await expect(field).toHaveValue("↵");
+}
+
 test.describe("Y-90 Radioembolization Dosimetry Calculator", () => {
   test("displays the bounded educational scope and supported controls", async ({ page }) => {
     await openCalculator(page);
@@ -91,17 +103,35 @@ test.describe("Y-90 Radioembolization Dosimetry Calculator", () => {
       await expect(input).toHaveValue("1,7");
     }
 
-    await fillUniform(page, { segment_volume: "1,7" });
-    await page.getByRole("button", { name: "Calculate" }).click();
-    await expect(page.locator('input[id="segment_volume"]')).toHaveValue("1,7");
-    await expect(page.getByText("Target segment volume must be a finite number between 10-2000 mL")).toBeVisible();
-
     await page.fill('input[id="patient_weight"]', "");
     await page.fill('input[id="patient_height"]', "");
+    await fillUniform(page, { segment_volume: "1,7" });
+    await expect(page.locator("#segment_volume")).toHaveValue("1,7");
+    await expect(page.getByRole("button", { name: "Calculate", exact: true })).toBeDisabled();
+    await expect(page.getByRole("status").filter({ hasText: /use a period for decimals/i })).toBeVisible();
+    await expect(page.getByRole("status", { name: "Calculator results" })).not.toBeVisible();
+
     await page.fill('input[id="segment_volume"]', "1e3");
     await page.getByRole("button", { name: "Calculate" }).click();
     await expect(page.locator('input[id="segment_volume"]')).toHaveValue("1e3");
     await expect(page.getByText("Target Volume: 1e3 mL (1030.0 g)")).toBeVisible();
+  });
+
+  test("rejects multiline transfer before digit joining, clears stale results, and recovers", async ({ page }) => {
+    await openCalculator(page);
+    await fillUniform(page);
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(page.getByText("Activity at Treatment Time: 2.30 GBq (62.3 mCi)")).toBeVisible();
+
+    const segment = page.locator("#segment_volume");
+    await rejectTransfer(segment, "paste", "10\r\n00");
+    await expect(page.getByRole("status", { name: "Calculator results" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Calculate", exact: true })).toBeDisabled();
+    await expect(page.getByText(/Paste one measurement at a time/i)).toBeVisible();
+
+    await segment.fill("1000");
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(page.getByText("Activity at Treatment Time: 2.30 GBq (62.3 mCi)")).toBeVisible();
   });
 
   test("retains required radio and blank lung-shunt validation", async ({ page }) => {
@@ -320,6 +350,23 @@ test.describe("Y-90 Radioembolization Dosimetry Calculator", () => {
     await page.fill('input[id="lung_shunt"]', "0");
     await page.getByRole("button", { name: "Calculate" }).click();
     await expect(page.getByText("Estimated Lung Dose: 0.0 Gy")).toBeVisible();
+  });
+
+  test("does not ignore a malformed unpaired optional BSA entry and recovers with a valid value", async ({ page }) => {
+    await openCalculator(page);
+    await fillUniform(page);
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(page.getByRole("status", { name: "Calculator results" })).toBeVisible();
+
+    await page.fill("#patient_weight", "1,7");
+    await expect(page.getByRole("status", { name: "Calculator results" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Calculate", exact: true })).toBeDisabled();
+    await expect(page.getByText(/clear an optional weight\/height field/i)).toBeVisible();
+
+    await page.fill("#patient_weight", "70");
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(page.getByRole("status", { name: "Calculator results" })).toBeVisible();
+    await expect(page.getByText("Body Surface Area")).toHaveCount(0);
   });
 
   test("clears stale results before recalculation after model or dose changes", async ({ page }) => {
