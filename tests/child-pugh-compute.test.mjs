@@ -7,6 +7,9 @@ import { ChildPugh } from "../src/components/calculators/ChildPugh.jsx";
 const examples = JSON.parse(readFileSync(new URL("./fixtures/child-pugh-test-data.json", import.meta.url)));
 const base = { bilirubin: "1.99", albumin: "3.51", inr: "1.69", ascites: "none", encephalopathy: "none" };
 
+// Kim et al., Table 2, CTP rows and caption (PMC11181825.1, blc-7-blc211536-t002).
+// The middle bands are bilirubin 2–3 mg/dL, albumin 2.8–3.5 g/dL, INR 1.7–2.2,
+// slight ascites and grade I–II encephalopathy. Totals are A 5–6, B 7–9, C 10–15.
 test("all five components are present and independently scored before assigning a class", () => {
   for (const { name, inputs, points, total, grade } of examples.testCases) {
     const result = ChildPugh.compute(inputs);
@@ -42,11 +45,19 @@ test("retain entered precision on both sides of the published cutoffs", () => {
   assert.equal(ChildPugh.compute({ ...base, inr: "2.21" }).INR, "2.21 → 3 points");
 });
 
+// Baveno VII, section 5, PDF page 14 of the University of Milan copy.
+// 5.4 includes overt ascites and overt encephalopathy (West Haven grade II or higher).
+// 5.6 reports uncertainty for minimal imaging-only ascites and minimal encephalopathy.
+// https://air.unimi.it/bitstream/2434/916894/6/PIIS0168827821022996.pdf#page=14
 test("class A alone cannot establish compensation or personal surgical risk", () => {
   for (const finding of [{ ascites: "slight" }, { encephalopathy: "grade1-2" }]) {
     const result = ChildPugh.compute({ ...base, ...finding });
     assert.equal(result["Child-Pugh Class"], "A");
-    assert.match(result["Clinical Context"], /decompensation/);
+    const context = result["Clinical Context"];
+    assert.match(context, /overt ascites/);
+    assert.match(context, /West Haven grade II or higher/);
+    assert.match(context, /uncertain whether minimal ascites seen only on imaging or minimal hepatic encephalopathy/);
+    assert.equal(context.includes("Distinguish grade I from grade II"), !!finding.encephalopathy);
     assert.equal(result._severity, "warning");
     assert.doesNotMatch(JSON.stringify(result), /well-compensated|%/i);
   }

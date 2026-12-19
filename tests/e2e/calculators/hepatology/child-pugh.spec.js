@@ -117,6 +117,7 @@ test.describe("Child-Pugh Score Calculator", () => {
     await calculate(page);
     await expect(results(page)).toContainText("6 points");
     await expect(results(page)).toContainText("decompensation even at six points");
+    await expect(results(page)).toContainText("uncertain whether minimal ascites seen only on imaging");
     await expect(results(page).locator(":scope > div").first()).toHaveClass(/--result-warning-bg/);
   });
 
@@ -184,6 +185,7 @@ test.describe("Child-Pugh Score Calculator", () => {
 
     const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
     expect(clipboardText).toContain("decompensation even at six points");
+    expect(clipboardText).toContain("uncertain whether minimal ascites seen only on imaging");
     expect(clipboardText).toContain("medication-suppressed encephalopathy 2 points");
     expect(clipboardText).not.toContain("decompensation even in class A");
 
@@ -195,6 +197,7 @@ test.describe("Child-Pugh Score Calculator", () => {
     await expect.poll(() => page.evaluate(() => window.__radulatorPrintCalls)).toBe(1);
     await page.emulateMedia({ media: "print" });
     await expect(results(page)).toContainText("decompensation even at six points");
+    await expect(results(page)).toContainText("uncertain whether minimal ascites seen only on imaging");
   });
 
   test("holds an ambiguous INR and restores the correct class after correction", async ({ page }) => {

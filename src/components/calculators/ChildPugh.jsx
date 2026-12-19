@@ -1,5 +1,3 @@
-// Song et al., Table 1 (CP criteria). This INR variant also informs
-// the supplementary Child-Pugh score in BCLC.
 // Keep the typed decimal until validation. A number input may drop a comma.
 const labInput = { type: "text", inputMode: "decimal", singleMeasurement: true };
 
@@ -112,6 +110,7 @@ Class A is 5–6 points, B is 7–9 and C is 10–15. Assess decompensating even
 
     const bilirubinPoints = bil < 2 ? 1 : bil <= 3 ? 2 : 3;
     const albuminPoints = alb > 3.5 ? 1 : alb >= 2.8 ? 2 : 3;
+    // Song et al., Table 1, CP criteria. The two-point INR range includes 2.2.
     const inrPoints = ratio < 1.7 ? 1 : ratio <= 2.2 ? 2 : 3;
     const ascitesPoints = ascites === "none" ? 1 : ascites === "slight" ? 2 : 3;
     const encephalopathyPoints = encephalopathy === "none" ? 1 : encephalopathy === "grade1-2" ? 2 : 3;
@@ -123,7 +122,10 @@ Class A is 5–6 points, B is 7–9 and C is 10–15. Assess decompensating even
       "Total Score": `${total} points`,
       "Child-Pugh Class": grade,
       "Clinical Context": clinicalFinding
-        ? "Ascites or hepatic encephalopathy may indicate decompensation even at six points. Check for overt ascites or West Haven grade II or higher. Imaging-only ascites and grade I alone do not establish an overt event."
+        ? "Ascites or hepatic encephalopathy may indicate decompensation even at six points. " +
+          "Assess for overt ascites, West Haven grade II or higher encephalopathy, or variceal bleeding. " +
+          (encephalopathy === "grade1-2" ? "Distinguish grade I from grade II before deciding whether encephalopathy is overt. " : "") +
+          "It is uncertain whether minimal ascites seen only on imaging or minimal hepatic encephalopathy counts as decompensation."
         : "Assess decompensation separately, including any history of ascites, encephalopathy or variceal bleeding.",
       "Surgical Risk": "Individual risk depends on the procedure, comorbidities and severity of liver disease. Use a procedure-specific risk assessment.",
       "Encephalopathy Convention": `Scored by clinical grade. ${hcvEncephalopathy} Check the applicable protocol.`,
