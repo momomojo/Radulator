@@ -83,13 +83,37 @@
         "status": "seed-unverified",
         "lastVerified": null,
         "reviewScope": "registry row only; no implementation_evidence block",
-        "justification": "Uses published washout measurements rather than a named versioned guideline; source thresholds remain queued for primary-literature review.",
+        "justification": "Measurements remain separate from diagnosis. The optional comparison uses ESE / ENSAT Table 4 and the original study limitations. Scope, external validation and patient-specific decisions require clinical judgment.",
         "sourceReferences": [
           {
-            "authority": "Caoili et al.",
-            "title": "Adrenal masses: characterization with combined unenhanced and delayed enhanced CT",
+            "authority": "American College of Radiology",
+            "title": "Adrenal Mass Evaluation 2021, enhancement on CT, p. 3",
+            "role": "context-guideline",
+            "url": "https://gravitas.acr.org/ACPortal/TopicNarrativePdf?topicId=30#page=3"
+          },
+          {
+            "authority": "ESE and ENSAT",
+            "title": "2023 adrenal incidentaloma guideline, washout equations, Table 4 and notes",
+            "role": "context-guideline",
+            "url": "https://academic.oup.com/ejendo/article/189/1/G1/7198474"
+          },
+          {
+            "authority": "Journal of Applied Clinical Medical Physics",
+            "title": "Treatment planning for metals using an extended CT number scale. Conventional 12-bit scaling.",
+            "role": "supporting-publication",
+            "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5690522/"
+          },
+          {
+            "authority": "Schloetelburg et al.",
+            "title": "Adrenal wash-out CT. Moderate diagnostic value in distinguishing benign from malignant adrenal masses.",
             "role": "primary-publication",
-            "url": "https://doi.org/10.2214/ajr.175.5.1751411"
+            "url": "https://pubmed.ncbi.nlm.nih.gov/34813495/"
+          },
+          {
+            "authority": "Choi et al.",
+            "title": "Evaluation of adrenal metastases from renal cell carcinoma and hepatocellular carcinoma",
+            "role": "primary-publication",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/23151828/"
           }
         ],
         "implementationEvidence": null
