@@ -156,12 +156,12 @@ test.describe("shared native number entry guard", () => {
   });
 
   test("reset clears an incomplete number even if its DOM value was already empty", async ({ page }) => {
-    await navigateToCalculator(page, "ALBI Score");
-    await enterNativeBadNumber(page, page.locator("#albumin"));
+    await navigateToCalculator(page, "PESI Score");
+    await enterNativeBadNumber(page, page.locator("#age_years"));
     await page.getByRole("button", { name: "Reset", exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: "Enter a valid number" })).not.toBeVisible();
-    await expect(page.locator("#albumin")).toHaveValue("");
-    expect(await page.locator("#albumin").evaluate((el) => el.validity.badInput)).toBe(false);
+    await expect(page.locator("#age_years")).toHaveValue("");
+    expect(await page.locator("#age_years").evaluate((el) => el.validity.badInput)).toBe(false);
   });
 
   test("a measurement reset also clears unfinished digits in its dependent field", async ({ page }) => {
