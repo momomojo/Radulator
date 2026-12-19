@@ -10,7 +10,7 @@ const expectedItems={
  bedridden_surgery:'Bedridden at least 3 days or major surgery within 12 weeks requiring general or regional anesthesia: +1',
  tenderness_deep_veins:'Tenderness along deep veins: +1',
  leg_swelling:'Entire leg swollen: +1',
- calf_swelling:'Calf swelling at least 3 cm compared with the asymptomatic leg, measured 10 cm below the tibial tuberosity: +1',
+ calf_swelling:'Calf swelling at least 3 cm compared with the asymptomatic leg, measured 10 cm below the tibial tuberosity (if both legs are symptomatic, use the more symptomatic leg): +1',
  pitting_edema:'Pitting edema: +1',
  collateral_veins:'Collateral superficial veins: +1',
  previous_dvt:'Previously documented DVT: +1',
@@ -29,6 +29,9 @@ test('all1024 clinical selections preserve independent weights and category boun
   const expected=all.filter(k=>input[k]).map(k=>expectedItems[k]);
   if(expected.length)assert.deepEqual(result['Score Breakdown'].split('; '),expected);
   else assert.match(result['Score Breakdown'],/confirm every item was assessed/);
+  assert.match(result['Assessment reminder'],/Assess every clinical item before calculating/);
+  assert.match(result['Assessment reminder'],/unchecked item counts as zero/);
+  assert.match(result['Assessment reminder'],/does not prove the finding was examined and absent/);
  }
 });
 test('every supplied clinical flag must be boolean, never truthy coercion',()=>{
@@ -44,11 +47,18 @@ test('NICE equality definitions reach both input and selected-item report',()=>{
  assert.match(label('bedridden_surgery'),/at least 3 days/);
  assert.match(label('bedridden_surgery'),/12 weeks/);
  assert.match(label('calf_swelling'),/at least 3 cm/);
+ assert.match(label('calf_swelling'),/if both legs are symptomatic, use the more symptomatic leg/i);
  for(const key of ['bedridden_surgery','calf_swelling']){
   const r=WellsDVT.compute({[key]:true,previous_dvt:true});
   assert.equal(r['Wells Score'],'2 points');assert.equal(r['2-Tier Assessment (NICE NG158)'],'DVT Likely');
   assert.match(r['Score Breakdown'],/at least 3/);
  }
+});
+test('assessment reminder remains in positive reports for copy and print output',()=>{
+ const result=WellsDVT.compute({calf_swelling:true,previous_dvt:true});
+ assert.equal(result['2-Tier Assessment (NICE NG158)'],'DVT Likely');
+ assert.match(result['Assessment reminder'],/unchecked item counts as zero/);
+ assert.match(result['Assessment reminder'],/does not prove the finding was examined and absent/);
 });
 test('likely pathway conditions repeat imaging on scan extent and D-dimer',()=>{
  const r=WellsDVT.compute({calf_swelling:true,previous_dvt:true});
@@ -57,6 +67,14 @@ test('likely pathway conditions repeat imaging on scan extent and D-dimer',()=>{
  assert.match(r.Recommendation,/negative proximal.*positive D-dimer.*6.?8 days/);
  assert.doesNotMatch(r.Recommendation,/or whole-leg|repeat US in 1 week/);
  assert.match(r['ASH reference context'],/whole-leg.*proximal/);
+});
+test('likely pathway branches when the ultrasound result is unavailable within four hours',()=>{
+ const r=WellsDVT.compute({calf_swelling:true,previous_dvt:true});
+ assert.match(r.Recommendation,/If the scan result cannot be obtained within 4 hours, obtain a D-dimer first/);
+ assert.match(r.Recommendation,/assess contraindications and bleeding risk before interim therapeutic anticoagulation/);
+ assert.match(r.Recommendation,/proximal leg vein ultrasound with the result available within 24 hours/);
+ assert.match(r['Decision boundary'],/contraindications and bleeding risk/);
+ assert.match(r['Decision boundary'],/does not issue start\/stop or dosing instructions/);
 });
 test('unlikely and negative scores are not diagnoses or treatment clearance',()=>{
  for(const input of [{},{alternative_diagnosis:true},{previous_dvt:true}]){
@@ -87,4 +105,14 @@ test('references support the actual lower-limb score and named pathways',()=>{
  assert(!refs.includes('rccm.201108-1575ST'));
  assert(!refs.includes('Defined guidelines'));
  assert.match(WellsDVT.guidelineVersion,/NICE NG158/);
+});
+
+test('the checkbox labels expose the clinical definitions before calculating', () => {
+  const fields = Object.fromEntries(WellsDVT.fields.map(field => [field.id, field]));
+  for (const field of WellsDVT.fields) assert.equal(field.subLabel, undefined);
+  assert.match(fields.active_cancer.label, /treatment.*6 months.*palliative/i);
+  assert.match(fields.paralysis_paresis.label, /lower extremities/);
+  assert.match(fields.bedridden_surgery.label, /surgery.*12 weeks.*general or regional anesthesia/);
+  assert.match(fields.calf_swelling.label, /at least 3 cm larger.*asymptomatic.*10 cm below the tibial tuberosity/);
+  assert.match(fields.alternative_diagnosis.label, /at least as likely as DVT.*-2/);
 });

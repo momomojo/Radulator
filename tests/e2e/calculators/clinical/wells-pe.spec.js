@@ -134,6 +134,13 @@ test.describe("Wells Criteria for PE Calculator", () => {
           "section[aria-live='polite'] > div:has-text('3-Tier Assessment:')",
         ),
       ).toContainText("Low Probability");
+      await expect(page.getByRole("status", { name: "Calculator results" })).toContainText(
+        "Heart rate above 100 bpm fails a required PERC criterion.",
+      );
+      // The report renderer must not classify the PERC warning as success.
+      const limitation = page.getByText(/Heart rate above 100 bpm fails a required PERC criterion/);
+      await expect(limitation).toBeVisible();
+      await expect(limitation).not.toHaveClass(/result-success/);
       // The PERC note states NICE NG158 1.1.16's conditions and ACP 2015 advice 2 (primary judge on #342).
       const notes = page.locator(
         "section[aria-live='polite'] > div:has-text('Clinical Notes:')",
@@ -275,6 +282,29 @@ test.describe("Wells Criteria for PE Calculator", () => {
   });
 
   test.describe("Management Recommendations", () => {
+    test("both sides of the 4-point split show the complete imaging caveat", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 845 });
+      await page.locator("#clinical_dvt").click();
+      await page.locator("#hemoptysis").click();
+      const report = page.getByRole("status", { name: "Calculator results" });
+      for (const score of [4, 4.5]) {
+        if (score > 4) {
+          await page.locator("#hemoptysis").click();
+          await expect(report).toHaveCount(0);
+          await page.locator("#heart_rate").click();
+        }
+        await page.getByRole("button", { name: "Calculate", exact: true }).press("Enter");
+        await expect(report).toContainText(score + " points");
+        await expect(report).toContainText(score > 4 ? "PE Likely" : "PE Unlikely");
+        await expect(report).toContainText(score > 4 ? "CTPA) if suitable" : "CTPA if suitable");
+        for (const phrase of [
+          "contrast allergy", "below 30 mL/min", "high radiation risk", "V/Q SPECT", "planar V/Q",
+          "interim therapeutic anticoagulation", "NICE NG158 (UK)",
+        ]) await expect(report).toContainText(phrase);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      }
+    });
+
     test("should recommend D-dimer for PE Unlikely", async ({ page }) => {
       await page.click("button:has-text('Calculate')");
 

@@ -29,7 +29,7 @@ Applied rule: NICE NG158 Table 1, adapted from the modified Wells rule. Nine pos
 
 Scope: adults with suspected lower-extremity DVT. Not a pregnancy, pediatric or upper-extremity DVT pathway. Assess all items before calculating; an unselected checkbox is not proof that a finding was examined and absent.
 
-NICE diagnostic context: unlikely starts with D-dimer; likely starts with proximal leg ultrasound. Further steps depend on actual test results, assay, scan quality and timing. This form does not collect those results or prescribe anticoagulation. Follow the linked complete pathway, including urgent investigation and interim-treatment provisions.
+Under NICE NG158 (UK), begin with D-dimer for DVT unlikely. For DVT likely, the first test depends on whether the proximal ultrasound result is available within 4 hours. See the result for the appropriate pathway. This form does not collect imaging or laboratory results or prescribe anticoagulation.
 
 Historical prevalence varies by study population and score version. Cohort rates shown in the report are not individual risk estimates. ASH uses separately defined probability/imaging strategies; do not combine branches from different guidelines.`,
     link: {
@@ -42,20 +42,17 @@ Historical prevalence varies by study population and score version. Cohort rates
     // CLINICAL SIGNS AND SYMPTOMS
     {
       id: "active_cancer",
-      label: "Active cancer",
-      subLabel: "Treatment ongoing, within 6 months, or palliative",
+      label: "Active cancer (current treatment, treatment in the last 6 months or palliative care)",
       type: "checkbox",
     },
     {
       id: "paralysis_paresis",
-      label: "Paralysis, paresis, or recent plaster immobilization",
-      subLabel: "Of the lower extremities",
+      label: "Paralysis, paresis, or recent plaster immobilization of the lower extremities",
       type: "checkbox",
     },
     {
       id: "bedridden_surgery",
-      label: "Recently bedridden at least 3 days or major surgery within 12 weeks",
-      subLabel: "Requiring general or regional anesthesia",
+      label: "Recently bedridden at least 3 days or major surgery within 12 weeks requiring general or regional anesthesia",
       type: "checkbox",
     },
     {
@@ -70,8 +67,7 @@ Historical prevalence varies by study population and score version. Cohort rates
     },
     {
       id: "calf_swelling",
-      label: "Calf swelling at least 3 cm compared to asymptomatic leg",
-      subLabel: "Measured 10 cm below tibial tuberosity",
+      label: "Calf swelling at least 3 cm larger than the asymptomatic leg (measure 10 cm below the tibial tuberosity; if both legs are symptomatic, use the more symptomatic leg)",
       type: "checkbox",
     },
     {
@@ -91,8 +87,7 @@ Historical prevalence varies by study population and score version. Cohort rates
     },
     {
       id: "alternative_diagnosis",
-      label: "Alternative diagnosis at least as likely as DVT",
-      subLabel: "e.g., cellulitis, Baker's cyst, muscle strain (-2 points)",
+      label: "Alternative diagnosis at least as likely as DVT (-2 points)",
       type: "checkbox",
     },
   ],
@@ -105,7 +100,7 @@ Historical prevalence varies by study population and score version. Cohort rates
       ["bedridden_surgery", "Bedridden at least 3 days or major surgery within 12 weeks requiring general or regional anesthesia", 1],
       ["tenderness_deep_veins", "Tenderness along deep veins", 1],
       ["leg_swelling", "Entire leg swollen", 1],
-      ["calf_swelling", "Calf swelling at least 3 cm compared with the asymptomatic leg, measured 10 cm below the tibial tuberosity", 1],
+      ["calf_swelling", "Calf swelling at least 3 cm compared with the asymptomatic leg, measured 10 cm below the tibial tuberosity (if both legs are symptomatic, use the more symptomatic leg)", 1],
       ["pitting_edema", "Pitting edema", 1],
       ["collateral_veins", "Collateral superficial veins", 1],
       ["previous_dvt", "Previously documented DVT", 1],
@@ -125,12 +120,13 @@ Historical prevalence varies by study population and score version. Cohort rates
       "Score Breakdown": selected.length
         ? selected.map(([, label, weight]) => `${label}: ${weight > 0 ? "+" : ""}${weight}`).join("; ")
         : "No positive findings selected (0 points); confirm every item was assessed.",
+      "Assessment reminder": "Assess every clinical item before calculating. An unchecked item counts as zero; it does not prove the finding was examined and absent.",
       "Rule applied": "Modified Wells criteria as adapted in NICE NG158 Table 1; prior DVT counted once.",
       Recommendation: likely
-        ? "NICE NG158: start with proximal leg vein ultrasound. If negative, obtain D-dimer. In this likely-score pathway, a negative proximal scan and positive D-dimer calls for repeat proximal ultrasound in 6–8 days. Follow the full pathway for other result combinations and investigation timing."
+        ? "Under NICE NG158, start with proximal leg vein ultrasound if a result is available within 4 hours. If negative, obtain D-dimer. If the scan result cannot be obtained within 4 hours, obtain a D-dimer first. The clinician should assess contraindications and bleeding risk before interim therapeutic anticoagulation per local protocol. Arrange proximal leg vein ultrasound with the result available within 24 hours in this delayed pathway. A negative proximal scan and positive D-dimer require repeat proximal ultrasound in 6–8 days."
         : "NICE NG158: start with D-dimer; a positive result leads to proximal leg vein ultrasound. A negative result is interpreted within the complete validated diagnostic pathway, not from this score alone. Follow the full pathway for assay, timing, imaging results and safety-net advice.",
-      "Decision boundary": "This score does not diagnose or exclude DVT. Test results, clinical assessment and the complete diagnostic pathway are required. Investigation delays and interim anticoagulation require clinician review; this form does not issue start/stop or dosing instructions.",
-      "Clinical scope": "Adult suspected lower-extremity DVT. Pregnancy, pediatric and upper-extremity pathways are not supported. Historical calibration is predominantly outpatient; inpatient, cancer-associated and recurrent presentations require contextual assessment.",
+      "Decision boundary": "This score does not diagnose or exclude DVT. Test results, clinical assessment and the complete diagnostic pathway are required. Investigation delays and interim anticoagulation require clinician review, including contraindications and bleeding risk; this form does not issue start/stop or dosing instructions.",
+      "Clinical scope": "Adult suspected lower-extremity DVT. NICE NG158 (UK) is shown here. Follow local guidance in other settings. Pregnancy, pediatric and upper-extremity pathways are not supported. Historical calibration is predominantly outpatient; inpatient, cancer-associated and recurrent presentations require contextual assessment.",
       "Historical cohort context": "Two-level studies: unlikely ~6%, likely ~28% (CHEST 2012, section 3.1.1). Three-level pooled outpatient studies: low ~5%, moderate ~17%, high ~53% (Wells et al., JAMA 2006). These are historical cohort rates, not individual probabilities or recalibrated estimates for this exact NICE-adapted input set.",
       "ASH reference context": "ASH 2018 uses separately defined pretest-probability populations and whole-leg versus proximal ultrasound strategies. At intermediate probability, negative whole-leg imaging may complete evaluation; negative proximal imaging may require serial ultrasound if no alternative diagnosis is found. Higher probability, recurrence and suboptimal studies require their own pathways. Do not combine these branches with NICE's algorithm.",
       _severity: "info",

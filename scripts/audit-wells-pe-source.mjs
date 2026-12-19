@@ -15,7 +15,7 @@
 // Each record is retrieved as PubMed's plain-text abstract (efetch rettype=abstract, retmode=text) and
 // verified as bytes before parsing: final URL, media type, exact byte length and SHA-256. Each statement
 // is also pinned by the SHA-256 of the exact normalized span between two markers of at most six words.
-// No source prose is committed. NICE NG158, the source of the criterion wording, is deliberately not
+// No source prose is committed. NICE NG158, the source of the criterion wording and imaging options, is deliberately not
 // fetched here (outages and byte-changing re-renders); see docs/evidence/wells-pe-wording.md.
 //
 // Requests go one at a time through the shared NCBI helper (scripts/lib/ncbi-fetch.mjs): its request
@@ -432,6 +432,7 @@ const whole = (value) => String(Number(value));
 export function expectedText(facts) {
   const { years, christopher: c } = facts;
   const outcome = `${c.rate}% (95% CI ${c.ciLow}–${c.ciHigh}%) had nonfatal VTE over ${c.months} months of follow-up`;
+  const interim = "NICE NG158 advises offering interim therapeutic anticoagulation after assessing contraindications and bleeding risk.";
   return {
     // Visible labels (primary judge on #342): each NICE NG158 Table 2 definition is part of the label,
     // because checkbox subLabels are not rendered. NICE is read by hand (not fetched); these pin the text.
@@ -464,14 +465,20 @@ export function expectedText(facts) {
       `${facts.tierRates[0]}% of low, ${facts.tierRates[1]}% of moderate and ${facts.tierRates[2]}% of high probability patients.`,
     christopher:
       `In the Christopher Study (van Belle ${years.christopher}), ${c.untreated.toLocaleString("en-US")} PE-unlikely patients ` +
-      `with a normal D-dimer were left untreated; ${outcome}.`,
+      `with a normal D-dimer were not treated with anticoagulants; ${outcome}.`,
     simplired:
       `With the SimpliRED D-dimer in Wells ${years.wells2000}, PE occurred in ${facts.negativeDimer.derivation}% (derivation) ` +
       `and ${facts.negativeDimer.validation}% (validation) of PE-unlikely patients with a negative result.`,
     scope: `This calculator implements the Wells ${years.wells2000} score (seven items and both cut-point schemes)`,
+    // Manually checked against NICE NG158 1.1.18 and 1.1.21. The cohort figures remain bound to PubMed.
+    recommendationLikely: "Arrange immediate imaging if possible using CT pulmonary angiography (CTPA) if suitable. Do not rely on D-dimer to rule out PE at this probability.",
+    imagingAlternatives: "For contrast allergy, estimated creatinine clearance below 30 mL/min or high radiation risk, assess suitability for V/Q SPECT instead of CTPA. If SPECT is unavailable, assess planar V/Q.",
+    unlikelyDelay: `If the D-dimer result will take over 4 hours or indicated imaging cannot be done immediately, ${interim}`,
+    likelyDelay: `If imaging cannot be done immediately, ${interim}`,
+    clinicalScope: "NICE NG158 (UK) pathway for stable adults. Use separate pathways for pregnancy, children or instability and follow local guidance. This score alone cannot confirm or rule out PE. Unchecked items count as zero.",
     recommendationUnlikely:
-      "D-dimer testing recommended. If positive, proceed to CTPA. If negative: in the Christopher Study, " +
-      `PE-unlikely patients with a normal D-dimer were left untreated, and ${outcome}.`,
+      "If further testing is indicated, obtain a D-dimer result within 4 hours if possible. A positive result calls for immediate imaging when possible (CTPA if suitable). In the Christopher Study, " +
+      `${c.untreated.toLocaleString("en-US")} PE-unlikely patients with a normal D-dimer were not treated with anticoagulants; ${outcome}.`,
     threeTier: {
       Low: `Low Probability (Wells ${years.wells2001} cohort: PE in ${facts.tierRates[0]}%)`,
       Moderate: `Moderate Probability (Wells ${years.wells2001} cohort: PE in ${facts.tierRates[1]}%)`,
@@ -536,7 +543,12 @@ export function bindRuntime(wellsPE, facts) {
     );
     if (unlikely) {
       assert.equal(result.Recommendation, text.recommendationUnlikely, `${where}: recommendation must carry the Christopher Study outcome`);
+    } else {
+      assert.equal(result.Recommendation, text.recommendationLikely, `${where}: PE likely must prompt immediate imaging if possible`);
     }
+    assert.equal(result["Imaging alternatives"], text.imagingAlternatives, `${where}: check NICE imaging alternatives`);
+    assert.equal(result["Testing delays"], unlikely ? text.unlikelyDelay : text.likelyDelay, `${where}: check NICE delay guidance`);
+    assert.equal(result["Clinical scope"], text.clinicalScope, `${where}: check NICE clinical scope`);
     assert.equal(
       /\bPERC\b/.test(result["Clinical Notes"] ?? ""),
       score < facts.lowBelow,
@@ -560,6 +572,8 @@ export function bindRuntime(wellsPE, facts) {
   const info = String(wellsPE?.info?.text ?? "");
   const lines = info.split("\n");
   for (const line of text.bands) assert.ok(lines.includes(line), `info text must carry the sourced band line "${line}"`);
+  assert.ok(info.includes(text.imagingAlternatives), "info text must explain NICE imaging alternatives");
+  assert.ok(info.includes(text.clinicalScope), "info text must explain NICE clinical scope");
   assert.ok(info.includes(text.tierRates), "info text must carry the Wells 2001 tier PE rates");
   assert.ok(info.includes(text.christopher), "info text must carry the Christopher Study outcome");
   assert.ok(info.includes(text.simplired), "info text must carry the Wells 2000 SimpliRED rates");

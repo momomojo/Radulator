@@ -165,6 +165,27 @@ fails(
 );
 fails(() => audit.bindRuntime(withCompute((out) => { out.Prevalence = "~34%"; }), facts), /unsourced percentage 34%/, "unsourced output percentage");
 
+// NICE NG158 1.1.18 also applies after a positive D-dimer in the unlikely branch.
+for (const boundary of [4, 4.5]) {
+  fails(
+    () => audit.bindRuntime(withCompute((out, score) => {
+      if (score === boundary) out["Imaging alternatives"] = out["Imaging alternatives"].replace("below 30", "below 15");
+    }), facts),
+    /check NICE imaging alternatives/,
+    `renal boundary changed at ${boundary} points`,
+  );
+}
+fails(
+  () => audit.bindRuntime(withCompute((out, score) => {
+    if (score === 4.5) out.Recommendation = "Proceed directly to CTPA.";
+  }), facts),
+  /PE likely must prompt immediate imaging/,
+  "unqualified imaging instruction restored",
+);
+fails(() => audit.bindRuntime(withCompute((out) => { delete out["Testing delays"]; }), facts), /NICE delay guidance/, "delay guidance removed");
+fails(() => audit.bindRuntime(withCompute((out) => { delete out["Clinical scope"]; }), facts), /NICE clinical scope/, "scope removed");
+fails(() => audit.bindRuntime(replaceInfo("assess planar V/Q", "wait for SPECT"), facts), /NICE imaging alternatives/, "planar alternative removed");
+
 // 6b. Visible definitions and the PERC note's conditions (primary judge on #342).
 const withField = (id, change) => ({
   ...wellsPE,

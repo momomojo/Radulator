@@ -69,13 +69,20 @@ test("all 128 selections keep the sourced weights, the <=4/>4 split and the thre
       result["Score Breakdown"],
       selected.length ? selected.join("; ") : "No risk factors selected (0 points)",
     );
+    assert.match(result["Imaging alternatives"], /contrast allergy.*estimated creatinine clearance below 30 mL\/min.*high radiation risk/i);
+    assert.match(result["Imaging alternatives"], /V\/Q SPECT.*unavailable.*planar V\/Q/);
+    assert.match(result["Clinical scope"], /NICE NG158.*UK.*adults.*pregnancy.*local/i);
+    assert.match(result["Testing delays"], /interim therapeutic anticoagulation.*contraindications/);
+    assert.doesNotMatch(result.Recommendation, /proceed (directly )?to CT/i);
     if (score <= 4) {
-      assert.match(result.Recommendation, /^D-dimer testing recommended\. If positive, proceed to CTPA\./);
+      assert.match(result.Recommendation, /D-dimer.*4 hours.*positive.*imaging.*CTPA if suitable/);
       assert.ok(result.Recommendation.endsWith(`${CHRISTOPHER_OUTCOME}.`), result.Recommendation);
       assert.match(result.Recommendation, /Christopher Study/);
-      assert.equal(result._severity, "success");
+      assert.match(result["Testing delays"], /over 4 hours/);
+      assert.equal(result._severity, "info");
     } else {
-      assert.match(result.Recommendation, /^Proceed directly to CT pulmonary angiography \(CTPA\)\./);
+      assert.match(result.Recommendation, /imaging.*CT pulmonary angiography \(CTPA\) if suitable.*D-dimer/);
+      assert.doesNotMatch(result["Testing delays"], /D-dimer|4 hours/);
       assert.equal(result._severity, "danger");
     }
     // The PERC note uses the same low band as the three-tier model.
@@ -137,11 +144,19 @@ test("info text states the Wells 2000 bands and attributed cohort figures, with 
   }
   assert.match(info, /Wells 2001 emergency department cohort \(930 patients\)/);
   assert.match(info, /1\.3% of low, 16\.2% of moderate and 37\.5% of high probability patients/);
-  assert.match(info, /Christopher Study \(van Belle 2006\), 1,028 PE-unlikely patients with a normal D-dimer were left untreated/);
+  assert.match(info, /Christopher Study \(van Belle 2006\), 1,028 PE-unlikely patients with a normal D-dimer were not treated with anticoagulants/);
   assert.ok(info.includes(CHRISTOPHER_OUTCOME));
   assert.match(info, /SimpliRED D-dimer in Wells 2000, PE occurred in 2\.2% \(derivation\) and 1\.7% \(validation\)/);
   assert.match(info, /implements the Wells 2000 score/);
   assert.doesNotMatch(info, /NPV|>\s*99|excluded|~3\.6%|~20\.5%|~66\.7%|~34%|PERC rule integration|2001 Wells criteria/);
+});
+
+test("PE-unlikely output states the Christopher denominator", () => {
+  const result = WellsPE.compute({});
+  assert.match(
+    result.Recommendation,
+    /Christopher Study, 1,028 PE-unlikely patients with a normal D-dimer were not treated with anticoagulants; 0\.5% \(95% CI 0\.2–1\.1%\) had nonfatal VTE over 3 months of follow-up\./,
+  );
 });
 
 test("the PERC note keys off the low band (score below 2), not 0-1 or the PE-unlikely split", () => {
@@ -222,4 +237,29 @@ test("citations: Wells 2000 DOI link and PubMed record, Wells 2001, Christopher 
   assert.ok(urls.includes("https://doi.org/10.7326/0003-4819-135-2-200107170-00010"));
   assert.ok(urls.includes("https://doi.org/10.1001/jama.295.2.172"));
   assert.ok(urls.includes("https://www.nice.org.uk/guidance/ng158/chapter/Recommendations"));
+});
+
+test("reject malformed checkbox values instead of scoring truthy strings", () => {
+  for (const id of IDS) {
+    for (const value of ["false", 1, null, [], {}]) {
+      assert.deepEqual(Object.keys(WellsPE.compute({ [id]: value })), ["Error"]);
+    }
+  }
+});
+
+test("a low Wells total does not hide a known incompatibility with a negative PERC screen", () => {
+  // Kline et al., PMID 18318689. The Wells pulse criterion is >100. PERC requires <100.
+  for (const [item, phrase] of [
+    ["heart_rate", "Heart rate above 100 bpm"],
+    ["hemoptysis", "Hemoptysis"],
+    ["previous_pe_dvt", "Prior venous thromboembolism"],
+  ]) {
+    const result = WellsPE.compute({ [item]: true });
+    assert.equal(result["PERC limitation"], phrase + " fails a required PERC criterion. Do not use PERC to rule out PE in this case.");
+    assert.ok(Object.keys(result).indexOf("PERC limitation") < Object.keys(result).indexOf("Clinical Notes"));
+  }
+  for (const input of [{}, { malignancy: true }, { immobilization_surgery: true }]) {
+    assert.equal(WellsPE.compute(input)["PERC limitation"], undefined);
+  }
+  assert.ok(WellsPE.refs.some(ref => ref.u === "https://pubmed.ncbi.nlm.nih.gov/18318689/"));
 });

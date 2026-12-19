@@ -10,17 +10,31 @@ test.describe("Wells DVT reviewed report workflow", () => {
     await page.locator("#previous_dvt").click();
     await page.getByRole("button", { name: "Calculate", exact: true }).click();
     await expect(report).toContainText("DVT Unlikely");
-    await page.getByText("Calf swelling at least 3 cm compared to asymptomatic leg", { exact: true }).click();
+    await page.getByText("Calf swelling at least 3 cm larger than the asymptomatic leg (measure 10 cm below the tibial tuberosity; if both legs are symptomatic, use the more symptomatic leg)", { exact: true }).click();
     await expect(report).toHaveCount(0);
     await page.getByRole("button", { name: "Calculate", exact: true }).click();
     await expect(report).toContainText("2 points");
     await expect(report).toContainText("DVT Likely");
+    await expect(report).toContainText("If the scan result cannot be obtained within 4 hours");
+    await expect(report).toContainText("interim therapeutic anticoagulation");
+    await expect(report).toContainText("result available within 24 hours");
     await expect(report).toContainText("negative proximal scan and positive D-dimer");
     await page.locator("#calf_swelling").click();
     await expect(report).toHaveCount(0);
     await page.getByRole("button", { name: "Calculate", exact: true }).click();
     await expect(report).toContainText("1 points");
     await expect(report).toContainText("DVT Unlikely");
+  });
+  test("qualifying details are visible and actionable at data entry", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 845 });
+    for (const name of [
+      /Active cancer.*treatment.*6 months.*palliative/,
+      /Paralysis.*lower extremities/,
+      /surgery.*12 weeks.*general or regional anesthesia/,
+      /Calf swelling.*10 cm below the tibial tuberosity/,
+      /Alternative diagnosis.*-2/,
+    ]) await expect(page.getByRole("switch", { name })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
   test("actual copy preserves scope, source-specific pathway and cohort caveat; print retains report", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -29,7 +43,7 @@ test.describe("Wells DVT reviewed report workflow", () => {
     await page.getByRole("button", { name: "Calculate", exact: true }).click();
     await page.getByRole("button", { name: "Copy results", exact: true }).click();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
-    for (const expected of ["2 points", "NICE NG158", "ASH", "not individual probabilities", "at least 3 days", "6–8 days"]) expect(copied).toContain(expected);
+    for (const expected of ["2 points", "NICE NG158", "ASH", "not individual probabilities", "at least 3 days", "6–8 days", "Assess every clinical item before calculating", "unchecked item counts as zero"]) expect(copied).toContain(expected);
     expect(copied).not.toContain("DVT is effectively excluded");
     await page.emulateMedia({ media: "print" });
     await expect(page.getByRole("status", { name: "Calculator results" })).toBeVisible();
@@ -91,7 +105,7 @@ test.describe("Wells Criteria for DVT Calculator", () => {
       ).toBeVisible();
       await expect(page.getByText("Entire leg swollen")).toBeVisible();
       await expect(
-        page.getByText("Calf swelling at least 3 cm compared to asymptomatic leg"),
+        page.getByText("Calf swelling at least 3 cm larger than the asymptomatic leg (measure 10 cm below the tibial tuberosity; if both legs are symptomatic, use the more symptomatic leg)"),
       ).toBeVisible();
       await expect(
         page.getByText("Pitting edema confined to symptomatic leg"),
