@@ -193,7 +193,59 @@ test("decimal strings on opposite sides of a linear tie remain distinct, includi
     currentAge: 45, ageAtRegistration: 45, sex: "male",
     creatinine: 1, bilirubin: 1, inr: 1, sodium: "1358e-1", dialysis: "no",
   };
-  for (const [albumin, expected] of [["2.1400000000000001", "9"], ["+214e-2", "10"], ["2.1399999999999999", "10"]]) {
+  for (const [albumin, expected] of [["2.140001", "9"], ["+214e-2", "10"], ["2.139999", "10"]]) {
     assert.equal(MELDNa.compute({ ...inputs, albumin })["MELD 3.0 Score"], expected);
+  }
+});
+
+test("MELD 3.0 never treats a rounded-down bilirubin as a zero logarithm", () => {
+  const base = { ...adult, sodium: "135.8", albumin: "2.1400000000000001", dialysis: "no" };
+  for (const bilirubin of ["1.0000000000000001", "1"]) {
+    const result = MELDNa.compute({ ...base, bilirubin });
+    assert.deepEqual(Object.keys(result), ["Error"]);
+    assert.match(result.Error, /six decimal places/);
+    assert.match(result.Error, /Do not round a measurement/);
+  }
+  // At supported precision, 9.49999815 rounds to 9. A bilirubin just above
+  // the floor adds 4.272 * ln(1.000001), putting the score above 9.5.
+  const supported = { ...base, albumin: "2.140001" };
+  assert.equal(MELDNa.compute(supported)["MELD 3.0 Score"], "9");
+  assert.equal(MELDNa.compute({ ...supported, bilirubin: "1.000001" })["MELD 3.0 Score"], "10");
+});
+
+test("precision checks apply to every active number, before limits and age decisions", () => {
+  for (const model of [adult, legacy]) {
+    const input = { ...model, dialysis: "no" };
+    const shared = ["currentAge", "bilirubin", "creatinine", "inr", "sodium"];
+    const active = model === legacy ? shared : [...shared, "albumin", "ageAtRegistration"];
+    for (const field of active) {
+      const result = MELDNa.compute({ ...input, [field]: Math.trunc(input[field]) + ".0000000000000001" });
+      assert.deepEqual(Object.keys(result), ["Error"]);
+      assert.match(result.Error, /six decimal places/, field);
+    }
+    for (const bilirubin of ["1.0000001", "10000001e-7", 1.0000001]) {
+      assert.match(MELDNa.compute({ ...input, bilirubin }).Error, /six decimal places/);
+    }
+    for (const bilirubin of ["1.000000000", "10000010e-7", "0.0000001e7"]) {
+      assert.equal(MELDNa.compute({ ...input, bilirubin }).Error, undefined);
+    }
+  }
+  assert.match(MELDNa.compute({ ...adult, albumin: "2.1399999999999999", dialysis: "no" }).Error, /six decimal places/);
+  const partial = { albumin: "2.1400000000000001", ageAtRegistration: "17.9999999999999999" };
+  assert.equal(MELDNa.compute({ ...legacy, ...partial, dialysis: "no" })["MELD-Na Score"], "23");
+});
+
+test("nonlinear near-ties cannot silently shift either MELD model by a point", () => {
+  // Independent decimal evaluation at 85 digits gives 13.5000000000000065,
+  // 14.4999999999999952 and 36.4999999999999994 respectively.
+  const samples = [
+    { ...adult, inr: "1.669901", sodium: "136.999049", albumin: "1.965842" },
+    { ...adult, inr: "1.850395", sodium: "136.998787", albumin: "1.929715" },
+    { ...legacy, inr: "3.711874", bilirubin: "58.497925", sodium: 137 },
+  ];
+  for (const sample of samples) {
+    const result = MELDNa.compute({ ...sample, dialysis: "no" });
+    assert.deepEqual(Object.keys(result), ["Error"]);
+    assert.match(result.Error, /rounding boundary/);
   }
 });

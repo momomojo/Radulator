@@ -74,6 +74,8 @@ MELD 3.0 =
 - Albumin is bounded to 1.5-3.5 g/dL.
 - Final score is rounded to the nearest integer and capped 6-40.
 
+Radulator accepts at most six decimal places for each active age or laboratory value in either model, accounting for decimal exponents and ignoring trailing zeros. This limit is local to the calculator. Overprecision produces an error and no score. Use the unrounded original laboratory measurement. When all adjusted logarithm arguments are one, the remaining MELD 3.0 equation uses integer millionths to avoid binary drift at a midpoint. Policy 9.1.D calls for nearest-whole rounding. This calculator rounds exact halves up. For a logarithmic score between 6 and 40 that is within 0.0000000001 of a half-integer, the result is withheld because floating-point error could affect the reported integer. This local safeguard also applies before rounding the initial legacy MELD.
+
 ## Legacy MELD-Na Formula
 
 ```text
@@ -120,7 +122,7 @@ Both models show the dialysis answer and the criterion alongside the scores. An 
 - **MELD Score**
 - **MELD-Na Score**
 - The eligibility line confirms the candidate is currently at least 12 years old.
-- **Prognosis Context** identifies the original MELD study of adults listed in 1999–2001. Its group rates are not used as individual estimates for a sodium-adjusted score.
+- **Prognosis Context** identifies the original MELD study of transplant candidates. Its group rates are not used as individual estimates for a sodium-adjusted score.
 - **Interpretation**
 - **Clinical Notes**
 

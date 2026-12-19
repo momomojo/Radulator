@@ -534,7 +534,7 @@ test.describe("MELD-Na Calculator", () => {
 
         expect(await getMeldScore(page)).toBe(meld);
         expect(await getMeldNaScore(page)).toBe(meldNa);
-        await expect(resultsRegion(page)).toContainText(/Wiesner.*original MELD.*1999–2001/);
+        await expect(resultsRegion(page)).toContainText(/Wiesner.*original MELD.*waiting-list cohort/);
         await expect(resultsRegion(page)).not.toContainText(/%|Risk Category|3-Month Mortality/);
       });
     }
@@ -969,6 +969,32 @@ test.describe("MELD-Na Calculator", () => {
         page.locator("text=Bilirubin set to lower bound"),
       ).toBeVisible();
       await expect(page.locator("text=INR set to lower bound")).toBeVisible();
+    });
+
+    test("overprecision blocks scoring and export until corrected", async ({ page }) => {
+      await page.reload();
+      await fillMeld3Inputs(page, {
+        creatinine: 1, bilirubin: "1.0000000000000001", inr: 1,
+        sodium: "135.8", albumin: "2.1400000000000001",
+      });
+      await selectDialysis(page, "no");
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      await calculate.click();
+      await expect(resultsRegion(page)).toContainText("six decimal places");
+      await expect(resultsRegion(page)).not.toContainText("Score:");
+      await expect(page.getByRole("button", { name: /Copy results|Print Results/i })).toHaveCount(0);
+      await page.fill("#bilirubin", "1");
+      await page.fill("#albumin", "2.140001");
+      await calculate.click();
+      expect(await getMeld3Score(page)).toBe(9);
+      await page.fill("#bilirubin", "1.000001");
+      await calculate.click();
+      expect(await getMeld3Score(page)).toBe(10);
+      await selectLegacyMeldNa(page);
+      await page.fill("#bilirubin", "1.0000001");
+      await calculate.click();
+      await expect(resultsRegion(page)).toContainText("six decimal places");
+      await expect(resultsRegion(page)).not.toContainText("Score:");
     });
 
     test("should handle decimal inputs correctly", async ({ page }) => {
