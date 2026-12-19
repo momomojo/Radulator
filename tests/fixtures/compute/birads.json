@@ -181,7 +181,7 @@
           { "key": "BI-RADS Category", "equals": "3 - Probably Benign" },
           { "key": "Category 3 Scope", "includes": "complete diagnostic workup" },
           { "key": "Category 3 Scope", "includes": "Mammography, p. 137" },
-          { "key": "Management", "equals": "Short-interval (6-month) follow-up or continued surveillance mammography" }
+          { "key": "Management", "equals": "Conditional reference only after a complete diagnostic workup confirms Category 3 — Short-interval (6-month) follow-up or continued surveillance mammography" }
         ]
       }
     },

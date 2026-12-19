@@ -54,6 +54,10 @@ const MAMMOGRAPHY_ONLY_INPUTS = Object.freeze([
 ]);
 const clearForModality = (vals, nextValue) => {
   const clear = ["suspicion_level"];
+  // Another modality cannot confirm a completed diagnostic mammogram.
+  if (nextValue === "mammography" && vals.study_context === "diagnostic" && vals.additional_needed === "no") {
+    clear.push("additional_needed");
+  }
   for (const id of ["finding_type", "mass_margin"]) {
     if (!acceptsOption(id, vals[id], nextValue)) clear.push(id);
   }
@@ -72,10 +76,14 @@ const FINDING_DETAILS = Object.freeze([
 const FINDING_INPUT_IDS = Object.freeze(["finding_type", ...FINDING_DETAILS]);
 const clearFindingInputs = (_vals, nextValue) =>
   nextValue === "yes" ? FINDING_INPUT_IDS : [];
-const clearForKnownCancer = (_vals, nextValue) =>
-  nextValue === "known_cancer"
-    ? ["additional_needed", ...FINDING_INPUT_IDS]
-    : [];
+// Preserve descriptors when moving between screening and diagnostic exams.
+// Negative and benign findings are themselves final assessments.
+const clearForStudyContext = (vals, nextValue) => {
+  if (nextValue === "known_cancer") return ["additional_needed", ...FINDING_INPUT_IDS];
+  return hasStructuredFinding(vals)
+    ? ["additional_needed", "suspicion_level"]
+    : ["additional_needed", ...FINDING_INPUT_IDS];
+};
 const assessment = ["suspicion_level"];
 
 // The 2013 ACR mammography reporting chapter, p. 137, distinguishes
@@ -89,7 +97,7 @@ const screeningCategory3 = (vals) =>
   (vals.finding_type !== "asymmetry" ||
     (Boolean(vals.asymmetry_type) && !isDevelopingAsymmetry(vals)));
 const screeningScope =
-  "Category 3 surveillance assumes a complete diagnostic workup. Screening mammography alone is insufficient. If more imaging is needed, use the incomplete assessment pathway. ACR BI-RADS, 5th ed., Mammography, p. 137.";
+  "Screening mammography alone is insufficient for Category 3. The selected assessment and interval are conditional references. After a complete diagnostic workup, select the diagnostic exam and reassess. If more imaging is needed, use the incomplete assessment pathway. ACR BI-RADS, 5th ed., Mammography, p. 137.";
 const developingAsymmetrySelectionNote =
   "For a new or increasing asymmetry, reassess prior examinations and complete diagnostic evaluation. ACR advises against Category 3 for a new or growing finding (BI-RADS, 5th ed., Mammography, p. 137).";
 const developingAsymmetryCategory3Error =
@@ -107,9 +115,9 @@ function category3Applicability({ modality, finding_type, mass_margin }) {
     const microcysts = mass_margin === "microlobulated"
       ? " The trial included microlobulated masses composed entirely of clustered microcysts. This form does not capture microcyst composition."
       : "";
-    return "The ACRIN 6666 screening US study excluded suspicious features from Category 3." +
+    return "The ACRIN 6666 screening US study excluded suspicious features from Category 3 and required a nonpalpable finding." +
       microcysts +
-      " Reassess any suspicious features before relying on surveillance (Barr et al., Radiology 2013, doi:10.1148/radiol.13122829).";
+      " Reassess any suspicious features before relying on surveillance (Barr et al., Radiology 2013, Materials and Methods, baseline screening criteria, doi:10.1148/radiol.13122829).";
   }
   return "";
 }
@@ -185,7 +193,7 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       id: "study_context",
       label: "Study Context",
       type: "radio",
-      clearOnChange: clearForKnownCancer,
+      clearOnChange: clearForStudyContext,
       opts: [
         { value: "screening", label: "Screening examination" },
         { value: "diagnostic", label: "Diagnostic examination" },
@@ -197,6 +205,7 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
     {
       id: "additional_needed",
       label: "Additional Imaging/Assessment Needed",
+      subLabel: "For diagnostic mammography, select No only after completing the diagnostic imaging workup.",
       type: "radio",
       showIf: (vals) => vals.study_context !== "known_cancer",
       clearOnChange: clearFindingInputs,
@@ -763,7 +772,9 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
         "Screening Assessment Context": screeningSuspiciousAssessmentContext,
       }),
       "Malignancy Likelihood": malignancyRisk,
-      Management: management,
+      Management: screeningCategory3(vals)
+        ? `Conditional reference only after a complete diagnostic workup confirms Category 3 — ${management}`
+        : management,
       "Finding Description": findingDesc,
     };
 

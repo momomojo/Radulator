@@ -1239,6 +1239,10 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("whether additional imaging is needed");
+      await expect(page.getByLabel("No - assessment complete")).not.toBeChecked();
+      await page.getByLabel("No - assessment complete").click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
       await expect(results).toContainText(
         "Please select the radiologist-assigned assessment",
       );
@@ -1370,44 +1374,86 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
   });
 
   test.describe("Modality-Specific Workflows", () => {
-    test("shows the cited screening limitation without altering the assigned category", async ({ page }) => {
+    test("binds Category 3 and its printable guidance to the current exam", async ({ page, browserName }) => {
+      await prepareReportClipboard(page, browserName);
+      const screening = page.getByLabel("Screening examination");
+      const diagnostic = page.getByLabel("Diagnostic examination");
+      const complete = page.getByLabel("No - assessment complete");
+      const assigned = page.getByLabel("Probably benign (Category 3)");
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const result = page.getByRole("status", { name: "Calculator results" });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const print = page.getByRole("button", { name: "Print Results" });
+      const scope = page.locator("#screening_category_3_scope");
+      const conditional = "Conditional reference only after a complete diagnostic workup confirms Category 3";
+      const interval = "Short-interval (6-month) follow-up or continued surveillance mammography";
+
+      async function verifyReport(context, management) {
+        await calculate.click();
+        const exam = `Exam: ${context} mammography`;
+        await expect(result).toContainText("3 - Probably Benign");
+        await expect(result).toContainText(exam);
+        await expect(result).toContainText(management);
+        await expect(result).not.toContainText("Decision Check");
+        await copy.click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copied).toContain(exam);
+        expect(copied).toContain(`Management: ${management}`);
+        await page.evaluate(() => {
+          window.__radulatorPrintCalls = 0;
+          window.print = () => { window.__radulatorPrintCalls += 1; };
+        });
+        await print.click();
+        await expect.poll(() => page.evaluate(() => window.__radulatorPrintCalls)).toBe(1);
+        await page.emulateMedia({ media: "print" });
+        await expect(result).toBeVisible();
+        await expect(result).toContainText(exam);
+        await expect(result).toContainText(management);
+        await page.emulateMedia({ media: "screen" });
+      }
+
       await page.getByLabel("Mammography").click();
-      await page.getByLabel("Screening examination").click();
-      await page.getByLabel("No - assessment complete").click();
+      await screening.click();
+      await complete.click();
       await page.getByLabel("Mass", { exact: true }).click();
       await page.getByLabel("Round").click();
       await page.getByLabel("Circumscribed").click();
       await page.getByLabel("Equal density").click();
-      await page
-        .getByLabel("Probably benign (Category 3)")
-        .click();
-
-      const scope = page.locator("#screening_category_3_scope");
+      await assigned.click();
       await expect(scope).toContainText("complete diagnostic workup");
-      await page.click('button:has-text("Calculate")');
+      await verifyReport("screening", `${conditional} — ${interval}`);
+      await expect(result).toContainText("Screening mammography alone");
+      await expect(result).toContainText("Mammography, p. 137");
 
-      const resultsSection = page.getByRole("status", {
-        name: "Calculator results",
-      });
-      await expect(resultsSection).toContainText("3 - Probably Benign");
-      await expect(resultsSection).toContainText("Screening mammography alone");
-      await expect(resultsSection).toContainText("complete diagnostic workup");
-      await expect(resultsSection).toContainText("Mammography, p. 137");
-      await expect(resultsSection).toContainText("Short-interval (6-month) follow-up");
-      await expect(resultsSection).not.toContainText("Decision Check");
-
-      await page.getByLabel("Diagnostic examination").click();
+      await diagnostic.click();
       await expect(scope).toHaveCount(0);
-      await page.click('button:has-text("Calculate")');
-      await expect(resultsSection).toContainText("3 - Probably Benign");
-      await expect(resultsSection).not.toContainText("Category 3 Scope");
+      await expect(assigned).not.toBeChecked();
+      await expect(complete).not.toBeChecked();
+      await expect(page.getByLabel("Equal density")).toBeChecked();
+      await expect(result).toHaveCount(0);
+      await calculate.click();
+      await expect(result).toContainText("whether additional imaging is needed");
+      await expect(copy).toHaveCount(0);
+      await expect(print).toHaveCount(0);
+      await complete.click();
+      await calculate.click();
+      await expect(result).toContainText("radiologist-assigned assessment");
+      await expect(result).not.toContainText("6-month");
+      await expect(copy).toHaveCount(0);
+      await expect(print).toHaveCount(0);
+      await assigned.click();
+      await verifyReport("diagnostic", interval);
+      await expect(result).not.toContainText("Category 3 Scope");
 
-      await page.getByLabel("Screening examination").click();
+      await screening.click();
+      await expect(assigned).not.toBeChecked();
+      await expect(complete).not.toBeChecked();
+      await expect(result).toHaveCount(0);
       await page.getByLabel("Yes - need additional imaging evaluation").click();
       await expect(scope).toHaveCount(0);
-      await page.click('button:has-text("Calculate")');
-      await expect(resultsSection).toContainText("0 - Incomplete");
-      await expect(resultsSection).not.toContainText("6-month");
+      await calculate.click();
+      await expect(result).toContainText("0 - Incomplete");
+      await expect(result).not.toContainText("6-month");
     });
 
     test("preserves tissue diagnosis for rare screening Category 4/5 assessments with context", async ({
