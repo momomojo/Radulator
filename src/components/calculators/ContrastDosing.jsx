@@ -20,6 +20,10 @@ const metricUnits = {
   cm: [1n, 1n], in: [254n, 100n],
 };
 
+// Native number controls can turn "3,5" into "35" before React sees it.
+// Keep the entered text for the calculator's existing decimal checks.
+const decimalInput = { type: "text", inputMode: "decimal", markLineBreaks: true };
+
 function strictDecimal(value) {
   if (typeof value !== "number" && typeof value !== "string") return null;
   const text = String(value).trim();
@@ -210,8 +214,8 @@ Acute reactions require an emergency response protocol; use the official ACR adu
     {
       id: "weight",
       label: "Patient Weight",
-      type: "number",
-      subLabel: "Enter weight in selected unit",
+      ...decimalInput,
+      subLabel: "Enter weight in the selected unit. Use a period for decimals.",
     },
     {
       id: "height_unit",
@@ -226,8 +230,8 @@ Acute reactions require an emergency response protocol; use the official ACR adu
     {
       id: "height",
       label: "Patient Height",
-      type: "number",
-      subLabel: "Enter height in selected unit",
+      ...decimalInput,
+      subLabel: "Enter height in the selected unit. Use a period for decimals.",
     },
     {
       id: "sex",
@@ -244,8 +248,8 @@ Acute reactions require an emergency response protocol; use the official ACR adu
       id: "egfr",
       clearOnChange: reassessVolumeRisk,
       label: "eGFR",
-      type: "number",
-      subLabel: "mL/min/1.73m² when known; eGFR is not reliable for AKI risk stratification",
+      ...decimalInput,
+      subLabel: "mL/min/1.73m² when known. Use a period for decimals. eGFR is unreliable for AKI risk stratification.",
     },
     {
       id: "renal_status",
@@ -326,10 +330,7 @@ Acute reactions require an emergency response protocol; use the official ACR adu
       id: "planned_injection_rate",
       clearOnChange: () => ["injection_system_confirmed"],
       label: "Exact Local Protocol Injection Rate (mL/s)",
-      // Some browsers strip a comma from a number before the first input
-      // event, so preserve the exact text for validation (0,4 must not become 04).
-      type: "text",
-      inputMode: "decimal",
+      ...decimalInput,
       showIf: (vals) => isKnownPeripheral(vals.iv_access),
       subLabel:
         "Optional. Use a period for decimals. Confirm the site, gauge, pressure limit, agent, temperature and device labeling.",
@@ -381,12 +382,12 @@ Acute reactions require an emergency response protocol; use the official ACR adu
     const mass = metric(weight, weight_unit);
     const stature = metric(height, height_unit);
     if (!mass || !stature) {
-      return { Error: "Please enter valid positive values for weight and height." };
+      return { Error: "Please enter valid positive values for weight and height. Use a period for decimals. Enter one value without units or grouping separators." };
     }
     const egfrProvided = egfr !== "" && egfr !== null;
     const renalValue = strictDecimal(egfr);
     if (egfrProvided && !renalValue) {
-      return { Error: "Please enter a non-negative eGFR value or leave it blank." };
+      return { Error: "Please enter a non-negative eGFR value or leave it blank. Use a period for decimals. Enter one value without units or grouping separators." };
     }
 
     const stableValue = renal_status === "stable" && egfrProvided;
@@ -429,7 +430,7 @@ Acute reactions require an emergency response protocol; use the official ACR adu
       plannedRate = strictDecimal(planned_injection_rate);
       const ceiling = Math.min(access.maxRate, studyMax[study_type]);
       if (!plannedRate || plannedRate.amount <= 0) {
-        return { Error: "Enter a positive local protocol injection rate. Use a period for decimals and no grouping separators." };
+        return { Error: "Enter a positive local protocol injection rate. Use a period for decimals. Enter one value without grouping separators." };
       }
       if (plannedRate.amount < Number.EPSILON) {
         return { Error: "This rate is too small for a reliable numerical calculation. Check the rate and units." };

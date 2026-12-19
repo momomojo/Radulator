@@ -445,6 +445,104 @@ test.describe("IV Contrast Dosing Calculator", () => {
   });
 
   test.describe("Renal Safety Context (eGFR and AKI)", () => {
+    for (const method of ["keyboard", "paste"]) {
+      test(`preserves decimal measurements through ${method}, invalidates old plans and recovers`, async ({
+        page, browserName,
+      }) => {
+        if (method === "paste") {
+          test.skip(browserName !== "chromium", "Clipboard permissions require Chromium");
+          await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+        }
+        await fillStandardPatient(page);
+        await selectContrastProtocol(page);
+        await page.getByLabel("Stable renal function / no known AKI").check();
+        await page.locator("#egfr").fill("60");
+        const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+        const results = page.getByRole("status", { name: "Calculator results" });
+        const actions = page.getByRole("button", { name: /^(Copy results|Print Results)$/i });
+        await calculate.click();
+        await expect(results).toContainText("Stable eGFR 60");
+        await expect(results).toContainText("Planned Contrast Volume: 66 mL");
+        await expect(actions).toHaveCount(2);
+
+        const checks = [["egfr", "3,5", 66], ["egfr", "4,5", 66], ["weight", "70,5", 67], ["height", "175,5", 67]];
+        if (method === "paste") checks.push(["egfr", "3\n5", 67]);
+        for (const [id, raw, volume] of checks) {
+          const input = page.locator(`#${id}`);
+          await expect(input).toHaveAttribute("inputmode", "decimal");
+          await input.selectText();
+          if (method === "keyboard") {
+            await input.pressSequentially(raw);
+          } else {
+            await page.evaluate((text) => navigator.clipboard.writeText(text), raw);
+            await input.press("ControlOrMeta+v");
+          }
+          await expect(input).toHaveValue(raw.replace("\n", "↵"));
+          await expect(results).toHaveCount(0);
+          await expect(actions).toHaveCount(0);
+          await calculate.click();
+          await expect(results).toContainText("Use a period for decimals");
+          await expect(results).not.toContainText(/Planned Contrast Volume|Renal Recommendation/);
+          await expect(actions).toHaveCount(0);
+
+          const corrected = raw.replace(/[,\n]/, ".");
+          await input.fill(corrected);
+          await calculate.click();
+          await expect(results).toContainText(`Planned Contrast Volume: ${volume} mL`);
+          if (id === "height") await expect(results).toContainText("BMI: 22.9 kg/m²");
+          await expect(actions).toHaveCount(2);
+          if (id === "egfr") {
+            await expect(results).toContainText(`Stable eGFR ${corrected} mL/min/1.73m²`);
+            await expect(results).toContainText("higher-risk <30");
+            await expect(results).toContainText("is indicated when clinically feasible");
+          }
+        }
+      });
+    }
+
+    test("a partial multiline paste preserves unselected weight digits", async ({ page, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard permissions require Chromium");
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page);
+      const weight = page.locator("#weight");
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await weight.fill("170");
+      await weight.evaluate((input) => input.setSelectionRange(1, 3));
+      await page.evaluate(() => navigator.clipboard.writeText("75\n"));
+      await weight.press("ControlOrMeta+v");
+      await expect(weight).toHaveValue("175↵");
+      await calculate.click();
+      await expect(results).toContainText("Use a period for decimals");
+      await weight.focus();
+      await weight.evaluate((input) => input.setSelectionRange(3, 4));
+      await weight.press("Backspace");
+      await expect(weight).toHaveValue("175");
+      await calculate.click();
+      await expect(results).toContainText("TBW: 175.0 kg");
+    });
+
+    test("a multiline drop cannot join digits or leave the old plan available", async ({ page }) => {
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page);
+      const input = page.locator("#weight");
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await calculate.click();
+      await expect(results).toContainText("Planned Contrast Volume");
+      await input.evaluate((element) => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.setData("text/plain", "7\r\n5");
+        element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+      });
+      await expect(input).toHaveValue("↵");
+      await expect(results).toHaveCount(0);
+      await calculate.click();
+      await expect(results).toContainText("Use a period for decimals");
+      await expect(page.getByRole("button", { name: /Copy results|Print Results/i })).toHaveCount(0);
+    });
+
     test("should fail closed when eGFR is entered without renal stability status", async ({ page }) => {
       await page.getByText("Kilograms (kg)").click();
       await page.fill('input[id="weight"]', "70");
@@ -601,8 +699,8 @@ test.describe("IV Contrast Dosing Calculator", () => {
       await egfr.fill("25");
       await risk.check();
       // A partial edit crosses 30 temporarily. Inserting 4 before 5 yields 245, then 24.
-      await egfr.press("End");
-      await egfr.press("ArrowLeft");
+      await egfr.focus();
+      await egfr.evaluate((input) => input.setSelectionRange(1, 1));
       await egfr.press("4");
       await expect(egfr).toHaveValue("245");
       await egfr.press("Delete");

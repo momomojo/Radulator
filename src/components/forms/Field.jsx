@@ -235,6 +235,22 @@ function Field({ f, val, vals, on, onBatch }) {
       </div>
     );
   }
+  // A single-line input silently joins digits across newlines. For fields
+  // that opt in, make the break visible so validation can reject the edit.
+  function markLineBreaks(event) {
+    const text = (event.clipboardData ?? event.dataTransfer).getData("text/plain");
+    if (/[\r\n]/.test(text)) {
+      event.preventDefault();
+      // A paste replaces only the selected range. Drop targets are ambiguous,
+      // so require a fresh value for a multiline drop.
+      const { value, selectionStart, selectionEnd } = event.currentTarget;
+      const marked = text.replace(/\r\n?|\n/g, "↵");
+      on(f.id, event.type === "paste"
+        ? value.slice(0, selectionStart) + marked + value.slice(selectionEnd)
+        : "↵");
+    }
+  }
+
   return (
     <div className={`space-y-1 ${f.type === "date" ? "md:col-span-2" : ""}`}>
       <FieldLabel
@@ -254,6 +270,8 @@ function Field({ f, val, vals, on, onBatch }) {
         max={f.max}
         step={f.step}
         inputMode={f.inputMode}
+        onPaste={f.markLineBreaks ? markLineBreaks : undefined}
+        onDrop={f.markLineBreaks ? markLineBreaks : undefined}
       />
     </div>
   );

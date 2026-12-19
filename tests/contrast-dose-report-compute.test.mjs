@@ -380,3 +380,20 @@ test("a tiny excess cannot silently round to an exact cap", () => {
   const below = compute({ weight: "112.499999999999999", study_type: "routine" });
   assert.equal(below["Uncapped Iodine Target"], undefined);
 });
+
+test("malformed decimal measurements withhold the plan rather than joining digits", () => {
+  for (const input of [
+    { egfr: "3,5" }, { egfr: "4,5" }, { egfr: "3\n5" }, { egfr: "3\u200b5" },
+    { weight: "70,5" }, { height: "175,5" }, { planned_injection_rate: "0,4" },
+  ]) {
+    const result = compute(input);
+    assert.deepEqual(Object.keys(result), ["Error"]);
+    assert.match(result.Error, /Use a period for decimals/);
+  }
+  // ACR Manual 2026, PDF p. 41, recommendations 5.1 and 5.4.
+  for (const egfr of ["3.5", "4.5"]) {
+    const result = compute({ egfr });
+    assert.match(result["Renal Safety Context"], /higher-risk <30/);
+    assert.match(result["Renal Recommendation"], /is indicated when clinically feasible/);
+  }
+});
