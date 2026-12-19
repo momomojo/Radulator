@@ -192,7 +192,11 @@ This calculator implements the Wells 2000 score (seven items and both cut-point 
       "Clinical scope": scope,
       Recommendation: recommendation,
       "Imaging alternatives": imagingAlternatives,
-      "Testing delays": `${delay}, NICE NG158 advises offering interim therapeutic anticoagulation after assessing contraindications and bleeding risk.`,
+      "Testing delays": `${delay}, NICE NG158 advises offering interim therapeutic anticoagulation while awaiting the indicated result, after assessing contraindications and bleeding risk.`,
+      Reassessment:
+        (score <= 4 ? "After a negative D-dimer in this pathway, see NG158 1.1.21 for stopping interim therapy. " : "") +
+        "After negative PE imaging, follow NG158 1.1.20. Consider proximal leg vein ultrasound if DVT is suspected. Otherwise the guideline advises stopping interim therapy. " +
+        "These stopping rules do not apply to anticoagulation for other indications, including long-term secondary prevention or short-term VTE prophylaxis in COVID-19.",
     };
 
     if (breakdown.length > 0) {
@@ -214,10 +218,13 @@ This calculator implements the Wells 2000 score (seven items and both cut-point 
       if (incompatible) {
         result["PERC limitation"] =
           `${incompatible} fails a required PERC criterion. Do not use PERC to rule out PE in this case.`;
+      } else {
+        result["PERC assessment"] =
+          "This form does not assess PERC. PERC requires a pulse below 100 bpm. Exactly 100 fails PERC but adds no Wells points.";
+        notes.push(
+          "Consider the PERC rule only if the overall clinical impression (history, examination and initial tests such as ECG or chest X-ray) gives low clinical suspicion of PE and other diagnoses are feasible (NICE NG158 1.1.16). A Wells score below 2 is not enough on its own. With a low pretest probability and all PERC criteria met, ACP 2015 advises against D-dimer testing or imaging. PERC is not validated in people with COVID-19.",
+        );
       }
-      notes.push(
-        "Consider the PERC rule only if the overall clinical impression (history, examination and initial tests such as ECG or chest X-ray) gives low clinical suspicion of PE and other diagnoses are feasible (NICE NG158 1.1.16). A Wells score below 2 is not enough on its own. With a low pretest probability and all PERC criteria met, ACP 2015 advises against D-dimer testing or imaging. PERC is not validated in people with COVID-19.",
-      );
     }
 
     if (malignancy) {

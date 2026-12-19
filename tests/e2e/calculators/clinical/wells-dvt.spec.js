@@ -10,11 +10,12 @@ test.describe("Wells DVT reviewed report workflow", () => {
     await page.locator("#previous_dvt").click();
     await page.getByRole("button", { name: "Calculate", exact: true }).click();
     await expect(report).toContainText("DVT Unlikely");
-    await page.getByText("Calf swelling at least 3 cm larger than the asymptomatic leg (measure 10 cm below the tibial tuberosity; if both legs are symptomatic, use the more symptomatic leg)", { exact: true }).click();
+    await page.getByText("Calf swelling at least 3 cm larger than the asymptomatic leg. Measure both calves 10 cm below the tibial tuberosity. If both legs are symptomatic, the more symptomatic leg must be at least 3 cm larger than the less symptomatic leg.", { exact: true }).click();
     await expect(report).toHaveCount(0);
     await page.getByRole("button", { name: "Calculate", exact: true }).click();
     await expect(report).toContainText("2 points");
     await expect(report).toContainText("DVT Likely");
+    await expect(report).toContainText("the more symptomatic leg must be at least 3 cm larger than the less symptomatic leg");
     await expect(report).toContainText("If the scan result cannot be obtained within 4 hours");
     await expect(report).toContainText("interim therapeutic anticoagulation");
     await expect(report).toContainText("result available within 24 hours");
@@ -105,7 +106,7 @@ test.describe("Wells Criteria for DVT Calculator", () => {
       ).toBeVisible();
       await expect(page.getByText("Entire leg swollen")).toBeVisible();
       await expect(
-        page.getByText("Calf swelling at least 3 cm larger than the asymptomatic leg (measure 10 cm below the tibial tuberosity; if both legs are symptomatic, use the more symptomatic leg)"),
+        page.getByText("Calf swelling at least 3 cm larger than the asymptomatic leg. Measure both calves 10 cm below the tibial tuberosity. If both legs are symptomatic, the more symptomatic leg must be at least 3 cm larger than the less symptomatic leg."),
       ).toBeVisible();
       await expect(
         page.getByText("Pitting edema confined to symptomatic leg"),

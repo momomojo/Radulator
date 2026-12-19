@@ -186,6 +186,13 @@ fails(() => audit.bindRuntime(withCompute((out) => { delete out["Testing delays"
 fails(() => audit.bindRuntime(withCompute((out) => { delete out["Clinical scope"]; }), facts), /NICE clinical scope/, "scope removed");
 fails(() => audit.bindRuntime(replaceInfo("assess planar V/Q", "wait for SPECT"), facts), /NICE imaging alternatives/, "planar alternative removed");
 
+fails(() => audit.bindRuntime(withCompute((out) => { delete out.Reassessment; }), facts), /NICE negative-result guidance/, "interim therapy without a review point");
+fails(() => audit.bindRuntime(withCompute((out) => { delete out["PERC assessment"]; }), facts), /PERC pulse boundary/, "PERC pulse boundary omitted");
+fails(() => audit.bindRuntime(withCompute((out) => { delete out["PERC limitation"]; }), facts), /PERC disqualifiers/, "known PERC disqualifier ignored");
+fails(() => audit.bindRuntime(withCompute((out) => {
+  if (out["PERC limitation"]) out["Clinical Notes"] = audit.expectedText(facts).perc;
+}), facts), /PERC note must follow the Wells 2000 low band/, "generic invitation with a known disqualifier");
+
 // 6b. Visible definitions and the PERC note's conditions (primary judge on #342).
 const withField = (id, change) => ({
   ...wellsPE,

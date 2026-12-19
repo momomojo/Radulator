@@ -8,6 +8,12 @@ At 4 points the D-dimer pathway applies when testing is indicated. A positive re
 
 The audit checks both branches against these manually reviewed rules for all 128 selections. It still fetches the three pinned PubMed abstracts for the original score and cohort rates. The historical change records below describe an earlier version that directed everyone needing imaging straight to CTPA.
 
+### Reassessment and PERC, December 19, 2026
+
+[NICE NG158 1.1.18–1.1.21](https://www.nice.org.uk/guidance/ng158/chapter/Recommendations#ng158-1_1_18) ties interim therapy to the test being awaited. After a negative D-dimer in the unlikely pathway, follow 1.1.21. If imaging does not identify PE and DVT is suspected, 1.1.20 calls for considering proximal leg vein ultrasound. It distinguishes this from the pathway without DVT suspicion. The stopping provisions concern interim treatment only. Separate secondary prevention and COVID-19 prophylaxis are preserved.
+
+[Kline et al. 2008, Methods](https://doi.org/10.1111/j.1538-7836.2008.02944.x) requires a pulse below 100 bpm, no hemoptysis and no prior venous thromboembolism among the PERC criteria. Exactly 100 fails that pulse criterion even though it earns no Wells points. The form cannot establish a negative PERC screen. In the low score band a known disqualifier replaces the general note. The combined surgery or immobilization item does not establish the separate surgery or trauma criterion. This source and the NICE management recommendations were reviewed manually, independently of the three PubMed pins.
+
 ## Earlier review
 
 Review date: 2026-09-28 (UTC). Revised 2026-10-03 for the release remediation below.

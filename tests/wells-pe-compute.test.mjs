@@ -85,8 +85,12 @@ test("all 128 selections keep the sourced weights, the <=4/>4 split and the thre
       assert.doesNotMatch(result["Testing delays"], /D-dimer|4 hours/);
       assert.equal(result._severity, "danger");
     }
-    // The PERC note uses the same low band as the three-tier model.
-    assert.equal(/\bPERC\b/.test(result["Clinical Notes"] ?? ""), score < 2, `PERC note at ${score} points`);
+    assert.match(result["Testing delays"], /while awaiting the indicated result/);
+    assert.match(result["Reassessment"], /negative PE imaging.*1\.1\.20.*DVT is suspected.*Otherwise.*stopping interim therapy/);
+    assert.match(result["Reassessment"], /other indications.*secondary prevention.*VTE prophylaxis in COVID-19/);
+    assert.equal(/negative D-dimer.*1\.1\.21/.test(result["Reassessment"]), score <= 4);
+    const invite = score < 2 && !input.heart_rate && !input.hemoptysis && !input.previous_pe_dvt;
+    assert.equal(/\bPERC\b/.test(result["Clinical Notes"] ?? ""), invite, `PERC note at ${score} points`);
     // No NPV >99% or "excluded" claim, and no unsourced percentage, in any output.
     for (const value of Object.values(result)) {
       if (typeof value !== "string") continue;
@@ -159,11 +163,13 @@ test("PE-unlikely output states the Christopher denominator", () => {
   );
 });
 
-test("the PERC note keys off the low band (score below 2), not 0-1 or the PE-unlikely split", () => {
+test("only show general PERC information below 2 when no selected finding already precludes it", () => {
   for (const [input, score, expected] of [
     [{}, 0, true],
-    [select("hemoptysis"), 1, true],
-    [select("heart_rate"), 1.5, true],
+    [select("hemoptysis"), 1, false],
+    [select("malignancy"), 1, true],
+    [select("immobilization_surgery"), 1.5, true],
+    [select("heart_rate"), 1.5, false],
     [select("hemoptysis", "malignancy"), 2, false],
     [select("clinical_dvt", "hemoptysis"), 4, false],
   ]) {
@@ -256,10 +262,12 @@ test("a low Wells total does not hide a known incompatibility with a negative PE
   ]) {
     const result = WellsPE.compute({ [item]: true });
     assert.equal(result["PERC limitation"], phrase + " fails a required PERC criterion. Do not use PERC to rule out PE in this case.");
-    assert.ok(Object.keys(result).indexOf("PERC limitation") < Object.keys(result).indexOf("Clinical Notes"));
+    assert.doesNotMatch(JSON.stringify(result), /Consider the PERC rule|all PERC criteria met/);
   }
   for (const input of [{}, { malignancy: true }, { immobilization_surgery: true }]) {
-    assert.equal(WellsPE.compute(input)["PERC limitation"], undefined);
+    const result = WellsPE.compute(input);
+    assert.equal(result["PERC limitation"], undefined);
+    assert.match(result["PERC assessment"], /does not assess PERC.*below 100 bpm.*Exactly 100 fails PERC but adds no Wells points/);
   }
   assert.ok(WellsPE.refs.some(ref => ref.u === "https://pubmed.ncbi.nlm.nih.gov/18318689/"));
 });

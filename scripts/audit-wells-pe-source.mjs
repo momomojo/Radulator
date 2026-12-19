@@ -432,7 +432,7 @@ const whole = (value) => String(Number(value));
 export function expectedText(facts) {
   const { years, christopher: c } = facts;
   const outcome = `${c.rate}% (95% CI ${c.ciLow}–${c.ciHigh}%) had nonfatal VTE over ${c.months} months of follow-up`;
-  const interim = "NICE NG158 advises offering interim therapeutic anticoagulation after assessing contraindications and bleeding risk.";
+  const interim = "NICE NG158 advises offering interim therapeutic anticoagulation while awaiting the indicated result, after assessing contraindications and bleeding risk.";
   return {
     // Visible labels (primary judge on #342): each NICE NG158 Table 2 definition is part of the label,
     // because checkbox subLabels are not rendered. NICE is read by hand (not fetched); these pin the text.
@@ -473,6 +473,11 @@ export function expectedText(facts) {
     // Manually checked against NICE NG158 1.1.18 and 1.1.21. The cohort figures remain bound to PubMed.
     recommendationLikely: "Arrange immediate imaging if possible using CT pulmonary angiography (CTPA) if suitable. Do not rely on D-dimer to rule out PE at this probability.",
     imagingAlternatives: "For contrast allergy, estimated creatinine clearance below 30 mL/min or high radiation risk, assess suitability for V/Q SPECT instead of CTPA. If SPECT is unavailable, assess planar V/Q.",
+    imagingReview:
+      "After negative PE imaging, follow NG158 1.1.20. Consider proximal leg vein ultrasound if DVT is suspected. Otherwise the guideline advises stopping interim therapy. " +
+      "These stopping rules do not apply to anticoagulation for other indications, including long-term secondary prevention or short-term VTE prophylaxis in COVID-19.",
+    dDimerReview: "After a negative D-dimer in this pathway, see NG158 1.1.21 for stopping interim therapy. ",
+    pulseBoundary: "This form does not assess PERC. PERC requires a pulse below 100 bpm. Exactly 100 fails PERC but adds no Wells points.",
     unlikelyDelay: `If the D-dimer result will take over 4 hours or indicated imaging cannot be done immediately, ${interim}`,
     likelyDelay: `If imaging cannot be done immediately, ${interim}`,
     clinicalScope: "NICE NG158 (UK) pathway for stable adults. Use separate pathways for pregnancy, children or instability and follow local guidance. This score alone cannot confirm or rule out PE. Unchecked items count as zero.",
@@ -548,13 +553,20 @@ export function bindRuntime(wellsPE, facts) {
     }
     assert.equal(result["Imaging alternatives"], text.imagingAlternatives, `${where}: check NICE imaging alternatives`);
     assert.equal(result["Testing delays"], unlikely ? text.unlikelyDelay : text.likelyDelay, `${where}: check NICE delay guidance`);
+    const reassessment = (unlikely ? text.dDimerReview : "") + text.imagingReview;
+    assert.equal(result.Reassessment, reassessment, `${where}: check NICE negative-result guidance`);
     assert.equal(result["Clinical scope"], text.clinicalScope, `${where}: check NICE clinical scope`);
+    const low = score < facts.lowBelow;
+    const blocked = low && (input.heart_rate || input.previous_pe_dvt || input.hemoptysis);
+    assert.equal(!!result["PERC limitation"], blocked, `${where}: check PERC disqualifiers`);
+    assert.equal(result["PERC assessment"], low && !blocked ? text.pulseBoundary : undefined,
+      `${where}: check PERC pulse boundary`);
     assert.equal(
       /\bPERC\b/.test(result["Clinical Notes"] ?? ""),
-      score < facts.lowBelow,
+      low && !blocked,
       `${where}: the PERC note must follow the Wells 2000 low band`,
     );
-    if (score < facts.lowBelow) {
+    if (low && !blocked) {
       assert.ok(
         String(result["Clinical Notes"]).split("; ").includes(text.perc),
         `${where}: the PERC note must state the NICE NG158 1.1.16 and ACP 2015 conditions exactly`,

@@ -141,6 +141,28 @@ test.describe("Wells Criteria for PE Calculator", () => {
       const limitation = page.getByText(/Heart rate above 100 bpm fails a required PERC criterion/);
       await expect(limitation).toBeVisible();
       await expect(limitation).not.toHaveClass(/result-success/);
+      const report = page.getByRole("status", { name: "Calculator results" });
+      await expect(report).not.toContainText("Consider the PERC rule");
+      await page.locator("#heart_rate").click();
+      for (const [id, phrase] of [
+        ["hemoptysis", "Hemoptysis"],
+        ["previous_pe_dvt", "Prior venous thromboembolism"],
+      ]) {
+        await page.locator("#" + id).click();
+        await page.getByRole("button", { name: "Calculate", exact: true }).click();
+        await expect(report).toContainText(phrase + " fails a required PERC criterion");
+        await expect(report).not.toContainText("Consider the PERC rule");
+        await page.locator("#" + id).click();
+      }
+    });
+
+    test("a pulse of exactly 100 scores zero for Wells and cannot satisfy PERC", async ({ page }) => {
+      await expect(page.locator("#heart_rate")).toHaveAttribute("aria-checked", "false");
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      const report = page.getByRole("status", { name: "Calculator results" });
+      await expect(report).toContainText("0 points");
+      await expect(report).toContainText("This form does not assess PERC");
+      await expect(report).toContainText("PERC requires a pulse below 100 bpm. Exactly 100 fails PERC but adds no Wells points.");
       // The PERC note states NICE NG158 1.1.16's conditions and ACP 2015 advice 2 (primary judge on #342).
       const notes = page.locator(
         "section[aria-live='polite'] > div:has-text('Clinical Notes:')",
@@ -299,8 +321,17 @@ test.describe("Wells Criteria for PE Calculator", () => {
         await expect(report).toContainText(score > 4 ? "CTPA) if suitable" : "CTPA if suitable");
         for (const phrase of [
           "contrast allergy", "below 30 mL/min", "high radiation risk", "V/Q SPECT", "planar V/Q",
-          "interim therapeutic anticoagulation", "NICE NG158 (UK)",
+          "interim therapeutic anticoagulation while awaiting the indicated result", "NICE NG158 (UK)",
+          "negative PE imaging", "NG158 1.1.20", "if DVT is suspected",
+          "stopping interim therapy", "other indications", "secondary prevention", "VTE prophylaxis in COVID-19",
         ]) await expect(report).toContainText(phrase);
+        if (score === 4) {
+          await expect(report).toContainText("D-dimer result will take over 4 hours or indicated imaging cannot be done immediately");
+          await expect(report).toContainText("negative D-dimer in this pathway, see NG158 1.1.21");
+        } else {
+          await expect(report).toContainText("If imaging cannot be done immediately");
+          await expect(report).not.toContainText("NG158 1.1.21");
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       }
     });

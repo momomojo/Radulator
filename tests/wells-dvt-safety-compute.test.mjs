@@ -10,7 +10,7 @@ const expectedItems={
  bedridden_surgery:'Bedridden at least 3 days or major surgery within 12 weeks requiring general or regional anesthesia: +1',
  tenderness_deep_veins:'Tenderness along deep veins: +1',
  leg_swelling:'Entire leg swollen: +1',
- calf_swelling:'Calf swelling at least 3 cm compared with the asymptomatic leg, measured 10 cm below the tibial tuberosity (if both legs are symptomatic, use the more symptomatic leg): +1',
+ calf_swelling:'Calf swelling at least 3 cm larger than the asymptomatic leg. Measure both calves 10 cm below the tibial tuberosity. If both legs are symptomatic, the more symptomatic leg must be at least 3 cm larger than the less symptomatic leg.: +1',
  pitting_edema:'Pitting edema: +1',
  collateral_veins:'Collateral superficial veins: +1',
  previous_dvt:'Previously documented DVT: +1',
@@ -47,7 +47,7 @@ test('NICE equality definitions reach both input and selected-item report',()=>{
  assert.match(label('bedridden_surgery'),/at least 3 days/);
  assert.match(label('bedridden_surgery'),/12 weeks/);
  assert.match(label('calf_swelling'),/at least 3 cm/);
- assert.match(label('calf_swelling'),/if both legs are symptomatic, use the more symptomatic leg/i);
+ assert.match(label('calf_swelling'),/if both legs are symptomatic, the more symptomatic leg must be at least 3 cm larger than the less symptomatic leg/i);
  for(const key of ['bedridden_surgery','calf_swelling']){
   const r=WellsDVT.compute({[key]:true,previous_dvt:true});
   assert.equal(r['Wells Score'],'2 points');assert.equal(r['2-Tier Assessment (NICE NG158)'],'DVT Likely');

@@ -11,6 +11,10 @@
  * - Goodacre S, et al. BMJ. 2005;330(7497):821 (Systematic review)
  */
 
+// Wells et al. 2003, Table 1 and its bilateral-symptoms footnote.
+const calfCriterion =
+  "Calf swelling at least 3 cm larger than the asymptomatic leg. Measure both calves 10 cm below the tibial tuberosity. If both legs are symptomatic, the more symptomatic leg must be at least 3 cm larger than the less symptomatic leg.";
+
 export const WellsDVT = {
   id: "wells-dvt",
   category: "Clinical Decision",
@@ -67,7 +71,7 @@ Historical prevalence varies by study population and score version. Cohort rates
     },
     {
       id: "calf_swelling",
-      label: "Calf swelling at least 3 cm larger than the asymptomatic leg (measure 10 cm below the tibial tuberosity; if both legs are symptomatic, use the more symptomatic leg)",
+      label: calfCriterion,
       type: "checkbox",
     },
     {
@@ -100,7 +104,7 @@ Historical prevalence varies by study population and score version. Cohort rates
       ["bedridden_surgery", "Bedridden at least 3 days or major surgery within 12 weeks requiring general or regional anesthesia", 1],
       ["tenderness_deep_veins", "Tenderness along deep veins", 1],
       ["leg_swelling", "Entire leg swollen", 1],
-      ["calf_swelling", "Calf swelling at least 3 cm compared with the asymptomatic leg, measured 10 cm below the tibial tuberosity (if both legs are symptomatic, use the more symptomatic leg)", 1],
+      ["calf_swelling", calfCriterion, 1],
       ["pitting_edema", "Pitting edema", 1],
       ["collateral_veins", "Collateral superficial veins", 1],
       ["previous_dvt", "Previously documented DVT", 1],
