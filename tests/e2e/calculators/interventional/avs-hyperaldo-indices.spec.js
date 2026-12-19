@@ -216,13 +216,57 @@ for (const label of [
   });
 }
 
-test("a missing IVC ratio leaves the bilateral suppression check open in the UI and CSV", async ({ page }) => {
-  await fill(page, ["", 10, 100, 100, 20, 100]);
+test("IVC edits distinguish missing, zero, excluded and present suppression on screen and CSV", async ({ page }) => {
+  await fill(page, [10, 10, 100, 100, 20, 100]);
+  for (const value of ["10", "", "20", "0", "10"]) {
+    await fill(page, [value]);
+    const summary = await run(page);
+    const data = await csv(page);
+    await expect(summary).toContainText("LI: 5.00");
+    expect(data).toContain("Lateralization Index (LI):,5.00,");
+    for (const side of ["Left", "Right"]) {
+      await expect(summary).toContainText(side + " SI: 10.00");
+      expect(data).toContain(side + " SI:,10.00,");
+    }
+    for (const text of [await summary.innerText(), data]) {
+      if (value === "10") {
+        expect(text).toContain("Bilateral suppression pattern excluded on the entered pair");
+        expect(text).toContain("ANZ 2024 · LI ≥4 met");
+        expect(text).toContain("Naruse 2021 · LI >4 met");
+        expect(text).toContain("Table 9 LI ≥4 met");
+        continue;
+      }
+      if (value === "20") {
+        expect(text).toContain("Bilateral suppression pattern present");
+      } else {
+        expect(text).toContain("Cannot assess bilateral aldosterone suppression");
+        expect(text).toContain("Bilateral suppression pattern unassessable");
+        expect(text).toContain("LI interpretation indeterminate pending a valid IVC A/C");
+        expect(text).not.toContain("Both adrenal A/C ratios are below IVC");
+      }
+      expect(text).toContain("ANZ 2024 · LI ≥4 unavailable");
+      expect(text).toContain("Naruse 2021 · LI >4 unavailable");
+      expect(text).toContain("Table 9 LI ≥4 unavailable");
+      expect(text).not.toMatch(/LI [≥>]4 (not )?met|CSI <1 (not )?met/);
+    }
+  }
+});
+
+test("the higher reading from a failed draw cannot supply a named RASI or CSI", async ({ page }) => {
+  await fill(page, [10, 10, 100, 100, 1000, 10]);
   const summary = await run(page);
-  await expect(summary).toContainText("LI: 5.00");
-  for (const text of [await summary.innerText(), await csv(page)]) {
-    expect(text).toContain("Cannot assess bilateral aldosterone suppression");
-    expect(text).not.toContain("Both adrenal A/C ratios are below IVC");
+  const data = await csv(page);
+  for (const [key, value] of [
+    ["Right SI", "1.00"], ["AV/IVC", "100.00"], ["CR", "1.00"],
+    ["RASI", "Unavailable"], ["CSI", "Unavailable"],
+  ]) {
+    await expect(summary).toContainText(key + ": " + value);
+    expect(data).toContain(key + ":," + value + ",");
+  }
+  for (const text of [await summary.innerText(), data]) {
+    expect(text).toContain("Lateralization assessment unavailable");
+    expect(text).toContain("Confirm bilateral selectivity");
+    expect(text).not.toMatch(/LI [≥>]4 (not )?met|CSI <1 (not )?met/);
   }
 });
 
@@ -271,6 +315,8 @@ test("stimulated SI 5 and LI 4 retain their exact operators after unit conversio
   await expect(result).toContainText("SI >5 — left not met, right not met");
   await expect(result).toContainText("ANZ 2024 · LI ≥4 met");
   await expect(result).toContainText("Table 9 LI ≥4 unavailable");
+  await expect(result).toContainText("CSI: Unavailable");
+  expect(await csv(page)).toContain("RASI:,Unavailable,");
   await fill(page, [10, 100, 80, 550, 20, 550]);
   await run(page);
   const boundary =
@@ -300,6 +346,8 @@ test("paired protocol reports preserve partial draws, individual SI and CSV iden
   const post = report.getByRole("region", { name: "Post-ACTH report" });
   await expect(pre).toContainText("LI: 3.00");
   await expect(pre).toContainText("LI >2 met (complementary only)");
+  await expect(pre).toContainText("CSI: Unavailable");
+  await expect(pre).toContainText("RASI: Unavailable");
   await expect(pre).toContainText("ANZ 2024 · LI ≥4 not met");
   await expect(pre).toContainText(
     "Table 9 LI ≥4 unavailable. Text LI >4 unavailable",

@@ -232,7 +232,7 @@ export const AVSHyperaldo = {
     const units =
       "A/C uses aldosterone (ng/dL) divided by cortisol (µg/dL). SI is adrenal / IVC cortisol. LI is higher / lower adrenal A/C.";
     const ratios =
-      "CR and CSI use lower adrenal A/C divided by IVC A/C. AV/IVC and RASI use higher A/C divided by IVC A/C. The numerical ranking alone cannot establish clinical dominance.";
+      "CR and AV/IVC are raw ratios of the lower and higher measured A/C to IVC A/C, respectively. This report labels them CSI and RASI only for a distinct higher side, both post-ACTH SI >5 and an excluded bilateral suppression pattern. The numerical ranking alone cannot establish clinical dominance.";
     const headings = [
       "Sample",
       "Time",

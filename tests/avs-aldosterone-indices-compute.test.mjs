@@ -193,16 +193,55 @@ test("bilateral A/C below IVC can make a high LI misleading", () => {
     const result = assess(phase, 20);
     assert.equal(result.fields.find(([key]) => key === "LI")[1], "5.00");
     assert.match(result.warnings.join(" "), /apparent bilateral aldosterone suppression/i);
+    assert.match(result.comments.join(" "), /Bilateral suppression pattern present/);
     assert.doesNotMatch(result.comments.join(" "), /LI [≥>]\d met|CSI <1 met/);
     // The higher A/C equals the reference. A strictly lower pair is required.
     const equal = assess(phase, 10);
     assert.doesNotMatch(equal.warnings.join(" "), /bilateral aldosterone suppression/i);
+    assert.match(equal.comments.join(" "), /Bilateral suppression pattern excluded on the entered pair/);
     assert.match(equal.comments.join(" "), /LI ≥4 met/);
     for (const missing of ["", 0]) {
       const unknown = assess(phase, missing);
       assert.match(unknown.warnings.join(" "), /Cannot assess bilateral aldosterone suppression/i);
       assert.doesNotMatch(unknown.warnings.join(" "), /Both adrenal A\/C ratios are below IVC/i);
       assert.equal(unknown.fields.find(([key]) => key === "LI")[1], "5.00");
+      for (const key of ["Left SI", "Right SI"]) {
+        assert.equal(unknown.fields.find(([name]) => name === key)[1], "10.00");
+      }
+      const comments = unknown.comments.join(" ");
+      assert.match(comments, /Bilateral suppression pattern unassessable/);
+      assert.match(comments, /LI interpretation indeterminate pending a valid IVC A\/C/);
+      assert.match(comments, /ANZ 2024 · LI ≥4 unavailable/);
+      assert.match(comments, /Naruse 2021 · LI >[24] unavailable/);
+      assert.match(comments, /Table 9 LI ≥4 unavailable/);
+      assert.doesNotMatch(comments, /LI [≥>]\d (not )?met|CSI <1 (not )?met/);
+    }
+  }
+});
+
+// Yang §§3.8–4.2, Chow Table 1. A measured ratio is not proof of selectivity.
+test("failed sampling keeps arithmetic and withholds side-specific indices", () => {
+  for (const prefix of ["Pre", "Post"]) {
+    for (const failed of ["left", "right"]) {
+      for (const aldosterone of [1, 1000]) {
+        const sample = { aldosterone: 100, cortisol: 100 };
+        const phase = buildPhase({
+          prefix,
+          infra: { aldosterone: 10, cortisol: 10 },
+          supra: { aldosterone: "", cortisol: "" },
+          left: [sample], right: [sample],
+          [failed]: [{ aldosterone, cortisol: 10 }],
+          selection: {}, aldoUnits: "ng/dL", cortUnits: "µg/dL",
+        });
+        const fields = Object.fromEntries(phase.fields);
+        assert.equal(fields.LI, aldosterone === 1000 ? "100.00" : "10.00");
+        assert.equal(fields["AV/IVC"], aldosterone === 1000 ? "100.00" : "1.00");
+        assert.equal(fields.CR, aldosterone === 1000 ? "1.00" : "0.10");
+        assert.equal(fields.CSI, "Unavailable");
+        assert.equal(fields.RASI, "Unavailable");
+        assert.match(phase.comments.join(" "), /Lateralization assessment unavailable/);
+        assert.doesNotMatch(phase.comments.join(" "), /LI [≥>]\d (not )?met|CSI <1 (not )?met/);
+      }
     }
   }
 });

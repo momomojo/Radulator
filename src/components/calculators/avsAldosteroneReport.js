@@ -25,7 +25,7 @@ function read(sample, aldoUnits, cortUnits) {
   };
 }
 
-function criteria(indices, stimulated, bothBelowIVC) {
+function criteria(indices, stimulated, suppression) {
   const { leftSI, rightSI, li, cr, numericHigherSide } = indices;
   const comments = [];
   const status = (value, cutoff, strict = false) =>
@@ -39,7 +39,7 @@ function criteria(indices, stimulated, bothBelowIVC) {
     right = rightSI.value;
   const selective =
     left != null && right != null && left >= siCutoff && right >= siCutoff;
-  const eligible = selective && !bothBelowIVC ? li.value : null;
+  const eligible = selective && suppression === "excluded" ? li.value : null;
   const laterality = numericHigherSide
     ? "Numerically higher A/C on the " + numericHigherSide.toLowerCase() + "."
     : li.value === null
@@ -57,11 +57,18 @@ function criteria(indices, stimulated, bothBelowIVC) {
       status(right, siCutoff) +
       ".",
   );
-  if (bothBelowIVC) {
+  if (suppression === "present") {
     comments.push(
-      "Do not infer laterality from LI or CSI when both adrenal ratios are below the IVC ratio.",
+      "Bilateral suppression pattern present on the entered pair. Do not infer laterality from LI or CSI when both adrenal ratios are below the IVC ratio.",
     );
-  } else if (eligible === null) {
+  } else if (suppression === "unassessable") {
+    comments.push(
+      "Bilateral suppression pattern unassessable. LI interpretation indeterminate pending a valid IVC A/C and both adrenal ratios.",
+    );
+  } else {
+    comments.push("Bilateral suppression pattern excluded on the entered pair.");
+  }
+  if (eligible === null) {
     comments.push(
       "Lateralization assessment unavailable. Check bilateral selectivity and both adrenal A/C pairs before interpreting LI.",
     );
@@ -104,7 +111,10 @@ function criteria(indices, stimulated, bothBelowIVC) {
       "At this boundary the published criteria differ. Reconcile with the sampling protocol.",
     );
   }
-  const csi = endocrine !== null && numericHigherSide ? cr.value : null;
+  // Only name side-specific indices on a pair that passes all displayed
+  // stimulated selectivity criteria. Raw ratios remain available separately.
+  const named = endocrine !== null && numericHigherSide !== null;
+  const csi = named ? cr.value : null;
   comments.push(
     "Endocrine Society 2025 · CSI <1 " +
       (csi === null ? "unavailable" : csi < 1 ? "met" : "not met") +
@@ -113,7 +123,7 @@ function criteria(indices, stimulated, bothBelowIVC) {
   comments.push(
     "Ratios are arithmetic only. Review sampling quality, timing, cortisol cosecretion and discordant pre/post results with the AVS team. No single threshold selects treatment.",
   );
-  return comments;
+  return { comments, named };
 }
 
 // Yang et al. §3.1. Clock times have no draw dates, so never infer the
@@ -264,19 +274,19 @@ export function buildPhase({
       );
     }
   }
-  // AV/IVC uses the higher adrenal A/C. Both ratios must be strictly
-  // below the same reference (PMID 39715354, Yang et al. §3.9).
-  const bothBelowIVC = avIvc.value !== null && avIvc.value < 1;
-  if (bothBelowIVC) {
+  // Compare the higher measured A/C to the same IVC reference (Yang §3.9,
+  // PMID 39715354). An absent comparison cannot exclude the pattern.
+  const suppression = avIvc.value === null
+    ? "unassessable"
+    : avIvc.value < 1
+      ? "present"
+      : "excluded";
+  if (suppression === "present") {
     warnings.push(
       "Both adrenal A/C ratios are below IVC. Possible apparent bilateral aldosterone suppression makes lateralization unreliable. Review sample selectivity and venous anatomy with the AVS team and consider repeat sampling.",
     );
   }
-  const tied = "No unique higher side established.";
-  const sideSpecific = (metric) =>
-    !metric.reason && !indices.numericHigherSide
-      ? { value: null, reason: tied }
-      : metric;
+  const { comments, named } = criteria(indices, prefix === "Post", suppression);
   for (const [key, metric] of [
     ["Left SI", leftSI],
     ["Right SI", rightSI],
@@ -285,21 +295,34 @@ export function buildPhase({
     ["IVC A/C", peripheralAC],
     ["LI", li],
     ["CR", cr],
-    ["CSI", sideSpecific(cr)],
     ["AV/IVC", avIvc],
-    ["RASI", sideSpecific(avIvc)],
   ])
     add(key, metric);
+
+  const incomplete = fields.some(([, , reason]) => reason);
+  const sideSpecific = (metric) => {
+    if (metric.reason || named) return metric;
+    if (!indices.numericHigherSide)
+      return { value: null, reason: "No unique higher side established." };
+    return {
+      value: null,
+      reason: suppression === "present"
+        ? "Review possible bilateral suppression."
+        : "Confirm bilateral selectivity. Named indices require post-ACTH SI >5 on both sides here.",
+    };
+  };
+  add("CSI", sideSpecific(cr));
+  add("RASI", sideSpecific(avIvc));
   return {
     prefix,
     rows,
     summary: summary.join(" · "),
     fields,
     warnings,
-    comments: criteria(indices, prefix === "Post", bothBelowIVC),
+    comments,
     empty:
       !available.length &&
       ![...left, ...right].some((row) => present(row) || row.time),
-    incomplete: fields.some(([, , reason]) => reason && reason !== tied),
+    incomplete,
   };
 }
