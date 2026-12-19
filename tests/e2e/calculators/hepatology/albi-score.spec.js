@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
-import { navigateToCalculator } from '../../../helpers/calculator-test-helper.js';
+import { navigateToCalculator, prepareReportClipboard } from '../../../helpers/calculator-test-helper.js';
+import { checkMeasurementTransfers } from '../../../helpers/measurement-transfer.js';
 
 const resultsRegion = (page) => page.getByRole('status', { name: 'Calculator results' });
 
@@ -77,10 +78,13 @@ test.describe('ALBI Score Calculator', () => {
       await expect(usRadio).not.toBeChecked();
       await expect(page.getByRole('radiogroup', { name: 'Unit System' })).toHaveAttribute('aria-required', 'true');
 
-      await page.locator('input[type="number"]').first().fill('40');
-      await page.locator('input[type="number"]').nth(1).fill('10');
+      await page.locator('#albumin').fill('40');
+      await page.locator('#bilirubin').fill('10');
       await page.getByRole('button', { name: 'Calculate' }).click();
       await expectResultText(page, /select SI or US units before calculating/i);
+      await siRadio.check();
+      await expect(page.locator('#albumin')).toHaveValue('40');
+      await expect(page.locator('#bilirubin')).toHaveValue('10');
     });
 
     test('should allow switching between SI and US units', async ({ page }) => {
@@ -100,21 +104,81 @@ test.describe('ALBI Score Calculator', () => {
       }
     });
 
-    test('clears a result when unit interpretation changes', async ({ page }) => {
+    test('switching US to SI cannot reuse measurements or export a stale grade', async ({ page }) => {
+      const calculate = page.getByRole('button', { name: 'Calculate' });
+      await page.locator('input[value="US"]').check();
+      await page.locator('#albumin').fill('5.2');
+      await page.locator('#bilirubin').fill('1.1');
+      await calculate.click();
+      await expectAlbiGrade(page, 1);
+
+      await page.locator('input[value="SI"]').check();
+      await expect(page.locator('#albumin')).toHaveValue('');
+      await expect(page.locator('#bilirubin')).toHaveValue('');
+      await expect(resultsRegion(page)).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Copy results' })).toHaveCount(0);
+      await calculate.click();
+      await expectResultText(page, /enter valid positive values/i);
+      await expect(resultsRegion(page)).not.toContainText('ALBI Grade');
+
+      await page.locator('#albumin').fill('52');
+      await page.locator('#bilirubin').fill('18.8144');
+      await calculate.click();
+      await expectAlbiGrade(page, 1);
+      await expectResultText(page, /ALBI Score:\s*-3\.579/);
+    });
+
+    test('re-entering displayed SI conversions preserves US score, grade and report values', async ({ page, browserName }) => {
+      const cases = [
+        { albumin: '4.415914297181194', bilirubin: '2.9', albuminSI: '44.159142971811946', bilirubinSI: '49.6016', grade: 1, score: '-2.635' },
+        { albumin: '3.9', bilirubin: '0.71', albuminSI: '39.0', bilirubinSI: '12.14384', grade: 2, score: '-2.599' },
+        { albumin: '3.1', bilirubin: '4.5', albuminSI: '31.0', bilirubinSI: '76.968', grade: 2, score: '-1.390' },
+      ];
+      const readClipboard = await prepareReportClipboard(page, browserName);
+
+      for (const testCase of cases) {
+        await page.locator('input[value="US"]').check();
+        await page.locator('#albumin').fill(testCase.albumin);
+        await page.locator('#bilirubin').fill(testCase.bilirubin);
+        await page.getByRole('button', { name: 'Calculate', exact: true }).click();
+        await expectAlbiGrade(page, testCase.grade);
+        await expectResultText(page, new RegExp(`Converted Albumin \\(SI\\):\\s*${testCase.albuminSI} g/L`));
+        await expectResultText(page, new RegExp(`Converted Bilirubin \\(SI\\):\\s*${testCase.bilirubinSI} μmol/L`));
+
+        await page.getByRole('button', { name: 'Copy results', exact: true }).click();
+        const copied = await readClipboard();
+        expect(copied).toContain(`ALBI Score: ${testCase.score}`);
+        expect(copied).toContain(`Converted Albumin (SI): ${testCase.albuminSI} g/L`);
+        expect(copied).toContain(`Converted Bilirubin (SI): ${testCase.bilirubinSI} μmol/L`);
+
+        await page.emulateMedia({ media: 'print' });
+        await expectResultText(page, new RegExp(`Converted Bilirubin \\(SI\\):\\s*${testCase.bilirubinSI} μmol/L`));
+        await page.emulateMedia({ media: 'screen' });
+
+        await page.locator('input[value="SI"]').check();
+        await page.locator('#albumin').fill(testCase.albuminSI);
+        await page.locator('#bilirubin').fill(testCase.bilirubinSI);
+        await page.getByRole('button', { name: 'Calculate', exact: true }).click();
+        await expectAlbiGrade(page, testCase.grade);
+        await expectResultText(page, new RegExp(`ALBI Score:\\s*${testCase.score}`));
+      }
+    });
+
+    test('clears measurements and results when switching SI to US', async ({ page }) => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       const usRadio = page.locator('input[type="radio"][value="US"]');
       await siRadio.check();
-      await page.locator('input[type="number"]').first().fill('40');
-      await page.locator('input[type="number"]').nth(1).fill('10');
+      await page.locator('#albumin').fill('40');
+      await page.locator('#bilirubin').fill('10');
       await page.getByRole('button', { name: 'Calculate' }).click();
       await expectResultText(page, /ALBI Score:\s*-2\.740/);
 
       await usRadio.check();
       await expect(resultsRegion(page)).toHaveCount(0);
-      await expect(page.locator('input[type="number"]').first()).toHaveValue('40');
-      await expect(page.locator('input[type="number"]').nth(1)).toHaveValue('10');
-      await page.locator('input[type="number"]').first().fill('4');
-      await page.locator('input[type="number"]').nth(1).fill('1');
+      await expect(page.locator('#albumin')).toHaveValue('');
+      await expect(page.locator('#bilirubin')).toHaveValue('');
+      await page.locator('#albumin').fill('4');
+      await page.locator('#bilirubin').fill('1');
       await page.getByRole('button', { name: 'Calculate' }).click();
       await expectResultText(page, /ALBI Score:\s*-2\.586/);
       await expectResultText(page, /Input Units:\s*US \(albumin g\/dL; bilirubin mg\/dL\)/);
@@ -124,22 +188,73 @@ test.describe('ALBI Score Calculator', () => {
   test.describe('Input Validation', () => {
 
     test('should accept valid albumin values', async ({ page }) => {
-      const albuminInput = page.locator('input[type="number"]').first();
+      const albuminInput = page.locator('#albumin');
       await albuminInput.fill('35');
       await expect(albuminInput).toHaveValue('35');
     });
 
     test('should accept valid bilirubin values', async ({ page }) => {
-      const inputs = page.locator('input[type="number"]');
+      const inputs = page.locator('#albumin, #bilirubin');
       const bilirubinInput = inputs.nth(1);
       await bilirubinInput.fill('17');
       await expect(bilirubinInput).toHaveValue('17');
     });
 
+    test('withdraws the previous report during malformed or incomplete lab entry', async ({ page }) => {
+      const albumin = page.locator('#albumin');
+      const bilirubin = page.locator('#bilirubin');
+      const calculate = page.getByRole('button', { name: 'Calculate', exact: true });
+
+      await expect(albumin).toHaveAttribute('type', 'text');
+      await expect(albumin).toHaveAttribute('inputmode', 'decimal');
+      await expect(albumin).toHaveAccessibleName(/Serum Albumin.*positive value/);
+      await expect(bilirubin).toHaveAccessibleName(/Total Bilirubin.*positive value/);
+      await page.locator('input[type="radio"][value="SI"]').check();
+      await albumin.fill('40');
+      await bilirubin.fill('10');
+      await calculate.click();
+      await expectAlbiGrade(page, 1);
+
+      // A comma and a pasted line break must remain visibly malformed rather
+      // than becoming the valid integer 35 before ALBI validation.
+      await albumin.clear();
+      await albumin.pressSequentially('3,5');
+      await expect(albumin).toHaveValue('3,5');
+      await expect(resultsRegion(page)).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Copy results' })).toHaveCount(0);
+      await calculate.click();
+      await expectResultText(page, /valid positive values/i);
+
+      await albumin.fill('3\n5');
+      await expect(albumin).toHaveValue('3 5');
+      await expect(resultsRegion(page)).toHaveCount(0);
+      await calculate.click();
+      await expectResultText(page, /valid positive values/i);
+
+      // A partially typed decimal remains invalid until completed.
+      await albumin.fill('3.');
+      await expect(resultsRegion(page)).toHaveCount(0);
+      await calculate.click();
+      await expectResultText(page, /valid positive values/i);
+
+      await albumin.fill('40');
+      await calculate.click();
+      await expectAlbiGrade(page, 1);
+    });
+
+    test('rejects multiline paste and drop for both lab measurements and recovers', async ({ page }) => {
+      await page.locator('input[type="radio"][value="SI"]').check();
+      await page.locator('#albumin').fill('40');
+      await page.locator('#bilirubin').fill('10');
+      await page.getByRole('button', { name: 'Calculate', exact: true }).click();
+
+      await checkMeasurementTransfers(page, ['albumin', 'bilirubin'], /ALBI Score:\s*-2\.740/);
+    });
+
     test('should reject negative values', async ({ page }) => {
       await page.locator('input[type="radio"][value="SI"]').check();
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       // Try to enter negative values
       await albuminInput.fill('-10');
@@ -155,8 +270,8 @@ test.describe('ALBI Score Calculator', () => {
 
     test('retains the numerical grade with an input review warning outside software thresholds', async ({ page }) => {
       await page.locator('input[type="radio"][value="SI"]').check();
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       // Software review thresholds are not model eligibility exclusions.
       await albuminInput.fill('100');
@@ -168,25 +283,25 @@ test.describe('ALBI Score Calculator', () => {
       await expectResultText(page, /does not establish clinical applicability/i);
     });
 
-    test('formatted US conversions are preserved in the warning, clipboard and print layout', async ({ page }) => {
-      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    test('formatted US conversions are preserved in the warning, clipboard and print layout', async ({ page, browserName }) => {
+      const readClipboard = await prepareReportClipboard(page, browserName);
       await page.locator('input[type="radio"][value="US"]').check();
       await page.locator('#albumin').fill('6.01');
       await page.locator('#bilirubin').fill('1.01');
       await page.getByRole('button', { name: 'Calculate', exact: true }).click();
-      const conversion = 'SI values: 60.1 g/L and 17.3 μmol/L';
+      const conversion = 'SI values: 60.1 g/L and 17.27504 μmol/L';
       await expectResultText(page, conversion);
       await expectResultText(page, '-4.292');
       await page.getByRole('button', { name: 'Copy results', exact: true }).click();
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(conversion);
+      expect(await readClipboard()).toContain(conversion);
       await page.emulateMedia({ media: 'print' });
       await expect(resultsRegion(page).getByText(/Outside application review thresholds/)).toBeVisible();
       await expectResultText(page, conversion);
     });
 
-    test('warning survives copy and print and clears through invalid recovery on mobile', async ({ page }) => {
+    test('warning survives copy and print and clears through invalid recovery on mobile', async ({ page, browserName }) => {
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      const readClipboard = await prepareReportClipboard(page, browserName);
       await page.locator('input[type="radio"][value="SI"]').check();
       const albumin = page.locator('#albumin');
       const bilirubin = page.locator('#bilirubin');
@@ -205,7 +320,7 @@ test.describe('ALBI Score Calculator', () => {
       await expect(resultsRegion(page).getByText('Grade 1', { exact: true })).toHaveClass(/result-warning/);
       await expect(resultsRegion(page).getByText(/Source-defined Grade 1/)).toHaveClass(/result-warning/);
       await page.getByRole('button', { name: 'Copy results', exact: true }).click();
-      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      const copied = await readClipboard();
       expect(copied).toContain('Input Check');
       expect(copied).toContain('65 g/L');
       expect(copied).toContain('does not establish clinical applicability');
@@ -236,8 +351,8 @@ test.describe('ALBI Score Calculator', () => {
       await siRadio.check();
 
       // Enter values
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('40');
       await bilirubinInput.fill('10');
@@ -265,8 +380,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('35');
       await bilirubinInput.fill('17');
@@ -289,8 +404,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('25');
       await bilirubinInput.fill('50');
@@ -312,8 +427,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('38.35294117647059');
       await bilirubinInput.fill('10');
@@ -332,8 +447,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('24.11764705882353');
       await bilirubinInput.fill('10');
@@ -356,8 +471,8 @@ test.describe('ALBI Score Calculator', () => {
       const usRadio = page.locator('input[type="radio"][value="US"]');
       await usRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('4.0');
       await bilirubinInput.fill('0.5');
@@ -370,7 +485,7 @@ test.describe('ALBI Score Calculator', () => {
 
       // Should show converted SI values
       await expectResultText(page, /Converted Albumin \(SI\):\s*40\.0 g\/L/);
-      await expectResultText(page, /Converted Bilirubin \(SI\):\s*8\.6 μmol\/L/);
+      await expectResultText(page, /Converted Bilirubin \(SI\):\s*8\.552 μmol\/L/);
     });
 
     test('US units conversion - Grade 2', async ({ page }) => {
@@ -380,8 +495,8 @@ test.describe('ALBI Score Calculator', () => {
       const usRadio = page.locator('input[type="radio"][value="US"]');
       await usRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('3.5');
       await bilirubinInput.fill('1.0');
@@ -403,8 +518,8 @@ test.describe('ALBI Score Calculator', () => {
       const usRadio = page.locator('input[type="radio"][value="US"]');
       await usRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('2.5');
       await bilirubinInput.fill('3.0');
@@ -421,8 +536,8 @@ test.describe('ALBI Score Calculator', () => {
 
     test('should handle zero values', async ({ page }) => {
       await page.locator('input[type="radio"][value="SI"]').check();
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('0');
       await bilirubinInput.fill('20');
@@ -438,8 +553,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       // High bilirubin: 500 μmol/L (severe cholestasis)
       await albuminInput.fill('30');
@@ -456,8 +571,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       // Low albumin: 15 g/L (severe hypoalbuminemia)
       await albuminInput.fill('15');
@@ -474,8 +589,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       // Precise values
       await albuminInput.fill('37.8');
@@ -496,8 +611,8 @@ test.describe('ALBI Score Calculator', () => {
       await siRadio.check();
 
       // Test Grade 1
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('40');
       await bilirubinInput.fill('10');
@@ -514,8 +629,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       // Grade 3 case
       await albuminInput.fill('25');
@@ -590,8 +705,8 @@ test.describe('ALBI Score Calculator', () => {
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('40');
       await bilirubinInput.fill('10');
@@ -609,8 +724,8 @@ test.describe('ALBI Score Calculator', () => {
       const usRadio = page.locator('input[type="radio"][value="US"]');
       await usRadio.check();
 
-      const albuminInput = page.locator('input[type="number"]').first();
-      const bilirubinInput = page.locator('input[type="number"]').nth(1);
+      const albuminInput = page.locator('#albumin');
+      const bilirubinInput = page.locator('#bilirubin');
 
       await albuminInput.fill('3.5');
       await bilirubinInput.fill('1.0');
@@ -620,45 +735,31 @@ test.describe('ALBI Score Calculator', () => {
 
       // Check converted values are displayed
       await expectResultText(page, /Converted Albumin \(SI\):\s*35\.0 g\/L/);
-      await expectResultText(page, /Converted Bilirubin \(SI\):\s*17\.1 μmol\/L/);
+      await expectResultText(page, /Converted Bilirubin \(SI\):\s*17\.104 μmol\/L/);
     });
 
     test('preserves formatted ALBI display, copy feedback, and print layout', async ({ page, browserName }) => {
+      const readClipboard = await prepareReportClipboard(page, browserName);
       const siRadio = page.locator('input[type="radio"][value="SI"]');
       await siRadio.check();
 
-      await page.locator('input[type="number"]').first().fill('40');
-      await page.locator('input[type="number"]').nth(1).fill('10');
+      await page.locator('#albumin').fill('40');
+      await page.locator('#bilirubin').fill('10');
 
       const computeButton = page.locator('button:has-text("Compute"), button:has-text("Calculate")').first();
       await computeButton.click();
 
       await expectResultText(page, /ALBI Score:\s*-2\.740/);
       await expectAlbiGrade(page, 1);
-      if (browserName === 'chromium') {
-        await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-      } else {
-        await page.evaluate(() => {
-          window.__radulatorClipboard = '';
-          Object.defineProperty(navigator, 'clipboard', {
-            configurable: true,
-            value: {
-              writeText: async (text) => { window.__radulatorClipboard = text; },
-              readText: async () => window.__radulatorClipboard,
-            },
-          });
-        });
-      }
 
       await page.getByRole('button', { name: /Copy results/i }).click();
-      if (browserName === 'chromium') {
-        const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
-        expect(clipboardText).toContain('ALBI Score: -2.740');
-        expect(clipboardText).toContain('ALBI Grade: Grade 1');
-        expect(clipboardText).toContain('Input Units: SI (albumin g/L; bilirubin μmol/L)');
-        expect(clipboardText).toContain('does not determine treatment eligibility');
-        expect(clipboardText).not.toContain('_severity');
-      } else {
+      const clipboardText = await readClipboard();
+      expect(clipboardText).toContain('ALBI Score: -2.740');
+      expect(clipboardText).toContain('ALBI Grade: Grade 1');
+      expect(clipboardText).toContain('Input Units: SI (albumin g/L; bilirubin μmol/L)');
+      expect(clipboardText).toContain('does not determine treatment eligibility');
+      expect(clipboardText).not.toContain('_severity');
+      if (browserName !== 'chromium') {
         await expect(page.getByRole('button', { name: 'Results copied' })).toBeVisible();
         await expect(page.getByText('Copied!', { exact: true })).toBeVisible();
       }
@@ -673,6 +774,18 @@ test.describe('ALBI Score Calculator', () => {
       await expect(page.getByRole('button', { name: 'Print Results' })).toBeHidden();
       await expect(resultsRegion(page)).toBeVisible();
     });
+  });
+
+  test('reset clears a visible incomplete lab and its correction prompt', async ({ page }) => {
+    await page.locator('input[value="SI"]').check();
+    const albumin = page.locator('#albumin');
+    await albumin.pressSequentially('-');
+    await expect(albumin).toHaveValue('-');
+    await page.getByRole('button', { name: 'Calculate', exact: true }).click();
+    await expectResultText(page, /valid positive values/i);
+    await page.getByRole('button', { name: 'Reset', exact: true }).click();
+    await expect(albumin).toHaveValue('');
+    await expect(resultsRegion(page)).toHaveCount(0);
   });
 
   test('reset removes units, measurements, results and report actions', async ({ page }) => {
@@ -710,8 +823,8 @@ test.describe('ALBI Score Calculator', () => {
     await expect(results).toContainText('Numerical computability does not establish clinical applicability');
   });
 
-  test('rounding explanation accompanies the higher grade in copied results', async ({ page }) => {
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  test('rounding explanation accompanies the higher grade in copied results', async ({ page, browserName }) => {
+    const readClipboard = await prepareReportClipboard(page, browserName);
     await page.locator('input[value="SI"]').check();
     await page.locator('#albumin').fill('38.35176470588235');
     await page.locator('#bilirubin').fill('10');
@@ -720,7 +833,7 @@ test.describe('ALBI Score Calculator', () => {
     await expectAlbiGrade(page, 2);
     await expectResultText(page, /grade uses the unrounded score/);
     await page.getByRole('button', { name: 'Copy results', exact: true }).click();
-    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    const copied = await readClipboard();
     expect(copied).toContain('ALBI Grade: Grade 2');
     expect(copied).toContain('grade uses the unrounded score');
   });

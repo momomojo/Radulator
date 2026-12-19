@@ -466,3 +466,23 @@ export async function testEdgeCases(page, fieldLabel, edgeCases) {
     }
   }
 }
+
+// Chromium exposes actual clipboard permissions. Other engines use a local
+// clipboard so the same assertions exercise the text passed to writeText.
+export async function prepareReportClipboard(page, browserName) {
+  if (browserName === "chromium") {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  } else {
+    await page.evaluate(() => {
+      let copied = "";
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text) => { copied = text; },
+          readText: async () => copied,
+        },
+      });
+    });
+  }
+  return () => page.evaluate(() => navigator.clipboard.readText());
+}
