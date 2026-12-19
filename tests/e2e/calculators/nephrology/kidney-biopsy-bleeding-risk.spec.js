@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
+import { navigateToCalculator, prepareReportClipboard } from "../../../helpers/calculator-test-helper.js";
+import { checkMeasurementTransfers } from "../../../helpers/measurement-transfer.js";
 
 const CALCULATOR_NAME = "Kidney Biopsy Major Bleeding Risk (KBRC)";
 const resultRegion = (page) =>
@@ -193,6 +194,79 @@ test.describe("Kidney Biopsy Major Bleeding Risk (KBRC)", () => {
     await expect(resultRegion(page)).toContainText("4.0%");
   });
 
+  test("preserves raw comma and unfinished entries for accessible validation", async ({
+    page,
+  }) => {
+    await fillProfile(page, {
+      age: 57,
+      weight: 81.7292,
+      height: 170,
+      platelets: 220,
+      hemoglobin: 107,
+      kidney_size: 11.4,
+      kidney_type: "native",
+    });
+    await page.getByRole("button", { name: "Calculate", exact: true }).click();
+    await expect(resultRegion(page)).toContainText("2.5%");
+
+    const commaEntries = {
+      age: "57,5",
+      weight: "81,7",
+      height: "170,5",
+      platelets: "220,5",
+      hemoglobin: "107,5",
+      kidney_size: "11,4",
+    };
+    for (const [field, value] of Object.entries(commaEntries)) {
+      await page.locator(`#${field}`).fill(value);
+      await expect(resultRegion(page)).toHaveCount(0);
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(resultRegion(page)).toContainText("must be a finite number");
+      await expect(resultRegion(page)).toContainText("decimal point");
+      await expect(resultRegion(page)).not.toContainText("2.5%");
+      await fillProfile(page, {
+        age: 57,
+        weight: 81.7292,
+        height: 170,
+        platelets: 220,
+        hemoglobin: 107,
+        kidney_size: 11.4,
+        kidney_type: "native",
+      });
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(resultRegion(page)).toContainText("2.5%");
+    }
+
+    for (const value of ["-", ".", "81.", "1e-"]) {
+      await page.locator("#weight").fill(value);
+      await expect(resultRegion(page)).toHaveCount(0);
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(resultRegion(page)).toContainText("Weight must be a finite number");
+      await expect(resultRegion(page)).not.toContainText("2.5%");
+    }
+  });
+
+  test("withholds an unusable BMI in the form and the risk report", async ({ page }) => {
+    await fillProfile(page, {
+      age: 57, weight: 81.7292, height: 170, platelets: 220, hemoglobin: 107,
+      kidney_size: 11.4, kidney_type: "native",
+    });
+    const bmi = page.locator("#calculated_bmi");
+    const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+    for (const value of ["0.001", "100000000000000"]) {
+      await page.locator("#weight").fill(value);
+      await expect(bmi).toHaveText("—");
+      await calculate.click();
+      await expect(resultRegion(page)).toContainText("Check weight (kg) and height (cm)");
+      await expect(resultRegion(page)).not.toContainText("%");
+      await expect(page.getByRole("button", { name: "Copy results" })).toHaveCount(0);
+    }
+    await page.locator("#weight").fill("81.7292");
+    await expect(bmi).toHaveText("28.28 kg/m²");
+    await calculate.click();
+    await expect(resultRegion(page)).toContainText("2.5%");
+  });
+
   test("recovers from keyboard correction of an invalid g/dL-style hemoglobin entry", async ({
     page,
   }) => {
@@ -259,45 +333,23 @@ test.describe("Kidney Biopsy Major Bleeding Risk (KBRC)", () => {
     await expect(resultRegion(page)).toContainText("0.4%");
     await expect(resultRegion(page)).toContainText("Input Review");
 
-    if (browserName === "chromium") {
-      await page.context().grantPermissions([
-        "clipboard-read",
-        "clipboard-write",
-      ]);
-    } else {
-      await page.evaluate(() => {
-        window.__radulatorClipboard = "";
-        Object.defineProperty(navigator, "clipboard", {
-          configurable: true,
-          value: {
-            writeText: async (text) => {
-              window.__radulatorClipboard = text;
-            },
-            readText: async () => window.__radulatorClipboard,
-          },
-        });
-      });
-    }
-
+    const readClipboard = await prepareReportClipboard(page, browserName);
     await page.getByRole("button", { name: "Copy results" }).click();
-    if (browserName === "chromium") {
-      const copied = await page.evaluate(() => navigator.clipboard.readText());
-      expect(copied).toContain(
-        "Kidney Biopsy Major Bleeding Risk (KBRC) — Radulator",
-      );
-      expect(copied).toContain(
-        "Estimated major bleeding risk after kidney biopsy: 0.4%",
-      );
-      expect(copied).toContain("Model Scope:");
-      expect(copied).toContain("Input Review:");
-      expect(copied).toContain("Check weight, height and units");
-      expect(copied).not.toContain("_probability");
-    } else {
-      await expect(
-        page.getByRole("button", { name: "Results copied" }),
-      ).toBeVisible();
-      await expect(page.getByText("Copied!", { exact: true })).toBeVisible();
-    }
+    await expect(
+      page.getByRole("button", { name: "Results copied" }),
+    ).toBeVisible();
+    await expect(page.getByText("Copied!", { exact: true })).toBeVisible();
+    const copied = await readClipboard();
+    expect(copied).toContain(
+      "Kidney Biopsy Major Bleeding Risk (KBRC) — Radulator",
+    );
+    expect(copied).toContain(
+      "Estimated major bleeding risk after kidney biopsy: 0.4%",
+    );
+    expect(copied).toContain("Model Scope:");
+    expect(copied).toContain("Input Review:");
+    expect(copied).toContain("Check weight, height and units");
+    expect(copied).not.toContain("_probability");
 
     await page.evaluate(() => {
       window.__radulatorPrintCalls = 0;
@@ -316,6 +368,31 @@ test.describe("Kidney Biopsy Major Bleeding Risk (KBRC)", () => {
     await expect(resultRegion(page)).toBeVisible();
     await expect(page.getByText("0.4%", { exact: true })).toBeVisible();
     await expect(resultRegion(page)).toContainText("Check weight, height and units");
+  });
+
+  test("crossing 25% keeps screen, copy and print consistent with the calibration note", async ({
+    page, browserName,
+  }) => {
+    await fillProfile(page, {
+      age: 60, weight: 54.5, height: 171, platelets: 80, hemoglobin: 85,
+      kidney_size: 10, kidney_type: "native",
+    });
+    await prepareReportClipboard(page, browserName);
+    for (const [weight, risk, warn] of [["54.5", "25.03%", true], ["54.6", "24.96%", false]]) {
+      await page.locator("#weight").fill(weight);
+      await expect(resultRegion(page)).toHaveCount(0);
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      const check = (text) => {
+        expect(text).toContain(risk);
+        expect(text.includes("Calibration Warning")).toBe(warn);
+      };
+      check(await resultRegion(page).innerText());
+      await page.getByRole("button", { name: "Copy results", exact: true }).click();
+      check(await page.evaluate(() => navigator.clipboard.readText()));
+      await page.emulateMedia({ media: "print" });
+      check(await resultRegion(page).innerText());
+      await page.emulateMedia({ media: "screen" });
+    }
   });
 
   test("warns that valid estimates above 25% may be overpredicted", async ({
@@ -378,7 +455,7 @@ test.describe("Kidney Biopsy Major Bleeding Risk (KBRC)", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 375, height: 667 });
-    await expect(page.getByRole("spinbutton", { name: /Age/ })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: /Age/ })).toBeVisible();
     await expect(
       page.getByRole("radio", { name: "Native kidney" }),
     ).toBeVisible();
@@ -408,5 +485,25 @@ test.describe("Kidney Biopsy Major Bleeding Risk (KBRC)", () => {
         () => document.documentElement.scrollWidth > window.innerWidth,
       ),
     ).toBe(false);
+  });
+
+  test("rejects multiline paste and drop for every measurement field", async ({
+    page,
+  }) => {
+    await fillProfile(page, {
+      age: 57,
+      weight: 81.7292,
+      height: 170,
+      platelets: 220,
+      hemoglobin: 107,
+      kidney_size: 11.4,
+      kidney_type: "native",
+    });
+    await page.getByRole("button", { name: "Calculate", exact: true }).click();
+    await checkMeasurementTransfers(
+      page,
+      ["age", "weight", "height", "platelets", "hemoglobin", "kidney_size"],
+      "2.5%",
+    );
   });
 });

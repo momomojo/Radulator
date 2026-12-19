@@ -19,12 +19,15 @@ const KBRC_INPUT_LIMITS = {
     unit: "cm",
   },
 };
+// Numerical guard only. Above this BMI, the cubic spline terms can lose
+// whole units of precision before they cancel.
+const KBRC_MAX_SAFE_CUBIC_BMI = Math.cbrt(Number.MAX_SAFE_INTEGER);
 
 function parseFiniteNumber(value) {
   if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
   if (typeof value !== "string") return NaN;
   const text = value.trim();
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) return NaN;
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) return NaN;
   const parsed = Number(text);
   return Number.isFinite(parsed) ? parsed : NaN;
 }
@@ -38,7 +41,7 @@ function validateNumericInput(id, value) {
   const parsed = parseFiniteNumber(value);
   if (!Number.isFinite(parsed)) {
     return {
-      error: `${range.label} must be a finite number in ${range.unit}.`,
+      error: `${range.label} must be a finite number in ${range.unit}. Use a decimal point (.) and finish the number before calculating. Commas are invalid.`,
     };
   }
 
@@ -113,9 +116,27 @@ export function calculateBmi(weightKg, heightCm) {
   return Number.isFinite(bmi) && bmi > 0 ? bmi : NaN;
 }
 
+function isReliableKbrcBmi(bmi) {
+  return (
+    Number.isFinite(bmi) &&
+    bmi > 0 &&
+    bmi.toFixed(2) !== "0.00" &&
+    bmi <= KBRC_MAX_SAFE_CUBIC_BMI
+  );
+}
+
 function formatProbabilityPercent(probability) {
   const percent = probability * 100;
   const rounded = percent.toFixed(1);
+  // Preserve the side of the calibration reference without implying clinical
+  // significance for a difference smaller than the displayed precision.
+  const reference = KBRC_CALIBRATION_WARNING_THRESHOLD * 100;
+  if (Number(rounded) === reference && percent !== reference) {
+    const detail = percent.toFixed(2);
+    if (Number(detail) !== reference) return `${detail}%`;
+    const side = percent > reference ? "above" : "below";
+    return `${rounded}% (just ${side} ${reference}% before rounding)`;
+  }
   if (probability < 1 && rounded === "100.0") return ">99.9%";
   return probability > 0 && rounded === "0.0" ? "<0.1%" : `${rounded}%`;
 }
@@ -128,20 +149,16 @@ export function computeKidneyBiopsyBleedingRisk(values) {
     validated[id] = result.value;
   }
 
-  if (
-    !Object.prototype.hasOwnProperty.call(
-      { native: true, allograft: false },
-      values.kidney_type,
-    )
-  ) {
+  const kidneyType = values.kidney_type;
+  if (kidneyType !== "native" && kidneyType !== "allograft") {
     return {
       Error: "Select whether the target is a native or transplanted/allograft kidney.",
     };
   }
 
   const bmi = calculateBmi(validated.weight, validated.height);
-  if (!Number.isFinite(bmi) || bmi <= 0) {
-    return { Error: "BMI could not be calculated from weight and height." };
+  if (!isReliableKbrcBmi(bmi)) {
+    return { Error: "Check weight (kg) and height (cm). The calculator cannot reliably display or use this BMI." };
   }
 
   const { linearPredictor, probability } =
@@ -151,7 +168,7 @@ export function computeKidneyBiopsyBleedingRisk(values) {
       platelets: validated.platelets,
       hemoglobin: validated.hemoglobin,
       kidneySize: validated.kidney_size,
-      native: values.kidney_type === "native",
+      native: kidneyType === "native",
     });
 
   if (!Number.isFinite(linearPredictor) || !Number.isFinite(probability) || probability <= 0 || probability >= 1) {
@@ -192,7 +209,7 @@ export function computeKidneyBiopsyBleedingRisk(values) {
 
 function deriveBmiDisplay(values) {
   const bmi = calculateBmi(values.weight, values.height);
-  return Number.isFinite(bmi) && bmi > 0 ? `${bmi.toFixed(2)} kg/m²` : "—";
+  return isReliableKbrcBmi(bmi) ? `${bmi.toFixed(2)} kg/m²` : "—";
 }
 
 export const KidneyBiopsyBleedingRisk = {
@@ -232,12 +249,15 @@ The model was developed and validated in adult Canadian cohorts with few major-b
     {
       id: "age",
       label: "Age",
-      type: "number",
+      // Keep the raw string so Chromium cannot silently drop a decimal comma
+      // (for example, turning 57,5 into 575) before compute() validates it.
+      type: "text",
       subLabel: "years; Radulator input limit 18–90",
       min: 18,
       max: 90,
       step: "any",
       inputMode: "decimal",
+      singleMeasurement: true,
     },
     {
       id: "kidney_type",
@@ -251,21 +271,23 @@ The model was developed and validated in adult Canadian cohorts with few major-b
     {
       id: "weight",
       label: "Weight",
-      type: "number",
+      type: "text",
       subLabel: "kg; positive; review weight, height and units outside 30–130 kg",
       min: 0,
       step: "any",
       inputMode: "decimal",
+      singleMeasurement: true,
     },
     {
       id: "height",
       label: "Height",
-      type: "number",
+      type: "text",
       subLabel: "cm; Radulator input limit 140–210",
       min: 140,
       max: 210,
       step: "any",
       inputMode: "decimal",
+      singleMeasurement: true,
     },
     {
       id: "calculated_bmi",
@@ -277,32 +299,35 @@ The model was developed and validated in adult Canadian cohorts with few major-b
     {
       id: "platelets",
       label: "Platelet Count Before Biopsy",
-      type: "number",
+      type: "text",
       subLabel: "×10⁹/L; Radulator input limit 50–700",
       min: 50,
       max: 700,
       step: "any",
       inputMode: "decimal",
+      singleMeasurement: true,
     },
     {
       id: "hemoglobin",
       label: "Hemoglobin Before Biopsy",
-      type: "number",
+      type: "text",
       subLabel: "g/L; Radulator input limit 70–180 (not g/dL)",
       min: 70,
       max: 180,
       step: "any",
       inputMode: "decimal",
+      singleMeasurement: true,
     },
     {
       id: "kidney_size",
       label: "Target Kidney Length",
-      type: "number",
+      type: "text",
       subLabel: "cm; greatest ultrasound dimension; Radulator input limit 8–16",
       min: 8,
       max: 16,
       step: "any",
       inputMode: "decimal",
+      singleMeasurement: true,
     },
   ],
   compute: computeKidneyBiopsyBleedingRisk,
