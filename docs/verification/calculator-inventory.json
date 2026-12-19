@@ -645,14 +645,32 @@
       "id": "child-pugh",
       "name": "Child-Pugh Score",
       "category": "Hepatology/Liver",
-      "guidelineVersion": "Child-Pugh (Pugh 1973)",
+      "guidelineVersion": "Child-Pugh (INR variant, 1.7–2.2)",
       "sourcePath": "src/components/calculators/ChildPugh.jsx",
       "registry": {
         "status": "seed-unverified",
         "lastVerified": null,
         "reviewScope": "registry row only; no implementation_evidence block",
-        "justification": "Implements the published Child-Pugh model rather than a current versioned guideline; primary-model fidelity remains queued for review.",
+        "justification": "Song et al. Table 1 supplies the laboratory and class boundaries (INR 1.7–2.2). Kim et al. Table 2 supplies the grade-based encephalopathy scoring. HCV Guidance Table 4 corroborates severe ascites and class totals. Its separate treatment-based encephalopathy and INR conventions are not applied automatically.",
         "sourceReferences": [
+          {
+            "authority": "Song et al.",
+            "title": "J Cancer 2017, Table 1, CP criteria. Laboratory thresholds and class totals",
+            "role": "primary-publication",
+            "url": "https://www.jcancer.org/v08p4155.htm"
+          },
+          {
+            "authority": "Kim et al.",
+            "title": "Bladder Cancer 2021, Table 2. Five components and class totals",
+            "role": "supporting-publication",
+            "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11181825/table/blc-7-blc211536-t002/"
+          },
+          {
+            "authority": "AASLD-IDSA",
+            "title": "HCV Guidance Table 4, moderate to severe ascites and Child-Pugh class totals",
+            "role": "context-guideline",
+            "url": "https://www.hcvguidelines.org/guidance/methods/table-4-child-turcotte-pugh-ctp-classification-of-cirrhosis-severity/"
+          },
           {
             "authority": "Pugh et al.",
             "title": "Transection of the oesophagus for bleeding oesophageal varices",

@@ -32,7 +32,7 @@ test.describe("Guideline Version Badges", () => {
       { name: "Fleischner 2017", expected: "Fleischner 2017" },
       { name: "Wells Criteria for PE", expected: "Wells Criteria (2000)" },
       { name: "Wells Criteria for DVT", expected: "Modified Wells DVT / NICE NG158" },
-      { name: "Child-Pugh Score", expected: "Child-Pugh (Pugh 1973)" },
+      { name: "Child-Pugh Score", expected: "Child-Pugh (INR variant, 1.7–2.2)" },
       {
         name: "MELD-Na Score",
         expected: "MELD 3.0 (OPTN Policy 9.1.D)",

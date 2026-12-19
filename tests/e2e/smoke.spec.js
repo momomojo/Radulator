@@ -169,9 +169,9 @@ test.describe("Smoke Tests - Core Functionality", () => {
     await clickCalculator(page, "Child-Pugh Score");
 
     // Fill numeric values for Class A
-    await page.getByRole("spinbutton", { name: /Bilirubin/i }).fill("1.5");
-    await page.getByRole("spinbutton", { name: /Albumin/i }).fill("4.0");
-    await page.getByRole("spinbutton", { name: /INR/i }).fill("1.2");
+    await page.getByRole("textbox", { name: /Bilirubin/i }).fill("1.5");
+    await page.getByRole("textbox", { name: /Albumin/i }).fill("4.0");
+    await page.getByRole("textbox", { name: /INR/i }).fill("1.2");
 
     // Select "None" for Ascites (first "None" radio) and Encephalopathy (second "None" radio)
     const noneRadios = page.getByRole("radio", { name: "None" });
