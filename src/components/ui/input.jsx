@@ -1,8 +1,19 @@
 import * as React from "react"
 
+import { completeNumber } from "@/components/forms/numberInputSafety"
 import { cn } from "@/lib/utils"
 
 const Input = React.forwardRef(({ className, type, ...props }, ref) => {
+  // Preserve the exact edit. Native number fields can turn 3,8 into 38 before any page event.
+  const numberProps = type === "number" ? {
+    type: "text",
+    inputMode: props.inputMode ?? "decimal",
+    role: "spinbutton",
+    "data-number-entry": "",
+    "aria-valuemin": props.min,
+    "aria-valuemax": props.max,
+    "aria-valuenow": completeNumber(props.value) ? Number(props.value) : undefined,
+  } : null
   return (
     <input
       type={type}
@@ -11,7 +22,7 @@ const Input = React.forwardRef(({ className, type, ...props }, ref) => {
         className
       )}
       ref={ref}
-      {...props} />
+      {...props} {...numberProps} />
   );
 })
 Input.displayName = "Input"

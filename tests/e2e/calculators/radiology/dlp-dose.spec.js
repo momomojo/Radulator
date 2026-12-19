@@ -636,7 +636,7 @@ await page.getByRole('button', { name: 'Calculate' }).click();
     await expect(card).toBeVisible();
 
     // Verify input fields have proper styling
-    const dlpInput = page.locator('input[type="number"]');
+    const dlpInput = page.locator('input[role="spinbutton"]');
     await expect(dlpInput).toBeVisible();
 
     // Verify select dropdowns are present
@@ -656,7 +656,7 @@ await page.getByRole('button', { name: 'Calculate' }).click();
     await expect(menuButton).toBeVisible();
 
     // Verify calculator is still usable on mobile
-    const dlpInput = page.locator('input[type="number"]');
+    const dlpInput = page.locator('input[role="spinbutton"]');
     await expect(dlpInput).toBeVisible();
 
     const calculateBtn = page.getByRole('button', { name: 'Calculate' });
@@ -699,7 +699,7 @@ await page.getByRole('button', { name: 'Calculate' }).click();
     await clearAllInputs(page);
 
     // Verify DLP input is cleared
-    const dlpInput = page.locator('input[type="number"]');
+    const dlpInput = page.locator('input[role="spinbutton"]');
     expect(await dlpInput.inputValue()).toBe("");
   });
 

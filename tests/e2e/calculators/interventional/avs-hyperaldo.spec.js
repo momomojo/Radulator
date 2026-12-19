@@ -138,14 +138,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("2900");
       await page
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("280");
 
@@ -154,14 +154,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("450");
       await page
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("320");
 
@@ -218,14 +218,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("800");
       await page
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("250");
 
@@ -234,14 +234,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("750");
       await page
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("240");
 
@@ -281,14 +281,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("3500");
       await page
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("350");
 
@@ -297,14 +297,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("150");
       await page
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("80");
 
@@ -352,7 +352,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .all();
       await preLeftAldoInputs[0].fill("1800");
       await preLeftAldoInputs[1].fill("180");
@@ -363,7 +363,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .all();
       await preRightAldoInputs[0].fill("350");
       await preRightAldoInputs[1].fill("200");
@@ -388,7 +388,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .all();
       await postLeftAldoInputs[0].fill("2900");
       await postLeftAldoInputs[1].fill("280");
@@ -399,7 +399,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .all();
       await postRightAldoInputs[0].fill("450");
       await postRightAldoInputs[1].fill("320");
@@ -449,7 +449,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
       const leftInputs = await page
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .all();
       await leftInputs[0].fill("2800"); // Sample 1 Aldo
       await leftInputs[1].fill("275"); // Sample 1 Cort
@@ -474,7 +474,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
       const rightInputs = await page
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .all();
       await rightInputs[0].fill("440"); // Sample 1 Aldo
       await rightInputs[1].fill("310"); // Sample 1 Cort
@@ -619,14 +619,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("29000"); // 2900 ng/dL
       await page
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("7725.2"); // 280 µg/dL
 
@@ -635,14 +635,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("4500"); // 450 ng/dL
       await page
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("8828.8"); // 320 µg/dL
 
@@ -682,14 +682,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("15000"); // > 10000
       await page
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("280");
 
@@ -697,14 +697,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("450");
       await page
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("320");
 
@@ -745,14 +745,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("1500");
       await page
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("250");
 
@@ -760,14 +760,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("500");
       await page
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("240");
 
@@ -824,7 +824,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .all();
       await postLeftInputs[0].fill("2900");
       await postLeftInputs[1].fill("280");
@@ -835,7 +835,7 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .all();
       await postRightInputs[0].fill("450");
       await postRightInputs[1].fill("320");
@@ -871,14 +871,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("2900");
       await page
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("280");
 
@@ -886,14 +886,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("450");
       await page
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("320");
 
@@ -1003,28 +1003,28 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("2900");
       await page
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("280");
       await page
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("450");
       await page
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("320");
       await page.getByRole("button", { name: "Calculate" }).click();
@@ -1056,14 +1056,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("2900");
       await page
         .locator('h4:has-text("Left Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("280");
 
@@ -1071,14 +1071,14 @@ test.describe("AVS Hyperaldo Calculator", () => {
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .first()
         .fill("450");
       await page
         .locator('h4:has-text("Right Adrenal Vein")')
         .locator("~ div")
         .first()
-        .locator('input[type="number"]')
+        .locator('input[role="spinbutton"]')
         .nth(1)
         .fill("320");
 

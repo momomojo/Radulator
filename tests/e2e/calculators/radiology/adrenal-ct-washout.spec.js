@@ -315,7 +315,7 @@ await page.getByRole('button', { name: 'Calculate' }).click();
     await expect(card).toBeVisible();
 
     // Verify input fields have proper styling
-    const inputs = page.locator('input[type="number"]');
+    const inputs = page.locator('input[role="spinbutton"]');
     const inputCount = await inputs.count();
     expect(inputCount).toBe(3);
 
@@ -329,7 +329,7 @@ await page.getByRole('button', { name: 'Calculate' }).click();
     await verifyMobileResponsive(page);
 
     // Verify calculator is still usable on mobile
-    const inputs = page.locator('input[type="number"]');
+    const inputs = page.locator('input[role="spinbutton"]');
     await expect(inputs.first()).toBeVisible();
 
     const calculateBtn = page.getByRole('button', { name: 'Calculate' });
@@ -370,7 +370,7 @@ await page.getByRole('button', { name: 'Calculate' }).click();
     await clearAllInputs(page);
 
     // Verify inputs are cleared
-    const inputs = await page.locator('input[type="number"]').all();
+    const inputs = await page.locator('input[role="spinbutton"]').all();
     for (const input of inputs) {
       expect(await input.inputValue()).toBe("");
     }

@@ -18,6 +18,7 @@
 // References: Naruse et al. 2021, PASO study 2018, Chow et al. 2024, Kahn & Angle 2010
 
 import React, { useState } from "react";
+import { blockIncompleteNumber } from "../forms/numberInputSafety";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -76,6 +77,7 @@ export const AVSHyperaldo = {
       { time: "", aldosterone: "", cortisol: "" },
     ]);
 
+    const calculator = React.useRef(null);
     const [results, setResults] = useState(null);
 
     // Unit selections
@@ -115,7 +117,12 @@ export const AVSHyperaldo = {
       }
     };
 
+    const changeProtocol = (event) => {
+      if (!blockIncompleteNumber(calculator.current)) setProtocol(event.target.value);
+    };
+
     const removeSample = (setter, samples, index) => {
+      if (blockIncompleteNumber(calculator.current)) return;
       if (samples.length > 1) {
         setResults(null);
         setter(samples.filter((_, i) => i !== index));
@@ -168,6 +175,7 @@ export const AVSHyperaldo = {
     };
 
     const calculate = () => {
+      if (blockIncompleteNumber(calculator.current)) return;
       // Helper to compute metrics for pre or post
       const computeSet = (
         prefix,
@@ -879,7 +887,12 @@ export const AVSHyperaldo = {
     );
 
     return (
-      <div className="space-y-6" onChangeCapture={() => setResults(null)}>
+      <div
+        ref={calculator}
+        className="space-y-6"
+        onInput={() => setResults(null)}
+        onChangeCapture={() => setResults(null)}
+      >
         {/* Patient Metadata */}
         <div className="bg-blue-50 border border-blue-200 rounded-md p-4">
           <h3 className="font-semibold mb-3">Patient Information</h3>
@@ -984,7 +997,7 @@ export const AVSHyperaldo = {
                 type="radio"
                 value="pre"
                 checked={protocol === "pre"}
-                onChange={(e) => setProtocol(e.target.value)}
+                onChange={changeProtocol}
               />
               <span>Pre-ACTH only</span>
             </label>
@@ -994,7 +1007,7 @@ export const AVSHyperaldo = {
                 type="radio"
                 value="post"
                 checked={protocol === "post"}
-                onChange={(e) => setProtocol(e.target.value)}
+                onChange={changeProtocol}
               />
               <span>Post-ACTH only</span>
             </label>
@@ -1004,7 +1017,7 @@ export const AVSHyperaldo = {
                 type="radio"
                 value="both"
                 checked={protocol === "both"}
-                onChange={(e) => setProtocol(e.target.value)}
+                onChange={changeProtocol}
               />
               <span>Both (comparison view)</span>
             </label>

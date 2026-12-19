@@ -13,6 +13,7 @@
 // References: Young WF et al. World J Surg 2008; Acharya R et al. World J Surg 2019
 
 import React, { useState } from "react";
+import { blockIncompleteNumber } from "../forms/numberInputSafety";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -65,6 +66,7 @@ export const AVSCortisol = {
       { time: "", cortisol: "", epinephrine: "" },
     ]);
 
+    const calculator = React.useRef(null);
     const [results, setResults] = useState(null);
 
     // Unit selections
@@ -105,6 +107,7 @@ export const AVSCortisol = {
     };
 
     const removeLeftSample = (index) => {
+      if (blockIncompleteNumber(calculator.current)) return;
       if (leftSamples.length > 1) {
         setResults(null);
         setLeftSamples(leftSamples.filter((_, i) => i !== index));
@@ -112,6 +115,7 @@ export const AVSCortisol = {
     };
 
     const removeRightSample = (index) => {
+      if (blockIncompleteNumber(calculator.current)) return;
       if (rightSamples.length > 1) {
         setResults(null);
         setRightSamples(rightSamples.filter((_, i) => i !== index));
@@ -131,6 +135,7 @@ export const AVSCortisol = {
     };
 
     const calculate = () => {
+      if (blockIncompleteNumber(calculator.current)) return;
       // Use suprarenal IVC if available, otherwise infrarenal - convert to standard units
       const ivcCortStd = convertCortToStandard(
         parseFloat(suprarenalIVCCort || infrarenalIVCCort) || 0,
@@ -440,7 +445,12 @@ export const AVSCortisol = {
     };
 
     return (
-      <div className="space-y-6" onChangeCapture={() => setResults(null)}>
+      <div
+        ref={calculator}
+        className="space-y-6"
+        onInput={() => setResults(null)}
+        onChangeCapture={() => setResults(null)}
+      >
         {/* Patient Metadata */}
         <div className="bg-blue-50 border border-blue-200 rounded-md p-4">
           <h3 className="font-semibold mb-3">Patient Information</h3>

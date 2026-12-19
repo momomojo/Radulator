@@ -198,7 +198,7 @@ test.describe('Milan Criteria Calculator', () => {
     test('WITHIN Milan: Single tumor 4.5 cm, no invasion/disease', async ({ page }) => {
       // Fill in patient data
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '4.5');
+      await page.fill('input[role="spinbutton"]', '4.5');
       await page.check('input[type="radio"][value="no"]');
       const radioButtons = page.locator('input[type="radio"][value="no"]');
       await radioButtons.nth(1).check();
@@ -215,7 +215,7 @@ test.describe('Milan Criteria Calculator', () => {
     test('BEYOND Milan but WITHIN UCSF: Single tumor 6.0 cm', async ({ page }) => {
       // Fill in patient data
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '6.0');
+      await page.fill('input[role="spinbutton"]', '6.0');
       await page.check('input[type="radio"][value="no"]');
       const radioButtons = page.locator('input[type="radio"][value="no"]');
       await radioButtons.nth(1).check();
@@ -233,7 +233,7 @@ test.describe('Milan Criteria Calculator', () => {
       // Fill in patient data
       await page.locator('select').first().selectOption('2');
 
-      const numberInputs = page.locator('input[type="number"]');
+      const numberInputs = page.locator('input[role="spinbutton"]');
       await numberInputs.nth(0).fill('2.8');
       await numberInputs.nth(1).fill('2.5');
 
@@ -255,7 +255,7 @@ test.describe('Milan Criteria Calculator', () => {
       // But largest exceeds Milan 3 cm limit
       await page.locator('select').first().selectOption('3');
 
-      const numberInputs = page.locator('input[type="number"]');
+      const numberInputs = page.locator('input[role="spinbutton"]');
       await numberInputs.nth(0).fill('4.0');
       await numberInputs.nth(1).fill('3.5');
       await numberInputs.nth(2).fill('0.5');
@@ -278,7 +278,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('BEYOND both criteria: 4 or more tumors', async ({ page }) => {
       await page.locator('select').first().selectOption('4 or more');
-      await page.fill('input[type="number"]', '2.5');
+      await page.fill('input[role="spinbutton"]', '2.5');
 
       await page.check('input[type="radio"][value="no"]');
       const radioButtons = page.locator('input[type="radio"][value="no"]');
@@ -296,7 +296,7 @@ test.describe('Milan Criteria Calculator', () => {
     test('BEYOND both criteria: Macrovascular invasion present', async ({ page }) => {
       // Even with ideal tumor characteristics, invasion is absolute contraindication
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '3.0');
+      await page.fill('input[role="spinbutton"]', '3.0');
 
       await page.locator('#macrovascularInvasion-yes').check();
       await page.locator('#extrahepaticDisease-no').check();
@@ -313,7 +313,7 @@ test.describe('Milan Criteria Calculator', () => {
     test('BEYOND both criteria: Extrahepatic disease present', async ({ page }) => {
       // Even with ideal tumor characteristics, extrahepatic disease is absolute contraindication
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '3.0');
+      await page.fill('input[role="spinbutton"]', '3.0');
 
       await page.locator('#macrovascularInvasion-no').check();
       await page.locator('#extrahepaticDisease-yes').check();
@@ -329,7 +329,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('INDETERMINATE: Unknown macrovascular invasion status', async ({ page }) => {
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '4.0');
+      await page.fill('input[role="spinbutton"]', '4.0');
 
       await page.locator('#macrovascularInvasion-unknown').check();
       await page.locator('#extrahepaticDisease-no').check();
@@ -344,7 +344,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('INDETERMINATE: Unknown extrahepatic disease status', async ({ page }) => {
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '4.0');
+      await page.fill('input[role="spinbutton"]', '4.0');
 
       await page.locator('#macrovascularInvasion-no').check();
       await page.locator('#extrahepaticDisease-unknown').check();
@@ -359,7 +359,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('BEYOND Milan, edge of UCSF: Single tumor exactly 6.5 cm', async ({ page }) => {
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '6.5');
+      await page.fill('input[role="spinbutton"]', '6.5');
 
       await page.check('input[type="radio"][value="no"]');
       const radioButtons = page.locator('input[type="radio"][value="no"]');
@@ -380,7 +380,7 @@ test.describe('Milan Criteria Calculator', () => {
       // 3 tumors: 4.0 + 3.0 + 1.5 = 8.5 cm (exceeds UCSF 8 cm total limit)
       await page.locator('select').first().selectOption('3');
 
-      const numberInputs = page.locator('input[type="number"]');
+      const numberInputs = page.locator('input[role="spinbutton"]');
       await numberInputs.nth(0).fill('4.0');
       await numberInputs.nth(1).fill('3.0');
       await numberInputs.nth(2).fill('1.5');
@@ -425,7 +425,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('should require second tumor size when count is 2', async ({ page }) => {
       await page.locator('select').first().selectOption('2');
-      await page.fill('input[type="number"]', '3.5');
+      await page.fill('input[role="spinbutton"]', '3.5');
 
       await page.check('input[type="radio"][value="no"]');
       const radioButtons = page.locator('input[type="radio"][value="no"]');
@@ -441,7 +441,7 @@ test.describe('Milan Criteria Calculator', () => {
     test('should require third tumor size when count is 3', async ({ page }) => {
       await page.locator('select').first().selectOption('3');
 
-      const numberInputs = page.locator('input[type="number"]');
+      const numberInputs = page.locator('input[role="spinbutton"]');
       await numberInputs.nth(0).fill('3.0');
       await numberInputs.nth(1).fill('2.5');
       // Don't fill third tumor
@@ -459,7 +459,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('should require macrovascular invasion status', async ({ page }) => {
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '4.0');
+      await page.fill('input[role="spinbutton"]', '4.0');
 
       const radioButtons = page.locator('input[type="radio"][value="no"]');
       await radioButtons.nth(1).check(); // Only check extrahepatic, not vascular
@@ -473,7 +473,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('should require extrahepatic disease status', async ({ page }) => {
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '4.0');
+      await page.fill('input[role="spinbutton"]', '4.0');
 
       await page.check('input[type="radio"][value="no"]');
       // Don't check extrahepatic disease
@@ -490,7 +490,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('should show excellent prognosis for Milan-eligible patients', async ({ page }) => {
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '4.0');
+      await page.fill('input[role="spinbutton"]', '4.0');
 
       await page.check('input[type="radio"][value="no"]');
       const radioButtons = page.locator('input[type="radio"][value="no"]');
@@ -505,7 +505,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('should show good prognosis for UCSF-eligible patients', async ({ page }) => {
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '6.0');
+      await page.fill('input[role="spinbutton"]', '6.0');
 
       await page.check('input[type="radio"][value="no"]');
       const radioButtons = page.locator('input[type="radio"][value="no"]');
@@ -519,7 +519,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('should suggest alternatives for ineligible patients', async ({ page }) => {
       await page.locator('select').first().selectOption('4 or more');
-      await page.fill('input[type="number"]', '5.0');
+      await page.fill('input[role="spinbutton"]', '5.0');
 
       await page.check('input[type="radio"][value="no"]');
       const radioButtons = page.locator('input[type="radio"][value="no"]');
@@ -535,7 +535,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('should recommend workup for unknown status', async ({ page }) => {
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '4.0');
+      await page.fill('input[role="spinbutton"]', '4.0');
 
       await page.check('input[type="radio"][value="unknown"]');
       const radioButtons = page.locator('input[type="radio"][value="unknown"]');
@@ -554,7 +554,7 @@ test.describe('Milan Criteria Calculator', () => {
     test('should display comprehensive results with proper sections', async ({ page }) => {
       await page.locator('select').first().selectOption('2');
 
-      const numberInputs = page.locator('input[type="number"]');
+      const numberInputs = page.locator('input[role="spinbutton"]');
       await numberInputs.nth(0).fill('2.8');
       await numberInputs.nth(1).fill('2.2');
 
@@ -586,7 +586,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('should format tumor sizes with one decimal place', async ({ page }) => {
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '4.567');
+      await page.fill('input[role="spinbutton"]', '4.567');
 
       await page.check('input[type="radio"][value="no"]');
       const radioButtons = page.locator('input[type="radio"][value="no"]');
@@ -600,7 +600,7 @@ test.describe('Milan Criteria Calculator', () => {
 
     test('should capitalize status values properly', async ({ page }) => {
       await page.locator('select').first().selectOption('1');
-      await page.fill('input[type="number"]', '4.0');
+      await page.fill('input[role="spinbutton"]', '4.0');
 
       await page.check('input[type="radio"][value="no"]');
       const radioButtons = page.locator('input[type="radio"][value="no"]');

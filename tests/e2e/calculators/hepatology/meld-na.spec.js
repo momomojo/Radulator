@@ -1116,7 +1116,11 @@ test.describe("MELD-Na Calculator", () => {
   test.describe("Accessibility", () => {
     test("should have proper ARIA labels", async ({ page }) => {
       const creatinineInput = page.locator('input[id="creatinine"]');
-      await expect(creatinineInput).toHaveAttribute("type", "number");
+      await expect(creatinineInput).toHaveRole("spinbutton");
+      await expect(creatinineInput).toHaveAccessibleName(/creatinine/i);
+      await expect(creatinineInput).toHaveAttribute("inputmode", "decimal");
+      await creatinineInput.fill("1.5");
+      await expect(creatinineInput).toHaveAttribute("aria-valuenow", "1.5");
 
       const dialysisSwitch = page.locator('button[role="switch"]');
       await expect(dialysisSwitch).toHaveAttribute("aria-checked");
