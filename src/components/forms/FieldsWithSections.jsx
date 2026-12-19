@@ -5,7 +5,13 @@ import Field from "./Field";
  * Fields With Sections (Progressive Disclosure)
  * Groups form fields into collapsible sections for better organization
  */
-function FieldsWithSections({ fields, vals, onFieldChange, onBatchUpdate }) {
+function FieldsWithSections({
+  fields,
+  vals,
+  onFieldChange,
+  onBatchUpdate,
+  findIncompleteNumber,
+}) {
   const [expandedSections, setExpandedSections] = useState({});
 
   const handleFieldChange = (field, value) => {
@@ -25,7 +31,7 @@ function FieldsWithSections({ fields, vals, onFieldChange, onBatchUpdate }) {
         .map((fieldId) => [fieldId, ""]),
     );
     updates[field.id] = value;
-    onBatchUpdate(updates);
+    onBatchUpdate(updates, field.id);
   };
 
   // Filter visible fields
@@ -68,7 +74,15 @@ function FieldsWithSections({ fields, vals, onFieldChange, onBatchUpdate }) {
     return expandedSections[section] !== false; // Default to expanded
   };
 
-  const toggleSection = (section) => {
+  const toggleSection = (section, sectionId) => {
+    // Keep the field that blocks calculation visible and reachable.
+    if (isSectionExpanded(section)) {
+      const invalid = findIncompleteNumber?.(document.getElementById(sectionId));
+      if (invalid) {
+        invalid.focus();
+        return;
+      }
+    }
     setExpandedSections((prev) => ({
       ...prev,
       [section]: !isSectionExpanded(section),
@@ -113,7 +127,7 @@ function FieldsWithSections({ fields, vals, onFieldChange, onBatchUpdate }) {
           >
             <button
               type="button"
-              onClick={() => toggleSection(section)}
+              onClick={() => toggleSection(section, sectionId)}
               className="w-full flex items-center justify-between px-4 py-3 bg-muted/50 hover:bg-muted transition-colors text-left"
               aria-expanded={isExpanded}
               aria-controls={sectionId}

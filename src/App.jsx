@@ -174,6 +174,17 @@ function InteractiveApp() {
   );
 }
 
+// Incomplete native input such as "-" can expose the same value as an empty
+// optional field. The browser distinguishes them even when onChange does not fire.
+function incompleteNumber(root) {
+  return Array.from(root?.querySelectorAll('input[type="number"]:enabled') ?? [])
+    .find((input) => input.validity.badInput);
+}
+
+function numberLabel(input) {
+  return input?.getAttribute("aria-label") || input?.labels?.[0]?.textContent?.trim() || "this field";
+}
+
 /*******************************************************************
   Main App Content - Uses Context
 *******************************************************************/
@@ -221,13 +232,16 @@ function AppContent() {
   const [snippetCopied, setSnippetCopied] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [computeError, setComputeError] = useState(null);
+  const [numericInputError, setNumericInputError] = useState(null);
   const computeErrorRef = useRef(null);
+  const calculatorContentRef = useRef(null);
 
   // Reset local calculator feedback when switching calculators
   useEffect(() => {
     setCopied(false);
     setSnippetCopied(false);
     setComputeError(null);
+    setNumericInputError(null);
   }, [active]);
 
   useEffect(() => {
@@ -270,6 +284,25 @@ function AppContent() {
   // Do not show a previously loaded calculator while a new route resolves.
   const def = loadedDef?.id === selectedDef.id ? loadedDef : null;
 
+  // A mode or row change may have removed the field with the incomplete edit.
+  useEffect(() => {
+    if (!numericInputError) return;
+    const invalid = incompleteNumber(calculatorContentRef.current);
+    setNumericInputError(invalid ? numberLabel(invalid) : null);
+  }, [vals, ipssRows, mreRows, numericInputError]);
+
+  const checkNumberEntry = () => {
+    const invalid = incompleteNumber(calculatorContentRef.current);
+    setNumericInputError(invalid ? numberLabel(invalid) : null);
+    if (invalid) {
+      setResults(null);
+      setCopied(false);
+      setSnippetCopied(false);
+      setComputeError(null);
+    }
+    return invalid;
+  };
+
   // URL sync
   const { syncUrlToCalculator } = useUrlSync(calcDefs, (id) => {
     if (id !== active) {
@@ -302,6 +335,7 @@ function AppContent() {
   // Handle calculator selection
   const handleSelectCalculator = (calc, categoryName) => {
     setComputeError(null);
+    setNumericInputError(null);
     selectCalculator(calc.id);
     setSidebarOpen(false);
     addToRecent(calc.id);
@@ -311,6 +345,13 @@ function AppContent() {
   // Run calculation
   const run = () => {
     if (!def?.compute) return;
+
+    const invalid = checkNumberEntry();
+    if (invalid) {
+      invalid.focus();
+      return;
+    }
+
     setComputeError(null);
 
     let result;
@@ -344,8 +385,19 @@ function AppContent() {
     }
   };
 
+  // React may skip a reset when the DOM value is already "". Clear only
+  // incomplete edits explicitly targeted by Reset or a dependent-field reset.
+  const clearIncompleteNumbers = (updates, editedId) => {
+    for (const input of calculatorContentRef.current.querySelectorAll('input[type="number"]')) {
+      if (!input.validity.badInput) continue;
+      if (!updates || (input.id !== editedId && updates[input.id] === "")) input.value = "";
+    }
+  };
+
   const reset = () => {
+    clearIncompleteNumbers();
     resetCalculator();
+    setNumericInputError(null);
     setCopied(false);
     setSnippetCopied(false);
     setComputeError(null);
@@ -1044,7 +1096,13 @@ function AppContent() {
           className="flex-1 p-4 pt-16 md:pt-4 md:p-8 flex justify-center overflow-y-auto"
         >
           <Card className="w-full max-w-4xl">
-            <CardContent className="space-y-6 p-8">
+            <CardContent
+              ref={calculatorContentRef}
+              onInput={(event) => {
+                if (!def?.isCustomComponent && event.target.type === "number") checkNumberEntry();
+              }}
+              className="space-y-6 p-8"
+            >
               {!def ? (
                 <CalculatorLoadState calculator={selectedDef} error={loadErrorId === selectedDef?.id} />
               ) : (
@@ -1128,10 +1186,14 @@ function AppContent() {
                 <def.Component />
               ) : (
                 <FieldsWithSections
+                  findIncompleteNumber={incompleteNumber}
                   fields={def.fields}
                   vals={vals}
                   onFieldChange={updateField}
-                  onBatchUpdate={batchUpdateFields}
+                  onBatchUpdate={(updates, editedId) => {
+                    clearIncompleteNumbers(updates, editedId);
+                    batchUpdateFields(updates);
+                  }}
                 />
               )}
 
@@ -1341,6 +1403,19 @@ function AppContent() {
                   {def.canRunMessage}
                 </p>
               )}
+              {numericInputError && !def.isCustomComponent && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-900 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-100"
+                >
+                  <h3 className="text-sm font-semibold">
+                    Enter a valid number before calculating
+                  </h3>
+                  <p className="mt-1 text-sm text-red-800 dark:text-red-200">
+                    Correct {numericInputError}. If the field is optional, you can clear it instead.
+                  </p>
+                </div>
+              )}
               {computeError && !def.isCustomComponent && (
                 <div
                   ref={computeErrorRef}
@@ -1390,7 +1465,7 @@ function AppContent() {
                       type="button"
                       variant="secondary"
                       onClick={reset}
-                      disabled={Object.keys(vals).length === 0 && !out}
+                      disabled={Object.keys(vals).length === 0 && !out && !numericInputError}
                     >
                       Reset
                     </Button>
