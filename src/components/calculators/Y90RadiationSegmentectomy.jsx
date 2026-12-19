@@ -22,16 +22,101 @@ const isNumericInput = (value) => {
   if (typeof value === "number") return Number.isFinite(value);
   if (typeof value !== "string" || value.trim() === "") return false;
   const normalized = value.trim();
-  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(normalized)) {
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(normalized)) {
     return false;
   }
-  return Number.isFinite(Number(normalized));
+  const n = Number(normalized);
+  return Number.isFinite(n) && (n !== 0 || !/[1-9]/.test(normalized.split(/e/i)[0]));
 };
 
 const numericValue = (value) => Number(value);
 
-const formatActivity = (activityGBq) =>
-  `${activityGBq.toFixed(2)} GBq (${(activityGBq / GBQ_PER_MCI).toFixed(1)} mCi)`;
+function formatPositive(value, places) {
+  return value > 0 && value < 1 ? value.toPrecision(3) : value.toFixed(places);
+}
+
+function formatActivity(activityGBq) {
+  const mCi = activityGBq / GBQ_PER_MCI;
+  if (activityGBq < 1) {
+    return `${activityGBq.toPrecision(3)} GBq (${mCi.toPrecision(3)} mCi)`;
+  }
+  return `${activityGBq.toFixed(2)} GBq (${mCi.toFixed(1)} mCi)`;
+}
+
+// For validated decimal inputs only. Binary arithmetic can put an exact
+// 30 Gy result just above the single-treatment reference.
+function decimalFraction(value) {
+  const [mantissa, exponent = "0"] = String(value).trim().toLowerCase().split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  const n = BigInt(whole + fraction);
+  if (n === 0n) return [0n, 1n];
+  const scale = fraction.length - Number(exponent);
+  return scale >= 0 ? [n, 10n ** BigInt(scale)] : [n * 10n ** BigInt(-scale), 1n];
+}
+
+// Subtract in the entered decimal units so a small compartment is not
+// rounded to a whole mL or lost when two nearly equal masses are subtracted.
+function normalVolumeMl(volume, tumor) {
+  const [v, vd] = decimalFraction(volume);
+  const [t, td] = decimalFraction(tumor);
+  const scale = vd > td ? vd : td;
+  const units = v * (scale / vd) - t * (scale / td);
+  if (units <= 0n) return "0";
+  const fraction = String(units % scale)
+    .padStart(String(scale).length - 1, "0")
+    .replace(/0+$/, "");
+  return String(units / scale) + (fraction ? "." + fraction : "");
+}
+
+function validPercent(input, max) {
+  const n = Number(input);
+  if (n === max) {
+    // A value just outside the entry range can round to its endpoint.
+    const [value, scale] = decimalFraction(input);
+    return value <= BigInt(max) * scale;
+  }
+  return n === 0 || (n / 100 > 0 && n < max);
+}
+
+// Preserve the entered fraction. Rounding 20.04% to 20.0% hides a label boundary.
+function displayPercent(input) {
+  const text = String(input).trim();
+  return (/^[+-]?\d+$/.test(text) ? Number(text).toFixed(1) : text) + "%";
+}
+
+function lungReport(volume, tumor, ratio, target, shunt, lungDose) {
+  // E = target × density × (T + (V − T)/R). Uniform uses T = 0 and R = 1.
+  // Compare E × shunt with 30 Gy × lung mass × (100 − shunt) without division.
+  const [v, vd] = decimalFraction(volume);
+  const [t, td] = decimalFraction(tumor);
+  const [r, rd] = decimalFraction(ratio);
+  const [d, dd] = decimalFraction(target);
+  const [s, sd] = decimalFraction(shunt);
+  const [density, densityDen] = decimalFraction(LIVER_DENSITY_KG_PER_ML);
+  const [mass, massDen] = decimalFraction(LUNG_MASS_KG);
+  const weightedVolume = t * vd * r + (v * td - t * vd) * rd;
+  const energyNumerator = d * density * weightedVolume;
+  const energyDenominator = dd * densityDen * td * vd * r;
+  const numerator = energyNumerator * s * massDen;
+  const denominator = (100n * sd - s) * energyDenominator * mass;
+  const difference = numerator - 30n * denominator;
+
+  // Round positive half-unit ties up from the ratio, avoiding 25.75 → 25.7.
+  const roundTo = (places) => {
+    const scale = 10n ** BigInt(places);
+    const rounded = (2n * scale * numerator + denominator) / (2n * denominator);
+    return (Number(rounded) / Number(scale)).toFixed(places);
+  };
+  let display = lungDose < 1 ? formatPositive(lungDose, 1) : roundTo(1);
+  if (display === "30.0" && difference !== 0n) {
+    display = roundTo(3);
+    if (display === "30.000") display = difference > 0n ? ">30" : "<30";
+  }
+  return { display, aboveReference: difference > 0n };
+}
+
+// Preserve the input for validation before interpreting dose or volume.
+const decimalInput = { type: "text", inputMode: "decimal" };
 
 export const Y90RadiationSegmentectomy = {
   id: "y90-radiation-segmentectomy",
@@ -56,6 +141,8 @@ export const Y90RadiationSegmentectomy = {
 
   info: {
     text: `Y-90 Radiation Segmentectomy Dosimetry Calculator
+
+Use a period for decimals. Enter measurements without thousands separators or unit symbols.
 
 This calculator provides educational compartment dosimetry for clinician-selected targets using:
 • MIRD Model: uniform dose across the selected perfused target volume
@@ -92,33 +179,35 @@ ${GUIDANCE_SCOPE}`,
     {
       id: "segment_volume",
       label: "Target Segment Volume",
-      type: "number",
+      // Keep the user's exact string. Chromium number inputs can treat a
+      // comma as a grouping separator and silently turn 1,7 into 17.
+      ...decimalInput,
       subLabel: "mL (10-2000)",
     },
     {
       id: "tumor_volume",
       label: "Tumor Volume",
-      type: "number",
+      ...decimalInput,
       subLabel: "mL (for partition model)",
       showIf: (values) => values.dosimetry_model === "partition",
     },
     {
       id: "target_dose",
       label: "Target Dose",
-      type: "number",
+      ...decimalInput,
       subLabel:
         "Gy (80-800) - mean perfused-volume dose for uniform; tumor dose for partition",
     },
     {
       id: "lung_shunt",
       label: "Lung Shunt Fraction",
-      type: "number",
-      subLabel: "% (0-50)",
+      ...decimalInput,
+      subLabel: "% (0-50). Check product-specific shunt limits separately from lung dose.",
     },
     {
       id: "tn_ratio",
       label: "Tumor-to-Normal Ratio (T/N)",
-      type: "number",
+      ...decimalInput,
       subLabel:
         "Partition only: activity concentration per unit mass (1-50)",
       showIf: (values) => values.dosimetry_model === "partition",
@@ -126,7 +215,7 @@ ${GUIDANCE_SCOPE}`,
     {
       id: "vial_residual",
       label: "Expected Vial Residual",
-      type: "number",
+      ...decimalInput,
       subLabel: "% (default 1%)",
     },
     {
@@ -141,13 +230,13 @@ ${GUIDANCE_SCOPE}`,
     {
       id: "patient_weight",
       label: "Patient Weight (optional)",
-      type: "number",
+      ...decimalInput,
       subLabel: "kg (for BSA calculation)",
     },
     {
       id: "patient_height",
       label: "Patient Height (optional)",
-      type: "number",
+      ...decimalInput,
       subLabel: "cm (for BSA calculation)",
     },
   ],
@@ -199,10 +288,10 @@ ${GUIDANCE_SCOPE}`,
     if (dose < 80 || dose > 800) {
       return { Error: "Target dose must be between 80-800 Gy" };
     }
-    if (lungShuntPercent < 0 || lungShuntPercent > 50) {
+    if (!validPercent(lung_shunt, 50)) {
       return { Error: "Lung shunt fraction is required and must be between 0-50%" };
     }
-    if (residualPercent < 0 || residualPercent > 20) {
+    if (!validPercent(vial_residual, 20)) {
       return { Error: "Vial residual must be between 0-20%" };
     }
 
@@ -261,7 +350,12 @@ ${GUIDANCE_SCOPE}`,
 
     const segmentMass = segVol * LIVER_DENSITY_KG_PER_ML;
     const tumorMass = tumVol * LIVER_DENSITY_KG_PER_ML;
-    const normalMass = segmentMass - tumorMass;
+    const normalVolume = dosimetry_model === "partition"
+      ? normalVolumeMl(segment_volume, tumor_volume)
+      : null;
+    const normalMass = normalVolume === null
+      ? segmentMass
+      : Number(normalVolume) * LIVER_DENSITY_KG_PER_ML;
     if (dosimetry_model === "partition" && normalMass <= 0) {
       return {
         Error:
@@ -278,48 +372,71 @@ ${GUIDANCE_SCOPE}`,
       requiredEnergyJ / (ENERGY_PER_GBQ_J * (1 - lsf));
     const activityAtTreatmentGBq = injectedActivityGBq / (1 - residual);
     const lungDose = (ENERGY_PER_GBQ_J * injectedActivityGBq * lsf) / LUNG_MASS_KG;
+    if ((lsf > 0 && lungDose === 0) || (tumVol > 0 && tumorMass === 0)) {
+      return { Error: "Measurement too small for reliable calculation. Verify units and precision." };
+    }
     const meanSegmentDose = requiredEnergyJ / segmentMass;
     const treatmentIntentLabel =
       treatment_intent === "segmentectomy" ? "Segmentectomy" : "Lobectomy";
     const microsphereLabel =
       microsphere_type === "glass" ? "Glass (TheraSphere)" : "Resin (SIR-Spheres)";
 
+    // A rounded input can reverse the lung check when a report is re-entered.
+    const enteredDose = String(target_dose).trim();
+    const doseText = /^\d+$/.test(enteredDose) ? dose.toFixed(1) : enteredDose;
     const results = {
       "═══ CALCULATED ACTIVITY ═══": "",
       "Activity at Treatment Time": formatActivity(activityAtTreatmentGBq),
       "Expected Injected Activity": formatActivity(injectedActivityGBq),
       "Activity Definitions":
         "Activity at Treatment Time includes expected residual compensation; Expected Injected Activity is the activity entering the patient.",
-      "Expected Residual": `${residualPercent.toFixed(1)}%`,
+      "Expected Residual": displayPercent(vial_residual),
       "═══ DOSIMETRY RESULTS ═══": "",
-      "Required Energy": `${requiredEnergyJ.toFixed(1)} J`,
+      "Entered Target Dose": `${enteredDose} Gy`,
+      "Required Energy": `${formatPositive(requiredEnergyJ, 1)} J`,
     };
 
     if (dosimetry_model === "mird") {
-      results["Mean Segment Dose"] = `${meanSegmentDose.toFixed(1)} Gy`;
+      results["Mean Segment Dose"] = `${doseText} Gy`;
       results["Model Used"] = "MIRD (uniform distribution)";
     } else {
-      results["Tumor Dose"] = `${dose.toFixed(1)} Gy`;
+      results["Tumor Dose"] = `${enteredDose} Gy`;
       results["Normal Tissue Dose"] = `${normalDose.toFixed(1)} Gy`;
       results["Mean Segment Dose"] = `${meanSegmentDose.toFixed(1)} Gy`;
-      results["Tumor-to-Normal Ratio"] = `${tnRatio.toFixed(1)}`;
-      results["Model Used"] = "Partition (tumor/normal)";
+      results["Tumor-to-Normal Ratio"] = String(tn_ratio).trim();
+      results["Model Used"] = "Partition (T/N activity concentration)";
     }
 
     results["Target Volume"] =
-      `${segVol.toFixed(0)} mL (${(segmentMass * 1000).toFixed(1)} g)`;
+      `${String(segment_volume).trim()} mL (${(segmentMass * 1000).toFixed(1)} g)`;
     if (dosimetry_model === "partition") {
       results["Tumor Volume"] =
-        `${tumVol.toFixed(0)} mL (${(tumorMass * 1000).toFixed(1)} g)`;
+        `${String(tumor_volume).trim()} mL (${formatPositive(tumorMass * 1000, 1)} g)`;
       results["Normal Volume"] =
-        `${(normalMass / LIVER_DENSITY_KG_PER_ML).toFixed(0)} mL (${(normalMass * 1000).toFixed(1)} g)`;
+        `${normalVolume} mL (${formatPositive(normalMass * 1000, 1)} g)`;
     }
 
     results["═══ LUNG DOSE CHECK ═══"] = "";
-    results["Lung Shunt Fraction"] = `${(lsf * 100).toFixed(1)}%`;
-    results["Estimated Lung Dose"] = `${lungDose.toFixed(1)} Gy`;
+    results["Lung Shunt Fraction"] = displayPercent(lung_shunt);
+    const resin = microsphere_type === "resin";
+    const highShunt = resin && !validPercent(lung_shunt, 20);
+    if (resin) {
+      results["Resin Shunt Reference"] =
+        (highShunt ? "Entered shunt exceeds 20%. " : "") +
+        "US SIR-Spheres labeling (SSL-US-18 §3.1) lists lung shunting >20% as a contraindication independent of lung dose. Verify the current local instructions.";
+      results["Resin Model Limitation"] =
+        "US SIR-Spheres HCC planning uses 1.06 g/mL and a T/N ratio of 1 for segmentectomy (Appendix III.2). This educational model uses 1.03 g/mL. Use the product instructions for treatment planning.";
+    }
+    const partition = dosimetry_model === "partition";
+    const { display, aboveReference } = lungReport(
+      segment_volume, partition ? tumor_volume : 0, partition ? tn_ratio : 1,
+      target_dose, lung_shunt, lungDose,
+    );
+    // The word “normal” in partition terminology does not signify clearance.
+    results._severity = aboveReference || highShunt ? "warning" : "neutral";
+    results["Estimated Lung Dose"] = `${display} Gy`;
     results["Single-Treatment Lung Dose Check"] =
-      lungDose > 30
+      aboveReference
         ? "Above 30 Gy reference — specialist review required"
         : "At or below 30 Gy reference — not treatment clearance";
     results["Microsphere Type"] = microsphereLabel;
@@ -330,8 +447,8 @@ ${GUIDANCE_SCOPE}`,
     results["═══ INTERPRETATION ═══"] = "";
     results["Clinical Interpretation"] =
       dosimetry_model === "mird"
-        ? `Uniform model reports ${dose.toFixed(1)} Gy mean dose across the selected perfused target volume.`
-        : `Partition model reports ${dose.toFixed(1)} Gy tumor dose and ${normalDose.toFixed(1)} Gy normal-tissue dose from the selected T/N ratio.`;
+        ? `Uniform model reports ${enteredDose} Gy mean dose across the selected perfused target volume.`
+        : `Partition model reports ${enteredDose} Gy tumor dose and ${normalDose.toFixed(1)} Gy non-tumor tissue dose from the selected T/N ratio.`;
     results.Formula =
       dosimetry_model === "mird"
         ? "A_inj [GBq] = D_mean [Gy] × M [kg] / (49.67 [J/GBq] × (1 − LSF))"
@@ -343,6 +460,10 @@ ${GUIDANCE_SCOPE}`,
   },
 
   refs: [
+    {
+      t: "SIR-Spheres Y-90 resin microspheres. US instructions for use, SSL-US-18, section 3.1, page 1",
+      u: "https://sirtex.com/Media/fa3fdizi/SSL-US-18%20-%20SIR-Spheres%20US%20IFU.pdf#page=1",
+    },
     {
       t: "Weber M et al. EANM procedure guideline for the treatment of liver cancer and liver metastases with intra-arterial radioactive compounds. Eur J Nucl Med Mol Imaging. 2022",
       u: "https://doi.org/10.1007/s00259-021-05600-z",

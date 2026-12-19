@@ -76,6 +76,34 @@ test.describe("Y-90 Radioembolization Dosimetry Calculator", () => {
     await expect(page.getByText("cm (for BSA calculation)")).toBeVisible();
   });
 
+  test("preserves comma input for validation and recovers with scientific notation", async ({ page }) => {
+    await openCalculator(page);
+    const visibleNumericIds = [
+      "segment_volume", "target_dose", "lung_shunt", "vial_residual",
+      "patient_weight", "patient_height",
+    ];
+    for (const id of visibleNumericIds) {
+      const input = page.locator(`input[id="${id}"]`);
+      await expect(input).toHaveAttribute("type", "text");
+      await expect(input).toHaveAttribute("inputmode", "decimal");
+      await expect(input).not.toHaveAttribute("step");
+      await input.fill("1,7");
+      await expect(input).toHaveValue("1,7");
+    }
+
+    await fillUniform(page, { segment_volume: "1,7" });
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(page.locator('input[id="segment_volume"]')).toHaveValue("1,7");
+    await expect(page.getByText("Target segment volume must be a finite number between 10-2000 mL")).toBeVisible();
+
+    await page.fill('input[id="patient_weight"]', "");
+    await page.fill('input[id="patient_height"]', "");
+    await page.fill('input[id="segment_volume"]', "1e3");
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(page.locator('input[id="segment_volume"]')).toHaveValue("1e3");
+    await expect(page.getByText("Target Volume: 1e3 mL (1030.0 g)")).toBeVisible();
+  });
+
   test("retains required radio and blank lung-shunt validation", async ({ page }) => {
     await openCalculator(page);
     await page.getByRole("button", { name: "Calculate" }).click();
@@ -143,14 +171,64 @@ test.describe("Y-90 Radioembolization Dosimetry Calculator", () => {
     await expect(page.getByText("Above 30 Gy reference — specialist review required")).toBeVisible();
   });
 
+  test("preserves small positive activity in results, copy and print", async ({ page, context, browserName }) => {
+    await openCalculator(page);
+    await fillPartition(page, {
+      segment_volume: "20", tumor_volume: "1", tn_ratio: "20",
+      target_dose: "100", lung_shunt: "0",
+    });
+    await page.getByRole("button", { name: "Calculate" }).click();
+    const results = page.getByRole("status", { name: "Calculator results" });
+    const activity = "0.00404 GBq (0.109 mCi)";
+    await expect(results).toContainText(activity);
+    if (browserName === "chromium") {
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    } else {
+      // Other engines cannot grant clipboard permissions through Playwright.
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: async (text) => { window.copiedActivity = text; },
+            readText: async () => window.copiedActivity,
+          },
+        });
+      });
+    }
+    await page.getByRole("button", { name: "Copy results", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(activity);
+    await page.emulateMedia({ media: "print" });
+    await expect(results).toContainText(activity);
+  });
+
+  test("preserves sub-GBq precision around activity display boundaries", async ({ page }) => {
+    await openCalculator(page);
+    await fillPartition(page, {
+      segment_volume: "20", tumor_volume: "1", tn_ratio: "20",
+      lung_shunt: "0", vial_residual: "0",
+    });
+    for (const [targetDose, activity] of [
+      ["247", "0.00999 GBq (0.270 mCi)"],
+      ["248", "0.0100 GBq (0.271 mCi)"],
+      ["370", "0.0150 GBq (0.404 mCi)"],
+      ["371", "0.0150 GBq (0.405 mCi)"],
+    ]) {
+      await page.fill('input[id="target_dose"]', targetDose);
+      await page.getByRole("button", { name: "Calculate" }).click();
+      await expect(page.getByText(`Activity at Treatment Time: ${activity}`)).toBeVisible();
+      await expect(page.getByText(`Expected Injected Activity: ${activity}`)).toBeVisible();
+    }
+  });
+
   test("uses the unrounded lung-dose boundary and never presents clearance", async ({ page }) => {
     await openCalculator(page);
     await fillUniform(page, { segment_volume: "1000", target_dose: "116.5", lung_shunt: "20" });
     await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(page.getByText("Estimated Lung Dose: 29.999 Gy")).toBeVisible();
     await expect(page.getByText("At or below 30 Gy reference — not treatment clearance")).toBeVisible();
 
     await page.fill('input[id="target_dose"]', "116.51");
     await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(page.getByText("Estimated Lung Dose: 30.001 Gy")).toBeVisible();
     await expect(page.getByText("Above 30 Gy reference — specialist review required")).toBeVisible();
     await expect(page.getByText("Treatment Suitability: Not assessed")).toBeVisible();
   });
@@ -327,4 +405,73 @@ test.describe("Y-90 Radioembolization Dosimetry Calculator", () => {
     await page.getByRole("button", { name: "Print Results" }).click();
     await expect.poll(() => page.evaluate(() => window.__radulatorPrintCalls)).toBe(1);
   });
+});
+
+test("shunt report retains decimal precision and distinguishes the resin label from lung dose", async ({ page }) => {
+  await openCalculator(page);
+  await fillUniform(page, { lung_shunt: "20.04", vial_residual: "0.05" });
+  await page.locator('input[value="resin"]').click();
+  const calculate = page.getByRole("button", { name: "Calculate" });
+  await calculate.click();
+  const result = page.getByRole("status", { name: "Calculator results" });
+  await expect(result).toContainText("Lung Shunt Fraction: 20.04%");
+  await expect(result).toContainText("Expected Residual: 0.05%");
+  await expect(result).toContainText("Estimated Lung Dose: 25.8 Gy");
+  await expect(result).toContainText("shunting >20%");
+  await expect(result).toContainText("Treatment Suitability: Not assessed");
+  await page.locator('input[value="glass"]').click();
+  await calculate.click();
+  await expect(result).toContainText("Lung Shunt Fraction: 20.04%");
+  await expect(result).not.toContainText("Resin Shunt Reference");
+});
+
+test("partition reports preserve entered measurements and never mark a high lung dose as success", async ({ page }) => {
+  await openCalculator(page);
+  const report = page.getByRole("status", { name: "Calculator results" });
+  const calculate = page.getByRole("button", { name: "Calculate" });
+  await fillPartition(page, {
+    segment_volume: "1000.25", tumor_volume: "200.14", tn_ratio: "1.04",
+    target_dose: "120.01", lung_shunt: "20",
+  });
+  await calculate.click();
+  for (const text of [
+    "Tumor-to-Normal Ratio: 1.04", "Target Volume: 1000.25 mL",
+    "Tumor Volume: 200.14 mL", "Entered Target Dose: 120.01 Gy", "At or below 30 Gy",
+  ]) {
+    await expect(report).toContainText(text);
+  }
+  await page.fill("#target_dose", "300");
+  await page.fill("#lung_shunt", "20.04");
+  await page.locator('input[value="resin"]').click();
+  await calculate.click();
+  await expect(report).toContainText("Above 30 Gy");
+  await expect(report).toContainText("Entered shunt exceeds 20%");
+  await expect(report).toContainText("1.06 g/mL");
+  await expect(report.locator('[class*="result-success-bg"]')).toHaveCount(0);
+  await expect(report.locator('[class*="result-warning-bg"]').first()).toBeVisible();
+});
+
+test("a long shunt value wraps without clipping its final digit or unit", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 840 });
+  await openCalculator(page);
+  const shunt = "20." + "0".repeat(86) + "1";
+  await fillUniform(page, { lung_shunt: shunt });
+  await page.getByRole("button", { name: "Calculate" }).click();
+  const report = page.getByRole("status", { name: "Calculator results" });
+  await expect(report).toContainText(shunt + "%");
+  await expect(report).toContainText("25.8 Gy");
+  expect(await report.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
+test("residual volume follows fractional tumor edits without whole-mL rounding", async ({ page }) => {
+  await openCalculator(page);
+  await fillPartition(page, { segment_volume: "100", tumor_volume: "98.51", tn_ratio: "2" });
+  const report = page.getByRole("status", { name: "Calculator results" });
+  const calculate = page.getByRole("button", { name: "Calculate" });
+  await calculate.click();
+  await expect(report).toContainText("Normal Volume: 1.49 mL (1.5 g)");
+  await page.fill("#tumor_volume", "98.50");
+  await expect(report).toBeHidden();
+  await calculate.click();
+  await expect(report).toContainText("Normal Volume: 1.5 mL (1.5 g)");
 });

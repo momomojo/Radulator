@@ -382,7 +382,7 @@ function ResultDisplay({ results, calculatorId, onDownload }) {
           <div key={key} className="flex items-start justify-between py-1">
             <span className="text-sm text-muted-foreground">{key}:&nbsp;</span>
             <span
-              className={`text-sm font-medium text-right ${showBadge ? `px-2 py-0.5 rounded ${severityStyles[severity]}` : "text-foreground"}`}
+              className={`text-sm font-medium text-right [overflow-wrap:anywhere] ${showBadge ? `px-2 py-0.5 rounded ${severityStyles[severity]}` : "text-foreground"}`}
             >
               {value}
             </span>
