@@ -1,29 +1,54 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useLayoutEffect } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select } from "@/components/ui/select";
 import FieldLabel from "./FieldLabel";
 
-function FileImportField({ f, onBatch }) {
+function FileImportField({ f, onBatch, vals }) {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(false);
   const fileRef = useRef(null);
   const statusId = `${f.id}-import-status`;
 
+  // An import may clear a prior confirmation before awaiting file.text().
+  // Any intervening edit outside that import invalidates its remaining writes.
+  const pending = useRef(null);
+  useLayoutEffect(() => {
+    const job = pending.current;
+    if (job && Object.keys(vals).some((key) => vals[key] !== job.expected[key])) {
+      job.canceled = true;
+    }
+  }, [vals]);
+
   const handleFile = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const input = e.currentTarget;
+    const job = { expected: vals, canceled: false };
+    pending.current = job;
+    const active = () => pending.current === job && fileRef.current === input;
+    const update = (patch) => {
+      if (!active() || job.canceled) return;
+      job.expected = { ...job.expected, ...patch };
+      onBatch(patch);
+    };
+
     setLoading(true);
     setStatus(null);
+    let result;
     try {
-      const result = await f.onImport(file, onBatch);
-      setStatus(result);
+      result = await f.onImport(file, update);
     } catch {
-      setStatus({ success: false, error: "Unexpected error reading file." });
+      result = { success: false, error: "Unexpected error reading file." };
     }
+    if (!active()) return;
+    pending.current = null;
+    setStatus(job.canceled
+      ? { success: false, error: "Import canceled. Your newer entries were kept." }
+      : result);
     setLoading(false);
-    if (fileRef.current) fileRef.current.value = "";
+    input.value = "";
   };
 
   return (
@@ -90,7 +115,7 @@ function Field({ f, val, vals, on, onBatch }) {
   );
 
   if (f.type === "file-import") {
-    return <FileImportField f={f} onBatch={onBatch} />;
+    return <FileImportField f={f} onBatch={onBatch} vals={vals} />;
   }
   if (f.type === "derived") {
     const derivedValue = f.derive(vals || {});

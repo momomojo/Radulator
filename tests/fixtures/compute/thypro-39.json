@@ -4,76 +4,49 @@
   "version": "compute-spotcheck-v1",
   "cases": [
     {
-      "id": "single-all-some",
-      "description": "All 39 items at value 2 should score 50.0 across scales and composite.",
-      "inputPreset": {
-        "mode": "single",
-        "singleValue": "2"
-      },
+      "id": "single-reported-scales",
+      "description": "Preserve the externally transformed raw-sum-six examples from NCT04124705 Table 21-1.",
+      "inputs": { "assessment_mode": "scores", "goiter": "37", "tiredness": "50" },
       "expect": {
         "noError": true,
         "fields": [
-          { "key": "Goiter Symptoms", "equals": "50.0 / 100" },
-          { "key": "Hyperthyroid Symptoms", "equals": "50.0 / 100" },
-          { "key": "Composite Score", "includes": "50.0 / 100 (Moderate (26–50))" }
+          { "key": "Goiter Symptoms", "equals": "37 / 100" },
+          { "key": "Tiredness", "equals": "50 / 100" }
         ]
       }
     },
     {
-      "id": "single-goiter-max-rest-zero",
-      "description": "Goiter symptoms maxed while all other answers are zero.",
-      "inputPreset": {
-        "mode": "single",
-        "singleValue": "0",
-        "overrides": {
-          "gs1": "4",
-          "gs2": "4",
-          "gs3": "4"
-        }
-      },
+      "id": "single-goiter-max-composite-zero",
+      "description": "Preserve independently reported symptoms and composite at opposite endpoints.",
+      "inputs": { "assessment_mode": "scores", "goiter": "100", "composite": "0" },
       "expect": {
         "noError": true,
         "fields": [
-          { "key": "Goiter Symptoms", "equals": "100.0 / 100" },
-          { "key": "Composite Score", "includes": "0.0 / 100 (Low (0–25))" }
+          { "key": "Goiter Symptoms", "equals": "100 / 100" },
+          { "key": "Composite Score", "equals": "0 / 100" }
         ]
       }
     },
     {
-      "id": "delta-global-improvement",
-      "description": "Baseline high burden and follow-up lower burden should show negative deltas.",
-      "inputPreset": {
-        "mode": "delta",
-        "baselineValue": "3",
-        "followupValue": "1"
-      },
+      "id": "delta-global-decrease",
+      "description": "Report the exact signed change without severity or significance labels.",
+      "inputs": { "assessment_mode": "compare", "source_checked": "yes", "b_composite": "75", "f_composite": "25" },
       "expect": {
         "noError": true,
         "fields": [
-          { "key": "Composite Score (Baseline)", "includes": "75.0 / 100" },
-          { "key": "Composite Score (Follow-up)", "includes": "25.0 / 100" },
-          { "key": "Composite Score Δ", "includes": "-50.0 points (Improved)" }
+          { "key": "Composite Score", "equals": "75 → 25 (-50 points)" }
         ]
       }
     },
     {
-      "id": "delta-goiter-improves-composite-flat",
-      "description": "Goiter improves while composite domains stay unchanged.",
-      "inputPreset": {
-        "mode": "delta",
-        "baselineValue": "2",
-        "followupValue": "2",
-        "followupOverrides": {
-          "gs1": "0",
-          "gs2": "0",
-          "gs3": "0"
-        }
-      },
+      "id": "delta-goiter-decreases-composite-flat",
+      "description": "Compare separately reported goiter symptoms and composite.",
+      "inputs": { "assessment_mode": "compare", "source_checked": "yes", "b_goiter": "50", "f_goiter": "0", "b_composite": "50", "f_composite": "50" },
       "expect": {
         "noError": true,
         "fields": [
-          { "key": "Goiter Symptoms Δ", "includes": "-50.0 points (Improved)" },
-          { "key": "Composite Score Δ", "includes": "0.0 points (No meaningful change)" }
+          { "key": "Goiter Symptoms", "equals": "50 → 0 (-50 points)" },
+          { "key": "Composite Score", "equals": "50 → 50 (0 points)" }
         ]
       }
     }
