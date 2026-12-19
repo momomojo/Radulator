@@ -90,7 +90,7 @@ test.describe("Lung-RADS v2026 screening CT", () => {
     ).toContainText("without serial slow growth");
     await expect(
       page.locator('label[for="solid_change-stable"]'),
-    ).toContainText("outside stepped follow-up");
+    ).toContainText("Stable");
     await select(page, "solid_change", "slow");
     await select(page, "suspicious_features", "none");
     await assess(page, "4B", "multidisciplinary");
@@ -114,7 +114,9 @@ test.describe("Lung-RADS v2026 screening CT", () => {
     await page.locator("#ggn_size").fill("31");
     await expect(result(page)).toHaveCount(0);
     await hold(page, "Recheck the 1–3 month comparison");
-    expect(await printedText(page)).not.toMatch(/Lung-RADSCategory:|Management:/);
+    expect(await printedText(page)).not.toMatch(
+      /Lung-RADSCategory:|Management:/,
+    );
     await select(page, "ggn_change", "growing");
     await assess(page, "4B", "multidisciplinary discussion");
   });
@@ -132,7 +134,9 @@ test.describe("Lung-RADS v2026 screening CT", () => {
     await expect(result(page)).toContainText("below 2 mm");
     await expect(result(page)).not.toContainText("Lung-RADS Category:");
     await expect(copy(page)).toHaveCount(0);
-    expect(await printedText(page)).not.toMatch(/Lung-RADSCategory:|Management:/);
+    expect(await printedText(page)).not.toMatch(
+      /Lung-RADSCategory:|Management:/,
+    );
 
     await page.locator("#solid_size").fill("2");
     await assess(page, "4A", "3 months");
@@ -149,7 +153,9 @@ test.describe("Lung-RADS v2026 screening CT", () => {
     await expect(result(page)).toContainText("below 2 mm");
     await expect(result(page)).not.toContainText("Lung-RADS Category:");
     await expect(copy(page)).toHaveCount(0);
-    expect(await printedText(page)).not.toMatch(/Lung-RADSCategory:|Management:/);
+    expect(await printedText(page)).not.toMatch(
+      /Lung-RADSCategory:|Management:/,
+    );
 
     await page.locator("#part_solid_solid").fill("2");
     await assess(page, "4A", "3 months");
@@ -308,6 +314,8 @@ test.describe("Lung-RADS v2026 screening CT", () => {
         ggn_size: mm,
       });
       if (change) await select(page, "ggn_change", change);
+      if (change === "stable")
+        await select(page, "stability_history", "routine");
       await select(page, "suspicious_features", "none");
       await assess(page, grade, grade === "4B" ? "Refer" : "months");
       await expect(result(page)).not.toContainText(/tissue sampling|PET\/CT/);
@@ -379,6 +387,83 @@ test.describe("Lung-RADS v2026 screening CT", () => {
     await select(page, "suspicious_features", "none");
     await assess(page, "2", "12 months");
   });
+  for (const [type, sizes, field, initial, prior, follow] of [
+    ["solid", { solid_size: 5 }, "solid_change", "growing", "4A", "stable"],
+    [
+      "part_solid",
+      { part_solid_total: 5, part_solid_solid: 4 },
+      "part_solid_change",
+      "new_solid",
+      "4B",
+      "stable",
+    ],
+    ["ground_glass", { ggn_size: 30 }, "ggn_change", "growing", "4B", "stable"],
+    [
+      "ground_glass",
+      { ggn_size: 30 },
+      "ggn_change",
+      "growing",
+      "4B",
+      "decreased",
+    ],
+  ]) {
+    test(
+      type + " " + follow + " requires prior management review",
+      async ({ page }) => {
+        await enter(page, {
+          prior_ct: "yes",
+          nodule_type: type,
+          ...sizes,
+          [field]: initial,
+          suspicious_features: "none",
+        });
+        await assess(page, prior, prior === "4A" ? "3 months" : "evaluation");
+        if (follow === "decreased") await page.locator("#ggn_size").fill("29");
+        await select(page, field, follow);
+        await hold(page, "prior management");
+        await select(page, "stability_history", "unresolved");
+        await hold(page, "stepped pathway");
+        await expect(result(page)).not.toContainText("12 months");
+        await select(page, "stability_history", "uncertain");
+        await hold(page, "stepped pathway");
+        await select(page, "stability_history", "routine");
+        await assess(page, "2", "12 months");
+        await expect(result(page)).toContainText(/prior category 1 or 2/i);
+        const measurement = Object.keys(sizes)[0];
+        await page.locator("#" + measurement).fill("4");
+        await expect(
+          page.locator("#stability_history-routine"),
+        ).not.toBeChecked();
+        await expect(copy(page)).toHaveCount(0);
+        await page.locator("#" + measurement).fill(String(sizes[measurement]));
+        await select(page, "stability_history", "routine");
+        await select(page, field, initial);
+        await select(page, field, follow);
+        await hold(page, "prior management");
+        if (type === "solid") {
+          const pdf = await printedText(page);
+          expect(pdf).not.toMatch(/ScreeningCTin12months|Lung-RADSCategory:2/);
+        }
+      },
+    );
+  }
+  test("a previously referred airway nodule cannot use a stepped downgrade", async ({
+    page,
+  }) => {
+    await enter(page, {
+      prior_ct: "yes",
+      nodule_type: "airway",
+      airway: "growing_sub",
+      suspicious_features: "none",
+    });
+    await assess(page, "4B", "evaluation");
+    await select(page, "airway", "stable_sub");
+    await hold(page, "prior management");
+    await select(page, "stability_history", "unresolved");
+    await hold(page, "prior airway referral");
+    await select(page, "stability_history", "routine");
+    await assess(page, "2", "12 months");
+  });
   test("stability cannot erase the previous category without a qualifying interval", async ({
     page,
   }) => {
@@ -389,6 +474,8 @@ test.describe("Lung-RADS v2026 screening CT", () => {
       solid_change: "stable",
       suspicious_features: "none",
     });
+    await hold(page, "prior management");
+    await select(page, "stability_history", "routine");
     await hold(page, "stepped pathway");
     await select(page, "nodule_type", "step");
     await hold(page, "Confirm prior");

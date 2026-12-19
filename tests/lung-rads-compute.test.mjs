@@ -77,7 +77,7 @@ test("baseline and growing solid nodules, including slow growth over multiple ex
   finding(solid(1, "slow"), "2");
   finding(solid(2, "growing"), "4A");
   finding(solid(8, "crossed"), "4A");
-  finding(solid(5, "stable"), "2");
+  finding({ ...solid(5, "stable"), stability_history: "routine" }, "2");
   hold(solid(8, "stable"));
 });
 test("infection follow-up, chronic disease and temporary zero have distinct next steps", () => {
@@ -194,7 +194,7 @@ test("pure ground-glass table splits at 6 and 30 mm", () => {
       [30, "3"],
     ])
       finding(ggn(size, change), grade);
-  for (const change of ["stable", "slow"]) finding(ggn(30, change), "2");
+  finding(ggn(30, "slow"), "2");
   finding(ggn(29, "growing"), "2");
   finding(ggn(30, "growing"), "4B");
 });
@@ -211,7 +211,12 @@ test("airway location and persistence control referral", () => {
       assert.doesNotMatch(result.Management, /PET|tissue/i);
     }
   }
-  for (const airway of ["secretions", "persistent", "growing_sub"])
+  for (const airway of [
+    "secretions",
+    "persistent",
+    "growing_sub",
+    "stable_sub",
+  ])
     hold({ ...baseline, nodule_type: "airway", airway });
 });
 test("cyst wall, cystic component and multilocular components are different findings", () => {
@@ -232,6 +237,43 @@ test("cyst wall, cystic component and multilocular components are different find
     finding({ ...current, nodule_type: "atypical_cyst", cyst_features }, code);
   for (const cyst_features of ["thin", "associated", "wall_grows"])
     hold({ ...baseline, nodule_type: "atypical_cyst", cyst_features });
+});
+// Table pp. 1–2 and notes 6, 12. Size alone cannot clear an outstanding workup.
+test("a stable or smaller finding cannot silently cancel earlier surveillance", () => {
+  finding(solid(5, "growing"), "4A");
+  finding(mixed(5, 4, "new_solid"), "4B");
+  finding(ggn(30, "growing"), "4B");
+  for (const prior of [
+    solid(5, "stable"),
+    mixed(5, 4, "stable"),
+    ggn(30, "stable"),
+    ggn(29, "decreased"),
+    ggn(6, "stable"),
+    { ...current, nodule_type: "airway", airway: "stable_sub" },
+  ]) {
+    for (const history of [
+      undefined,
+      "unresolved",
+      "uncertain",
+      "infection",
+      "invalid",
+    ])
+      hold({ ...prior, stability_history: history });
+    const routine = finding({ ...prior, stability_history: "routine" }, "2");
+    assert.match(routine.Basis, /prior category 1 or 2/i);
+    const short = { ...prior, prior_ct: "after_zero" };
+    hold(short);
+    hold({ ...short, stability_history: "routine" });
+    finding({ ...short, stability_history: "infection" }, "2");
+  }
+  for (const row of [
+    solid(6, "stable"),
+    mixed(6, 2, "stable"),
+    ggn(30, "decreased"),
+  ])
+    hold({ ...row, stability_history: "routine" });
+  finding({ ...solid(5, "new"), stability_history: "routine" }, "3");
+  finding({ ...mixed(5, 4, "new_solid"), stability_history: "routine" }, "4B");
 });
 test("stepped management uses explicit eligible prior category, interval and findings", () => {
   for (const [step, grade] of [

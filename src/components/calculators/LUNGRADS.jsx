@@ -31,7 +31,7 @@ const diameter = (id, label, showIf) => ({
   showIf,
   subLabel: measurement,
 });
-const stable = ["stable", "Stable outside stepped follow-up"];
+const stable = ["stable", "Stable"];
 const crossed = [
   "crossed",
   "Crossed a higher size threshold without serial slow growth or a 2 mm increase in 12 months",
@@ -117,7 +117,12 @@ const details = [
     [
       [
         "sub",
-        "Subsegmental, baseline, new or stable without an underlying obstructing nodule",
+        "Subsegmental, baseline or new without an underlying obstructing nodule",
+      ],
+      [
+        "stable_sub",
+        "Subsegmental, stable without an underlying obstructing nodule",
+        comparison,
       ],
       ["proximal", "Segmental or more proximal nodule at baseline or new"],
       [
@@ -130,6 +135,32 @@ const details = [
     ],
     kind("airway"),
     "Review obstruction and distinguish secretions from a true soft-tissue nodule. Do not use routine stepped downgrades for an airway nodule.",
+  ),
+  choose(
+    "stability_history",
+    "Review prior management for this finding",
+    [
+      [
+        "routine",
+        "Prior category 1 or 2, on routine screening with no outstanding follow-up or workup",
+        (v) => v.prior_ct === "yes",
+      ],
+      [
+        "infection",
+        "Infection category 0 reassessed, no outstanding surveillance or diagnostic workup",
+        (v) => v.prior_ct === "after_zero",
+      ],
+      ["unresolved", "Prior category 3 or 4, or follow-up or workup still due"],
+      ["uncertain", "Prior category, interval or workup uncertain"],
+    ],
+    (v) =>
+      comparison(v) &&
+      ((v.nodule_type === "airway" && v.airway === "stable_sub") ||
+        (v.nodule_type === "solid" && v.solid_change === "stable") ||
+        (v.nodule_type === "part_solid" && v.part_solid_change === "stable") ||
+        (v.nodule_type === "ground_glass" &&
+          ["stable", "decreased"].includes(v.ggn_change))),
+    "Stability alone does not clear a suspicious finding. For eligible non-airway findings use the stepped pathway under the exam finding. Review category 3 at 6 months and 4A at 3 months. Category 4B requires diagnostic evaluation. A 3-month CT is an alternative only in selected circumstances.",
   ),
   choose(
     "cyst_features",
@@ -198,7 +229,7 @@ const details = [
       ],
     ],
     (v) => v.prior_ct === "yes" && v.nodule_type === "step",
-    "Use only after reviewing the prior exam and all other findings. For 4B, confirm clinical agreement on imaging follow-up when diagnostic evaluation cannot be pursued.",
+    "Use only after reviewing the prior exam and all other findings. For 4B, confirm that the patient declined or could not access diagnostic evaluation and the ordering provider or multidisciplinary team recommended 3-month follow-up.",
   ),
   choose(
     "suspicious_features",
@@ -284,6 +315,16 @@ const significant = {
     "Apply S for an unrelated significant finding needing evaluation or an unexpected concerning change. Omit S for a known finding already appropriately evaluated and unchanged.",
   showIf: (v) => Boolean(v.prior_ct && v.prior_ct !== "cancer"),
 };
+// Confirm the history again after editing the measurements or comparison.
+for (const field of details) {
+  if (
+    field.type === "number" ||
+    field.id === "airway" ||
+    field.id.endsWith("_change")
+  ) {
+    field.clearOnChange = ["stability_history"];
+  }
+}
 context.clearOnChange = [
   finding.id,
   ...details.map((field) => field.id),
@@ -323,7 +364,10 @@ function compute(values = {}) {
       );
       if (!option)
         return {
-          Error: "Please select an applicable answer for " + f.label + ".",
+          Error:
+            f.id === "stability_history"
+              ? "Review prior management for this finding before assigning follow-up."
+              : "Please select an applicable answer for " + f.label + ".",
         };
       selected[f.id] = value;
       if (f.id !== "suspicious_features") label = option.label;

@@ -101,6 +101,29 @@ const checkStep = {
     "Review prior category, timing and interval change before downgrading. Use the stepped pathway if eligible. Otherwise consult the ACR table.",
 };
 
+// Table pp. 1–2 and note 6. A prior positive screen needs its own
+// follow-up decision even when the current measurements fit category 2.
+function stableFinding(v, basis) {
+  if (v.prior_ct === "yes" && v.stability_history === "routine")
+    return report(
+      v,
+      "2",
+      basis + " Prior category 1 or 2, routine screening confirmed.",
+    );
+  if (v.prior_ct === "after_zero" && v.stability_history === "infection")
+    return report(
+      v,
+      "2",
+      basis + " Infection category 0 reassessed, no outstanding workup.",
+    );
+  if (v.nodule_type === "airway")
+    return {
+      Error:
+        "Review the prior airway referral and diagnostic workup. Do not apply stepped downgrading to an airway finding.",
+    };
+  return checkStep;
+}
+
 // Notes 2, 3 and 12. Compared with the CT 1–3 months ago, a whole-mm
 // increase short of growth can reach a threshold but cannot exceed it.
 const checkCrossing = {
@@ -157,7 +180,9 @@ function solidNodule(v) {
         slowReview,
       );
     case "stable":
-      return mm < 6 ? score("2", "Stable below 6 mm.") : checkStep;
+      return mm < 6
+        ? stableFinding(v, description + "Stable below 6 mm.")
+        : checkStep;
     case "crossed":
       if (mm < 6)
         return {
@@ -188,18 +213,9 @@ function partSolid(v) {
       Error:
         "The solid component cannot exceed the total nodule diameter. Review both measurements.",
     };
+  const description = `Part-solid nodule, ${total} mm total with ${part} mm solid component. `;
   const score = (code, basis, note) =>
-    report(
-      v,
-      code,
-      "Part-solid nodule, " +
-        total +
-        " mm total with " +
-        part +
-        " mm solid component. " +
-        basis,
-      { solid: part, note },
-    );
+    report(v, code, description + basis, { solid: part, note });
   switch (v.part_solid_change) {
     case "new":
       if (total < 6 && part >= 4)
@@ -231,7 +247,9 @@ function partSolid(v) {
           : "Growing solid component.",
       );
     case "stable":
-      return total < 6 ? score("2", "Stable below 6 mm total.") : checkStep;
+      return total < 6
+        ? stableFinding(v, description + "Stable below 6 mm total.")
+        : checkStep;
     case "slow":
       return part >= 4
         ? score(
@@ -275,6 +293,11 @@ function groundGlass(v) {
     return report(v, mm < 6 ? "1" : mm < 30 ? "2" : "3", basis);
   }
   if (mm < 6 || (mm >= 30 && change === "decreased")) return checkStep;
+  if (change === "stable" || change === "decreased")
+    return stableFinding(
+      v,
+      basis + " Reassess any new solid focus as part-solid.",
+    );
   if (mm >= 30 && change === "growing") {
     return report(v, "4B", basis, {
       management:
@@ -344,6 +367,8 @@ export function scoreScreen(v, selectedLabel) {
             "Air without an underlying soft-tissue nodule favors secretions. Do not classify secretions as an airway nodule. Assess the remaining exam.",
         };
       if (v.airway === "sub") return score("2", selectedLabel);
+      if (v.airway === "stable_sub")
+        return stableFinding(v, selectedLabel + ".");
       if (v.airway === "proximal") return score("4A", selectedLabel);
       return score(
         "4B",
