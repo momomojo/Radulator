@@ -765,6 +765,109 @@
           { "key": "Rationale", "includes": "Enhancing thick" }
         ]
       }
+    },
+    {
+      "id": "many-thin-septa-with-four-enhancing-category-iif",
+      "description": "The Bosniak IIF many-thin-septa route requires four or more enhancing thin septa, not simply one selected enhancing septum.",
+      "inputs": {
+        "scopeEligibility": "eligible",
+        "solidComponent": "under25",
+        "wellDefined": "yes",
+        "wall": "thin",
+        "wallEnhancement": "absent",
+        "septaCount": "many",
+        "septaThickness": "thin",
+        "septaEnhancement": "present",
+        "enhancingSeptaCount": "fourOrMore",
+        "nodule": "none",
+        "calcifications": "absent",
+        "density": "otherCharacterized"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "Bosniak Category", "equals": "IIF" },
+          { "key": "Rationale", "includes": "many (>=4) thin enhancing septa" }
+        ]
+      }
+    },
+    {
+      "id": "mixed-many-thin-septa-fewer-than-four-enhancing-defer",
+      "description": "Mixed enhancement among many thin septa must not count nonenhancing septa toward IIF; retain the positive septal observation and defer for MRI.",
+      "inputs": {
+        "scopeEligibility": "eligible",
+        "solidComponent": "under25",
+        "wellDefined": "yes",
+        "wall": "thin",
+        "wallEnhancement": "absent",
+        "septaCount": "many",
+        "septaThickness": "thin",
+        "septaEnhancement": "present",
+        "enhancingSeptaCount": "underFour",
+        "nodule": "none",
+        "calcifications": "absent",
+        "density": "otherCharacterized"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "Bosniak Category", "equals": "Not assigned" },
+          { "key": "Management", "includes": "MRI" },
+          { "key": "Rationale", "includes": "fewer than four thin septa are confirmed enhancing" },
+          { "key": "Recorded positive findings", "includes": "Enhancement is recorded" },
+          { "key": "Text Module", "includes": "Septal enhancement is present" }
+        ]
+      }
+    },
+    {
+      "id": "many-thin-septa-enhancing-count-required",
+      "description": "An enhancement selection without the required enhancing-septa count remains incomplete rather than silently entering IIF.",
+      "inputs": {
+        "scopeEligibility": "eligible",
+        "solidComponent": "under25",
+        "wellDefined": "yes",
+        "wall": "thin",
+        "wallEnhancement": "absent",
+        "septaCount": "many",
+        "septaThickness": "thin",
+        "septaEnhancement": "present",
+        "nodule": "none",
+        "calcifications": "absent",
+        "density": "otherCharacterized"
+      },
+      "expect": {
+        "noError": false,
+        "fields": [
+          { "key": "Error", "includes": "Complete the eligibility" }
+        ]
+      }
+    },
+    {
+      "id": "noncontrast-only-with-recorded-nodule-enhancement-defer",
+      "description": "A noncontrast-only attenuation selection cannot establish a previously recorded enhancing protrusion; retain that finding and defer reconciliation.",
+      "inputs": {
+        "scopeEligibility": "eligible",
+        "solidComponent": "under25",
+        "wellDefined": "yes",
+        "wall": "thin",
+        "wallEnhancement": "absent",
+        "septaCount": "none",
+        "nodule": "obtuse4",
+        "noduleEnhancement": "present",
+        "calcifications": "absent",
+        "density": "noncontrastMinus9To20"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "Bosniak Category", "equals": "Not assigned" },
+          { "key": "Management", "includes": "MRI" },
+          { "key": "Rationale", "includes": "noncontrast CT only" },
+          { "key": "Rationale", "includes": "protrusion/nodule enhancement" },
+          { "key": "Recorded positive findings", "includes": "protrusion/nodule enhancement" },
+          { "key": "Text Module", "includes": "Reported protrusion/nodule enhancement" }
+        ]
+      }
     }
   ]
 }

@@ -20,7 +20,7 @@
     },
     "compute": {
       "fixtureFiles": 13,
-      "cases": 336
+      "cases": 340
     },
     "browser": {
       "allSpecFiles": 48,
@@ -536,7 +536,7 @@
         "fixturePaths": [
           "tests/fixtures/compute/bosniak.json"
         ],
-        "caseCount": 35
+        "caseCount": 39
       },
       "browser": {
         "specPaths": [

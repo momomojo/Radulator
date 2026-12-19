@@ -59,7 +59,12 @@ const hasRequiredInputs = (v) =>
   v.wallEnhancement &&
   v.septaCount &&
   (v.septaCount === "none" ||
-    (v.septaThickness && v.septaEnhancement)) &&
+    (v.septaThickness &&
+      v.septaEnhancement &&
+      (v.septaCount !== "many" ||
+        v.septaThickness !== "thin" ||
+        v.septaEnhancement !== "present" ||
+        v.enhancingSeptaCount))) &&
   v.calcifications &&
   v.density &&
   (v.density !== "hyperattenuating70" || v.hyperattenuatingSize) &&
@@ -80,7 +85,7 @@ const buildResult = (cat, rationale, extra = {}) => {
   };
 };
 
-const buildUnassignedResult = (rationale) => ({
+const buildUnassignedResult = (rationale, extra = {}) => ({
   "Bosniak Category": "Not assigned",
   "v2019 Term": "Incomplete CT characterization",
   Management:
@@ -88,6 +93,7 @@ const buildUnassignedResult = (rationale) => ({
   Rationale: rationale,
   "Text Module":
     "Bosniak Classification, version 2019 not assigned: CT features are insufficiently characterized; renal mass protocol MRI may reveal occult enhancement.",
+  ...extra,
   _severity: "warning",
 });
 
@@ -190,6 +196,7 @@ export const RenalCystBosniak = {
       helpText:
         "Thin <=2 mm, minimally thickened 3 mm, thick >=4 mm; irregular means <=3 mm obtuse convex protrusion.",
       type: "radio",
+      clearOnChange: ["wallEnhancement"],
       opts: [
         { value: "thin", label: "thin (<=2 mm), smooth" },
         { value: "minimallyThick", label: "smooth minimally thickened (3 mm)" },
@@ -216,6 +223,11 @@ export const RenalCystBosniak = {
       label: "Septa count",
       helpText: "v2019 defines few as 1-3 septa and many as >=4 septa.",
       type: "radio",
+      clearOnChange: [
+        "septaThickness",
+        "septaEnhancement",
+        "enhancingSeptaCount",
+      ],
       opts: [
         { value: "none", label: "none" },
         { value: "few", label: "few (1-3)" },
@@ -228,6 +240,7 @@ export const RenalCystBosniak = {
       helpText:
         "Choose the most suspicious septal feature when septa are present.",
       type: "radio",
+      clearOnChange: ["septaEnhancement", "enhancingSeptaCount"],
       showIf: (v) => v.septaCount && v.septaCount !== "none",
       opts: [
         { value: "thin", label: "thin (<=2 mm), smooth" },
@@ -243,12 +256,38 @@ export const RenalCystBosniak = {
       id: "septaEnhancement",
       label: "Septal enhancement",
       helpText:
-        "Record enhancement for the selected septum or septa themselves; wall or nodule enhancement does not make septa enhancing.",
+        "Record enhancement for the selected septum or septa themselves; wall or nodule enhancement does not make septa enhancing. For many thin septa, also document how many thin septa enhance: Bosniak IIF requires at least four enhancing thin septa, not merely one selected enhancing septum.",
       type: "radio",
+      clearOnChange: ["enhancingSeptaCount"],
       showIf: (v) => v.septaCount && v.septaCount !== "none",
       opts: [
         { value: "absent", label: "absent / not confirmed" },
         { value: "present", label: "present" },
+      ],
+    },
+    {
+      id: "enhancingSeptaCount",
+      label: "Number of enhancing thin septa",
+      helpText:
+        "For many (>=4) thin septa, count only the thin septa with confirmed enhancement. The IIF criterion requires >=4 enhancing thin septa; nonenhancing septa do not count toward that threshold.",
+      type: "radio",
+      showIf: (v) =>
+        v.septaCount === "many" &&
+        v.septaThickness === "thin" &&
+        v.septaEnhancement === "present",
+      opts: [
+        {
+          value: "fourOrMore",
+          label: "4 or more thin septa confirmed enhancing",
+        },
+        {
+          value: "underFour",
+          label: "fewer than 4 thin septa enhance",
+        },
+        {
+          value: "uncertain",
+          label: "cannot confidently determine the enhancing count",
+        },
       ],
     },
     {
@@ -257,6 +296,7 @@ export const RenalCystBosniak = {
       helpText:
         "v2019 defines a nodule as >=4 mm with obtuse margins or any size with acute margins.",
       type: "radio",
+      clearOnChange: ["noduleEnhancement"],
       opts: [
         { value: "none", label: "none" },
         { value: "obtuse4", label: ">=4 mm convex protrusion, obtuse margins" },
@@ -290,8 +330,9 @@ export const RenalCystBosniak = {
       id: "density",
       label: "CT attenuation characterization",
       helpText:
-        "Choose fully characterized simple fluid only when a renal mass protocol examination establishes the Bosniak I features. A homogeneous -9 to 20 HU mass known only from noncontrast CT is a Bosniak II density-only subtype. Choose other fully characterized cystic attenuation only when complete renal mass protocol CT establishes a cystic mass but it does not fit a listed benign density-only subtype; the structural wall, septal, calcification, and nodule criteria still determine its class. Heterogeneous or incompletely characterized internal attenuation requires renal mass protocol MRI before assignment because occult enhancing elements may change the class.",
+        "Choose fully characterized simple fluid only when a renal mass protocol examination establishes the Bosniak I features. A homogeneous -9 to 20 HU mass known only from noncontrast CT is a Bosniak II density-only subtype, but noncontrast-only imaging cannot establish wall, septal, or nodule enhancement; reconcile any recorded enhancement before classification. Choose other fully characterized cystic attenuation only when complete renal mass protocol CT establishes a cystic mass but it does not fit a listed benign density-only subtype; the structural wall, septal, calcification, and nodule criteria still determine its class. Heterogeneous or incompletely characterized internal attenuation requires renal mass protocol MRI before assignment because occult enhancing elements may change the class.",
       type: "radio",
+      clearOnChange: ["hyperattenuatingSize"],
       opts: [
         {
           value: "water",
@@ -343,7 +384,7 @@ export const RenalCystBosniak = {
     if (!hasRequiredInputs(v)) {
       return {
         Error:
-          "Complete the eligibility, enhancing-tissue proportion, mass definition, wall, feature-specific enhancement, septa, calcification, density, and nodule fields before applying Bosniak v2019.",
+          "Complete the eligibility, enhancing-tissue proportion, mass definition, wall, feature-specific enhancement, septa (including the enhancing-septa count when many thin septa are selected), calcification, density, and nodule fields before applying Bosniak v2019.",
         _severity: "error",
       };
     }
@@ -401,6 +442,10 @@ export const RenalCystBosniak = {
       v.septaCount === "few" && v.septaThickness === "thin";
     const thinManySepta =
       v.septaCount === "many" && v.septaThickness === "thin";
+    const thinManyEnhancingQualified =
+      thinManySepta &&
+      septaEnhancing &&
+      v.enhancingSeptaCount === "fourOrMore";
     const minimallyThickSepta =
       septaPresent && v.septaThickness === "minimallyThick";
     const thickOrIrregularSepta =
@@ -414,8 +459,42 @@ export const RenalCystBosniak = {
       v.density === "water" &&
       v.nodule === "none";
 
+    const recordedEnhancements = [
+      wallEnhancing ? "wall enhancement" : null,
+      septaEnhancing ? "septal enhancement" : null,
+      noduleEnhancing ? "protrusion/nodule enhancement" : null,
+    ].filter(Boolean);
+
+    // Earlier CT deferrals must also carry reported positives into the text module.
+    const defer = (rationale, extra) => {
+      const held = buildUnassignedResult(rationale, extra);
+      if (!recordedEnhancements.length || held["Recorded positive findings"]) {
+        return held;
+      }
+      return {
+        ...held,
+        "Recorded positive findings": recordedEnhancements.join("; "),
+        "Text Module": `${held["Text Module"]} Recorded CT findings include ${recordedEnhancements.join(", ")}.`,
+      };
+    };
+
+    if (
+      v.density === "noncontrastMinus9To20" &&
+      recordedEnhancements.length > 0
+    ) {
+      return defer(
+        `The selected attenuation is from noncontrast CT only, but ${recordedEnhancements.join(", ")} was recorded. Noncontrast-only imaging cannot establish enhancement; reconcile the acquisition phases before assigning a Bosniak class. The recorded positive finding is preserved and should not be treated as absent.`,
+        {
+          "Recorded positive findings": recordedEnhancements.join("; "),
+          Management:
+            "Reconcile the recorded enhancement with the available phases. If unresolved, consider renal mass protocol MRI to assess enhancement before classification.",
+          "Text Module": `Bosniak v2019 not assigned. Reported ${recordedEnhancements.join(", ")} conflicts with noncontrast-only CT. Verify the acquisition phases and enhancement before classification. Consider renal mass protocol MRI if unresolved.`,
+        },
+      );
+    }
+
     if (v.nodule !== "none" && !noduleEnhancing) {
-      return buildUnassignedResult(
+      return defer(
         "The selected protrusion is not confirmed to enhance. A Bosniak v2019 nodule must itself enhance; enhancement of the wall or septa cannot substitute. Renal mass protocol MRI is needed before classification.",
       );
     }
@@ -435,19 +514,19 @@ export const RenalCystBosniak = {
       !wallEnhancing &&
       !septaEnhancing
     ) {
-      return buildUnassignedResult(
+      return defer(
         "A homogeneous hyperattenuating nonenhancing mass larger than 3 cm, or one whose size is not confidently established, may be best characterized with renal mass protocol MRI before Bosniak assignment. Size is not used as an automatic IIF upgrade.",
       );
     }
 
     if (v.density === "heterogeneousOrIncomplete") {
-      return buildUnassignedResult(
+      return defer(
         "The selected internal attenuation is heterogeneous or otherwise incompletely characterized at CT. A known wall or septal feature does not exclude occult enhancing elements that could change the highest class; renal mass protocol MRI is recommended before assignment.",
       );
     }
 
     if (!wallEnhancing && v.wall !== "thin") {
-      return buildUnassignedResult(
+      return defer(
         "Bosniak II requires a well-defined thin (≤2 mm), smooth wall. The selected 3 mm, thick or irregular wall is not confirmed to enhance; enhancement of septa or a nodule cannot substitute. Renal mass protocol MRI is recommended before classification.",
       );
     }
@@ -457,7 +536,7 @@ export const RenalCystBosniak = {
       septaPresent &&
       (v.septaCount === "many" || v.septaThickness !== "thin")
     ) {
-      return buildUnassignedResult(
+      return defer(
         "The selected many (≥4), 3 mm, thick or irregular septum is not confirmed to enhance; enhancement of the wall or a nodule cannot substitute. Renal mass protocol MRI is recommended before assigning a Bosniak class.",
       );
     }
@@ -474,10 +553,10 @@ export const RenalCystBosniak = {
 
     if (
       (wallEnhancing && v.wall === "minimallyThick") ||
-      (septaEnhancing && (minimallyThickSepta || thinManySepta))
+      (septaEnhancing && (minimallyThickSepta || thinManyEnhancingQualified))
     ) {
       if (v.wellDefined !== "yes") {
-        return buildUnassignedResult(
+        return defer(
           "Bosniak IIF requires a well-defined cystic renal mass. The selected mass is ill defined or uncertain, so the enhancing IIF feature cannot be assigned from this CT pathway.",
         );
       }
@@ -488,8 +567,29 @@ export const RenalCystBosniak = {
       );
     }
 
+    if (
+      thinManySepta &&
+      septaEnhancing &&
+      v.enhancingSeptaCount !== "fourOrMore"
+    ) {
+      const countMessage =
+        v.enhancingSeptaCount === "underFour"
+          ? "fewer than four thin septa are confirmed enhancing"
+          : "the number of enhancing thin septa is uncertain";
+      return defer(
+        `Many (>=4) thin septa are present, but ${countMessage}. Nonenhancing septa do not count toward the IIF threshold. This CT pathway cannot establish the number of nonenhancing septa or exclude occult enhancement.`,
+        {
+          "Recorded positive findings":
+            `Enhancement is recorded in at least one thin septum, but ${countMessage}.`,
+          Management:
+            "Review the septal count and enhancement. Consider renal mass protocol MRI for heterogeneous or incompletely characterized findings, including four or more nonenhancing septa.",
+          "Text Module": `Bosniak v2019 not assigned. Septal enhancement is present, but ${countMessage}. Review the CT findings and consider renal mass protocol MRI if characterization remains incomplete.`,
+        },
+      );
+    }
+
     if (v.wellDefined !== "yes") {
-      return buildUnassignedResult(
+      return defer(
         "Bosniak I and II require a well-defined mass with a thin, smooth wall. The selected mass is ill defined or uncertain, so a benign category cannot be assigned from this CT pathway.",
       );
     }
@@ -523,7 +623,7 @@ export const RenalCystBosniak = {
       );
     }
 
-    return buildUnassignedResult(
+    return defer(
       "The selected inputs do not match a benign homogeneous CT density subtype with a thin smooth wall or an enhancing wall, septal, or nodule criterion.",
     );
   },
