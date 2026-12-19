@@ -577,6 +577,59 @@ test.describe("ACR O-RADS Calculator", () => {
       await expect(result).toContainText("O-RADS US 4");
     });
 
+    test("10 cm hides the color field but requires confirmation before losing CS 4", async ({ page }) => {
+      await start(page, "multilocular");
+      await choose(page, "us_solid_component-none");
+      await choose(page, "us_inner_wall-smooth");
+      await choose(page, "us_color_score-4");
+      await calculate(page, "O-RADS US 4");
+      await page.fill("#us_size", "10");
+      await expect(page.locator("#us_color_score-4")).toHaveCount(0);
+      const prior = await calculate(page, "O-RADS US 4");
+      const prompts = [];
+      page.once("dialog", async (dialog) => {
+        prompts.push(dialog.message());
+        await dialog.dismiss();
+      });
+      await choose(page, "us_finding-bilocular");
+      expect(prompts[0]).toContain("CS 4");
+      expect(prompts[0]).toContain("gynecologic oncologist consultation");
+      await expect(page.locator("#us_finding-multilocular")).toBeChecked();
+      await expect(prior).toContainText("gynecologic oncologist consultation");
+
+      await choose(page, "study_complete-no");
+      const incomplete = await calculate(page, "O-RADS US 0");
+      await expect(incomplete).toContainText("Doppler color score: 4");
+      await choose(page, "study_complete-yes");
+      page.once("dialog", async (dialog) => {
+        prompts.push(dialog.message());
+        await dialog.accept();
+      });
+      await choose(page, "us_finding-bilocular");
+      expect(prompts[1]).toContain("CS 4");
+      await expect(page.locator("#us_finding-bilocular")).toBeChecked();
+      await calculate(page, "At least O-RADS US 3");
+      await choose(page, "study_complete-no");
+      const corrected = await calculate(page, "O-RADS US 0");
+      await expect(corrected).toContainText("bilocular cyst");
+      await expect(corrected).not.toContainText("Doppler color score");
+    });
+
+    test("US 0 retains observed CS 4 after a solid contour change without assigning US 5", async ({ page }) => {
+      await start(page, "solid");
+      await choose(page, "us_solid_contour-smooth");
+      await choose(page, "us_color_score-4");
+      await calculate(page, "O-RADS US 5");
+      await choose(page, "us_solid_contour-irregular");
+      await expect(page.locator("#us_color_score-4")).toHaveCount(0);
+      await choose(page, "study_complete-no");
+      const result = await calculate(page, "O-RADS US 0");
+      await expect(result).toContainText("Irregular outer contour");
+      await expect(result).toContainText("Doppler color score: 4");
+      await expect(result).toContainText("Keep any previously indicated specialist referral active");
+      await expect(result).not.toContainText("O-RADS US 5");
+    });
+
     test("technically incomplete Doppler keeps the observations in the US 0 report", async ({ page }) => {
       await start(page, "multilocular");
       await choose(page, "us_solid_component-papillary_1_3");

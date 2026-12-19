@@ -324,7 +324,11 @@ test("US 0 preserves observed size and relevant flow without importing stale fie
   assert.match(solid["Retained Concerns"], /Doppler color score: 4/);
   const large = score({ ...incomplete, us_finding: "multilocular", us_size: "11" });
   assert.match(large["Retained Concerns"], /Largest diameter: 11 cm/);
-  assert.doesNotMatch(large["Retained Concerns"], /Doppler/);
+  assert.match(large["Retained Concerns"], /Doppler color score: 4/);
+  const unobserved = score({
+    study_complete: "no", us_finding: "multilocular", us_size: "11",
+  });
+  assert.doesNotMatch(unobserved["Retained Concerns"], /Doppler/);
   const invalid = score({ ...incomplete, us_finding: "bilocular", us_size: "4x" });
   assert.doesNotMatch(invalid["Retained Concerns"], /diameter|Doppler/);
   const normal = score({ ...incomplete, us_finding: "normal" });
@@ -557,4 +561,31 @@ test("do not upgrade an irregular unilocular cyst to oncology during review", ()
   const solid = field.confirmChange({ ...base, us_finding: "solid", us_solid_contour: "irregular" }, "simple_cyst");
   assert.match(solid, /irregular outer contour/);
   assert.match(solid, /gynecologic oncologist/i);
+});
+
+test("US 0 and correction prompts retain CS 4 across size, wall and contour edits only on the same lesion", () => {
+  const finding = ORADS.fields.find(({ id }) => id === "us_finding");
+  const color = ORADS.fields.find(({ id }) => id === "us_color_score");
+  const recorded = { ...base, us_finding: "multilocular", us_color_score: "4" };
+  assert.equal(color.showIf(recorded), true);
+  for (const changed of [
+    { us_size: "10" },
+    { us_size: "12" },
+    { us_inner_wall: "irregular" },
+    { us_finding: "solid", us_solid_contour: "irregular" },
+  ]) {
+    const current = { ...recorded, ...changed };
+    assert.equal(color.showIf(current), false);
+    assert.match(finding.confirmChange(current, "bilocular") || "", /CS 4/);
+    const incomplete = score({ ...current, study_complete: "no" });
+    grade(incomplete, 0);
+    assert.match(incomplete["Retained Concerns"], /Doppler color score: 4/);
+    assert.equal(incomplete["Malignancy Risk"], undefined);
+    assert.doesNotMatch(incomplete.Management, /US 4|US 5/);
+  }
+
+  for (const us_finding of ["normal", "simple_cyst", "classic_benign", "unilocular", "bilocular"]) {
+    const unrelated = score({ ...recorded, us_finding, study_complete: "no" });
+    assert.doesNotMatch(unrelated["Retained Concerns"] || "", /Doppler/);
+  }
 });

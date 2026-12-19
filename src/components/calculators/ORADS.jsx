@@ -50,6 +50,20 @@ function confirmFindingChange(vals, next) {
   ].filter(Boolean).join("\n");
 }
 
+// A recorded CS 4 belongs to the same lesion across size, wall and outer
+// contour edits, even when color is no longer needed to assign the grade.
+// Finding changes clear incompatible observations in usFindingChange.
+function hasRecordedHighFlow(vals) {
+  if (vals.us_color_score !== "4") return false;
+  if (vals.us_finding === "solid") {
+    return ["smooth", "irregular"].includes(vals.us_solid_contour);
+  }
+  return (
+    vals.us_finding === "multilocular" ||
+    (vals.us_finding === "bilocular" && hasSolid(vals.us_solid_component))
+  );
+}
+
 function discardedUSFindings(vals, next) {
   const clear = usFindingChange(vals, next);
   const findings = [];
@@ -61,12 +75,7 @@ function discardedUSFindings(vals, next) {
   if (clear.includes("us_inner_wall") && vals.us_inner_wall === "irregular") {
     findings.push("an irregular inner wall or septum");
   }
-  // CS 4 can drive referral before the wall assessment is complete.
-  if (
-    clear.includes("us_color_score") &&
-    vals.us_color_score === "4" &&
-    needsColorScore(vals)
-  ) {
+  if (clear.includes("us_color_score") && hasRecordedHighFlow(vals)) {
     findings.push("very strong Doppler flow (CS 4)");
   }
   return findings;
@@ -173,7 +182,7 @@ const describeIncompleteUS = (vals) => {
       concerns.push("Peritoneal attribution unresolved");
     }
   }
-  if (needsColorScore(vals)) {
+  if (hasRecordedHighFlow(vals) || needsColorScore(vals)) {
     concerns.push(
       validColor(vals.us_color_score)
         ? `Doppler color score: ${vals.us_color_score}`
