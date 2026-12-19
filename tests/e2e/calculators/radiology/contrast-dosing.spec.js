@@ -26,6 +26,28 @@ import {
 
 const CALCULATOR_NAME = "IV Contrast Dosing";
 
+async function fillStandardPatient(page) {
+  await page.locator("#weight_unit-kg").check();
+  await page.locator("#weight").fill("70");
+  await page.locator("#height_unit-cm").check();
+  await page.locator("#height").fill("175");
+  await page.locator("#sex-male").check();
+}
+
+async function selectContrastProtocol(
+  page,
+  { concentration = "370", study = "cta", access = "20g_arm" } = {},
+) {
+  await page.locator("#contrast_agent").selectOption(concentration);
+  await page.locator("#study_type").selectOption(study);
+  await page.locator("#iv_access").selectOption(access);
+}
+
+async function confirmLocalRate(page, rate = "4") {
+  await page.locator("#planned_injection_rate").fill(rate);
+  await page.locator("#injection_system_confirmed").click();
+}
+
 test.describe("IV Contrast Dosing Calculator", () => {
   test.beforeEach(async ({ page }) => {
     await navigateToCalculator(page, CALCULATOR_NAME);
@@ -88,13 +110,13 @@ test.describe("IV Contrast Dosing Calculator", () => {
       // Standard setup
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
       // 70kg * 400 mg I/kg / 300 mg I/mL = ~93 mL
       await expect(
-        page.locator("text=Recommended Contrast Volume").first(),
+        page.locator("text=Planned Contrast Volume").first(),
       ).toBeVisible();
       await expect(page.locator("text=93 mL").first()).toBeVisible();
       await expect(page.locator("text=Total Body Weight").first()).toBeVisible();
@@ -113,7 +135,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
       // Hepatic CT (550 mg I/kg)
       await page.locator('select[id="contrast_agent"]').selectOption("350");
       await page.locator('select[id="study_type"]').selectOption("hepatic");
-      await page.locator('select[id="iv_access"]').selectOption("18g");
+      await page.locator('select[id="iv_access"]').selectOption("18g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -133,7 +155,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
       // CTA (350 mg I/kg)
       await page.locator('select[id="contrast_agent"]').selectOption("370");
       await page.locator('select[id="study_type"]').selectOption("cta");
-      await page.locator('select[id="iv_access"]').selectOption("18g");
+      await page.locator('select[id="iv_access"]').selectOption("18g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -156,14 +178,16 @@ test.describe("IV Contrast Dosing Calculator", () => {
 
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
       await expect(page.locator("text=LBW").first()).toBeVisible();
       await expect(page.locator("text=BMI").first()).toBeVisible();
       await expect(page.locator("text=630 mg I/kg").first()).toBeVisible();
-      await expect(page.locator("text=Volume reduced").first()).toBeVisible();
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("preset uses estimated LBW");
+      await expect(results).not.toContainText("Volume reduced");
     });
 
     test("should calculate LBW correctly using Boer formula for female", async ({
@@ -178,7 +202,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
 
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -189,6 +213,34 @@ test.describe("IV Contrast Dosing Calculator", () => {
   });
 
   test.describe("Unit Conversions", () => {
+    test("units must be explicit and switching them clears the corresponding measurement", async ({ page }) => {
+      const results = page.getByRole("status", { name: "Calculator results" });
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      await page.locator("#weight").fill("165");
+      await page.locator("#height").fill("68");
+      await page.getByRole("radio", { name: /^Male$/ }).check();
+      await page.locator("#contrast_agent").selectOption("350");
+      await page.locator("#study_type").selectOption("coronary");
+      await page.locator("#iv_access").selectOption("20g_arm");
+      await calculate.click();
+      await expect(results).toContainText("Select both weight and height units");
+      await expect(results).not.toContainText("mL");
+      await expect(page.getByRole("button", { name: "Copy results" })).toHaveCount(0);
+      await page.getByRole("radio", { name: /Pounds/ }).check();
+      await page.getByRole("radio", { name: /Inches/ }).check();
+      await calculate.click();
+      await expect(results).toContainText("64 mL");
+      await page.getByRole("radio", { name: /Kilograms/ }).check();
+      await expect(results).toHaveCount(0);
+      await expect(page.locator("#weight")).toHaveValue("");
+      await expect(page.locator("#height")).toHaveValue("68");
+      await page.getByRole("radio", { name: /Centimeters/ }).check();
+      await expect(page.locator("#height")).toHaveValue("");
+      await calculate.click();
+      await expect(results).toContainText("Please enter patient weight");
+      await expect(page.getByRole("button", { name: "Print Results" })).toHaveCount(0);
+    });
+
     test("should convert pounds to kilograms correctly", async ({ page }) => {
       // Patient: 154 lbs = 70 kg
       await page.getByText("Pounds (lbs)").click();
@@ -199,7 +251,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
 
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -218,7 +270,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
 
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -227,87 +279,270 @@ test.describe("IV Contrast Dosing Calculator", () => {
   });
 
   test.describe("Iodine Delivery Rate (IDR)", () => {
-    test("should calculate IDR and show assessment for CTA", async ({
+    test("requires an exact confirmed local rate before deriving CTA flow results", async ({
       page,
+      browserName,
     }) => {
-      await page.getByText("Kilograms (kg)").click();
-      await page.fill('input[id="weight"]', "70");
-      await page.getByText("Centimeters (cm)").click();
-      await page.fill('input[id="height"]', "175");
-      await page.getByRole("radio", { name: /^Male$/ }).check();
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page);
 
-      await page.locator('select[id="contrast_agent"]').selectOption("370");
-      await page.locator('select[id="study_type"]').selectOption("cta");
-      await page.locator('select[id="iv_access"]').selectOption("18g");
+      const results = page.getByRole("status", { name: "Calculator results" });
+      const rate = page.locator("#planned_injection_rate");
+      const confirmation = page.locator("#injection_system_confirmed");
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      await expect(page.locator("#study_type option:checked")).toHaveText("CT Angiography");
+      await expect(rate).toHaveValue("");
+      await expect(confirmation).toHaveCount(0);
 
-      await page.click('button:has-text("Calculate")');
+      await calculate.click();
+      await expect(results).toContainText("Study Type: CT Angiography (350 mg I/kg)");
+      await expect(results).toContainText("Injection Rate: Withheld. Enter an exact local protocol rate");
+      await expect(results).not.toContainText(/Iodine Delivery Rate|Injection Duration|Saline Flush/);
 
-      await expect(page.locator("text=Iodine Delivery Rate").first()).toBeVisible();
-      await expect(page.locator("text=g I/s").first()).toBeVisible();
+      await rate.fill("4");
+      await expect(confirmation).toBeVisible();
+      // Print hides the switch control. Its label must not assert confirmation.
+      await expect(page.locator('label[for="injection_system_confirmed"]')).toHaveText(
+        /^Do the site, gauge, pressure limit, agent, temperature and device labeling support this rate\?$/,
+      );
+      await calculate.click();
+      await expect(results).toContainText("Injection System: Not confirmed for the entered rate");
+      await expect(results).toContainText("Injection Rate: Withheld. Enter an exact local protocol rate");
+      await expect(results).not.toContainText(/Iodine Delivery Rate|Injection Duration|Saline Flush/);
+
+      await confirmation.click();
+      await calculate.click();
+      await expect(results).toContainText("Injection System: Confirmed by user for the entered rate");
+      await expect(results).toContainText("Injection Rate: 4 mL/s");
+      await expect(results).toContainText("Iodine Delivery Rate (IDR): 1.48 g I/s");
+      await expect(results).toContainText("Injection Duration");
+      await expect(results).toContainText("Saline Flush: 30 mL example at 4 mL/s");
+
+      if (browserName === "chromium") {
+        await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+        await page.getByRole("button", { name: "Copy results", exact: true }).click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copied).toContain("Study Type: CT Angiography (350 mg I/kg)");
+        expect(copied).toContain("Injection System: Confirmed by user for the entered rate");
+      }
     });
 
-    test("should warn if IDR is below optimal for CTA", async ({ page }) => {
-      await page.getByText("Kilograms (kg)").click();
-      await page.fill('input[id="weight"]', "70");
-      await page.getByText("Centimeters (cm)").click();
-      await page.fill('input[id="height"]', "175");
-      await page.getByRole("radio", { name: /^Male$/ }).check();
+    test("a decimal comma cannot silently turn 0.4 into 4 mL/s", async ({ page }) => {
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page);
+      const rate = page.locator("#planned_injection_rate");
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await confirmLocalRate(page);
+      await calculate.click();
+      await expect(results).toContainText("Injection Rate: 4 mL/s");
 
-      // Low concentration with restricted IV access
-      await page.locator('select[id="contrast_agent"]').selectOption("300");
-      await page.locator('select[id="study_type"]').selectOption("cta");
-      await page.locator('select[id="iv_access"]').selectOption("22g_hand");
+      for (const method of ["keys", "insert"]) {
+        await rate.fill("");
+        if (method === "keys") await rate.pressSequentially("0,4");
+        else await page.keyboard.insertText("0,4");
+        await expect(results).toHaveCount(0);
+        await expect(rate).toHaveValue("0,4");
+        await expect(page.locator("#injection_system_confirmed")).toHaveCount(0);
+        await calculate.click();
+        await expect(results).toContainText("Use a period for decimals");
+        await expect(page.getByRole("button", { name: "Copy results" })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Print Results" })).toHaveCount(0);
+      }
 
-      await page.click('button:has-text("Calculate")');
-
-      await expect(page.locator("text=Below optimal for CTA").first()).toBeVisible();
-      await expect(
-        page.locator("text=consider higher concentration").first(),
-      ).toBeVisible();
+      await confirmLocalRate(page, "0.4");
+      await calculate.click();
+      await expect(results).toContainText("Injection Rate: 0.4 mL/s");
+      await expect(results).toContainText("0.148 g I/s");
     });
-  });
 
-  test.describe("IV Access and Flow Rate", () => {
-    test("should limit flow rate for hand/wrist IV", async ({ page }) => {
-      await page.getByText("Kilograms (kg)").click();
-      await page.fill('input[id="weight"]', "70");
-      await page.getByText("Centimeters (cm)").click();
-      await page.fill('input[id="height"]', "175");
-      await page.getByRole("radio", { name: /^Male$/ }).check();
-
-      await page.locator('select[id="contrast_agent"]').selectOption("300");
-      await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("22g_hand");
+    test("flags low CTA delivery without suggesting escalation through a hand IV", async ({ page }) => {
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page, {
+        concentration: "300",
+        access: "22g_hand",
+      });
+      await confirmLocalRate(page, "1.25");
 
       await page.click('button:has-text("Calculate")');
 
       const results = page.getByRole("status", { name: "Calculator results" });
-      await expect(results.getByText("1-1.5 mL/s")).toBeVisible();
-      await expect(
-        page.locator("text=Hand/wrist IV: Flow rate limited").first(),
-      ).toBeVisible();
+      await expect(results).toContainText("Below the CTA planning target");
+      await expect(results).toContainText("1.25 mL/s");
+      await expect(results).not.toContainText(/higher concentration|increase flow/i);
+    });
+  });
+
+  test.describe("IV Access and Flow Rate", () => {
+    test("changing site, study, or concentration clears the confirmed local rate", async ({ page }) => {
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page);
+      const access = page.locator("#iv_access");
+      const study = page.locator("#study_type");
+      const concentration = page.locator("#contrast_agent");
+      const rate = page.locator("#planned_injection_rate");
+      const confirmation = page.locator("#injection_system_confirmed");
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await confirmLocalRate(page, "4");
+      await calculate.click();
+      await expect(results).toContainText("Injection Rate: 4 mL/s");
+
+      await access.selectOption("20g_hand");
+      await expect(results).toBeHidden();
+      await expect(rate).toHaveValue("");
+      await expect(confirmation).toHaveCount(0);
+
+      await confirmLocalRate(page, "1.25");
+      await calculate.click();
+      await expect(results).toContainText("Injection Rate: 1.25 mL/s");
+
+      await study.selectOption("hepatic");
+      await expect(results).toBeHidden();
+      await expect(rate).toHaveValue("");
+      await expect(confirmation).toHaveCount(0);
+
+      await confirmLocalRate(page, "1.25");
+      await calculate.click();
+      await expect(results).toContainText("Injection Rate: 1.25 mL/s");
+
+      await concentration.selectOption("300");
+      await expect(results).toBeHidden();
+      await expect(rate).toHaveValue("");
+      await expect(confirmation).toHaveCount(0);
     });
 
-    test("should show appropriate flow rate for 18G access", async ({
-      page,
-    }) => {
-      await page.getByText("Kilograms (kg)").click();
-      await page.fill('input[id="weight"]', "70");
-      await page.getByText("Centimeters (cm)").click();
-      await page.fill('input[id="height"]', "175");
-      await page.getByRole("radio", { name: /^Male$/ }).check();
-
-      await page.locator('select[id="contrast_agent"]').selectOption("370");
-      await page.locator('select[id="study_type"]').selectOption("hepatic");
-      await page.locator('select[id="iv_access"]').selectOption("18g");
+    test("should limit flow rate for hand/wrist IV", async ({ page }) => {
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page, {
+        concentration: "300",
+        study: "routine",
+        access: "22g_hand",
+      });
 
       await page.click('button:has-text("Calculate")');
 
-      await expect(page.locator("text=4-5 mL/s").first()).toBeVisible();
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("Hand/wrist IV selected");
+      await expect(results).toContainText("Injection Rate: Withheld");
+      await expect(results).not.toContainText(/Iodine Delivery Rate|Injection Duration|Saline Flush/);
+    });
+
+    test("should withhold dependent flow outputs for central access", async ({ page }) => {
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page, {
+        concentration: "370",
+        study: "hepatic",
+        access: "central",
+      });
+
+      await page.click('button:has-text("Calculate")');
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("Withheld. Verify power-injection compatibility");
+      await expect(results).not.toContainText(/Iodine Delivery Rate|Injection Duration|Saline Flush/);
     });
   });
 
   test.describe("Renal Safety Context (eGFR and AKI)", () => {
+    for (const method of ["keyboard", "paste"]) {
+      test(`preserves decimal measurements through ${method}, invalidates old plans and recovers`, async ({
+        page, browserName,
+      }) => {
+        if (method === "paste") {
+          test.skip(browserName !== "chromium", "Clipboard permissions require Chromium");
+          await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+        }
+        await fillStandardPatient(page);
+        await selectContrastProtocol(page);
+        await page.getByLabel("Stable renal function / no known AKI").check();
+        await page.locator("#egfr").fill("60");
+        const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+        const results = page.getByRole("status", { name: "Calculator results" });
+        const actions = page.getByRole("button", { name: /^(Copy results|Print Results)$/i });
+        await calculate.click();
+        await expect(results).toContainText("Stable eGFR 60");
+        await expect(results).toContainText("Planned Contrast Volume: 66 mL");
+        await expect(actions).toHaveCount(2);
+
+        const checks = [["egfr", "3,5", 66], ["egfr", "4,5", 66], ["weight", "70,5", 67], ["height", "175,5", 67]];
+        if (method === "paste") checks.push(["egfr", "3\n5", 67]);
+        for (const [id, raw, volume] of checks) {
+          const input = page.locator(`#${id}`);
+          await expect(input).toHaveAttribute("inputmode", "decimal");
+          await input.selectText();
+          if (method === "keyboard") {
+            await input.pressSequentially(raw);
+          } else {
+            await page.evaluate((text) => navigator.clipboard.writeText(text), raw);
+            await input.press("ControlOrMeta+v");
+          }
+          await expect(input).toHaveValue(raw.replace("\n", "↵"));
+          await expect(results).toHaveCount(0);
+          await expect(actions).toHaveCount(0);
+          await calculate.click();
+          await expect(results).toContainText("Use a period for decimals");
+          await expect(results).not.toContainText(/Planned Contrast Volume|Renal Recommendation/);
+          await expect(actions).toHaveCount(0);
+
+          const corrected = raw.replace(/[,\n]/, ".");
+          await input.fill(corrected);
+          await calculate.click();
+          await expect(results).toContainText(`Planned Contrast Volume: ${volume} mL`);
+          if (id === "height") await expect(results).toContainText("BMI: 22.9 kg/m²");
+          await expect(actions).toHaveCount(2);
+          if (id === "egfr") {
+            await expect(results).toContainText(`Stable eGFR ${corrected} mL/min/1.73m²`);
+            await expect(results).toContainText("higher-risk <30");
+            await expect(results).toContainText("is indicated when clinically feasible");
+          }
+        }
+      });
+    }
+
+    test("a partial multiline paste preserves unselected weight digits", async ({ page, browserName }) => {
+      test.skip(browserName !== "chromium", "Clipboard permissions require Chromium");
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page);
+      const weight = page.locator("#weight");
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await weight.fill("170");
+      await weight.evaluate((input) => input.setSelectionRange(1, 3));
+      await page.evaluate(() => navigator.clipboard.writeText("75\n"));
+      await weight.press("ControlOrMeta+v");
+      await expect(weight).toHaveValue("175↵");
+      await calculate.click();
+      await expect(results).toContainText("Use a period for decimals");
+      await weight.focus();
+      await weight.evaluate((input) => input.setSelectionRange(3, 4));
+      await weight.press("Backspace");
+      await expect(weight).toHaveValue("175");
+      await calculate.click();
+      await expect(results).toContainText("TBW: 175.0 kg");
+    });
+
+    test("a multiline drop cannot join digits or leave the old plan available", async ({ page }) => {
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page);
+      const input = page.locator("#weight");
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await calculate.click();
+      await expect(results).toContainText("Planned Contrast Volume");
+      await input.evaluate((element) => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.setData("text/plain", "7\r\n5");
+        element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+      });
+      await expect(input).toHaveValue("↵");
+      await expect(results).toHaveCount(0);
+      await calculate.click();
+      await expect(results).toContainText("Use a period for decimals");
+      await expect(page.getByRole("button", { name: /Copy results|Print Results/i })).toHaveCount(0);
+    });
+
     test("should fail closed when eGFR is entered without renal stability status", async ({ page }) => {
       await page.getByText("Kilograms (kg)").click();
       await page.fill('input[id="weight"]', "70");
@@ -317,7 +552,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
       await page.fill('input[id="egfr"]', "25");
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -340,7 +575,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
 
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -350,6 +585,31 @@ test.describe("IV Contrast Dosing Calculator", () => {
       await expect(
         page.locator("text=no evidence of elevated CI-AKI risk").first(),
       ).toBeVisible();
+    });
+
+    test("should expose the volume-tolerance caution for stable eGFR 40", async ({ page }) => {
+      await fillStandardPatient(page);
+      await page.locator("#egfr").fill("40");
+      await page
+        .getByRole("radio", { name: "Stable renal function / no known AKI" })
+        .check();
+      await selectContrastProtocol(page, {
+        concentration: "370",
+        study: "cta",
+        access: "20g_arm",
+      });
+
+      const volumeRisk = page.getByRole("radio", {
+        name: "No known heart failure or hypervolemic condition",
+      });
+      await expect(volumeRisk).toBeVisible();
+      await volumeRisk.check();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("Stable eGFR 40 mL/min/1.73m²");
+      await expect(results).toContainText("individual high-risk circumstances");
+      await expect(results).toContainText("monitor volume tolerance");
     });
 
     test("keeps stable eGFR risk and conditional prophylaxis separate at 44, 44.5, 45 and 45.1", async ({ page, browserName }) => {
@@ -364,7 +624,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
 
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       const results = page.getByRole("status", { name: "Calculator results" });
       for (const [egfr, riskText, excludedRisk, conditional] of [
@@ -416,7 +676,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
 
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -428,6 +688,39 @@ test.describe("IV Contrast Dosing Calculator", () => {
       const results = page.getByRole("status", { name: "Calculator results" });
       await expect(results).not.toContainText("1 mL/kg/hr for 12h pre and post");
       await expect(results).toContainText("Do not reduce the diagnostic contrast dose");
+      await expect(results.getByText(/0\.9% normal saline is preferred/)).toHaveClass(/result-warning-bg/);
+    });
+
+    test("retains a reported volume hazard across partial edits and renal pathway changes", async ({ page }) => {
+      const egfr = page.locator("#egfr");
+      const risk = page.getByRole("radio", { name: /Heart failure, hypervolemia/ });
+      const stable = page.getByRole("radio", { name: /Stable renal function/ });
+      await stable.check();
+      await egfr.fill("25");
+      await risk.check();
+      // A partial edit crosses 30 temporarily. Inserting 4 before 5 yields 245, then 24.
+      await egfr.focus();
+      await egfr.evaluate((input) => input.setSelectionRange(1, 1));
+      await egfr.press("4");
+      await expect(egfr).toHaveValue("245");
+      await egfr.press("Delete");
+      await expect(egfr).toHaveValue("24");
+      await expect(risk).toBeChecked();
+      await egfr.clear();
+      await expect(risk).toBeChecked();
+      await egfr.fill("40");
+      await expect(risk).toBeChecked();
+      await page.getByRole("radio", { name: "Known or suspected AKI" }).check();
+      await expect(risk).toBeChecked();
+      await stable.check();
+      await egfr.fill("25");
+      await expect(risk).toBeChecked();
+      const reassessed = page.getByRole("radio", { name: /No known heart failure/ });
+      await reassessed.check();
+      await expect(risk).not.toBeChecked();
+      await egfr.fill("24");
+      await expect(reassessed).not.toBeChecked();
+      await expect(risk).not.toBeChecked();
     });
 
     test("should treat AKI as a higher-risk pathway even when eGFR is 45", async ({ page }) => {
@@ -447,12 +740,13 @@ test.describe("IV Contrast Dosing Calculator", () => {
         .check();
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
       const results = page.getByRole("status", { name: "Calculator results" });
       await expect(results).toContainText("AKI takes priority over a single eGFR");
+      await expect(results.getByText(/0\.9% normal saline is preferred/)).toHaveClass(/result-warning-bg/);
       await expect(results).toContainText("IV isotonic volume expansion is indicated");
       await expect(results).toContainText("Heart failure or hypervolemia");
     });
@@ -467,7 +761,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
       await page.getByRole("radio", { name: "No known heart failure or hypervolemic condition" }).check();
       await page.locator("#contrast_agent").selectOption("300");
       await page.locator("#study_type").selectOption("routine");
-      await page.locator("#iv_access").selectOption("20g");
+      await page.locator("#iv_access").selectOption("20g_arm");
       await page.getByRole("button", { name: "Calculate", exact: true }).click();
 
       const results = page.getByRole("status", { name: "Calculator results" });
@@ -499,7 +793,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
         .check();
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -529,12 +823,12 @@ test.describe("IV Contrast Dosing Calculator", () => {
 
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("hepatic");
-      await page.locator('select[id="iv_access"]').selectOption("18g");
+      await page.locator('select[id="iv_access"]').selectOption("18g_arm");
 
       await page.click('button:has-text("Calculate")');
 
       const results = page.getByRole("status", { name: "Calculator results" });
-      await expect(results).toContainText("Recommended Contrast Volume:");
+      await expect(results).toContainText("Planned Contrast Volume:");
       await expect(results).toContainText("150 mL");
       await expect(results).toContainText(
         "45,000 mg I (409 mg I/kg Total Body Weight)",
@@ -583,7 +877,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
 
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("hepatic");
-      await page.locator('select[id="iv_access"]').selectOption("18g");
+      await page.locator('select[id="iv_access"]').selectOption("18g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -598,7 +892,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
     }) => {
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -636,12 +930,12 @@ test.describe("IV Contrast Dosing Calculator", () => {
 
       await page.locator('select[id="contrast_agent"]').selectOption("350");
       await page.locator('select[id="study_type"]').selectOption("hepatic");
-      await page.locator('select[id="iv_access"]').selectOption("18g");
+      await page.locator('select[id="iv_access"]').selectOption("18g_arm");
 
       await page.click('button:has-text("Calculate")');
 
       await expect(
-        page.locator("text=High flow rate for optimal parenchymal enhancement").first(),
+        page.locator("text=Verify flow and phase timing").first(),
       ).toBeVisible();
     });
 
@@ -654,7 +948,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
 
       await page.locator('select[id="contrast_agent"]').selectOption("300");
       await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await page.locator('select[id="iv_access"]').selectOption("20g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -673,7 +967,7 @@ test.describe("IV Contrast Dosing Calculator", () => {
       await page.getByRole("radio", { name: /^Male$/ }).check();
       await page.locator('select[id="contrast_agent"]').selectOption("370");
       await page.locator('select[id="study_type"]').selectOption("cta");
-      await page.locator('select[id="iv_access"]').selectOption("18g");
+      await page.locator('select[id="iv_access"]').selectOption("18g_arm");
 
       await page.click('button:has-text("Calculate")');
 
@@ -685,14 +979,13 @@ test.describe("IV Contrast Dosing Calculator", () => {
     });
 
     test("should not render a duplicate injection-rate range", async ({ page }) => {
-      await page.getByText("Kilograms (kg)").click();
-      await page.fill('input[id="weight"]', "70");
-      await page.getByText("Centimeters (cm)").click();
-      await page.fill('input[id="height"]', "175");
-      await page.getByRole("radio", { name: /^Male$/ }).check();
-      await page.locator('select[id="contrast_agent"]').selectOption("300");
-      await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page, {
+        concentration: "300",
+        study: "routine",
+        access: "20g_arm",
+      });
+      await confirmLocalRate(page, "3");
 
       await page.click('button:has-text("Calculate")');
 
@@ -704,15 +997,13 @@ test.describe("IV Contrast Dosing Calculator", () => {
     test("should show injection duration and saline flush", async ({
       page,
     }) => {
-      await page.getByText("Kilograms (kg)").click();
-      await page.fill('input[id="weight"]', "70");
-      await page.getByText("Centimeters (cm)").click();
-      await page.fill('input[id="height"]', "175");
-      await page.getByRole("radio", { name: /^Male$/ }).check();
-
-      await page.locator('select[id="contrast_agent"]').selectOption("300");
-      await page.locator('select[id="study_type"]').selectOption("routine");
-      await page.locator('select[id="iv_access"]').selectOption("20g");
+      await fillStandardPatient(page);
+      await selectContrastProtocol(page, {
+        concentration: "300",
+        study: "routine",
+        access: "20g_arm",
+      });
+      await confirmLocalRate(page, "3");
 
       await page.click('button:has-text("Calculate")');
 

@@ -26,6 +26,16 @@ function ResultDisplay({ results, calculatorId, onDownload }) {
       return results._severity;
     }
 
+    // “Normal saline” names a fluid. Keep the volume warning on its recommendation.
+    if (
+      calculatorId === "contrast-dosing" &&
+      key === "Renal Recommendation" &&
+      results["Volume Expansion Safety"] &&
+      results._severity === "warning"
+    ) {
+      return "warning";
+    }
+
     // Info patterns (non-diagnostic, incomplete data)
     if (
       lowerValue.includes("non-diagnostic") ||
