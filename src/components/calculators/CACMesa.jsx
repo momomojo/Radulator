@@ -1,4 +1,5 @@
 import { MESA_CAC_REFERENCE } from "../../data/mesaCacReference.js";
+import { MESA_OBSERVED_PERCENTILES } from "../../data/mesaObservedPercentiles.js";
 
 const MESA_RACE_OPTIONS = [
   { value: "white", label: "White/Caucasian" },
@@ -64,7 +65,7 @@ function getAbsoluteCategory(score) {
   };
 }
 
-function getMaronStage(score, mesa) {
+function getMaronStage(score, mesa, observedBand) {
   if (score === 0) {
     return {
       stage: "0",
@@ -85,21 +86,35 @@ function getMaronStage(score, mesa) {
       };
     }
 
-    const seventyFifthReferenceScore = mesa.referenceScores[2];
-    if (score >= seventyFifthReferenceScore) {
-      return {
-        stage: "2",
-        burden: "Moderate calcified atherosclerotic burden",
-        criterion: `CAC 1-99 and >=75th MESA reference score (${seventyFifthReferenceScore}) for the selected age, sex, and race/ethnicity`,
-        severity: "warning",
-      };
+    const landmark = mesa.referenceScores[2];
+    let atOrAbove = score > landmark;
+    let basis = `${atOrAbove ? ">=" : "<"}75th MESA reference score (${landmark}) for the selected age, sex, and race/ethnicity (landmark comparison only)`;
+    if (mesa.atLandmark) {
+      // A displayed whole-number landmark can correspond to a rank below 75.
+      if (mesa.observedPercentile !== undefined) {
+        atOrAbove = mesa.observedPercentile >= 75;
+        basis = `MESA observed-score estimate ${mesa.observedPercentile}th percentile (official lookup for this score and group)`;
+      } else if (observedBand === "below" || observedBand === "at_or_above") {
+        atOrAbove = observedBand === "at_or_above";
+        basis = `clinician-entered MESA observed-score estimate ${atOrAbove ? ">=" : "<"}75th percentile`;
+      } else {
+        return {
+          stage: "Not assigned",
+          burden: "Percentile-adjusted staging not assigned",
+          criterion:
+            "The observed score matches the whole-number 75th reference score. Check the observed score in the MESA calculator. Below the 75th percentile supports stage 1, at or above supports stage 2.",
+          severity: "warning",
+        };
+      }
     }
 
     return {
-      stage: "1",
-      burden: "Mild calcified atherosclerotic burden",
-      criterion: `CAC 1-99 and <75th MESA reference score (${seventyFifthReferenceScore}) for the selected age, sex, and race/ethnicity`,
-      severity: "success",
+      stage: atOrAbove ? "2" : "1",
+      burden: atOrAbove
+        ? "Moderate calcified atherosclerotic burden"
+        : "Mild calcified atherosclerotic burden",
+      criterion: `CAC 1-99 and ${basis}`,
+      severity: atOrAbove ? "warning" : "success",
     };
   }
 
@@ -213,11 +228,17 @@ function getMesaContext({ age, sex, race, score }) {
 
   return {
     available: true,
+    atLandmark: score > 0 && score < 100 && score === record.r[2],
+    observedPercentile: MESA_OBSERVED_PERCENTILES[`${key}:${score}`],
     referencePosition: getMesaReferencePosition(record.r, score),
     probabilityNonzero: record.p,
     referenceScores: record.r,
   };
 }
+
+const MARON_SCOPE = "The Maron proposal applies to people without clinical ASCVD.";
+const MESA_COHORT =
+  "The MESA reference cohort comprised participants free of clinical cardiovascular disease and treated diabetes at baseline.";
 
 function buildReportSnippet({
   score,
@@ -230,13 +251,13 @@ function buildReportSnippet({
   race,
 }) {
   const mesaLine = mesa.available
-    ? `MESA reference for ${race} ${sex}, age ${age}: ${mesa.referencePosition}; probability of nonzero CAC ${mesa.probabilityNonzero}%; reference 25/50/75/90 ${mesa.referenceScores.join("/")}.`
+    ? `MESA reference for ${race} ${sex}, age ${age}: ${mesa.referencePosition}; probability of nonzero CAC ${mesa.probabilityNonzero}%; reference 25/50/75/90 ${mesa.referenceScores.join("/")}. ${MESA_COHORT}`
     : `MESA: ${mesa.reason}`;
 
   return [
     `Agatston CAC total: ${formatScore(score)}.`,
     `Absolute CAC band: ${category.label}.`,
-    `Maron proposed CAC stage: ${stage.stage}; ${stage.burden}; ${stage.criterion}.`,
+    `Maron proposed CAC stage: ${stage.stage}; ${stage.burden}; ${stage.criterion.replace(/\.$/, "")}. ${MARON_SCOPE}`,
     `CAC-DRS: ${cacDrs}.`,
     mesaLine,
     "Educational/radiology support only; correlate clinically.",
@@ -279,49 +300,82 @@ export const CACMesa = {
   info: {
     text:
       "This calculator interprets a total Agatston coronary artery calcium score already produced by CT software. It does not calculate Agatston score from CT pixels, lesion area, HU bins, scanner protocol, or slice data.\n\n" +
-      "Outputs include a score-only Agatston range, the Maron et al. 2024 proposed CAC stage and burden label, an optional CAC-DRS A/N code from the original SCCT 2018 CAC-DRS publication, and MESA reference context for age 45-84 using only the MESA-supported race/ethnicity categories. Maron stage 1 requires CAC 1-99 and a value below the 75th percentile; CAC 1-99 at or above the 75th percentile is stage 2. When the required MESA reference context is unavailable, this tool preserves the absolute range but does not assign stage 1 versus 2. It reports no treatment recommendations. The 2018 CAC-DRS publication is internally inconsistent at exact 300; the later 2023 ACC/AHA/ASE/ASNC/ASPC/HFSA/HRS/SCAI/SCCT/SCMR/STS appropriate-use criteria resolve the boundary in Table 1.2 as CAC 100-299 = CAC-DRS 2 and CAC >=300 = CAC-DRS 3. Radulator therefore reports A3 at exact 300.\n\n" +
-      "The local MESA output compares the score with the official 25th, 50th, 75th, and 90th reference scores. It does not estimate an exact percentile. The reference cohort comprised participants free of clinical cardiovascular disease and treated diabetes at baseline. A relative reference position does not by itself establish that a patient is at high clinical risk. Outside the MESA limits, the absolute band and CAC-DRS remain available without extrapolation.",
+      "Outputs include a score-only Agatston range, the Maron et al. 2024 proposed CAC stage and burden label for people without clinical atherosclerotic cardiovascular disease (ASCVD), an optional CAC-DRS A/N code from the original SCCT 2018 CAC-DRS publication, and MESA reference context for age 45-84 using only the MESA-supported race/ethnicity categories. Maron stage 1 requires CAC 1-99 and a value below the 75th percentile; CAC 1-99 at or above the 75th percentile is stage 2. When the required MESA reference context is unavailable, this tool preserves the absolute range but does not assign stage 1 versus 2. It reports no treatment recommendations. The 2018 CAC-DRS publication is internally inconsistent at exact 300; the later 2023 multisociety appropriate-use criteria resolve the boundary in Table 1.2 as CAC 100-299 = CAC-DRS 2 and CAC >=300 = CAC-DRS 3. Radulator therefore reports A3 at exact 300.\n\n" +
+      "The local MESA output compares the score with the official 25th, 50th, 75th, and 90th reference scores. When CAC 1-99 equals the whole-number 75th reference score, the observed-score percentile can still be below 75. We use the displayed estimate from the official MESA tool for verified matches. For other ties, use the MESA link to check the observed score or leave the proposed stage unassigned. The reference cohort comprised participants free of clinical cardiovascular disease and treated diabetes at baseline. A relative reference position does not by itself establish that a patient is at high clinical risk. Outside the MESA limits, the absolute band and CAC-DRS remain available without extrapolation.",
     link: {
-      label: "View MESA CAC Score Reference Values",
-      url: "https://mesa-nhlbi.org/researchers/tools/cac-score-reference-values",
+      label: "MESA calculator",
+      url: "https://tools.mesa-nhlbi.org/Calcium/input.aspx",
     },
   },
 
   fields: [
     {
       id: "score",
+      clearOnChange: ["observed_band"],
       label: "Total Agatston CAC Score",
       subLabel: "Non-negative score from CT workstation/software",
       type: "number",
     },
     {
       id: "age",
+      clearOnChange: ["observed_band"],
       label: "Age",
       subLabel: "Years; MESA reference range 45-84",
       type: "number",
     },
     {
       id: "sex",
+      clearOnChange: ["observed_band"],
       label: "Sex for MESA Reference",
       type: "select",
       opts: MESA_SEX_OPTIONS,
     },
     {
       id: "race",
+      clearOnChange: ["observed_band"],
       label: "Race/Ethnicity for MESA Reference",
       type: "select",
       opts: MESA_RACE_OPTIONS,
     },
     {
+      id: "observed_band",
+      label: "Observed-score percentile from MESA",
+      subLabel:
+        "This score matches the displayed 75th reference score. Enter this score, age, sex and race/ethnicity in the linked MESA tool. Use its estimated percentile for the observed score.",
+      type: "radio",
+      showIf: ({ age, sex, race, score }) => {
+        const mesa = getMesaContext({
+          age: parseOptionalInteger(age),
+          sex,
+          race,
+          score: Number(score),
+        });
+        return (
+          mesa.atLandmark === true && mesa.observedPercentile === undefined
+        );
+      },
+      opts: [
+        { value: "below", label: "Below the 75th percentile" },
+        { value: "at_or_above", label: "At or above the 75th percentile" },
+        { value: "unknown", label: "Not verified — leave stage unassigned" },
+      ],
+    },
+    {
       id: "vessel_count",
-      label: "Vessel Count for CAC-DRS",
-      subLabel: "Optional number of coronary vessels with CAC",
+      label: "Coronary vessels with calcium (optional for CAC-DRS)",
       type: "select",
       opts: VESSEL_OPTIONS,
     },
   ],
 
-  compute: ({ score, age, sex = "", race = "", vessel_count = "" }) => {
+  compute: ({
+    score,
+    age,
+    sex = "",
+    race = "",
+    observed_band,
+    vessel_count = "",
+  }) => {
     const parsedScore = Number(score);
     if (score === undefined || score === null || score === "") {
       return { Error: "Enter the total Agatston CAC score." };
@@ -368,7 +422,7 @@ export const CACMesa = {
       score: parsedScore,
     });
     const category = getAbsoluteCategory(parsedScore);
-    const stage = getMaronStage(parsedScore, mesa);
+    const stage = getMaronStage(parsedScore, mesa, observed_band);
     const cacDrs = getCacDrs(parsedScore, vesselCount);
     const referenceText = mesa.available
       ? `25th ${mesa.referenceScores[0]}, 50th ${mesa.referenceScores[1]}, 75th ${mesa.referenceScores[2]}, 90th ${mesa.referenceScores[3]}`
@@ -392,7 +446,7 @@ export const CACMesa = {
         : "Unavailable",
       "MESA Reference Scores": referenceText,
       "Clinical Boundary":
-        "Educational/radiology support only. This does not diagnose obstructive CAD and does not provide medication or prevention-management recommendations.",
+        MARON_SCOPE + " Educational/radiology support only. This does not diagnose obstructive CAD and does not provide medication or prevention-management recommendations.",
       "Report Snippet": buildReportSnippet({
         score: parsedScore,
         category,
@@ -407,13 +461,25 @@ export const CACMesa = {
     };
 
     result["MESA Limitation"] = mesa.available
-      ? "The MESA reference cohort comprised participants free of clinical cardiovascular disease and treated diabetes at baseline. Relative reference position does not by itself establish high clinical risk. This local tool compares only the official 25th, 50th, 75th, and 90th reference scores; use the official MESA calculator when an estimated exact percentile is needed."
+      ? MESA_COHORT + " Relative reference position does not by itself establish high clinical risk. Stages inferred from reference scores use relative position only. A landmark comparison cannot determine the exact percentile. Use the official MESA calculator for the estimated percentile of an observed score."
       : "Do not extrapolate beyond the MESA age 45-84 and supported race/ethnicity reference groups.";
 
     return result;
   },
 
   refs: [
+    {
+      t: "Maron DJ et al. Coronary Artery Calcium Staging to Guide Preventive Interventions: A Proposal and Call to Action. JACC Adv. 2024;3(11):101287. PMID 39385944.",
+      u: "https://doi.org/10.1016/j.jacadv.2024.101287",
+    },
+    {
+      t: "MESA/NHLBI CAC Score Reference Values public calculator.",
+      u: "https://mesa-nhlbi.org/researchers/tools/cac-score-reference-values",
+    },
+    {
+      t: "ACC/AHA/ASE/ASNC/ASPC/HFSA/HRS/SCAI/SCCT/SCMR/STS. 2023 Multimodality Appropriate Use Criteria for Detection and Risk Assessment of Chronic Coronary Disease. Table 1.2.",
+      u: "https://pmc.ncbi.nlm.nih.gov/articles/PMC10585920/",
+    },
     {
       t: "Agatston AS et al. Quantification of coronary artery calcium using ultrafast computed tomography. J Am Coll Cardiol. 1990;15(4):827-832. PMID 2407762.",
       u: "https://doi.org/10.1016/0735-1097(90)90282-T",
@@ -423,20 +489,8 @@ export const CACMesa = {
       u: "https://doi.org/10.1161/CIRCULATIONAHA.105.580696",
     },
     {
-      t: "MESA/NHLBI CAC Score Reference Values public calculator.",
-      u: "https://mesa-nhlbi.org/researchers/tools/cac-score-reference-values",
-    },
-    {
       t: "Hecht HS et al. CAC-DRS: Coronary Artery Calcium Data and Reporting System. J Cardiovasc Comput Tomogr. 2018;12(3):185-191. PMID 29793848.",
       u: "https://doi.org/10.1016/j.jcct.2018.03.008",
-    },
-    {
-      t: "ACC/AHA/ASE/ASNC/ASPC/HFSA/HRS/SCAI/SCCT/SCMR/STS. 2023 Multimodality Appropriate Use Criteria for Detection and Risk Assessment of Chronic Coronary Disease. Table 1.2.",
-      u: "https://pmc.ncbi.nlm.nih.gov/articles/PMC10585920/",
-    },
-    {
-      t: "Maron DJ et al. Coronary Artery Calcium Staging to Guide Preventive Interventions: A Proposal and Call to Action. JACC Adv. 2024;3(11):101287. PMID 39385944.",
-      u: "https://doi.org/10.1016/j.jacadv.2024.101287",
     },
     {
       t: "Kumar P, Bhatia M. Coronary Artery Calcium Data and Reporting System (CAC-DRS): A Primer. J Cardiovasc Imaging. 2023;31(1):1-17. PMID 36693339.",
