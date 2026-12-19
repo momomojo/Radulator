@@ -67,7 +67,7 @@ test("complete exams preserve size boundaries and confirmed advanced findings", 
 });
 
 test("an unresolved transplant decision is not evidence of ineligibility", () => {
-  const severe = { ...exam, bilirubin: 4, albumin: 2, inr: 3, ascites: "moderate", liver_reserve: "impaired" };
+  const severe = { ...exam, bilirubin: 4, albumin: 2, inr: 3, ascites: "moderate", liver_reserve: "severe" };
   for (const transplant_candidate of ["", "unknown", "yes"]) {
     expectHold({ ...severe, transplant_candidate }, /transplant/i);
   }
@@ -101,10 +101,9 @@ test("preservation must be assessed, not inferred from Child-Pugh class", () => 
   for (const finding of [{ ascites: "slight" }, { encephalopathy: "grade1-2" }]) {
     expectHold({ ...exam, ...finding }, /liver/i);
     const impaired = { ...exam, ...finding, liver_reserve: "impaired" };
-    expectHold(impaired, /transplant/i);
-    const result = BCLCStaging.compute({ ...impaired, transplant_candidate: "no" });
-    assert.equal(result["Child-Pugh Score"], "6 points (Class A)");
-    assert.equal(result["BCLC Stage"], "D");
+    for (const transplant_candidate of ["no", "unknown", "yes"]) {
+      expectHold({ ...impaired, transplant_candidate }, /severity/i);
+    }
   }
   expectHold({ ...exam, bilirubin: 4, albumin: 2, inr: 3 }, /liver/i);
   for (const ecog_ps of ["1", "2"]) {
@@ -123,5 +122,33 @@ test("the reported INR convention is contextual and does not set BCLC stage", ()
     assert.equal(result["BCLC Stage"], "0");
     assert.match(result["Child-Pugh Score"], new RegExp("^" + score + " points"));
     assert.match(result.Scope, /1.7–2.2/);
+  }
+});
+
+// Reig 2022, end stage, p. 8 of the author manuscript. Symptom and
+// liver criteria are independent. An unresolved transplant option is not "no".
+test("HCC-related ECOG 3–4 establishes D independently of transplant status", () => {
+  for (const ecog_ps of ["3", "4"]) {
+    for (const liver_reserve of ["preserved", "uncertain", "impaired", "severe"]) {
+      for (const transplant_candidate of ["yes", "unknown", "no", ""]) {
+        const result = BCLCStaging.compute({ ...exam, ecog_ps, liver_reserve, transplant_candidate });
+        assert.equal(result["BCLC Stage"], "D");
+        assert.match(result["Stage Details"], /major cancer-related symptoms/);
+        if (transplant_candidate !== "no") {
+          assert.doesNotMatch(JSON.stringify(result), /unavailable|without a transplant option/i);
+        }
+      }
+    }
+  }
+});
+
+test("generic impairment plus transplant ineligibility cannot establish the liver criterion", () => {
+  for (const ecog_ps of ["0", "1", "2"]) {
+    const input = { ...exam, ecog_ps, ascites: "slight", liver_reserve: "impaired", transplant_candidate: "no" };
+    expectHold(input, /severity/i);
+    const severe = BCLCStaging.compute({ ...input, liver_reserve: "severe" });
+    assert.equal(severe["BCLC Stage"], "D");
+    assert.match(severe["Stage Details"], /severe liver.*without a transplant option/);
+    assert.equal(severe["Child-Pugh Score"], "6 points (Class A)");
   }
 });

@@ -30,7 +30,7 @@ With preserved liver function, ECOG 0 and no macrovascular invasion or extrahepa
 • Stage B (Intermediate) — multifocal disease beyond stage A
 
 • Stage C (Advanced) — macrovascular invasion or extrahepatic spread with preserved liver function and ECOG 0–2
-• Stage D (End stage) — major cancer-related symptoms (ECOG 3–4) or impaired liver function without a transplant option
+• Stage D (End stage) — major cancer-related symptoms (ECOG 3–4) or severe liver dysfunction warranting transplant consideration with no transplant option
 
 Child-Pugh is supplementary. Treatment choices and prognosis require multidisciplinary assessment. The 2026 treatment update is outside this calculator.`,
     link: {
@@ -99,7 +99,7 @@ Child-Pugh is supplementary. Treatment choices and prognosis require multidiscip
     {
       id: "ecog_ps",
       label: "ECOG Performance Status Scale",
-      subLabel: "Use HCC-related limitations only. Exclude pre-existing disability",
+      subLabel: "Use HCC-related limitations only. Exclude pre-existing disability. HCC-related ECOG 3–4 meets the symptom criterion for stage D regardless of transplant status.",
       type: "radio",
       opts: [
         { value: "0", label: "0 - Fully active, no restrictions" },
@@ -164,12 +164,13 @@ Child-Pugh is supplementary. Treatment choices and prognosis require multidiscip
     {
       id: "liver_reserve",
       label: "Clinical Liver Reserve",
-      subLabel: "Hepatic decompensation, including jaundice, ascites or encephalopathy, indicates impaired reserve regardless of Child-Pugh class. Reassess after changing liver findings.",
+      subLabel: "Hepatic decompensation, including jaundice, ascites or encephalopathy, indicates impaired reserve. Small or controlled ascites alone does not establish severe dysfunction. Assess severity clinically, independent of Child-Pugh class.",
       type: "radio",
       clearOnChange: ["transplant_candidate"],
       opts: [
         { value: "preserved", label: "Preserved" },
-        { value: "impaired", label: "Impaired or decompensated" },
+        { value: "impaired", label: "Impaired, but severe dysfunction is not established" },
+        { value: "severe", label: "Severe dysfunction or decompensation judged to warrant transplant consideration" },
         { value: "uncertain", label: "Uncertain" },
       ],
     },
@@ -178,11 +179,11 @@ Child-Pugh is supplementary. Treatment choices and prognosis require multidiscip
     {
       id: "transplant_candidate",
       label: "Liver Transplant Candidate?",
-      subLabel: "Select Unknown if eligibility has not been established",
+      subLabel: "For the liver-only stage D criterion, confirm both severe dysfunction and the absence of a transplant option. Select Unknown if eligibility has not been established.",
       type: "radio",
       opts: [
-        { value: "yes", label: "Yes - eligible for transplant" },
-        { value: "no", label: "No - not a candidate" },
+        { value: "yes", label: "Yes - a transplant option is reported" },
+        { value: "no", label: "No - clinical team confirmed no transplant option" },
         { value: "unknown", label: "Unknown" },
       ],
     },
@@ -192,6 +193,7 @@ Child-Pugh is supplementary. Treatment choices and prognosis require multidiscip
     if (!vals || typeof vals !== "object" || Array.isArray(vals)) {
       return { Error: "Complete the assessment before staging." };
     }
+    const majorSymptoms = vals.ecog_ps === "3" || vals.ecog_ps === "4";
     const selected = {};
     for (const { id, label, type, opts } of BCLCStaging.fields) {
       const value = Object.hasOwn(vals, id) ? vals[id] : undefined;
@@ -200,6 +202,8 @@ Child-Pugh is supplementary. Treatment choices and prognosis require multidiscip
         vals.tumor_number === "single" &&
         value === undefined
       ) continue;
+      if (id === "transplant_candidate" && majorSymptoms &&
+          (value === "" || value === undefined)) continue;
       if (type === "number" && !positiveMeasurement(value)) {
         return { Error: `Enter a positive value for ${label}.` };
       }
@@ -239,30 +243,36 @@ Child-Pugh is supplementary. Treatment choices and prognosis require multidiscip
       (encephalopathy === "none" ? 1 : encephalopathy === "grade1-2" ? 2 : 3);
     const cpClass = cpScore <= 6 ? "A" : cpScore <= 9 ? "B" : "C";
 
-    if (liver_reserve === "uncertain") {
-      return { Error: "Confirm liver reserve with the clinical team before staging." };
-    }
-    const impaired = liver_reserve === "impaired";
-    if (!impaired && (ascites !== "none" || encephalopathy !== "none" || cpClass === "C")) {
+    const severe = liver_reserve === "severe";
+    if (liver_reserve === "preserved" &&
+        (ascites !== "none" || encephalopathy !== "none" || cpClass === "C")) {
       return {
         Error: "Check liver reserve against the reported ascites, encephalopathy and Child-Pugh score before staging.",
       };
     }
-    if (impaired && transplant_candidate !== "no") {
-      return {
-        Error: "Impaired liver reserve with possible or uncertain transplant eligibility requires transplant team review before staging.",
-      };
+    // Reig 2022, stages 0, A and D. The symptom criterion is independent
+    // of the liver criterion. Neither mild impairment nor class alone suffices.
+    if (!majorSymptoms) {
+      if (liver_reserve === "uncertain") {
+        return { Error: "Confirm liver reserve with the clinical team before staging." };
+      }
+      if (liver_reserve === "impaired") {
+        return { Error: "Review the severity of liver dysfunction with the clinical team. Impairment alone does not establish the liver criterion for stage D, even without a transplant option." };
+      }
+      if (severe && transplant_candidate !== "no") {
+        return { Error: "Severe liver dysfunction with possible or uncertain transplant eligibility requires transplant team review before staging." };
+      }
     }
 
     const invasion = vascular_invasion !== "none";
     const spread = extrahepatic_spread !== "none";
     let stage;
     let details;
-    if (ecog > 2 || impaired) {
+    if (majorSymptoms || severe) {
       stage = "D";
-      details = ecog > 2
+      details = majorSymptoms
         ? "End stage due to major cancer-related symptoms (ECOG 3–4)"
-        : "End stage due to impaired liver function without a transplant option";
+        : "End stage due to severe liver dysfunction without a transplant option";
     } else if (invasion || spread) {
       stage = "C";
       details = "Advanced stage with macrovascular tumor invasion or extrahepatic spread";
@@ -291,7 +301,12 @@ Child-Pugh is supplementary. Treatment choices and prognosis require multidiscip
       "Extrahepatic Spread": selected.extrahepatic_spread,
       "Cancer-related ECOG": ecog_ps,
       "Clinical Liver Reserve": selected.liver_reserve,
-      ...(impaired ? { "Transplant Option": "Unavailable per clinical assessment" } : {}),
+      ...(stage === "D" && {
+        "Transplant Option": selected.transplant_candidate || "Not assessed",
+        ...(majorSymptoms && {
+          "Staging Basis": "The symptom criterion is sufficient. This stage does not determine transplant eligibility.",
+        }),
+      }),
       "Child-Pugh Score": `${cpScore} points (Class ${cpClass})`,
       Scope: "BCLC 2022 initial staging only. Child-Pugh is supplementary and uses INR 1.7–2.2 for 2 points. Review management with the multidisciplinary team.",
       _severity: stage === "0" || stage === "A" ? "success" : stage === "B" ? "warning" : "danger",

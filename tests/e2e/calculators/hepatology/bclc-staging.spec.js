@@ -86,6 +86,11 @@ test.describe('BCLC Staging Calculator', () => {
       await enter(page, { liver_reserve: 'impaired' });
       await expectHold(page, /transplant/i);
       await enter(page, { transplant_candidate: 'no' });
+      await expectHold(page, /severity/);
+      await enter(page, { liver_reserve: 'severe' });
+      await expect(page.locator('input[name="transplant_candidate"]:checked')).toHaveCount(0);
+      await expectHold(page, /transplant/i);
+      await enter(page, { transplant_candidate: 'no' });
       await calculate(page);
       await expect(results(page).locator('.text-2xl')).toHaveText('D');
     });
@@ -115,11 +120,12 @@ test.describe('BCLC Staging Calculator', () => {
     ['distant spread', { extrahepatic_spread: 'distant', ecog_ps: '2' }, 'C', /Distant metastasis/],
     ['invasion and nodal spread', { vascular_invasion: 'portal_segmental', extrahepatic_spread: 'lymph_nodes' }, 'C', /segmental\/sectoral.*Lymph node metastasis/],
     ['major cancer-related symptoms', { ecog_ps: '3' }, 'D', /major cancer-related symptoms/],
-    ['impaired with no transplant option', {
-      liver_reserve: 'impaired', transplant_candidate: 'no', bilirubin: '4', albumin: '2',
+    ['confirmed severe dysfunction with no transplant option', {
+      liver_reserve: 'severe', transplant_candidate: 'no', bilirubin: '4', albumin: '2',
       inr: '3', ascites: 'moderate', encephalopathy: 'grade3-4',
     }, 'D', /15 points \(Class C\)/],
-    ['even mild ascites can coexist with class A', { ascites: 'slight', liver_reserve: 'impaired', transplant_candidate: 'no' }, 'D', /6 points \(Class A\)/],
+    ['ECOG 3 despite an unresolved transplant decision', { ecog_ps: '3', liver_reserve: 'impaired' }, 'D', /major cancer-related symptoms/],
+    ['ECOG 4 despite a possible transplant', { ecog_ps: '4', liver_reserve: 'severe', transplant_candidate: 'yes' }, 'D', /major cancer-related symptoms/],
     ['preservation is assessed separately from class B', { inr: '2.21' }, '0', /7 points \(Class B\)/],
   ]) {
     test(name, async ({ page }) => {
@@ -145,8 +151,9 @@ test.describe('BCLC Staging Calculator', () => {
     ['ECOG 1 without spread', { ecog_ps: '1' }, /clinical review/],
     ['class A despite ascites', { ascites: 'slight' }, /Check liver reserve/],
     ['encephalopathy with preserved selected', { encephalopathy: 'grade1-2' }, /Check liver reserve/],
-    ['transplant option unresolved', { liver_reserve: 'impaired' }, /transplant team review/],
-    ['possible transplant', { liver_reserve: 'impaired', transplant_candidate: 'yes' }, /transplant team review/],
+    ['mild impairment with transplant unavailable', { ascites: 'slight', liver_reserve: 'impaired', transplant_candidate: 'no' }, /severity/],
+    ['transplant option unresolved', { liver_reserve: 'severe' }, /transplant team review/],
+    ['possible transplant', { liver_reserve: 'severe', transplant_candidate: 'yes' }, /transplant team review/],
   ]) {
     test('defers ' + name, async ({ page }) => {
       await enter(page, { ...exam, ...changes });

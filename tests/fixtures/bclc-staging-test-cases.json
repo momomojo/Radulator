@@ -125,7 +125,7 @@
     {
       "name": "Hold for transplant review despite a small tumor",
       "category": "Unresolved",
-      "description": "Impaired reserve with ascites and unresolved transplant eligibility.",
+      "description": "Impaired reserve with ascites and unresolved transplant eligibility. Severe liver dysfunction independently confirmed as warranting transplant consideration.",
       "inputs": {
         "tumor_number": "single",
         "largest_tumor_size": "1.9",
@@ -139,7 +139,7 @@
         "ascites": "slight",
         "encephalopathy": "none",
         "transplant_candidate": "unknown",
-        "liver_reserve": "impaired"
+        "liver_reserve": "severe"
       },
       "expectedResults": {
         "Error": "transplant"
@@ -379,7 +379,7 @@
     {
       "name": "Stage D - Terminal: Decompensated cirrhosis (Child-Pugh C)",
       "category": "Stage D",
-      "description": "Child-Pugh C without transplant option",
+      "description": "Child-Pugh C without transplant option. Severe liver dysfunction independently confirmed as warranting transplant consideration.",
       "inputs": {
         "tumor_number": "single",
         "largest_tumor_size": "3.0",
@@ -393,7 +393,7 @@
         "ascites": "moderate",
         "encephalopathy": "grade3-4",
         "transplant_candidate": "no",
-        "liver_reserve": "impaired"
+        "liver_reserve": "severe"
       },
       "expectedResults": {
         "bclcStage": "D",
@@ -496,7 +496,7 @@
     {
       "name": "Child-Pugh B - Score 9: Upper boundary",
       "category": "Child-Pugh Validation",
-      "description": "Maximum Child-Pugh B score (9 points)",
+      "description": "Maximum Child-Pugh B score (9 points). Severe liver dysfunction independently confirmed as warranting transplant consideration.",
       "inputs": {
         "tumor_number": "single",
         "largest_tumor_size": "3.5",
@@ -510,7 +510,7 @@
         "ascites": "slight",
         "encephalopathy": "none",
         "transplant_candidate": "no",
-        "liver_reserve": "impaired"
+        "liver_reserve": "severe"
       },
       "expectedResults": {
         "childPughScore": "9 points (Class B)",
@@ -520,7 +520,7 @@
     {
       "name": "Child-Pugh C - Score 10: Lower boundary",
       "category": "Child-Pugh Validation",
-      "description": "Minimum Child-Pugh C score (10 points)",
+      "description": "Minimum Child-Pugh C score (10 points). Severe liver dysfunction independently confirmed as warranting transplant consideration.",
       "inputs": {
         "tumor_number": "single",
         "largest_tumor_size": "2.0",
@@ -534,7 +534,7 @@
         "ascites": "none",
         "encephalopathy": "none",
         "transplant_candidate": "no",
-        "liver_reserve": "impaired"
+        "liver_reserve": "severe"
       },
       "expectedResults": {
         "childPughScore": "10 points (Class C)",
@@ -544,7 +544,7 @@
     {
       "name": "Child-Pugh C - Score 15: Maximum",
       "category": "Child-Pugh Validation",
-      "description": "Maximum Child-Pugh C score (15 points) - worst liver function",
+      "description": "Maximum Child-Pugh C score (15 points) - worst liver function. Severe liver dysfunction independently confirmed as warranting transplant consideration.",
       "inputs": {
         "tumor_number": "single",
         "largest_tumor_size": "1.5",
@@ -558,7 +558,7 @@
         "ascites": "moderate",
         "encephalopathy": "grade3-4",
         "transplant_candidate": "no",
-        "liver_reserve": "impaired"
+        "liver_reserve": "severe"
       },
       "expectedResults": {
         "bclcStage": "D",
