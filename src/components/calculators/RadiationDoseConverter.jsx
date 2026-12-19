@@ -15,6 +15,22 @@
  * - ICRP Publication 92 (2003): Radiation Weighting Factors
  */
 
+// Confirmation belongs to one measurement. A different quantity, value or
+// source unit requires a new decision and a new radiation-type selection.
+const organDetails = ["radiation_type", "neutron_energy_mev"];
+const organAssumption = ["input_is_organ_equivalent", ...organDetails];
+
+// Keep the original characters until the selected measurement is validated.
+const completeNumber = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+function isSingleNumber(raw) {
+  return !/[\t\r\n\u0085\u2028\u2029]/.test(raw) && completeNumber.test(String(raw).trim());
+}
+function entryComplete(raw) {
+  return !raw || isSingleNumber(raw);
+}
+
+const decimalInput = { type: "text", inputMode: "decimal", singleMeasurement: true };
+
 export const RadiationDoseConverter = {
   id: "radiation-dose-converter",
   category: "Radiology",
@@ -53,6 +69,7 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
     // SECTION 1: CONVERSION MODE
     {
       id: "conversion_mode",
+      clearOnChange: ["input_value", "absorbed_unit", "equivalent_unit", "activity_unit", ...organAssumption],
       label: "Conversion Mode",
       type: "radio",
       opts: [
@@ -65,9 +82,10 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
     // SECTION 2: INPUT VALUE
     {
       id: "input_value",
+      clearOnChange: organAssumption,
       label: "Input Value",
-      type: "number",
-      subLabel: "Enter the dose or activity value to convert",
+      ...decimalInput,
+      subLabel: "Enter the dose or activity. Use a period for decimals.",
     },
 
     // SECTION 3: INPUT UNIT - ABSORBED DOSE
@@ -87,6 +105,7 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
     // SECTION 4: INPUT UNIT - EQUIVALENT DOSE
     {
       id: "equivalent_unit",
+      clearOnChange: organAssumption,
       label: "Input Unit",
       type: "select",
       opts: [
@@ -119,13 +138,14 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
     // Optional organ-equivalent relationship, never inferred from the Sv unit.
     {
       id: "input_is_organ_equivalent",
-      label: "Calculate Organ-Mean Absorbed Dose",
+      clearOnChange: organDetails,
+      label: "Calculate Organ-Mean Absorbed Dose (select only for organ-equivalent dose from one radiation type, not effective dose)",
       type: "checkbox",
-      subLabel: "I confirm the input is organ-equivalent dose from one radiation type, not effective dose",
       showIf: (vals) => vals.conversion_mode === "equivalent",
     },
     {
       id: "radiation_type",
+      clearOnChange: ["neutron_energy_mev"],
       label: "Radiation Type",
       type: "select",
       subLabel: "For D = organ-equivalent H / wR; no mixed-spectrum or RBE calculation",
@@ -141,7 +161,7 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
     {
       id: "neutron_energy_mev",
       label: "Incident Neutron Energy (MeV)",
-      type: "number",
+      ...decimalInput,
       subLabel: "Positive incident energy; ICRP103 piecewise weighting, not spectrum integration",
       showIf: (vals) => vals.conversion_mode === "equivalent" && vals.input_is_organ_equivalent === true && vals.radiation_type === "neutron",
     },
@@ -157,7 +177,7 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
     {
       id: "ctdi_vol",
       label: "CTDIvol (mGy)",
-      type: "number",
+      ...decimalInput,
       subLabel: "Volume CT Dose Index from scanner console",
       showIf: (vals) => vals.include_ct_dose === true,
     },
@@ -165,7 +185,7 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
     {
       id: "scan_length",
       label: "Scan Length (cm)",
-      type: "number",
+      ...decimalInput,
       subLabel: "Total scan coverage",
       showIf: (vals) => vals.include_ct_dose === true,
     },
@@ -214,6 +234,18 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
     },
   ],
 
+  // Withhold output while a visible measurement is unfinished. A hidden
+  // CT or neutron entry must not prevent an unrelated unit conversion.
+  canRun: (values) => {
+    const neutron = values.conversion_mode === "equivalent" &&
+      values.input_is_organ_equivalent && values.radiation_type === "neutron";
+    return entryComplete(values.input_value) &&
+      (!neutron || entryComplete(values.neutron_energy_mev)) &&
+      (!values.include_ct_dose ||
+        (entryComplete(values.ctdi_vol) && entryComplete(values.scan_length)));
+  },
+  canRunMessage: "Enter a valid number in each edited field. Paste one measurement at a time. Use a period for decimals.",
+
   compute: (vals) => {
     const {
       conversion_mode = "",
@@ -235,7 +267,7 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
     const finiteDecimal = (value) => {
       if (typeof value !== "number" && typeof value !== "string") return NaN;
       const text = String(value).trim();
-      if (!/^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) return NaN;
+      if (text.startsWith("-") || !isSingleNumber(value)) return NaN;
       const number = Number(text);
       if (!Number.isFinite(number) || number < 0) return NaN;
       // A positive decimal too small for Number must not become a known zero.
@@ -261,7 +293,7 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
       const units = unitFactors[conversion_mode];
       const unit = { absorbed: absorbed_unit, equivalent: equivalent_unit, activity: activity_unit }[conversion_mode];
       if (typeof unit !== "string" || !Object.hasOwn(units, unit) || !Number.isFinite(inputVal)) {
-        return { Error: "Enter a complete finite non-negative conversion value and select a supported input unit." };
+        return { Error: "Enter a complete finite non-negative conversion value and select a supported input unit. Use a period for decimals." };
       }
       const base = inputVal * units[unit];
       if (Object.values(units).some((factor) => !Number.isFinite(base / factor) || (inputVal > 0 && base / factor === 0))) {
@@ -275,7 +307,7 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
           !["head", "neck", "chest", "abdomen", "pelvis", "trunk"].includes(body_region) ||
           !["0yr", "1yr", "5yr", "10yr", "adult"].includes(patient_age) ||
           !["16", "32", "unknown"].includes(ct_phantom)) {
-        return { Error: "Enter finite positive CTDIvol and scan length; select age, region and scanner CTDI phantom basis." };
+        return { Error: "Enter finite positive CTDIvol and scan length. Use a period for decimals. Select age, region and scanner CTDI phantom basis." };
       }
       if (!Number.isFinite(dose * length) || dose * length === 0) {
         return { Error: "DLP cannot be represented reliably. Check CTDIvol and scan length." };
@@ -307,7 +339,9 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
         result["Quick Reference"] = "1 mCi = 37 MBq | 1 Ci = 37 GBq";
       } else {
         result["Quantity limitation"] = "Sv/rem conversion preserves the entered quantity. Organ-equivalent and effective dose are not interchangeable; these unit conversions do not infer patient risk or compare patient exposure with occupational limits.";
-        const confirmed = vals.input_is_organ_equivalent === undefined ? false : vals.input_is_organ_equivalent;
+        // clearOnChange represents a cleared field with the empty string.
+        const answer = vals.input_is_organ_equivalent;
+        const confirmed = answer === undefined || answer === "" ? false : answer;
         if (typeof confirmed !== "boolean") return { Error: "Confirm the organ-equivalent input assumption using the checkbox." };
         if (confirmed) {
           if (typeof radiation_type !== "string") return { Error: "Select a supported radiation type for the organ-dose relationship." };
@@ -317,7 +351,11 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
             weight = fixed[radiation_type];
           } else if (radiation_type === "neutron") {
             const energy = finiteDecimal(vals.neutron_energy_mev);
-            if (!(energy > 0)) return { Error: "Enter a finite positive incident neutron energy in MeV." };
+            if (!(energy > 0)) return { Error: "Enter a finite positive incident neutron energy in MeV. Use a period for decimals." };
+            // Keep the reported energy on the same side of the 1 and 50 MeV cutoffs.
+            const enteredEnergy = String(vals.neutron_energy_mev).trim();
+            const digits = enteredEnergy.split(/[eE]/)[0].replace(/[+.]/g, "").replace(/^0+|0+$/g, "");
+            if (digits.length > 15) return { Error: "Enter neutron energy with at most 15 significant digits." };
             const logEnergy = Math.log(energy);
             weight = energy < 1
               ? 2.5 + 18.2 * Math.exp(-(logEnergy ** 2) / 6)
@@ -335,7 +373,7 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
           result["Organ dose formula"] = "D (Gy) = organ-equivalent H (Sv) / wR";
           result["Corresponding Absorbed Dose"] = formatValue(dose, "Gy");
           result["Organ dose assumptions"] = "Input is organ-equivalent dose from one radiation type, not effective dose. Neutron weighting assumes the stated incident energy; this is not spectrum integration, operational dosimeter conversion or radiotherapy RBE.";
-          if (radiation_type === "neutron") result["Incident neutron energy"] = formatValue(finiteDecimal(vals.neutron_energy_mev), "MeV");
+          if (radiation_type === "neutron") result["Incident neutron energy"] = String(vals.neutron_energy_mev).trim() + " MeV";
         }
       }
     }
