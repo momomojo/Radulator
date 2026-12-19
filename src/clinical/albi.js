@@ -1,6 +1,6 @@
 // Pure ALBI clinical calculation. User-facing copy and display formatting stay in the adapter.
 
-const DECIMAL_NUMBER_PATTERN = /^[+-]?(?:(?:\d+(?:\.\d*)?)|(?:\.\d+))(?:[eE][+-]?\d+)?$/;
+const DECIMAL_NUMBER_PATTERN = /^[+-]?(?:(?:\d+(?:\.\d+)?)|(?:\.\d+))(?:[eE][+-]?\d+)?$/;
 
 function parseFiniteDecimal(value) {
   if (typeof value === "number") {

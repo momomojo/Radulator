@@ -15,11 +15,31 @@
 
 import { calculateAlbi } from "../../clinical/albi.js";
 
-// Preserve small positive measurements instead of displaying a false zero.
 const formatLabValue = (value) => {
-  const rounded = value.toFixed(1);
-  return Number(rounded) === 0 ? value.toPrecision(3) : rounded;
+  if (Number.isInteger(value)) return value.toFixed(1);
+  if (value < 0.05 && Number(value.toPrecision(3)) === value) return value.toPrecision(3);
+  return String(value);
 };
+
+// A number editor can drop a comma before validation. The clinical parser
+// requires a positive value and preserves precision beyond tenths.
+const labInput = { type: "text", inputMode: "decimal", singleMeasurement: true };
+
+// Preserve SI measurements on re-entry. Trim conversion noise only when
+// replay through the same formula preserves both grade and input warning.
+function reportLabs(result) {
+  const { albuminSI, bilirubinSI } = result;
+  if (result.usedUSUnits) {
+    const albumin = Number(albuminSI.toPrecision(15));
+    const bilirubin = Number(bilirubinSI.toPrecision(15));
+    const replay = calculateAlbi({ unit_system: "SI", albumin, bilirubin });
+    if (replay.ok && replay.grade === result.grade &&
+        replay.inputReviewRequired === result.inputReviewRequired) {
+      return [formatLabValue(albumin), formatLabValue(bilirubin)];
+    }
+  }
+  return [formatLabValue(albuminSI), formatLabValue(bilirubinSI)];
+}
 
 export const ALBIScore = {
   id: "albi-score",
@@ -50,7 +70,8 @@ Scope: ALBI describes liver-function prognosis in studied HCC and chronic-liver-
     {
       id: "unit_system",
       label: "Unit System",
-      subLabel: "Required: select SI or US before calculating; switching changes interpretation, not entered numbers",
+      subLabel: "Select SI or US. Switching units clears both lab values. Re-enter them in the selected units.",
+      clearOnChange: (values) => values.unit_system ? ["albumin", "bilirubin"] : [],
       required: true,
       type: "radio",
       opts: [
@@ -61,18 +82,14 @@ Scope: ALBI describes liver-function prognosis in studied HCC and chronic-liver-
     {
       id: "albumin",
       label: "Serum Albumin",
-      type: "number",
-      subLabel: "g/L (SI) or g/dL (US); verify the laboratory units",
-      step: 0.1,
-      min: 0,
+      ...labInput,
+      subLabel: "g/L (SI) or g/dL (US). Enter a positive value using a decimal point.",
     },
     {
       id: "bilirubin",
       label: "Total Bilirubin",
-      type: "number",
-      subLabel: "μmol/L (SI) or mg/dL (US); verify the laboratory units",
-      step: 0.1,
-      min: 0,
+      ...labInput,
+      subLabel: "μmol/L (SI) or mg/dL (US). Enter a positive value using a decimal point.",
     },
   ],
   compute: (values = {}) => {
@@ -93,7 +110,7 @@ Scope: ALBI describes liver-function prognosis in studied HCC and chronic-liver-
       }
       if (clinicalResult.code === "INVALID_INPUT") {
         return {
-          Error: "Please enter valid positive values for albumin and bilirubin.",
+          Error: "Please enter valid positive values for albumin and bilirubin. Use a period for decimals.",
         };
       }
       return {
@@ -101,7 +118,8 @@ Scope: ALBI describes liver-function prognosis in studied HCC and chronic-liver-
       };
     }
 
-    const { score: albiScore, grade: albiGrade, albuminSI: albSI, bilirubinSI: biliSI } = clinicalResult;
+    const { score: albiScore, grade: albiGrade } = clinicalResult;
+    const [albSI, biliSI] = reportLabs(clinicalResult);
     let gradeInterpretation, prognosis;
 
     if (albiGrade === 1) {
@@ -121,7 +139,7 @@ Scope: ALBI describes liver-function prognosis in studied HCC and chronic-liver-
     // Build output object
     const result = {
       ...(clinicalResult.inputReviewRequired ? {
-        "Input Check": `Outside application review thresholds (albumin 5–60 g/L; bilirubin 1–1000 μmol/L). Entered albumin ${clinicalResult.albuminInput} ${clinicalResult.usedUSUnits ? "g/dL" : "g/L"} and bilirubin ${clinicalResult.bilirubinInput} ${clinicalResult.usedUSUnits ? "mg/dL" : "μmol/L"}; SI values: ${formatLabValue(albSI)} g/L and ${formatLabValue(biliSI)} μmol/L. Verify against the laboratory report and units. These are software input checks, not physiological or validated model boundaries. Numerical computability does not establish clinical applicability.`,
+        "Input Check": `Outside application review thresholds (albumin 5–60 g/L; bilirubin 1–1000 μmol/L). Entered albumin ${clinicalResult.albuminInput} ${clinicalResult.usedUSUnits ? "g/dL" : "g/L"} and bilirubin ${clinicalResult.bilirubinInput} ${clinicalResult.usedUSUnits ? "mg/dL" : "μmol/L"}; SI values: ${albSI} g/L and ${biliSI} μmol/L. Verify against the laboratory report and units. These are software input checks, not physiological or validated model boundaries. Numerical computability does not establish clinical applicability.`,
       } : {}),
       "ALBI Score": albiScore.toFixed(3),
       "ALBI Grade": `Grade ${albiGrade}`,
@@ -136,12 +154,12 @@ Scope: ALBI describes liver-function prognosis in studied HCC and chronic-liver-
 
     // Add converted SI values if US units were used
     if (clinicalResult.usedUSUnits) {
-      result["Converted Bilirubin (SI)"] = `${formatLabValue(biliSI)} μmol/L`;
-      result["Converted Albumin (SI)"] = `${formatLabValue(albSI)} g/L`;
+      result["Converted Bilirubin (SI)"] = `${biliSI} μmol/L`;
+      result["Converted Albumin (SI)"] = `${albSI} g/L`;
       result["Note"] = "Calculation performed using SI units (shown above)";
     } else {
-      result["Bilirubin (SI)"] = `${formatLabValue(biliSI)} μmol/L`;
-      result["Albumin (SI)"] = `${formatLabValue(albSI)} g/L`;
+      result["Bilirubin (SI)"] = `${biliSI} μmol/L`;
+      result["Albumin (SI)"] = `${albSI} g/L`;
     }
 
     result._severity =

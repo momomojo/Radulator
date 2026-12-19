@@ -273,6 +273,18 @@ test("adapter requires browser unit selection and preserves the independent US a
   assert.match(us["Clinical Context"], /does not determine treatment eligibility/);
 });
 
+test("editing either measurement requires a complete positive decimal", () => {
+  const baseline = { unit_system: "SI", albumin: "40", bilirubin: "10" };
+  for (const name of ["albumin", "bilirubin"]) {
+    for (const raw of ["3.", "1.e2", "3e", "0", "-1", "3,5", "3\n5"]) {
+      const input = { ...baseline, [name]: raw };
+      assert.equal(calculateAlbi(input).code, "INVALID_INPUT");
+      assert.match(ALBIScore.compute(input).Error, /valid positive values/);
+    }
+  }
+  assert.equal(ALBIScore.compute({ ...baseline, albumin: "39", bilirubin: "12.14384" })["ALBI Grade"], "Grade 2");
+});
+
 test("adapter rejects malformed values instead of accepting numeric prefixes", () => {
   for (const malformed of ["40mg", "NaN", "Infinity", true, [40], {}]) {
     const result = ALBIScore.compute({
@@ -288,12 +300,58 @@ test("input-review warning formats converted SI values without changing calculat
   const inputs = { unit_system: "US", albumin: "6.01", bilirubin: "1.01" };
   const displayed = ALBIScore.compute(inputs);
   assert.match(displayed["Input Check"], /Entered albumin 6\.01 g\/dL and bilirubin 1\.01 mg\/dL/);
-  assert.match(displayed["Input Check"], /SI values: 60\.1 g\/L and 17\.3 μmol\/L/);
+  assert.match(displayed["Input Check"], /SI values: 60\.1 g\/L and 17\.27504 μmol\/L/);
   assert.equal(displayed["Converted Albumin (SI)"], "60.1 g/L");
-  assert.equal(displayed["Converted Bilirubin (SI)"], "17.3 μmol/L");
+  assert.equal(displayed["Converted Bilirubin (SI)"], "17.27504 μmol/L");
   assert.equal(calculateAlbi(inputs).bilirubinSI, 17.27504);
   assert.equal(displayed["ALBI Score"], "-4.292");
   assert.equal(displayed["ALBI Grade"], "Grade 1");
+});
+
+test("displayed US-to-SI conversions preserve grade when re-entered", () => {
+  for (const testCase of [
+    {
+      albumin: "3.9",
+      bilirubin: "0.71",
+      expectedAlbuminSI: "39.0 g/L",
+      expectedBilirubinSI: "12.14384 μmol/L",
+      expectedGrade: "Grade 2",
+    },
+    {
+      albumin: "3.06",
+      bilirubin: "0.05867",
+      expectedAlbuminSI: "30.6 g/L",
+      expectedBilirubinSI: "1.00349168 μmol/L",
+      expectedGrade: "Grade 1",
+    },
+    {
+      albumin: "3.1",
+      bilirubin: "4.5",
+      expectedAlbuminSI: "31.0 g/L",
+      expectedBilirubinSI: "76.968 μmol/L",
+      expectedGrade: "Grade 2",
+    },
+  ]) {
+    const us = ALBIScore.compute({
+      unit_system: "US",
+      albumin: testCase.albumin,
+      bilirubin: testCase.bilirubin,
+    });
+
+    assert.equal(us["Converted Albumin (SI)"], testCase.expectedAlbuminSI);
+    assert.equal(us["Converted Bilirubin (SI)"], testCase.expectedBilirubinSI);
+    assert.doesNotMatch(us["Converted Bilirubin (SI)"], /999999|undefined|NaN/);
+    assert.equal(us["ALBI Grade"], testCase.expectedGrade);
+
+    const si = ALBIScore.compute({
+      unit_system: "SI",
+      albumin: testCase.expectedAlbuminSI.split(" ")[0],
+      bilirubin: testCase.expectedBilirubinSI.split(" ")[0],
+    });
+    assert.equal(si["ALBI Grade"], testCase.expectedGrade);
+    assert.equal(si["Bilirubin (SI)"], us["Converted Bilirubin (SI)"]);
+    assert.equal(si["Albumin (SI)"], us["Converted Albumin (SI)"]);
+  }
 });
 
 test("fifth reference identifies the supporting ALBI nomogram study without claiming its model", () => {
