@@ -224,13 +224,20 @@ function Field({ f, val, vals, on, onBatch }) {
   if (f.type === "checkbox") {
     return (
       <div className="space-y-1">
-        <div className="flex items-center space-x-2">
+        <div className="flex print:flex-wrap items-center space-x-2 print:break-inside-avoid">
           <Switch
             id={f.id}
             checked={!!val}
             onCheckedChange={(c) => on(f.id, c)}
           />
           <FieldLabel htmlFor={f.id} label={f.label} helpText={f.helpText} />
+          <span
+            className="hidden whitespace-nowrap text-xs font-medium print:inline"
+            data-checkbox-id={f.id}
+            data-testid="checkbox-print-state"
+          >
+            {val ? "Selected" : "Not selected"}
+          </span>
         </div>
       </div>
     );
