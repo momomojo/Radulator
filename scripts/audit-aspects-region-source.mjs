@@ -705,7 +705,7 @@ function infoSection(text, heading, nextHeading) {
 }
 
 function inputsFor(affected) {
-  const values = { laterality: "left", time_from_onset: "" };
+  const values = { laterality: "left", reviewed_side: "left", time_from_onset: "" };
   for (const id of REGION_IDS) values[id] = affected.includes(id);
   return values;
 }

@@ -24,7 +24,11 @@ const { testCases } = JSON.parse(
 );
 
 function inputsFor(affected) {
-  const values = { laterality: "left", time_from_onset: "" };
+  const values = {
+    laterality: "left",
+    reviewed_side: "left",
+    time_from_onset: "",
+  };
   for (const id of REGION_IDS) values[id] = affected.includes(id);
   return values;
 }
@@ -134,6 +138,7 @@ test("the presentation time never determines treatment or changes the regional s
     const result = ASPECTSScore.compute({
       ...inputsFor(regions),
       laterality: side,
+      reviewed_side: side,
       time_from_onset: hours,
     });
     if (score === null) {
@@ -159,11 +164,16 @@ test("missing or incomplete review and malformed inputs cannot create a score", 
     { insular: true },
     { laterality: "incomplete" },
     { laterality: "unknown" },
-    { laterality: "left", m1: "false" },
-    { laterality: "right", insular: 1 },
+    { laterality: "left", m1: true },
+    { laterality: "left", reviewed_side: "incomplete", m1: true },
+    { laterality: "left", reviewed_side: "right", m1: true },
+    { laterality: "right", reviewed_side: "left", m1: true },
+    { laterality: "left", reviewed_side: "left", m1: "false" },
+    { laterality: "right", reviewed_side: "right", insular: 1 },
     ...["-1", "1x", "Infinity", "1e999", -1, NaN, true].map(
       (time_from_onset) => ({
         laterality: "left",
+        reviewed_side: "left",
         time_from_onset,
       }),
     ),
@@ -173,7 +183,10 @@ test("missing or incomplete review and malformed inputs cannot create a score", 
 });
 
 test("zero selected changes after review do not rule out stroke", () => {
-  const result = ASPECTSScore.compute({ laterality: "right" });
+  const result = ASPECTSScore.compute({
+    laterality: "right",
+    reviewed_side: "right",
+  });
   assert.equal(result["ASPECTS Score"], "10 / 10");
   assert.match(result["Regions Affected"], /does not exclude stroke/i);
   assertNoTreatmentInference(result);

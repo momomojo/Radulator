@@ -10,6 +10,14 @@ const names = {
   insular: "I (Insula)",
 };
 
+const sideChosen = ({ laterality }) =>
+  laterality === "left" || laterality === "right";
+const regionField = {
+  type: "checkbox",
+  showIf: sideChosen,
+  clearOnChange: ["reviewed_side"],
+};
+
 export const ASPECTSScore = {
   category: "Neuroradiology",
   id: "aspects-score",
@@ -51,6 +59,19 @@ Mark every affected region on the same side. M1–M6 here are cortical regions. 
   },
 
   fields: [
+    {
+      id: "laterality",
+      label: "Hemisphere to assess",
+      type: "radio",
+      required: true,
+      subLabel:
+        "Changing sides clears all findings, time and review. Select the hemisphere before marking affected regions.",
+      opts: [
+        { value: "left", label: "Left hemisphere" },
+        { value: "right", label: "Right hemisphere" },
+      ],
+      clearOnChange: [...regions, "reviewed_side", "time_from_onset"],
+    },
     // REGION CHECKBOXES. Each affected region subtracts 1 point (see info text).
     // FieldLabel renders a subLabel as "label (subLabel)", so region subLabels
     // carry no parentheses and do not repeat the level named in the label.
@@ -61,19 +82,19 @@ Mark every affected region on the same side. M1–M6 here are cortical regions. 
     {
       id: "caudate",
       label: "C - Caudate Head",
-      type: "checkbox",
+      ...regionField,
       subLabel: "Early ischemic change in caudate nucleus",
     },
     {
       id: "lentiform",
       label: "L - Lentiform Nucleus",
-      type: "checkbox",
+      ...regionField,
       subLabel: "Putamen and globus pallidus",
     },
     {
       id: "internal_capsule",
       label: "IC - Internal Capsule",
-      type: "checkbox",
+      ...regionField,
       subLabel: "Posterior limb of internal capsule",
     },
 
@@ -81,25 +102,25 @@ Mark every affected region on the same side. M1–M6 here are cortical regions. 
     {
       id: "insular",
       label: "I - Insular Ribbon",
-      type: "checkbox",
+      ...regionField,
       subLabel: "Insular cortex / loss of insular ribbon",
     },
     {
       id: "m1",
       label: "M1 - Anterior MCA Cortex (Ganglionic Level)",
-      type: "checkbox",
+      ...regionField,
       subLabel: "Frontal operculum",
     },
     {
       id: "m2",
       label: "M2 - Lateral MCA Cortex (Ganglionic Level)",
-      type: "checkbox",
+      ...regionField,
       subLabel: "Anterior temporal lobe, lateral to insular ribbon",
     },
     {
       id: "m3",
       label: "M3 - Posterior MCA Cortex (Ganglionic Level)",
-      type: "checkbox",
+      ...regionField,
       subLabel: "Posterior MCA cortex",
     },
 
@@ -107,32 +128,41 @@ Mark every affected region on the same side. M1–M6 here are cortical regions. 
     {
       id: "m4",
       label: "M4 - Anterior MCA Territory (Supraganglionic)",
-      type: "checkbox",
+      ...regionField,
       subLabel: "Immediately superior to M1",
     },
     {
       id: "m5",
       label: "M5 - Lateral MCA Territory (Supraganglionic)",
-      type: "checkbox",
+      ...regionField,
       subLabel: "Immediately superior to M2",
     },
     {
       id: "m6",
       label: "M6 - Posterior MCA Territory (Supraganglionic)",
-      type: "checkbox",
+      ...regionField,
       subLabel: "Immediately superior to M3",
     },
 
     {
-      id: "laterality",
+      id: "reviewed_side",
+      showIf: sideChosen,
       label: "Confirm review of all 10 regions on one side",
       type: "radio",
       required: true,
       subLabel:
-        "This form scores the posterior limb of the internal capsule. Some readers in Pexman et al. assessed both limbs. Confirm your protocol before scoring. Unchecked regions count as unaffected. Changing the side keeps the marked regions. Use Reset before assessing another hemisphere.",
+        "This form scores the posterior limb of the internal capsule. Some readers in Pexman et al. assessed both limbs. Confirm your protocol before scoring. Unchecked regions count as unaffected. Reconfirm after changing findings.",
       opts: [
-        { value: "left", label: "Left hemisphere reviewed" },
-        { value: "right", label: "Right hemisphere reviewed" },
+        {
+          value: "left",
+          label: "Left hemisphere reviewed",
+          showIf: ({ laterality }) => laterality === "left",
+        },
+        {
+          value: "right",
+          label: "Right hemisphere reviewed",
+          showIf: ({ laterality }) => laterality === "right",
+        },
         {
           value: "incomplete",
           label: "Review incomplete or region unassessable",
@@ -141,6 +171,7 @@ Mark every affected region on the same side. M1–M6 here are cortical regions. 
     },
     {
       id: "time_from_onset",
+      showIf: sideChosen,
       label: "Time from symptom onset (hours)",
       type: "number",
       min: 0,
@@ -152,7 +183,7 @@ Mark every affected region on the same side. M1–M6 here are cortical regions. 
 
   compute: (vals) => {
     const { laterality, time_from_onset: time } = vals;
-    if (laterality !== "left" && laterality !== "right") {
+    if (!sideChosen(vals) || vals.reviewed_side !== laterality) {
       return {
         Error:
           "Complete the 10-region review and confirm the hemisphere before scoring. Suspected acute stroke requires urgent stroke assessment.",
@@ -160,7 +191,10 @@ Mark every affected region on the same side. M1–M6 here are cortical regions. 
     }
     if (
       regions.some(
-        (id) => vals[id] !== undefined && typeof vals[id] !== "boolean",
+        (id) =>
+          vals[id] !== undefined &&
+          vals[id] !== "" &&
+          typeof vals[id] !== "boolean",
       )
     ) {
       return { Error: "Review all 10 region selections before scoring." };
