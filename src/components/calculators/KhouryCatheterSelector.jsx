@@ -12,6 +12,8 @@ import {
 
 const scepterInstructions =
   "https://assets.ctfassets.net/ka7vsj9fzri4/67Ughn2Vs6441sTO9Q2AWm/4d4105c44b48e9e81b29eb857afa7eff/IFU100302X1.pdf";
+const sniperInstructions =
+  "https://embolx.com/wp-content/uploads/2026/06/LB-0704-EN-rev-A-Sniper-IFU-SBC0629-seriespdf.pdf#page=2";
 const sl10Instructions =
   "https://www.stryker.com/content/dam/stryker/neurovascular/products/excelsior-sl-10-microcatheter/resources/Excelsior-SL-10_DFU_US_Mar19.pdf";
 const xt27Instructions =
@@ -37,8 +39,6 @@ const CATHETER_DATABASE = [
     manufacturer: "Terumo Neuro",
     category: "Balloon Occlusion",
     features: { balloonOcclusion: true, detachableTip: false },
-    specifications:
-      "BC0410C, BC0415C and BC0420C: 150 cm working length; 0.0165 inch inner lumen.",
     warning: balloonWarning,
     referenceUrl: `${scepterInstructions}#page=2`,
   },
@@ -48,8 +48,6 @@ const CATHETER_DATABASE = [
     manufacturer: "Terumo Neuro",
     category: "Balloon Occlusion",
     features: { balloonOcclusion: true, detachableTip: false },
-    specifications:
-      "BC0411XC: 150 cm working length; 0.0165 inch inner lumen.",
     warning: balloonWarning,
     referenceUrl: `${scepterInstructions}#page=2`,
   },
@@ -59,8 +57,6 @@ const CATHETER_DATABASE = [
     manufacturer: "Terumo Neuro",
     category: "Balloon Occlusion",
     features: { balloonOcclusion: true, detachableTip: false },
-    specifications:
-      "BC0210M: 165 cm working length; 0.010 inch distal inner diameter.",
     warning: balloonWarning,
     referenceUrl: miniInstructions,
   },
@@ -70,8 +66,7 @@ const CATHETER_DATABASE = [
     manufacturer: "Embolx",
     category: "Balloon Occlusion",
     features: { balloonOcclusion: true, detachableTip: false },
-    referenceUrl:
-      "https://embolx.com/wp-content/uploads/2022/08/DC-0274-Rev-H-Sniper-IFU-SBC0629-series-normal-PDF-1.pdf",
+    referenceUrl: sniperInstructions,
   },
   {
     id: "transform",
@@ -88,8 +83,6 @@ const CATHETER_DATABASE = [
     manufacturer: "Terumo Neuro",
     category: "Microcatheter",
     features: { balloonOcclusion: false, detachableTip: false },
-    specifications:
-      "Tip inner diameter varies by model: MC162167S is 0.013 inch at 167 cm; MC162156S is 0.0165 inch at 156 cm.",
     referenceUrl: "https://www.terumoneuro.com/products/headway",
   },
   {
@@ -515,7 +508,6 @@ function KhouryCatheterSelectorComponent() {
             <h4 className="font-semibold text-lg">{selectedCatheter.name}</h4>
             <p>{selectedCatheter.manufacturer}</p>
             <p>{selectedCatheter.category}</p>
-            {selectedCatheter.specifications && <p>{selectedCatheter.specifications}</p>}
             {selectedCatheter.warning && (
               <p
                 role="alert"
@@ -558,7 +550,8 @@ function KhouryCatheterSelectorComponent() {
           <p>
             For educational reference only. Device and agent instructions govern
             suitability, preparation, compatibility, priming and injection
-            pressure. Check the exact model and configuration.
+            pressure. Check current local labeling and safety notices for the exact
+            model, configuration and lot.
           </p>
         </CardContent>
       </Card>
@@ -678,8 +671,8 @@ export const KhouryCatheterSelector = {
       u: prowlerSummary,
     },
     {
-      t: "Embolx Sniper balloon occlusion catheter instructions for use.",
-      u: "https://embolx.com/wp-content/uploads/2022/08/DC-0274-Rev-H-Sniper-IFU-SBC0629-series-normal-PDF-1.pdf",
+      t: "Embolx Sniper balloon occlusion catheter instructions for use, figure 1.",
+      u: sniperInstructions,
     },
     {
       t: "Stryker TransForm occlusion balloon catheter product page.",

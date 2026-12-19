@@ -82,15 +82,37 @@ test.describe('Khoury Catheter Selector', () => {
     await expect(resultsHeading(page)).toContainText('(30 results)');
   });
 
-  test('filters only by catalog features', async ({ page }) => {
-    await khouryMain(page).getByLabel('Balloon occlusion required').check();
-    await expect(resultsHeading(page)).toContainText('(5 results)');
-    await expect(results(page).getByRole('heading', { name: 'Scepter C', level: 4 })).toBeVisible();
+  test('restricts each feature filter to its documented models', async ({ page }) => {
+    const names = results(page).getByRole('heading', { level: 4 });
+    const balloon = khouryMain(page).getByLabel('Balloon occlusion required');
+    await balloon.check();
+    await expect(names).toHaveText(['Scepter C', 'Scepter XC', 'Scepter Mini', 'Sniper', 'TransForm']);
+    await balloon.uncheck();
 
-    await khouryMain(page).getByLabel('Balloon occlusion required').uncheck();
     await khouryMain(page).getByLabel('Detachable tip required').check();
-    await expect(resultsHeading(page)).toContainText('(2 results)');
-    await expect(results(page).getByRole('heading', { name: 'Sonic', level: 4 })).toBeVisible();
+    await expect(names).toHaveText(['Sonic', 'Apollo']);
+    await balloon.check();
+    await expect(names).toHaveCount(0);
+  });
+
+  test('clears details even when an edit keeps the same catheter in the results', async ({ page }) => {
+    const sonic = results(page).getByRole('button', { name: 'Select Sonic', exact: true });
+    await selectCatheter(page, 'Sonic');
+    await expect(selectedDetails(page)).toContainText('Sonic');
+    await searchInput(page).fill('Sonic');
+    await expect(sonic).toHaveAttribute('aria-pressed', 'false');
+    await expect(selectedDetails(page)).toHaveCount(0);
+
+    await sonic.click();
+    await expect(selectedDetails(page)).toContainText('Sonic');
+    await khouryMain(page).getByLabel('Detachable tip required').check();
+    await expect(sonic).toHaveAttribute('aria-pressed', 'false');
+    await expect(selectedDetails(page)).toHaveCount(0);
+
+    await sonic.click();
+    await khouryMain(page).getByRole('button', { name: 'Clear All', exact: true }).click();
+    await expect(sonic).toHaveAttribute('aria-pressed', 'false');
+    await expect(selectedDetails(page)).toHaveCount(0);
   });
 
   test('clears stale details on search edits and never resurrects a prior selection', async ({ page }) => {
@@ -162,17 +184,15 @@ test.describe('Khoury Catheter Selector', () => {
     );
   });
 
-  test('shows only source-backed dimensions for the reviewed catalog rows', async ({ page }) => {
-    await selectCatheter(page, 'Scepter C');
-    await expect(selectedDetails(page)).toContainText(
-      'BC0410C, BC0415C and BC0420C: 150 cm working length; 0.0165 inch inner lumen.',
-    );
-    await expect(selectedDetails(page)).not.toContainText(/Dead Space|Priming Volume|psi|Compatible Embolic/i);
-
-    await searchInput(page).fill('Headway Duo');
-    await selectCatheter(page, 'Headway Duo');
-    await expect(selectedDetails(page)).toContainText('MC162167S is 0.013 inch at 167 cm');
-    await expect(selectedDetails(page)).toContainText('MC162156S is 0.0165 inch at 156 cm');
+  test('refers model dimensions to the manufacturer without publishing measurements', async ({ page }) => {
+    for (const name of ['Scepter C', 'Scepter XC', 'Scepter Mini', 'Headway Duo']) {
+      await selectCatheter(page, name);
+      const details = selectedDetails(page);
+      await expect(details).toContainText(name);
+      await expect(details).toContainText('current manufacturer instructions');
+      await expect(details.getByRole('link', { name: 'Open device reference' })).toHaveAttribute('href', /^https:/);
+      await expect(details).not.toContainText(/\d\s*(?:cm|mm|inch|mL|psi)|Dead Space|Priming Volume|Compatible Embolic/i);
+    }
   });
 
   test('pairs the selected model with its device reference', async ({ page }) => {
