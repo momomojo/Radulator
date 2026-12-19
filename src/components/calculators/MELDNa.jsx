@@ -17,6 +17,14 @@
 
 const MODEL_MELD3 = "meld3";
 const MODEL_LEGACY_MELD_NA = "legacy-meld-na";
+const OPTN_MELD_POLICY =
+  "https://www.hrsa.gov/sites/default/files/hrsa/optn/optn_policies.pdf#page=186";
+const DIALYSIS_CRITERION =
+  "two or more dialysis treatments or 24 hours of continuous veno-venous hemodialysis (CVVHD) in the 7 days before the serum creatinine test";
+const MELD3_ROUNDING_POLICY =
+  "Nearest whole number. This local implementation rounds exact halves up. OPTN Policy 9.1.D does not specify an exact-half tie convention.";
+
+const dialysisSummary = (met) => `${met ? "Yes" : "No"} (${DIALYSIS_CRITERION})`;
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
@@ -25,8 +33,42 @@ const isBlank = (value) =>
 
 const parseNumericInput = (value) => {
   if (isBlank(value)) return NaN;
-  return Number.parseFloat(value);
+  if (typeof value === "number") return value;
+  if (typeof value !== "string") return NaN;
+
+  const normalized = value.trim();
+  // Require the whole caller value to be a decimal number. Number.parseFloat
+  // would silently turn values such as "1,50" or "1 mg/dL" into 1.
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(normalized)) {
+    return NaN;
+  }
+  const number = Number(normalized);
+  if (number === 0 && /[1-9]/.test(normalized.split(/[eE]/)[0])) return NaN;
+  return number;
 };
+
+// When all three log terms vanish, the remaining policy equation is
+// linear. Work in decimal hundredths until the single final rounding.
+// Sodium and albumin have already passed syntax and finite range checks.
+function roundLinearMeld3({ sodium, albumin }, adjusted) {
+  const digits = (input) => {
+    const [mantissa, exponent = "0"] = String(input).trim().split(/e/i);
+    const [whole, fraction = ""] = mantissa.split(".");
+    return { value: BigInt(whole + fraction), places: fraction.length - Number(exponent) };
+  };
+  const na = digits(sodium);
+  const alb = digits(albumin);
+  const places = Math.max(1, na.places, alb.places);
+  const scale = 10n ** BigInt(places);
+  const bounded = (n, low, high) => {
+    const value = n.value * 10n ** BigInt(places - n.places);
+    return value < low ? low : value > high ? high : value;
+  };
+  const sodiumGap = 137n * scale - bounded(na, 125n * scale, 137n * scale);
+  const albuminGap = 35n * scale / 10n - bounded(alb, 15n * scale / 10n, 35n * scale / 10n);
+  const hundredths = (adjusted ? 733n : 600n) * scale + 82n * sodiumGap + 185n * albuminGap;
+  return Number((hundredths + 50n * scale) / (100n * scale));
+}
 
 const selectedModel = (vals) => vals?.scoringModel || MODEL_MELD3;
 const isMeld3Selected = (vals) => selectedModel(vals) === MODEL_MELD3;
@@ -39,7 +81,8 @@ const isAdultMeld3Selected = (vals) => {
   );
 };
 
-function validateSharedInputs({ creatinine, bilirubin, inr, sodium }) {
+function validateSharedInputs(inputs) {
+  const { creatinine, bilirubin, inr, sodium } = inputs;
   const cr = parseNumericInput(creatinine);
   const bili = parseNumericInput(bilirubin);
   const inrVal = parseNumericInput(inr);
@@ -70,23 +113,18 @@ function validateSharedInputs({ creatinine, bilirubin, inr, sodium }) {
     return { Error: "Sodium must be between 100 and 200 mEq/L" };
   }
 
-  return { cr, bili, inrVal, na };
-}
-
-function getLegacyMortalityContext(score) {
-  if (score <= 9) {
-    return { mortality: "1.9%", riskCategory: "Low risk" };
+  const currentAge = parseNumericInput(inputs.currentAge);
+  if (!Number.isFinite(currentAge)) {
+    const model = isMeld3Selected(inputs) ? "MELD 3.0" : "MELD-Na";
+    return { Error: `Please enter current age for ${model}.` };
   }
-  if (score <= 19) {
-    return { mortality: "6.0%", riskCategory: "Moderate risk" };
+  if (currentAge < 12) {
+    return {
+      Error:
+        "MELD applies only when the candidate is currently at least 12 years old. Use PELD for younger candidates.",
+    };
   }
-  if (score <= 29) {
-    return { mortality: "19.6%", riskCategory: "High risk" };
-  }
-  if (score <= 39) {
-    return { mortality: "52.6%", riskCategory: "Very high risk" };
-  }
-  return { mortality: ">70%", riskCategory: "Critical risk" };
+  return { cr, bili, inrVal, na, currentAge };
 }
 
 function getMeld3PrognosisContext(score) {
@@ -121,7 +159,7 @@ function computeLegacyMeldNa(inputs) {
   if (inputs.dialysis) {
     adjustedCr = 4.0;
     notes.push(
-      "Creatinine set to 4.0 mg/dL (dialysis twice, or 24 hours of CVVHD, within a week prior to the serum creatinine test)",
+      "Creatinine set to 4.0 mg/dL (dialysis criterion met)",
     );
   } else if (adjustedCr > 4.0) {
     adjustedCr = 4.0;
@@ -182,17 +220,18 @@ function computeLegacyMeldNa(inputs) {
     );
   }
 
-  const { mortality, riskCategory } = getLegacyMortalityContext(meldNa);
   const interpretation =
-    `${riskCategory} historical 3-month mortality stratum without transplantation. ` +
-    "This legacy MELD-Na result is for comparison and education only; current OPTN allocation uses MELD 3.0. " +
+    "This legacy MELD-Na (OPTN 2016) result is for comparison and education only. Current OPTN allocation uses MELD 3.0. " +
     "It does not determine transplant evaluation, listing, priority, monitoring, or treatment.";
 
   const result = {
     "MELD Score": meld.toString(),
     "MELD-Na Score": meldNa.toString(),
-    "3-Month Mortality": mortality,
-    "Risk Category": riskCategory,
+    Eligibility:
+      "Candidate currently age ≥12.",
+    "Dialysis criterion": dialysisSummary(inputs.dialysis),
+    "Prognosis Context":
+      "Wiesner et al. (2003) reported 3-month mortality by original MELD for adults listed in 1999–2001. These group rates cannot predict individual mortality from this MELD-Na score.",
     Interpretation: interpretation,
   };
 
@@ -208,16 +247,7 @@ function computeMeld3(inputs) {
   const validation = validateSharedInputs(inputs);
   if (validation.Error) return validation;
 
-  const currentAge = parseNumericInput(inputs.currentAge);
-  if (!Number.isFinite(currentAge)) {
-    return { Error: "Please enter current age for MELD 3.0." };
-  }
-  if (currentAge < 12) {
-    return {
-      Error:
-        "MELD applies only when the candidate is currently at least 12 years old; use PELD/PELD Cr for younger candidates.",
-    };
-  }
+  const { currentAge } = validation;
   const registrationAge = parseNumericInput(inputs.ageAtRegistration);
   if (!Number.isFinite(registrationAge)) {
     return { Error: "Please enter age at registration for MELD 3.0." };
@@ -257,7 +287,7 @@ function computeMeld3(inputs) {
   if (inputs.dialysis) {
     adjustedCr = 3.0;
     notes.push(
-      "Creatinine set to 3.0 mg/dL for MELD 3.0 (dialysis twice, or 24 hours of CVVHD, within a week prior to the serum creatinine test)",
+      "Creatinine set to 3.0 mg/dL for MELD 3.0 (dialysis criterion met)",
     );
   } else if (adjustedCr > 3.0) {
     adjustedCr = 3.0;
@@ -313,7 +343,12 @@ function computeMeld3(inputs) {
     1.83 * (3.5 - adjustedAlbumin) * Math.log(adjustedCr) +
     6;
 
-  const meld3 = clamp(Math.round(raw), 6, 40);
+  const hasZeroLogTerms =
+    adjustedBili === 1 && adjustedINR === 1 && adjustedCr === 1;
+  const wholeScore = hasZeroLogTerms
+    ? roundLinearMeld3(inputs, usesRegisteredBefore18Path || sex === "female")
+    : Math.round(raw);
+  const meld3 = clamp(wholeScore, 6, 40);
 
   if (usesRegisteredBefore18Path) {
     notes.push(
@@ -328,6 +363,8 @@ function computeMeld3(inputs) {
     "Calculation Path": usesRegisteredBefore18Path
       ? "Registered before age 18; candidate currently age ≥12"
       : "Registered at age ≥18",
+    "Dialysis criterion": dialysisSummary(inputs.dialysis),
+    "Rounding Policy": MELD3_ROUNDING_POLICY,
     "Prognosis Context": getMeld3PrognosisContext(meld3),
     "Legacy MELD-Na": "Available in the temporary legacy option.",
     _severity: "info",
@@ -367,12 +404,13 @@ export const MELDNa = {
       "• Registered at age ≥18: adult MELD 3.0 path with +1.33 female term when applicable\n" +
       "• Creatinine cap is 3.0 mg/dL; bilirubin/INR lower bound is 1.0; sodium is bounded 125-137; albumin is bounded 1.5-3.5\n\n" +
       "• Accepted laboratory-entry ranges follow the OPTN calculator: bilirubin 0-99 mg/dL, sodium 100-200 mEq/L, INR 0.5-99, creatinine 0.01-40 mg/dL, and albumin 0.50-9.90 g/dL. The calculation bounds above are then applied.\n\n" +
-      "Temporary legacy option:\n" +
-      "• MELD-Na (OPTN 2016) remains available for comparison and education while clinical workflows transition.\n\n" +
+      "Temporary legacy option (only for candidates currently age ≥12):\n" +
+      "• MELD-Na (OPTN 2016) remains available for comparison and education. The original MELD cohort mortality rates do not give an individual MELD-Na prognosis.\n\n" +
+      "• Use PELD for candidates under age 12.\n\n" +
       "Outputs are educational and do not determine listing, exception scores, organ offers, or treatment decisions.",
     link: {
-      label: "View current OPTN Policy 9",
-      url: "https://www.hrsa.gov/sites/default/files/hrsa/optn/optn_policies.pdf#page=183",
+      label: "View current OPTN Policy 9.1.D (MELD score)",
+      url: OPTN_MELD_POLICY,
     },
   },
 
@@ -380,7 +418,7 @@ export const MELDNa = {
     {
       id: "scoringModel",
       label: "Scoring model",
-      subLabel: "Current MELD 3.0 is used when no option is selected",
+      subLabel: "MELD 3.0 is the default. Both options require current age ≥12.",
       type: "radio",
       opts: [
         {
@@ -396,9 +434,8 @@ export const MELDNa = {
     {
       id: "currentAge",
       label: "Current Age",
-      subLabel: "years (must currently be at least 12 for MELD)",
+      subLabel: "years (minimum 12 for either MELD model)",
       type: "number",
-      showIf: isMeld3Selected,
     },
     {
       id: "ageAtRegistration",
@@ -452,23 +489,34 @@ export const MELDNa = {
     },
     {
       id: "dialysis",
-      label:
-        "Had dialysis twice, or 24 hours of CVVHD, within a week prior to the serum creatinine test?",
-      type: "checkbox",
+      label: `Did the candidate receive ${DIALYSIS_CRITERION}?`,
+      type: "radio",
+      required: true,
+      opts: [
+        { value: "yes", label: "Yes" },
+        { value: "no", label: "No" },
+      ],
     },
   ],
 
-  compute: (vals) => {
-    if (selectedModel(vals) === MODEL_LEGACY_MELD_NA) {
-      return computeLegacyMeldNa(vals);
+  compute: (vals = {}) => {
+    // Keep explicit booleans for existing callers. An unanswered radio is unknown.
+    if (![true, false, "yes", "no"].includes(vals.dialysis)) {
+      return { Error: "Please select Yes or No for the dialysis criterion." };
     }
-    return computeMeld3(vals);
+    const inputs = {
+      ...vals,
+      dialysis: vals.dialysis === true || vals.dialysis === "yes",
+    };
+    return selectedModel(inputs) === MODEL_LEGACY_MELD_NA
+      ? computeLegacyMeldNa(inputs)
+      : computeMeld3(inputs);
   },
 
   refs: [
     {
       t: "OPTN Policy 9.1.D - MELD Score",
-      u: "https://www.hrsa.gov/sites/default/files/hrsa/optn/optn_policies.pdf#page=183",
+      u: OPTN_MELD_POLICY,
     },
     {
       t: "OPTN/HRSA MELD and PELD Calculators User Guide",
@@ -489,6 +537,14 @@ export const MELDNa = {
     {
       t: "Kamath PS et al. Hepatology 2001 - Original MELD Score",
       u: "https://doi.org/10.1053/jhep.2001.22172",
+    },
+    {
+      t: "OPTN/UNOS 2015 Policy Notice, 9.1.D - Legacy MELD-Na formula",
+      u: "https://unos.org/wp-content/uploads/Policy_Notice_07-2015-1.pdf#page=114",
+    },
+    {
+      t: "Wiesner R et al. Gastroenterology 2003 - Original MELD waitlist cohort",
+      u: "https://pubmed.ncbi.nlm.nih.gov/12512033/",
     },
   ],
 };

@@ -5,12 +5,11 @@
  * Test Coverage:
  * - Basic MELD score calculation
  * - MELD-Na score calculation (when MELD > 11)
- * - Dialysis adjustments (Cr = 4.0)
+ * - Explicit dialysis answers (Cr = 3.0 for current and 4.0 for legacy)
  * - Lower bounds (Cr, Bili, INR >= 1.0)
  * - Upper bounds (Cr <= 4.0, MELD/MELD-Na 6-40)
  * - Sodium adjustments (Na 125-137 for MELD-Na)
- * - Mortality risk categories
- * - Transplant eligibility criteria
+ * - Historical mortality cohort and transplant guidance limits
  * - Input validation
  * - Edge cases
  */
@@ -25,8 +24,7 @@ import {
 // The results render in a region with role="status" / aria-label="Calculator results".
 // Each key/value is rendered in separate elements (the primary "MELD Score" puts its value
 // in a `div.text-2xl`; secondary rows put the value in a sibling span). The concatenated
-// text content is ambiguous (e.g. "MELD-Na Score: 103-Month Mortality..." where the "3"
-// belongs to the next row), so read each score from its own element.
+// text content can be ambiguous, so read each score from its own element.
 const resultsRegion = (page) =>
   page.getByRole("status", { name: "Calculator results" });
 
@@ -78,6 +76,10 @@ async function selectCurrentMeld3(page) {
   await selectRadio(page, "Scoring model", "MELD 3.0 current allocation score");
 }
 
+async function selectDialysis(page, value) {
+  await page.locator(`input[name="dialysis"][value="${value}"]`).check();
+}
+
 async function fillMeld3Inputs(
   page,
   {
@@ -115,6 +117,8 @@ test.describe("MELD-Na Calculator", () => {
     await navigateToCalculator(page, "MELD-Na Score");
     await expect(page.getByTestId('calculator-title').first()).toContainText("MELD-Na Score");
     await selectLegacyMeldNa(page);
+    await page.fill('input[id="currentAge"]', "45");
+    await selectDialysis(page, "no");
   });
 
   test.describe("Visual and UI Tests", () => {
@@ -129,9 +133,13 @@ test.describe("MELD-Na Calculator", () => {
       await expect(
         page.locator("text=Temporary legacy option"),
       ).toBeVisible();
+      await expect(
+        page.locator("text=Both options require current age ≥12"),
+      ).toBeVisible();
 
       // Check all input fields are present
       await expect(page.locator('label:has-text("Scoring model")')).toBeVisible();
+      await expect(page.locator('label[for="currentAge"]')).toBeVisible();
       await expect(page.locator('label[for="creatinine"]')).toBeVisible();
       await expect(
         page.locator('label:has-text("Total Bilirubin")'),
@@ -140,7 +148,7 @@ test.describe("MELD-Na Calculator", () => {
       await expect(page.locator('label:has-text("Sodium")')).toBeVisible();
       await expect(
         page.locator(
-          'label:has-text("Had dialysis twice, or 24 hours of CVVHD, within a week prior to the serum creatinine test?")',
+          'label:has-text("two or more dialysis treatments or 24 hours of continuous veno-venous hemodialysis (CVVHD) in the 7 days before the serum creatinine test")',
         ),
       ).toBeVisible();
 
@@ -166,20 +174,31 @@ test.describe("MELD-Na Calculator", () => {
       );
     });
 
-    test("should have working dialysis checkbox", async ({ page }) => {
-      const dialysisCheckbox = page.locator('button[role="switch"]');
+    for (const legacy of [false, true]) {
+      test(`${legacy ? "Legacy" : "Current"} model holds a complete case until dialysis is answered`, async ({ page }) => {
+        await page.reload();
+        await fillMeld3Inputs(page, {
+          creatinine: "1", bilirubin: "1", inr: "1", sodium: "137", albumin: "3.5",
+        });
+        if (legacy) await selectLegacyMeldNa(page);
+        await expect(page.locator('input[name="dialysis"]:checked')).toHaveCount(0);
+        const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+        await calculate.click();
+        await expect(resultsRegion(page)).toContainText("select Yes or No for the dialysis criterion");
+        await expect(resultsRegion(page)).not.toContainText("Score:");
+        await expect(page.getByRole("button", { name: /Copy results|Print Results/i })).toHaveCount(0);
 
-      // Initially unchecked
-      await expect(dialysisCheckbox).toHaveAttribute("aria-checked", "false");
-
-      // Click to check
-      await dialysisCheckbox.click();
-      await expect(dialysisCheckbox).toHaveAttribute("aria-checked", "true");
-
-      // Click to uncheck
-      await dialysisCheckbox.click();
-      await expect(dialysisCheckbox).toHaveAttribute("aria-checked", "false");
-    });
+        const score = legacy ? getMeldNaScore : getMeld3Score;
+        await selectDialysis(page, "no");
+        await calculate.click();
+        expect(await score(page)).toBe(6);
+        await selectDialysis(page, "yes");
+        await expect(resultsRegion(page)).toBeHidden();
+        await calculate.click();
+        expect(await score(page)).toBe(legacy ? 20 : 18);
+        await expect(resultsRegion(page)).toContainText("7 days before the serum creatinine test");
+      });
+    }
   });
 
   test.describe("MELD 3.0 Current Model", () => {
@@ -187,6 +206,7 @@ test.describe("MELD-Na Calculator", () => {
       page,
     }) => {
       await page.reload();
+      await selectDialysis(page, "no");
       await expect(page.getByTestId('calculator-title').first()).toContainText("MELD-Na Score");
       await fillMeld3Inputs(page, {
         age: "45",
@@ -359,7 +379,7 @@ test.describe("MELD-Na Calculator", () => {
         sodium: "137",
         albumin: "3.5",
       });
-      await page.locator('button[role="switch"]').click();
+      await selectDialysis(page, "yes");
 
       await page.click('button:has-text("Calculate")');
 
@@ -459,90 +479,65 @@ test.describe("MELD-Na Calculator", () => {
         ),
       ).toBeVisible();
     });
+
+    test("keeps an under-12 candidate ineligible after switching to legacy, then accepts age 12", async ({
+      page,
+    }) => {
+      await selectCurrentMeld3(page);
+      await fillMeld3Inputs(page, {
+        currentAge: "11",
+        age: "8",
+        creatinine: "1.0",
+        bilirubin: "1.0",
+        inr: "1.0",
+        sodium: "137",
+        albumin: "3.5",
+      });
+
+      await page.click('button:has-text("Calculate")');
+      await expect(resultsRegion(page)).toContainText(
+        "currently at least 12 years old",
+      );
+
+      await selectLegacyMeldNa(page);
+      await expect(page.locator('input[id="currentAge"]')).toBeVisible();
+      await page.click('button:has-text("Calculate")');
+      await expect(resultsRegion(page)).toContainText(
+        "currently at least 12 years old",
+      );
+
+      await page.fill('input[id="currentAge"]', "12");
+      await page.click('button:has-text("Calculate")');
+      expect(await getMeldNaScore(page)).toBe(6);
+      await expect(resultsRegion(page)).toContainText(
+        "Candidate currently age ≥12",
+      );
+    });
   });
 
   test.describe("Basic MELD Score Calculations", () => {
-    test("should calculate low MELD score (6-9)", async ({ page }) => {
-      await page.fill('input[id="creatinine"]', "0.8");
-      await page.fill('input[id="bilirubin"]', "0.9");
-      await page.fill('input[id="inr"]', "1.0");
-      await page.fill('input[id="sodium"]', "140");
+    for (const [cr, bili, inr, sodium, meld, meldNa] of [
+      [0.8, 0.9, 1, 140, 6, 6],
+      [1.5, 2.5, 1.5, 135, 18, 19],
+      [2, 4, 1.8, 138, 25, 25],
+      [3.5, 15, 2.5, 128, 39, 39],
+      [4, 30, 4, 125, 40, 40],
+      [1, 1, 1.65, 137, 12, 12],
+      [1, 1, 1.65, 125, 12, 23],
+    ]) {
+      test(`MELD ${meld} and MELD-Na ${meldNa} without assigning historical mortality rates`, async ({ page }) => {
+        await page.fill("#creatinine", String(cr));
+        await page.fill("#bilirubin", String(bili));
+        await page.fill("#inr", String(inr));
+        await page.fill("#sodium", String(sodium));
+        await page.click('button:has-text("Calculate")');
 
-      await page.click('button:has-text("Calculate")');
-
-      await expect(page.locator("text=MELD Score:")).toBeVisible();
-      await expect(page.locator("text=MELD-Na Score:")).toBeVisible();
-      await expect(page.locator("text=Low risk").first()).toBeVisible();
-      await expect(page.locator("text=1.9%")).toBeVisible();
-    });
-
-    test("should calculate moderate MELD score (10-19)", async ({ page }) => {
-      await page.fill('input[id="creatinine"]', "1.5");
-      await page.fill('input[id="bilirubin"]', "2.5");
-      await page.fill('input[id="inr"]', "1.5");
-      await page.fill('input[id="sodium"]', "135");
-
-      await page.click('button:has-text("Calculate")');
-
-      const score = await getMeldScore(page);
-
-      expect(score).toBeGreaterThanOrEqual(10);
-      expect(score).toBeLessThanOrEqual(19);
-
-      await expect(page.locator("text=Moderate risk").first()).toBeVisible();
-      await expect(page.locator("text=6.0%")).toBeVisible();
-    });
-
-    test("should calculate high MELD score (20-29)", async ({ page }) => {
-      await page.fill('input[id="creatinine"]', "2.0");
-      await page.fill('input[id="bilirubin"]', "4.0");
-      await page.fill('input[id="inr"]', "1.8");
-      await page.fill('input[id="sodium"]', "138");
-
-      await page.click('button:has-text("Calculate")');
-
-      const score = await getMeldScore(page);
-
-      expect(score).toBeGreaterThanOrEqual(20);
-      expect(score).toBeLessThanOrEqual(29);
-
-      // "High risk" is a substring of "Very high risk"; scope to the Risk Category
-      // value via the results region and use .first() to avoid the interpretation match.
-      await expect(
-        resultsRegion(page).getByText("High risk", { exact: false }).first(),
-      ).toBeVisible();
-      await expect(page.locator("text=19.6%")).toBeVisible();
-    });
-
-    test("should calculate very high MELD score (30-39)", async ({ page }) => {
-      await page.fill('input[id="creatinine"]', "3.5");
-      await page.fill('input[id="bilirubin"]', "15.0");
-      await page.fill('input[id="inr"]', "2.5");
-      await page.fill('input[id="sodium"]', "128");
-
-      await page.click('button:has-text("Calculate")');
-
-      const score = await getMeldScore(page);
-
-      expect(score).toBeGreaterThanOrEqual(30);
-      expect(score).toBeLessThanOrEqual(39);
-
-      await expect(page.locator("text=Very high risk").first()).toBeVisible();
-      await expect(page.locator("text=52.6%")).toBeVisible();
-    });
-
-    test("should calculate critical MELD score (40)", async ({ page }) => {
-      await page.fill('input[id="creatinine"]', "4.0");
-      await page.fill('input[id="bilirubin"]', "30.0");
-      await page.fill('input[id="inr"]', "4.0");
-      await page.fill('input[id="sodium"]', "125");
-
-      await page.click('button:has-text("Calculate")');
-
-      expect(await getMeldScore(page)).toBe(40);
-      await expect(page.locator("text=Critical risk").first()).toBeVisible();
-      await expect(page.locator("text=>70%")).toBeVisible();
-    });
+        expect(await getMeldScore(page)).toBe(meld);
+        expect(await getMeldNaScore(page)).toBe(meldNa);
+        await expect(resultsRegion(page)).toContainText(/Wiesner.*original MELD.*1999–2001/);
+        await expect(resultsRegion(page)).not.toContainText(/%|Risk Category|3-Month Mortality/);
+      });
+    }
   });
 
   test.describe("MELD-Na Sodium Correction", () => {
@@ -613,7 +608,7 @@ test.describe("MELD-Na Calculator", () => {
   });
 
   test.describe("Dialysis Adjustments", () => {
-    test("should set creatinine to 4.0 when dialysis is checked", async ({
+    test("should set creatinine to 4.0 when dialysis qualifies", async ({
       page,
     }) => {
       await page.fill('input[id="creatinine"]', "1.5");
@@ -622,7 +617,7 @@ test.describe("MELD-Na Calculator", () => {
       await page.fill('input[id="sodium"]', "135");
 
       // Check dialysis
-      await page.locator('button[role="switch"]').click();
+      await selectDialysis(page, "yes");
 
       await page.click('button:has-text("Calculate")');
 
@@ -640,7 +635,7 @@ test.describe("MELD-Na Calculator", () => {
       await page.fill('input[id="sodium"]', "135");
 
       // Check dialysis
-      await page.locator('button[role="switch"]').click();
+      await selectDialysis(page, "yes");
 
       await page.click('button:has-text("Calculate")');
 
@@ -748,7 +743,7 @@ test.describe("MELD-Na Calculator", () => {
 
       await expect(
         resultsRegion(page).getByText(
-          /comparison and education only; current OPTN allocation uses MELD 3\.0/i,
+          /comparison and education only\. Current OPTN allocation uses MELD 3\.0/i,
         ),
       ).toBeVisible();
       await expect(resultsRegion(page)).not.toContainText("Monitor closely");
@@ -923,7 +918,7 @@ test.describe("MELD-Na Calculator", () => {
 
       expect(await getMeldScore(page)).toBe(6);
       expect(await getMeldNaScore(page)).toBe(6);
-      await expect(page.locator("text=Low risk").first()).toBeVisible();
+      await expect(resultsRegion(page)).not.toContainText(/Low risk|1\.9%/i);
     });
 
     test("should handle borderline MELD score (exactly 11)", async ({
@@ -1007,12 +1002,12 @@ test.describe("MELD-Na Calculator", () => {
         "Kim WR et al. Gastroenterology 2008 MELD-Na paper",
       );
       expect(qaDocument).toContain(
-        "Creatinine set to 3.0 mg/dL for MELD 3.0 (dialysis twice, or 24 hours of CVVHD, within a week prior to the serum creatinine test)",
+        "Creatinine set to 3.0 mg/dL for MELD 3.0 (dialysis criterion met)",
       );
       expect(qaDocument).not.toContain("(dialysis/CVVHD rule)");
     });
 
-    test("should display all 6 references", async ({ page }) => {
+    test("should display all 8 references", async ({ page }) => {
       // Expand collapsed references (CollapsibleReferences shows only 3 by default)
       const expandButton = page.getByRole("button", {
         name: /Show \d+ more reference/,
@@ -1024,7 +1019,7 @@ test.describe("MELD-Na Calculator", () => {
       const references = await page
         .locator('section:has-text("References") li')
         .count();
-      expect(references).toBe(6);
+      expect(references).toBe(8);
     });
 
     test("should have clickable reference links", async ({ page }) => {
@@ -1039,7 +1034,7 @@ test.describe("MELD-Na Calculator", () => {
       // The first 3 references are visible by default.
       await expect(
         page.getByRole("link", { name: "OPTN Policy 9.1.D - MELD Score" }),
-      ).toBeVisible();
+      ).toHaveAttribute("href", /optn_policies\.pdf#page=186$/);
       await expect(
         page.locator("text=OPTN/HRSA MELD and PELD Calculators User Guide"),
       ).toBeVisible();
@@ -1056,6 +1051,10 @@ test.describe("MELD-Na Calculator", () => {
           name: "Kim WR et al. New England Journal of Medicine 2008 - MELD-Na Development",
         }),
       ).toHaveAttribute("href", "https://doi.org/10.1056/NEJMoa0801209");
+      await expect(page.getByRole("link", { name: /Legacy MELD-Na formula/ }))
+        .toHaveAttribute("href", /Policy_Notice_07-2015-1\.pdf#page=114$/);
+      await expect(page.getByRole("link", { name: /Wiesner/ }))
+        .toHaveAttribute("href", "https://pubmed.ncbi.nlm.nih.gov/12512033/");
     });
   });
 
@@ -1073,12 +1072,12 @@ test.describe("MELD-Na Calculator", () => {
       // Step 3: Verify results appear
       await expect(page.locator("text=MELD Score:")).toBeVisible();
       await expect(page.locator("text=MELD-Na Score:")).toBeVisible();
-      await expect(page.locator("text=3-Month Mortality:")).toBeVisible();
-      await expect(page.locator("text=Risk Category:")).toBeVisible();
+      await expect(resultsRegion(page)).toContainText("Prognosis Context:");
+      await expect(resultsRegion(page)).toContainText("Dialysis criterion:");
       await expect(page.locator("text=Interpretation:")).toBeVisible();
 
       // Step 4: Update with dialysis
-      await page.locator('button[role="switch"]').click();
+      await selectDialysis(page, "yes");
       await page.click('button:has-text("Calculate")');
 
       // Step 5: Verify dialysis note appears
@@ -1118,8 +1117,8 @@ test.describe("MELD-Na Calculator", () => {
       const creatinineInput = page.locator('input[id="creatinine"]');
       await expect(creatinineInput).toHaveAttribute("type", "number");
 
-      const dialysisSwitch = page.locator('button[role="switch"]');
-      await expect(dialysisSwitch).toHaveAttribute("aria-checked");
+      await expect(page.getByRole("radio", { name: "Yes", exact: true })).not.toBeChecked();
+      await expect(page.getByRole("radio", { name: "No", exact: true })).toBeChecked();
     });
 
     test("should have keyboard navigation support", async ({ page }) => {
