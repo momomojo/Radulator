@@ -20,7 +20,7 @@
     },
     "compute": {
       "fixtureFiles": 13,
-      "cases": 336
+      "cases": 339
     },
     "browser": {
       "allSpecFiles": 48,
@@ -442,7 +442,7 @@
         "fixturePaths": [
           "tests/fixtures/compute/birads.json"
         ],
-        "caseCount": 30
+        "caseCount": 33
       },
       "browser": {
         "specPaths": [

@@ -24,6 +24,95 @@ const FINDING_TYPES = Object.freeze([
 
 const hasStructuredFinding = (vals) =>
   STRUCTURED_FINDING_TYPES.includes(vals.finding_type);
+const hasActiveFinding = (vals) =>
+  vals.additional_needed !== "yes" && vals.study_context !== "known_cancer";
+const isMass = (vals) =>
+  hasActiveFinding(vals) && vals.finding_type === "mass";
+const isMammographicFinding = (vals, type) =>
+  hasActiveFinding(vals) &&
+  vals.modality === "mammography" &&
+  vals.finding_type === type;
+const isDevelopingAsymmetry = (vals) =>
+  isMammographicFinding(vals, "asymmetry") && vals.asymmetry_type === "developing";
+
+// Use the same choices for display, modality transitions and direct scoring.
+// These two option lists depend only on modality.
+const acceptsOption = (id, value, modality) => {
+  if (!value) return true;
+  const field = BIRADS.fields.find((field) => field.id === id);
+  return field.opts.some(
+    (option) =>
+      option.value === value && (!option.showIf || option.showIf({ modality })),
+  );
+};
+
+const MAMMOGRAPHY_ONLY_INPUTS = Object.freeze([
+  "mass_density",
+  "calc_morphology",
+  "calc_distribution",
+  "asymmetry_type",
+]);
+const clearForModality = (vals, nextValue) => {
+  const clear = ["suspicion_level"];
+  for (const id of ["finding_type", "mass_margin"]) {
+    if (!acceptsOption(id, vals[id], nextValue)) clear.push(id);
+  }
+  if (nextValue !== "mammography") {
+    clear.push(...MAMMOGRAPHY_ONLY_INPUTS);
+  }
+  return clear;
+};
+
+const FINDING_DETAILS = Object.freeze([
+  "mass_shape",
+  "mass_margin",
+  ...MAMMOGRAPHY_ONLY_INPUTS,
+  "suspicion_level",
+]);
+const FINDING_INPUT_IDS = Object.freeze(["finding_type", ...FINDING_DETAILS]);
+const clearFindingInputs = (_vals, nextValue) =>
+  nextValue === "yes" ? FINDING_INPUT_IDS : [];
+const clearForKnownCancer = (_vals, nextValue) =>
+  nextValue === "known_cancer"
+    ? ["additional_needed", ...FINDING_INPUT_IDS]
+    : [];
+const assessment = ["suspicion_level"];
+
+// The 2013 ACR mammography reporting chapter, p. 137, distinguishes
+// stand-alone screening from a completed diagnostic evaluation.
+const screeningCategory3 = (vals) =>
+  vals.modality === "mammography" &&
+  vals.study_context === "screening" &&
+  vals.additional_needed === "no" &&
+  hasStructuredFinding(vals) &&
+  vals.suspicion_level === "probably_benign" &&
+  (vals.finding_type !== "asymmetry" ||
+    (Boolean(vals.asymmetry_type) && !isDevelopingAsymmetry(vals)));
+const screeningScope =
+  "Category 3 surveillance assumes a complete diagnostic workup. Screening mammography alone is insufficient. If more imaging is needed, use the incomplete assessment pathway. ACR BI-RADS, 5th ed., Mammography, p. 137.";
+const developingAsymmetrySelectionNote =
+  "For a new or increasing asymmetry, reassess prior examinations and complete diagnostic evaluation. ACR advises against Category 3 for a new or growing finding (BI-RADS, 5th ed., Mammography, p. 137).";
+const developingAsymmetryCategory3Error =
+  "Developing asymmetry requires radiologist reassessment. A new or more conspicuous focal asymmetry is suspicious. Do not issue a routine Category 3 risk estimate or six-month surveillance recommendation. Review the finding and select the final assessment. This tool does not choose a replacement category. ACR BI-RADS, 5th ed., Mammography, p. 137 and v2025 Mammography Summary, p. 175.";
+const screeningSuspiciousAssessmentContext =
+  "The ACR discourages assigning Category 4 or 5 directly at mammographic screening, with rare exceptions. Confirm the workup and final assessment. The tissue diagnosis recommendation still applies (ACR BI-RADS, 5th ed., Mammography, p. 134).";
+
+// A scope reminder does not infer a category from descriptors. In particular,
+// a microlobulated US mass may represent clustered microcysts (ACRIN 6666).
+function category3Applicability({ modality, finding_type, mass_margin }) {
+  if (modality === "mammography") {
+    return "Before relying on six-month surveillance, confirm a circumscribed noncalcified solid mass, focal asymmetry or a single group of punctate calcifications. Avoid Category 3 for new or enlarging findings or an increase in extent. A new or more conspicuous focal asymmetry is suspicious. Reassess other patterns. This form cannot establish stability (ACR BI-RADS, 5th ed., Mammography, p. 137 and v2025 Mammography Summary, p. 175).";
+  }
+  if (modality === "ultrasound" && finding_type === "mass") {
+    const microcysts = mass_margin === "microlobulated"
+      ? " The trial included microlobulated masses composed entirely of clustered microcysts. This form does not capture microcyst composition."
+      : "";
+    return "The ACRIN 6666 screening US study excluded suspicious features from Category 3." +
+      microcysts +
+      " Reassess any suspicious features before relying on surveillance (Barr et al., Radiology 2013, doi:10.1148/radiol.13122829).";
+  }
+  return "";
+}
 
 export const BIRADS = {
   id: "birads",
@@ -83,6 +172,7 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       id: "modality",
       label: "Imaging Modality",
       type: "radio",
+      clearOnChange: clearForModality,
       opts: [
         { value: "mammography", label: "Mammography" },
         { value: "ultrasound", label: "Ultrasound" },
@@ -95,6 +185,7 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       id: "study_context",
       label: "Study Context",
       type: "radio",
+      clearOnChange: clearForKnownCancer,
       opts: [
         { value: "screening", label: "Screening examination" },
         { value: "diagnostic", label: "Diagnostic examination" },
@@ -108,6 +199,7 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       label: "Additional Imaging/Assessment Needed",
       type: "radio",
       showIf: (vals) => vals.study_context !== "known_cancer",
+      clearOnChange: clearFindingInputs,
       opts: [
         { value: "no", label: "No - assessment complete" },
         { value: "yes", label: "Yes - need additional imaging evaluation" },
@@ -118,10 +210,10 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
     {
       id: "finding_type",
       label: "Finding Type",
+      subLabel: "Changing the finding type clears its descriptors and the previous assessment.",
       type: "radio",
-      showIf: (vals) =>
-        vals.additional_needed !== "yes" &&
-        vals.study_context !== "known_cancer",
+      showIf: hasActiveFinding,
+      clearOnChange: FINDING_DETAILS,
       opts: [
         { value: "negative", label: "Negative - no findings" },
         {
@@ -159,7 +251,8 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       id: "mass_shape",
       label: "Mass Shape",
       type: "radio",
-      showIf: (vals) => vals.finding_type === "mass",
+      showIf: isMass,
+      clearOnChange: assessment,
       opts: [
         { value: "oval", label: "Oval" },
         { value: "round", label: "Round" },
@@ -172,7 +265,8 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       id: "mass_margin",
       label: "Mass Margin",
       type: "radio",
-      showIf: (vals) => vals.finding_type === "mass",
+      showIf: isMass,
+      clearOnChange: assessment,
       opts: [
         { value: "circumscribed", label: "Circumscribed" },
         {
@@ -183,12 +277,12 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
         {
           value: "microlobulated",
           label: "Microlobulated",
-          showIf: (vals) => vals.modality === "mammography",
+          showIf: (vals) => ["mammography", "ultrasound"].includes(vals.modality),
         },
         {
           value: "indistinct",
           label: "Indistinct",
-          showIf: (vals) => vals.modality === "mammography",
+          showIf: (vals) => ["mammography", "ultrasound"].includes(vals.modality),
         },
         {
           value: "angular",
@@ -209,8 +303,8 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       id: "mass_density",
       label: "Mass Density",
       type: "radio",
-      showIf: (vals) =>
-        vals.finding_type === "mass" && vals.modality === "mammography",
+      showIf: (vals) => isMammographicFinding(vals, "mass"),
+      clearOnChange: assessment,
       opts: [
         { value: "fat", label: "Fat-containing (radiolucent)" },
         { value: "low", label: "Low density" },
@@ -225,8 +319,8 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       label: "Calcification Morphology",
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "mammography" &&
-        vals.finding_type === "calcifications",
+        isMammographicFinding(vals, "calcifications"),
+      clearOnChange: assessment,
       opts: [
         {
           value: "typically_benign",
@@ -246,9 +340,9 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       label: "Calcification Distribution",
       type: "radio",
       showIf: (vals) =>
-        vals.modality === "mammography" &&
-        vals.finding_type === "calcifications" &&
+        isMammographicFinding(vals, "calcifications") &&
         vals.calc_morphology !== "typically_benign",
+      clearOnChange: assessment,
       opts: [
         { value: "diffuse", label: "Diffuse" },
         { value: "regional", label: "Regional" },
@@ -263,8 +357,8 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       id: "asymmetry_type",
       label: "Asymmetry Type",
       type: "radio",
-      showIf: (vals) =>
-        vals.modality === "mammography" && vals.finding_type === "asymmetry",
+      showIf: (vals) => isMammographicFinding(vals, "asymmetry"),
+      clearOnChange: assessment,
       opts: [
         { value: "asymmetry", label: "Asymmetry (one view only)" },
         { value: "global", label: "Global asymmetry" },
@@ -274,6 +368,13 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
           label: "Developing asymmetry (new or increased)",
         },
       ],
+    },
+    {
+      id: "developing_asymmetry_reassessment",
+      label: "Developing Asymmetry Reassessment",
+      type: "derived",
+      showIf: isDevelopingAsymmetry,
+      derive: () => developingAsymmetrySelectionNote,
     },
 
     // RADIOLOGIST-ASSIGNED ASSESSMENT
@@ -285,10 +386,7 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       helpText:
         "Choose the assessment already assigned after integrating all imaging and clinical findings.",
       type: "radio",
-      showIf: (vals) =>
-        vals.additional_needed !== "yes" &&
-        vals.study_context !== "known_cancer" &&
-        Boolean(vals.finding_type),
+      showIf: (vals) => hasActiveFinding(vals) && Boolean(vals.finding_type),
       opts: [
         {
           value: "negative",
@@ -335,6 +433,13 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
           showIf: hasStructuredFinding,
         },
       ],
+    },
+    {
+      id: "screening_category_3_scope",
+      label: "Category 3 Scope",
+      type: "derived",
+      showIf: screeningCategory3,
+      derive: () => screeningScope,
     },
   ],
 
@@ -387,7 +492,9 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
         "BI-RADS Category": "6 - Known Biopsy-Proven Malignancy",
         Management:
           "Clinical follow-up with surgeon and/or oncologist, and definitive local therapy (usually surgery) when clinically appropriate",
-        Note: "Category 6 is used for known biopsy-proven malignancy.",
+        Note: modality === "mammography"
+          ? "For this legacy mammography assessment, confirm biopsy-proven disease before complete surgical excision and that no additional abnormality requires evaluation (ACR BI-RADS, 5th ed., Mammography, p. 138)."
+          : "Category 6 is used for known biopsy-proven malignancy.",
         _severity: "danger",
       };
     }
@@ -408,13 +515,7 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       return { Error: "Please select a valid finding type." };
     }
 
-    if (
-      (modality === "mri" &&
-        ["calcifications", "architectural_distortion", "asymmetry"].includes(
-          finding_type,
-        )) ||
-      (modality === "ultrasound" && finding_type === "asymmetry")
-    ) {
+    if (!acceptsOption("finding_type", finding_type, modality)) {
       return {
         Error:
           "The selected finding type is not available for this modality in the bounded temporary workflow. Choose a modality-appropriate finding type.",
@@ -469,27 +570,10 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       return { Error: "Please select a valid asymmetry type." };
     }
 
-    const allowedMassMargins = {
-      mammography: [
-        "circumscribed",
-        "obscured",
-        "microlobulated",
-        "indistinct",
-        "spiculated",
-      ],
-      ultrasound: [
-        "circumscribed",
-        "angular",
-        "microlobulated",
-        "indistinct",
-        "spiculated",
-      ],
-      mri: ["circumscribed", "irregular_margin", "spiculated"],
-    };
     if (
       finding_type === "mass" &&
       mass_margin &&
-      !allowedMassMargins[modality]?.includes(mass_margin)
+      !acceptsOption("mass_margin", mass_margin, modality)
     ) {
       return {
         Error:
@@ -520,6 +604,15 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
         Error:
           "The selected Category 2 assessment is inconsistent with the finding type. Reconfirm the radiologist-assigned assessment.",
       };
+    }
+
+    if (finding_type === "asymmetry" && suspicion_level === "probably_benign") {
+      if (!asymmetry_type) {
+        return { Error: "Select the asymmetry type before assessing Category 3." };
+      }
+      if (isDevelopingAsymmetry(vals)) {
+        return { Error: developingAsymmetryCategory3Error };
+      }
     }
 
     // Category 1: explicit radiologist-assigned negative assessment
@@ -654,10 +747,21 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       5: "Highly Suggestive of Malignancy",
     };
     const categoryDesc = categoryDescriptions[categoryStr] || "Suspicious";
+    const category3Note = category === "3" ? category3Applicability(vals) : "";
+    const screeningSuspicious =
+      modality === "mammography" &&
+      study_context === "screening" &&
+      ["4", "5"].includes(category);
 
     // Build result
     const result = {
       "BI-RADS Category": `${categoryStr} - ${categoryDesc}`,
+      Exam: `${study_context} ${modalityLabel}`,
+      ...(screeningCategory3(vals) && { "Category 3 Scope": screeningScope }),
+      ...(category3Note && { "Category 3 Applicability": category3Note }),
+      ...(screeningSuspicious && {
+        "Screening Assessment Context": screeningSuspiciousAssessmentContext,
+      }),
       "Malignancy Likelihood": malignancyRisk,
       Management: management,
       "Finding Description": findingDesc,
@@ -674,12 +778,12 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
 
   refs: [
     {
-      t: "D'Orsi CJ, Sickles EA, Mendelson EB, Morris EA. ACR BI-RADS Atlas, Breast Imaging Reporting and Data System. 5th ed. American College of Radiology; 2013.",
-      u: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/BI-RADS",
-    },
-    {
       t: "American College of Radiology. ACR BI-RADS Atlas Fifth Edition Quick Reference: mammography, ultrasound, MRI, and assessment categories.",
       u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/BI-RADS/BIRADS-Poster.pdf",
+    },
+    {
+      t: "American College of Radiology. BI-RADS Atlas, 5th ed. Mammography reporting, p. 137 (screening and Category 6 context across pp. 134–138). Diagnostic evaluation and validated findings before a Category 3 assessment.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/BI-RADS/Mammography-Reporting.pdf#page=17",
     },
     {
       t: "American College of Radiology. BI-RADS v2025 Mammography Summary: assessment structure, source-literal likelihood endpoints, and management wording.",
@@ -694,15 +798,19 @@ BI-RADS emphasizes standardized lexicon terms for mass shape, margin, density, a
       u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/BI-RADS/BI-RADS-Summary-Form-MRI.pdf",
     },
     {
+      t: "D'Orsi CJ, Sickles EA, Mendelson EB, Morris EA. ACR BI-RADS Atlas, Breast Imaging Reporting and Data System. 5th ed. American College of Radiology; 2013.",
+      u: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/BI-RADS",
+    },
+    {
+      t: "Barr RG, Zhang Z, Cormack JB, Mendelson EB, Berg WA. Probably Benign Lesions at Screening Breast US in a Population with Elevated Risk: Prevalence and Rate of Malignancy in the ACRIN 6666 Trial. Radiology. 2013;269(3):701-712.",
+      u: "https://doi.org/10.1148/radiol.13122829",
+    },
+    {
       t: "Sickles EA. Periodic mammographic follow-up of probably benign lesions: results in 3,184 consecutive cases. Radiology. 1991;179(2):463-468.",
       u: "https://doi.org/10.1148/radiology.179.2.2014293",
     },
     {
-      t: "Defined guidelines Breast Cancer Screening and Diagnosis ACR Appropriateness Criteria. J Am Coll Radiol. 2021;18(5S):S13-S30.",
-      u: "https://doi.org/10.1016/j.jacr.2021.02.003",
-    },
-    {
-      t: "ACR BI-RADS Follow-Up and Outcome Monitoring.",
+      t: "ACR Mammography Lay Report Letters.",
       u: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Screening-Resources/Breast-Imaging-Resources/Lay-Report-Letters",
     },
   ],
