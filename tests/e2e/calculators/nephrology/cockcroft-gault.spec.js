@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
+import { navigateToCalculator, prepareReportClipboard } from "../../../helpers/calculator-test-helper.js";
+import { checkMeasurementTransfers } from "../../../helpers/measurement-transfer.js";
 
 const CALCULATOR_NAME = "Cockcroft-Gault eCrCl";
 const resultsRegion = (page) =>
@@ -90,7 +91,7 @@ test.describe("Cockcroft-Gault eCrCl Calculator", () => {
     await expect(info).toContainText("predates standardized creatinine assays");
     await expect(info).toContainText("no fixed patient correction");
 
-    await expect(page.getByRole("spinbutton", { name: /Age/ })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: /Age/ })).toBeVisible();
     await expect(
       page.getByText("Historical male coefficient (x1.00)", { exact: true }),
     ).toBeVisible();
@@ -98,13 +99,22 @@ test.describe("Cockcroft-Gault eCrCl Calculator", () => {
       page.getByText("Historical female coefficient (x0.85)", { exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole("spinbutton", { name: /Formula Weight/ }),
+      page.getByRole("textbox", { name: /Formula Weight/ }),
     ).toBeVisible();
     await expect(page.getByLabel("Formula Weight Basis")).toBeVisible();
     await expect(page.getByText("Serum Creatinine Unit")).toBeVisible();
     await expect(
-      page.getByRole("spinbutton", { name: /Serum Creatinine/ }),
+      page.getByRole("textbox", { name: /Serum Creatinine/ }),
     ).toBeVisible();
+    for (const id of ["age_years", "formula_weight", "serum_creatinine"]) {
+      await expect(page.locator(`#${id}`)).toHaveAttribute("type", "text");
+      await expect(page.locator(`#${id}`)).toHaveAttribute(
+        "inputmode",
+        "decimal",
+      );
+      await expect(page.locator(`#${id}`)).not.toHaveAttribute("min");
+      await expect(page.locator(`#${id}`)).not.toHaveAttribute("step");
+    }
 
     await expect(
       page.getByRole("heading", { name: "References" }),
@@ -199,9 +209,136 @@ test.describe("Cockcroft-Gault eCrCl Calculator", () => {
 
     const results = resultsRegion(page);
     await expect(results).toContainText("36.8 mL/min");
-    await expect(results).toContainText("1.3575 mg/dL");
-    await expect(results).toContainText("converted internally with /88.4");
+    await expect(results).toContainText("Entered: 120 µmol/L");
+    await expect(results).toContainText("Working value: 1.3574660633484161 mg/dL");
+    await expect(results).toContainText("120 ÷ 88.4");
+    await expect(results).toContainText("Extra digits preserve the calculation");
+    await expect(results).not.toContainText("1.3575 mg/dL");
     await expect(results).not.toContainText("36.9 mL/min");
+  });
+
+  test("shows re-enterable converted working values without changing the estimate", async ({
+    page,
+  }) => {
+    await fillCockcroftGault(page, {
+      age_years: "60",
+      weight_unit: "lb",
+      formula_weight: "100",
+      serum_creatinine: "0.84",
+    });
+    await calculate(page);
+
+    let results = resultsRegion(page);
+    await expect(results).toContainText("60.0 mL/min");
+    await expect(results).toContainText("Entered: 100 lb");
+    await expect(results).toContainText("Working value: 45.359237 kg");
+    await expect(results).toContainText("100 × 0.45359237 kg/lb");
+    await expect(results).not.toContainText("45.4 kg");
+
+    await chooseRadio(page, "weight_unit", "kg");
+    await page.locator("#formula_weight").fill("45.359237");
+    await calculate(page);
+    results = resultsRegion(page);
+    await expect(results).toContainText("60.0 mL/min");
+
+    await page.reload();
+    await fillCockcroftGault(page, {
+      age_years: "57",
+      formula_weight: "66",
+      scr_unit: "umol_l",
+      serum_creatinine: "112",
+    });
+    await calculate(page);
+    results = resultsRegion(page);
+    await expect(results).toContainText("60.1 mL/min");
+    await expect(results).toContainText("Age: 57 years");
+    await expect(results).toContainText("Entered: 112 µmol/L");
+    await expect(results).toContainText("Working value: 1.2669683257918551 mg/dL");
+    await expect(results).toContainText("112 ÷ 88.4");
+    await expect(results).not.toContainText("1.2670 mg/dL");
+
+    await chooseRadio(page, "scr_unit", "mg_dl");
+    await page.locator("#serum_creatinine").fill("1.2669683257918551");
+    await calculate(page);
+    await expect(resultsRegion(page)).toContainText("60.1 mL/min");
+  });
+
+  for (const [weight, scr] of [["100", "88.4"], ["100.0", "88.40"]]) {
+    test(`preserves ${weight} lb and ${scr} µmol/L on screen, in copy and print`, async ({ page, browserName }) => {
+      const clipboard = await prepareReportClipboard(page, browserName);
+      await fillCockcroftGault(page, {
+        weight_unit: "lb", formula_weight: weight,
+        scr_unit: "umol_l", serum_creatinine: scr,
+      });
+      await calculate(page);
+      const results = resultsRegion(page);
+      const expected = [
+        `Entered: ${weight} lb. Working value: 45.359237 kg`,
+        `Entered: ${scr} µmol/L. Working value: 1 mg/dL`,
+      ];
+      for (const text of expected) await expect(results).toContainText(text);
+      await page.getByRole("button", { name: "Copy results", exact: true }).click();
+      const report = await clipboard();
+      for (const text of expected) expect(report).toContain(text);
+      await page.emulateMedia({ media: "print" });
+      for (const text of expected) await expect(results.getByText(text)).toBeVisible();
+    });
+  }
+
+  test("changing creatinine units requires re-entry and preserves the actual decimal input", async ({ page }) => {
+    await fillCockcroftGault(page, { age_years: "72", formula_weight: "72", serum_creatinine: "1" });
+    await calculate(page);
+    await expect(resultsRegion(page)).toContainText("68.0 mL/min");
+    await chooseRadio(page, "scr_unit", "umol_l");
+    await expect(resultsRegion(page)).toHaveCount(0);
+    await expect(page.locator("#serum_creatinine")).toHaveValue("");
+    await expect(page.locator("#formula_weight")).toHaveValue("72");
+    await calculate(page);
+    await expect(resultsRegion(page)).toContainText("positive serum creatinine");
+    await expect(page.getByRole("button", { name: "Copy results" })).toHaveCount(0);
+    await page.locator("#serum_creatinine").fill("88.4");
+    await calculate(page);
+    await expect(resultsRegion(page)).toContainText("88.4 µmol/L");
+    await expect(resultsRegion(page)).toContainText("68.0 mL/min");
+    await chooseRadio(page, "scr_unit", "mg_dl");
+    await expect(page.locator("#serum_creatinine")).toHaveValue("");
+  });
+
+  test("changing formula weight units or basis never relabels the old measurement", async ({ page }) => {
+    await fillCockcroftGault(page);
+    await calculate(page);
+    await chooseRadio(page, "weight_unit", "lb");
+    await expect(resultsRegion(page)).toHaveCount(0);
+    await expect(page.locator("#formula_weight")).toHaveValue("");
+    await expect(page.locator("#serum_creatinine")).toHaveValue("1.2");
+    await page.locator("#formula_weight").fill("154.3");
+    await calculate(page);
+    await expect(resultsRegion(page)).toContainText("60.8 mL/min");
+    await page.locator("#weight_basis").selectOption("adjusted");
+    await expect(page.locator("#formula_weight")).toHaveValue("");
+    await calculate(page);
+    await expect(resultsRegion(page)).toContainText("positive formula weight");
+    await expect(page.getByRole("button", { name: "Print Results" })).toHaveCount(0);
+  });
+
+  test("a decimal comma needs correction before a new report can be copied", async ({ page }) => {
+    await fillCockcroftGault(page, {
+      age_years: "72", coefficient: "male", formula_weight: "72",
+      weight_unit: "kg", scr_unit: "mg_dl", serum_creatinine: "1",
+    });
+    await calculate(page);
+    await expect(resultsRegion(page)).toContainText("68.0 mL/min");
+    const lab = page.locator("#serum_creatinine");
+    await lab.clear();
+    await lab.pressSequentially("1,7");
+    await expect(lab).toHaveValue("1,7");
+    await expect(resultsRegion(page)).toHaveCount(0);
+    await calculate(page);
+    await expect(resultsRegion(page)).toContainText("Use a period for decimals.");
+    await expect(page.getByRole("button", { name: "Copy results" })).toHaveCount(0);
+    await lab.fill("1.7");
+    await calculate(page);
+    await expect(resultsRegion(page)).toContainText("40.0 mL/min");
   });
 
   test("rounds one-decimal output with half-up behavior", async ({ page }) => {
@@ -316,5 +453,17 @@ test.describe("Cockcroft-Gault eCrCl Calculator", () => {
     await expect(page.locator("#age_years")).toHaveValue("");
     await expect(resultsRegion(page)).not.toBeVisible();
     await expect(page.getByRole("button", { name: "Calculate" })).toBeVisible();
+  });
+
+  test("rejects multiline paste and drop for every measurement field", async ({
+    page,
+  }) => {
+    await fillCockcroftGault(page);
+    await calculate(page);
+    await checkMeasurementTransfers(
+      page,
+      ["age_years", "formula_weight", "serum_creatinine"],
+      "60.8 mL/min",
+    );
   });
 });
