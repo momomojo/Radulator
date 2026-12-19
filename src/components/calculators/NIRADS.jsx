@@ -21,6 +21,7 @@ const LEGACY_PRIMARY_PET_FINDINGS = new Set([
   "physiologic",
   "mild_focal",
   "mild_deep",
+  "moderate_deep",
   "intense_focal",
   "focal_no_correlate",
 ]);
@@ -42,7 +43,9 @@ const LEGACY_TREATMENT_SCOPE_ERROR =
 
 function isLegacyPrimaryPetDiscordance(ctFinding, petFinding) {
   return (
-    (ctFinding === "discrete_mass" && ["none", "physiologic"].includes(petFinding)) ||
+    // The table qualifies little to no uptake. Treat low/borderline uptake
+    // conservatively where that wording overlaps the primary flowchart.
+    (ctFinding === "discrete_mass" && ["none", "physiologic", "mild_deep"].includes(petFinding)) ||
     (ctFinding === "expected" && petFinding === "focal_no_correlate")
   );
 }
@@ -177,12 +180,12 @@ export const MRI_2025_PATTERN_DEFINITIONS = Object.freeze({
   p2b_baseline_thin_smooth_perineural: {
     site: "primary",
     category: "2b",
-    label: "First baseline: new thin smooth skull-base/perineural enhancement in the radiation field",
+    label: "First baseline: new thin smooth skull-base/perineural enhancement in the radiation field without increased tissue or effacement",
   },
   p2b_progressive_perineural_non_nodular: {
     site: "primary",
     category: "2b",
-    label: "Increased post-radiation skull-base/perineural enhancement without nodularity or mass-like tissue",
+    label: "Isolated increase in smooth skull-base/perineural enhancement after radiation, without nodularity, increased soft tissue or worsening fat-plane/foraminal effacement",
   },
   p3_discrete_matching_mass: {
     site: "primary",
@@ -203,6 +206,11 @@ export const MRI_2025_PATTERN_DEFINITIONS = Object.freeze({
     site: "primary",
     category: "3",
     label: "Progressive skull-base/perineural enhancement with nodular or mass-like tissue",
+  },
+  p3_perineural_structural_progression: {
+    site: "primary",
+    category: "3",
+    label: "Increasing skull-base/perineural soft tissue or worsening fat-plane or foraminal effacement on precontrast T1, even with smooth enhancement",
   },
   p4_definitive_recurrence: {
     site: "primary",
@@ -342,6 +350,7 @@ const MRI_COMPARISON_DEPENDENT_PATTERNS = new Set([
   "p3_discrete_matching_mass",
   "p3_persistent_growing_mismatch_mass",
   "p3_progressive_perineural",
+  "p3_perineural_structural_progression",
 ]);
 
 // Neck descriptors that rely on knowing whether tissue is residual or has
@@ -678,7 +687,10 @@ function computeNiradsMri2025Result(vals) {
   ) {
     result["MRI Follow-up Note"] = "MRI is preferred over PET for perineural or skull-base concern.";
   }
-  if (classification.category === "3" && patternId === "p3_progressive_perineural") {
+  if (
+    classification.category === "3" &&
+    ["p3_progressive_perineural", "p3_perineural_structural_progression"].includes(patternId)
+  ) {
     result["Biopsy Note"] = "If perineural biopsy is infeasible, multidisciplinary discussion may determine the next step.";
   }
   if (classification.delta_2018) {
@@ -905,6 +917,7 @@ Note: Management text is source-provided and ungraded; NI-RADS supports, but doe
     {
       id: "primary_pet_finding",
       label: "Primary Site FDG Uptake (PET)",
+      subLabel: "For a discrete mass, low uptake can overlap the ACR table’s discordance rule. Confirm original FDG avidity in that case. Clearly moderate uptake follows the primary flowchart. No numeric cutoff is specified.",
       type: "radio",
       section: "2018 CT/PET-CT",
       showIf: (vals) =>
@@ -918,7 +931,8 @@ Note: Management text is source-provided and ungraded; NI-RADS supports, but doe
           label: "Physiologic or radiation mucositis pattern",
         },
         { value: "mild_focal", label: "Mild focal mucosal uptake" },
-        { value: "mild_deep", label: "Mild or moderate uptake at deep tissue or a mass" },
+        { value: "mild_deep", label: "Low uptake at deep tissue or a mass (little, mild or borderline)" },
+        { value: "moderate_deep", label: "Clearly moderate uptake at deep tissue or a mass" },
         {
           value: "intense_focal",
           label: "Intense focal uptake to discrete nodule/mass",
@@ -1263,6 +1277,7 @@ Note: Management text is source-provided and ungraded; NI-RADS supports, but doe
     {
       id: "primary_pattern_id",
       label: "Primary Site MRI Finding Pattern",
+      subLabel: "For perineural findings, compare soft tissue and fat planes on precontrast T1. Worsening effacement can indicate high suspicion even without nodularity.",
       type: "radio",
       section: "2025 MRI — Findings",
       showIf: showPrimaryMriPattern,
@@ -1498,7 +1513,7 @@ Note: Management text is source-provided and ungraded; NI-RADS supports, but doe
           "A focal CT finding is selected alongside uptake without a CT correlate. Recheck the site and assess separate abnormalities individually.";
       } else if (
         (["expected", "focal_mucosal"].includes(primary_ct_finding) &&
-          primary_pet_finding === "mild_deep") ||
+          ["mild_deep", "moderate_deep"].includes(primary_pet_finding)) ||
         (["deep_soft_tissue", "discrete_mass"].includes(primary_ct_finding) &&
           primary_pet_finding === "mild_focal")
       ) {
@@ -1517,7 +1532,7 @@ Note: Management text is source-provided and ungraded; NI-RADS supports, but doe
         // follows a different path from a discrete CT mass without uptake.
         primaryCategory = "1";
         primarySubcat = "";
-      } else if (primary_ct_finding === "discrete_mass" && primary_pet_finding === "mild_deep") {
+      } else if (primary_ct_finding === "discrete_mass" && primary_pet_finding === "moderate_deep") {
         primaryCategory = "2";
         primarySubcat = "b";
       } else if (
@@ -1626,17 +1641,6 @@ Note: Management text is source-provided and ungraded; NI-RADS supports, but doe
       }
     }
 
-    // A confirmed pathologic recurrence remains actionable even if a stale or
-    // malformed PET value is present. Preserve that site's management action,
-    // while holding only findings whose category depends on the unresolved PET.
-    const primaryReviewRequiresHold =
-      Boolean(primaryReview) && primary_ct_finding !== "definite_recurrence";
-    const neckReviewRequiresHold =
-      Boolean(neckReview) && neck_ct_finding !== "definite_recurrence";
-    const holdMessages = new Set();
-    if (primaryReviewRequiresHold) holdMessages.add("primary site");
-    if (neckReviewRequiresHold) holdMessages.add("neck nodes");
-
     const petDowngradeNeedsBoneAssessment =
       isPET &&
       primary_ct_finding === "discrete_mass" &&
@@ -1649,7 +1653,6 @@ Note: Management text is source-provided and ungraded; NI-RADS supports, but doe
       ]
         .filter(Boolean)
         .join(" ");
-      holdMessages.add("primary site");
     }
 
     const erosionNeedsReview =
@@ -1666,8 +1669,18 @@ Note: Management text is source-provided and ungraded; NI-RADS supports, but doe
       ]
         .filter(Boolean)
         .join(" ");
-      holdMessages.add("primary site");
     }
+
+    // A confirmed pathologic recurrence remains actionable even if a stale or
+    // malformed PET value is present. Preserve that site's management action,
+    // while holding only findings whose category depends on the unresolved PET.
+    const primaryReviewRequiresHold =
+      Boolean(primaryReview) && primary_ct_finding !== "definite_recurrence";
+    const neckReviewRequiresHold =
+      Boolean(neckReview) && neck_ct_finding !== "definite_recurrence";
+    const holdMessages = new Set();
+    if (primaryReviewRequiresHold) holdMessages.add("primary site");
+    if (neckReviewRequiresHold) holdMessages.add("neck nodes");
 
     if (holdMessages.size > 0) {
       const held = {
@@ -1675,11 +1688,11 @@ Note: Management text is source-provided and ungraded; NI-RADS supports, but doe
       };
       if (primaryReview) held["Primary Site Review"] = primaryReview;
       if (neckReview) held["Neck Site Review"] = neckReview;
-      if (!primaryReview) Object.assign(held, primaryResult);
-      if (!neckReview) Object.assign(held, neckResult);
+      if (!primaryReviewRequiresHold) Object.assign(held, primaryResult);
+      if (!neckReviewRequiresHold) Object.assign(held, neckResult);
       held._severity =
-        (!neckReview && ["3", "4"].includes(neckCategory)) ||
-        (!primaryReview && ["3", "4"].includes(primaryCategory))
+        (!neckReviewRequiresHold && ["3", "4"].includes(neckCategory)) ||
+        (!primaryReviewRequiresHold && ["3", "4"].includes(primaryCategory))
           ? "danger"
           : "warning";
       return held;
@@ -1751,6 +1764,14 @@ Note: Management text is source-provided and ungraded; NI-RADS supports, but doe
     {
       t: "American College of Radiology. NI-RADS MRI v2025 Assessment Categories (updated August 2025).",
       u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/NI-RADS/NIRADS-MRI-2025-Assessment-Categories.pdf",
+    },
+    {
+      t: "American College of Radiology. NI-RADS Primary Site Category and Management. CT and PET/CT algorithm, page 1.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/NI-RADS/NIRADS-Primary-Site-Categories-and-Management.pdf#page=1",
+    },
+    {
+      t: "American College of Radiology. NI-RADS MRI v2025 Primary Site Assessment Categories Algorithm. November 2025.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/NI-RADS/NI-RADS-MRI-v2025-Primary-Site-Assessment-Categories-Algorithm.pdf",
     },
     {
       t: "Aiken AH, Rath TJ, Anzai Y, et al. ACR Neck Imaging Reporting and Data Systems (NI-RADS): A White Paper of the ACR NI-RADS Committee. J Am Coll Radiol. 2018;15(8):1097-1108.",

@@ -73,6 +73,7 @@ const comparisonDependentPatterns = [
   "p3_discrete_matching_mass",
   "p3_persistent_growing_mismatch_mass",
   "p3_progressive_perineural",
+  "p3_perineural_structural_progression",
   "p2b_baseline_partial_resolution",
   "p2b_baseline_perineural_unchanged",
   "p2b_progressive_perineural_non_nodular",
@@ -251,6 +252,7 @@ const expectedPatternCategories = {
   p3_persistent_growing_mismatch_mass: "3",
   p3_intense_focal_fdg: "3",
   p3_progressive_perineural: "3",
+  p3_perineural_structural_progression: "3",
   p4_definitive_recurrence: "4",
   n0_known_pending_prior: "0",
   n1_no_abnormal_nodes: "1",
@@ -417,3 +419,21 @@ assert.equal(newNodeNormalResult["Neck NI-RADS"], undefined, "no neck category f
 console.log(
   `NI-RADS tests OK: ${vectors.length} reviewed MRI vectors, ${Object.keys(expectedPatternCategories).length} source patterns, ${preserved2018Cases.length} legacy regressions`,
 );
+
+// ACR MRI v2025 assessment table, primary row 3, and November algorithm.
+// Increasing foraminal effacement can accompany smooth post-RT enhancement.
+const structural = "p3_perineural_structural_progression";
+const isolated = "p2b_progressive_perineural_non_nodular";
+assert.deepEqual(
+  classifyNiradsMri2025({ ...primary, post_radiation: "yes", pattern_ids: [isolated, structural] }),
+  { status: "error", error: "conflicting_patterns" },
+  "an entry describing both isolated enhancement and structural progression needs reconciliation",
+);
+const effacement = NIRADS.compute({
+  ...primary, nirads_version: "mri_2025", primary_assessable: "yes",
+  primary_prior_status: "available", post_radiation: "yes", primary_pattern_id: structural,
+});
+assert.match(effacement["Primary Site NI-RADS"], /^3 /);
+assert.match(effacement.Management, /biopsy if clinically indicated/i);
+assert.match(effacement["Biopsy Note"], /multidisciplinary discussion/);
+assert.equal(effacement["MRI Follow-up Note"], undefined);

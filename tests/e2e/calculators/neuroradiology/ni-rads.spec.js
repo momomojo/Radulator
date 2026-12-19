@@ -633,6 +633,56 @@ test.describe("ACR NI-RADS Calculator", () => {
       await expect(page.getByRole("button", { name: "Copy results" })).toBeVisible();
     });
 
+    test("checks avidity only at the low-uptake boundary of a discrete mass", async ({ page }) => {
+      const result = await calculate(page, {
+        during_treatment: "no",
+        modality: "pet_ct",
+        prior_available: "yes",
+        primary_ct_finding: "discrete_mass",
+        primary_pet_finding: "mild_deep",
+        primary_bone: "no",
+        neck_ct_finding: "no_abnormal",
+        neck_pet_finding: "none",
+      });
+      await expectPrimaryHeld(page, "original tumor was FDG avid");
+      for (const avidity of ["yes", "no", "unknown"]) {
+        await calculate(page, { legacy_original_tumor_fdg_avid: avidity });
+        if (avidity === "yes") {
+          await expect(result).toContainText("Primary Site NI-RADS: 2b");
+        } else {
+          await expectPrimaryHeld(page, "original tumor was FDG avid");
+        }
+        await expect(result).toContainText("Neck NI-RADS: 1");
+      }
+      await calculate(page, { primary_pet_finding: "moderate_deep" });
+      await expect(page.locator('input[name="legacy_original_tumor_fdg_avid"]')).toHaveCount(0);
+      await expect(result).toContainText("Primary Site NI-RADS: 2b");
+      await calculate(page, { primary_pet_finding: "mild_deep" });
+      await expectPrimaryHeld(page, "original tumor was FDG avid");
+    });
+
+    test("worsening effacement takes precedence over smooth post-radiation enhancement", async ({ page }) => {
+      const result = await calculate(page, {
+        nirads_version: "mri_2025",
+        during_treatment: "no",
+        assessment_site: "primary",
+        primary_tumor_status: "known",
+        primary_assessable: "yes",
+        primary_prior_status: "available",
+        primary_pattern_id: "p2b_progressive_perineural_non_nodular",
+        post_radiation: "yes",
+      });
+      await expect(result).toContainText("Primary Site NI-RADS: 2b");
+      await expect(page.getByText(/foraminal effacement on precontrast T1, even with smooth/)).toBeVisible();
+      await calculate(page, { primary_pattern_id: "p3_perineural_structural_progression" });
+      await expect(result).toContainText("Primary Site NI-RADS: 3");
+      await expect(result).toContainText("biopsy if clinically indicated");
+      await expect(result).toContainText("multidisciplinary discussion");
+      await expect(result).not.toContainText("MRI Follow-up Note");
+      await calculate(page, { primary_prior_status: "unavailable_not_pending" });
+      await expectPrimaryHeld(page, "requires comparison");
+    });
+
     test("limits increasing nonnodular perineural enhancement to a post-radiation comparison", async ({ page }) => {
       const result = await calculate(page, {
         nirads_version: "mri_2025",
@@ -837,7 +887,7 @@ test.describe("ACR NI-RADS Calculator", () => {
       await expect(page.getByRole("button", { name: "Print Results" })).toHaveCount(0);
     });
 
-    test("keeps a discrete mass with mild PET uptake at site-specific NI-RADS 2b", async ({
+    test("keeps a discrete mass with clearly moderate PET uptake at site-specific NI-RADS 2b", async ({
       page,
     }) => {
       await selectRadioOption(page, "No — post-treatment surveillance");
@@ -850,7 +900,7 @@ test.describe("ACR NI-RADS Calculator", () => {
         "New or enlarging discrete nodule/mass with intense enhancement",
       );
 
-      await selectRadioOption(page, "Mild or moderate uptake at deep tissue or a mass");
+      await selectRadioOption(page, "Clearly moderate uptake at deep tissue or a mass");
 
       // Bone erosion question may appear - select no
       const boneQuestion = page
@@ -1203,6 +1253,13 @@ test.describe("ACR NI-RADS Calculator", () => {
           'a[href="https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/NI-RADS/NIRADS-MRI-2025-Assessment-Categories.pdf"]',
         ),
       ).toBeVisible();
+      await expandReferences(page);
+      for (const file of [
+        "NIRADS-Primary-Site-Categories-and-Management.pdf#page=1",
+        "NI-RADS-MRI-v2025-Primary-Site-Assessment-Categories-Algorithm.pdf",
+      ]) {
+        await expect(page.locator('a[href$="/' + file + '"]')).toBeVisible();
+      }
     });
 
     test("should have reference to NI-RADS white paper", async ({ page }) => {

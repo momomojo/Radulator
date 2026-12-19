@@ -495,3 +495,57 @@ test("deep tissue and node management depend on whether PET has been performed",
   assert.match(editedNode["Neck Site Review"], /node/i);
   assert.match(editedNode["Primary Site NI-RADS"], /^2b /);
 });
+
+test("an independent PET hold preserves either confirmed recurrence with its warning", () => {
+  for (const primary of [true, false]) {
+    const result = compute({
+      modality: "pet_ct",
+      primary_ct_finding: primary ? "definite_recurrence" : "expected",
+      primary_pet_finding: primary ? "unknown" : "",
+      primary_bone: "no",
+      neck_ct_finding: primary ? "no_abnormal" : "definite_recurrence",
+      neck_pet_finding: primary ? "" : "unknown",
+    });
+    const confirmed = primary ? "Primary Site" : "Neck";
+    const held = primary ? "Neck" : "Primary Site";
+    assert.match(result.Error, primary ? /neck nodes/ : /primary site/);
+    assert.match(result[primary ? "Primary Site Review" : "Neck Site Review"], /not recognized/i);
+    assert.equal(result[confirmed + " NI-RADS"], "4 - Known Recurrence");
+    assert.match(result[confirmed + " Management"], /clinical management/i);
+    assert.equal(result[held + " NI-RADS"], undefined);
+    assert.equal(result[held + " Management"], undefined);
+    assert.equal(result._severity, "danger");
+  }
+});
+
+// ACR PET/CT table, row 2b and discordance footnote, and primary flowchart p. 1.
+// Low uptake can overlap "little". The flowchart covers clearly moderate uptake.
+test("a discrete mass with borderline uptake requires original avidity before downgrade", () => {
+  for (const avidity of ["", "no", "unknown", "yes"]) {
+    const pet = {
+      modality: "pet_ct",
+      primary_bone: "no",
+      neck_pet_finding: "none",
+      legacy_original_tumor_fdg_avid: avidity,
+    };
+    const low = compute({ ...pet, primary_pet_finding: "mild_deep" });
+    if (avidity === "yes") {
+      assert.match(low["Primary Site NI-RADS"], /^2b /);
+    } else {
+      assert.match(low["Primary Site Review"], /original tumor was FDG avid/i);
+      assert.equal(low["Primary Site NI-RADS"], undefined);
+      assert.match(low["Neck NI-RADS"], /^1 /);
+    }
+    const moderate = compute({ ...pet, primary_pet_finding: "moderate_deep" });
+    assert.match(moderate["Primary Site NI-RADS"], /^2b /);
+    assert.match(moderate["Primary Site Management"], /3 months/);
+  }
+  for (const primary_ct_finding of ["expected", "focal_mucosal"]) {
+    const conflict = compute({
+      modality: "pet_ct", primary_bone: "no", primary_ct_finding,
+      primary_pet_finding: "moderate_deep", neck_pet_finding: "none",
+    });
+    assert.match(conflict["Primary Site Review"], /same site/);
+    assert.equal(conflict["Primary Site NI-RADS"], undefined);
+  }
+});
