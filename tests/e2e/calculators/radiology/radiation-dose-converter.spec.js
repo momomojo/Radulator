@@ -5,6 +5,7 @@ import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js
 // All expected conversions/CT cases are independent literals.
 const report = (page) => page.getByRole("status", { name: "Calculator results" });
 const calculate = (page) => page.getByRole("button", { name: "Calculate", exact: true }).click();
+const organConfirmation = "select only for organ-equivalent dose from one radiation type, not effective dose";
 async function conversion(page, mode, unit, value) {
   await page.locator(`label[for="conversion_mode-${mode}"]`).click();
   await page.locator("#input_value").fill(value);
@@ -59,6 +60,83 @@ test("invalid, blank and overflow values clear old output and recover, including
   await calculate(page);
   await expect(report(page).getByText("0 Gy", { exact: true })).toBeVisible();
 });
+test("decimal drafts remain visible, reject comma input, and recover with scientific notation", async ({ page }) => {
+  await conversion(page, "absorbed", "Gy", "");
+  const input = page.locator("#input_value");
+  await input.pressSequentially("1,7");
+  await expect(input).toHaveValue("1,7");
+  await expect(page.getByRole("button", { name: "Calculate", exact: true })).toBeDisabled();
+  await expect(page.getByRole("status").filter({hasText:"Use a period for decimals."})).toBeVisible();
+  await expect(report(page)).not.toBeVisible();
+
+  await input.fill("1.7e-1");
+  await calculate(page);
+  await expect(report(page).getByText("0.17 Gy", { exact: true })).toBeVisible();
+});
+async function rejectTransfer(field, kind, value) {
+  const prevented = await field.evaluate((el, [kind, value]) => {
+    const event = new Event(kind, { bubbles: true, cancelable: true });
+    const data = new DataTransfer();
+    data.setData("text/plain", value);
+    Object.defineProperty(event, kind === "paste" ? "clipboardData" : "dataTransfer", { value: data });
+    return !el.dispatchEvent(event);
+  }, [kind, value]);
+  expect(prevented).toBe(true);
+  await expect(field).toHaveValue("↵");
+}
+
+test("pasting measurements withdraws the previous dose without joining digits", async ({ page, context, browserName }) => {
+  const input = page.locator("#input_value");
+  const native = browserName === "chromium";
+  if (native) await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const paste = async (value, end) => {
+    if (!native) {
+      if (value.includes("\n")) return rejectTransfer(input, "paste", value);
+      return input.fill(value);
+    }
+    await page.evaluate((text) => navigator.clipboard.writeText(text), value);
+    await input.focus();
+    await input.evaluate((el, end) => el.setSelectionRange(0, end ?? el.value.length), end);
+    await input.press("ControlOrMeta+v");
+  };
+  await conversion(page, "absorbed", "Gy", "");
+  for (const [value, end] of [["1\n7"], ["10\r\n", 2]]) {
+    await paste("1200");
+    await calculate(page);
+    await expect(report(page).getByText("1200 Gy", { exact: true })).toBeVisible();
+    await paste(value, end);
+    await expect(input).toHaveValue("↵");
+    await expect(report(page)).not.toBeVisible();
+    await expect(page.getByRole("button", { name: "Calculate", exact: true })).toBeDisabled();
+    await expect(page.getByText(/one measurement at a time/i)).toBeVisible();
+  }
+  await paste("1.7");
+  await calculate(page);
+  await expect(report(page).getByText("1.7 Gy", { exact: true })).toBeVisible();
+});
+
+test("multiline paste and drop invalidate neutron and CT reports before browser normalization", async ({ page }) => {
+  await conversion(page, "equivalent", "Sv", "1");
+  await page.locator('label[for="input_is_organ_equivalent"]').click();
+  await page.locator("#radiation_type").selectOption("neutron");
+  await page.locator("#neutron_energy_mev").fill("1");
+  await ctInputs(page);
+  for (const [id, kind, value] of [
+    ["neutron_energy_mev", "paste", "1\r\n7"],
+    ["ctdi_vol", "drop", "1\r7"],
+    ["scan_length", "paste", "1\t7"],
+    ["input_value", "drop", "1\u20287"],
+  ]) {
+    await calculate(page);
+    await expect(report(page)).toContainText("20.691793");
+    const field = page.locator("#" + id);
+    await rejectTransfer(field, kind, value);
+    await expect(report(page)).not.toBeVisible();
+    await expect(page.getByRole("button", { name: "Calculate", exact: true })).toBeDisabled();
+    await field.fill("1");
+  }
+});
+
 test("no calculation selected produces an actionable error rather than reference-table success", async ({ page }) => {
   await calculate(page);
   await expect(report(page).getByRole("alert")).toBeVisible();
@@ -67,6 +145,7 @@ test("no calculation selected produces an actionable error rather than reference
 test("organ inverse requires confirmation and neutron energy; disabling clears derived output", async ({ page }) => {
   await conversion(page, "equivalent", "Sv", "1");
   await expect(page.locator("#radiation_type")).not.toBeVisible();
+  await expect(page.locator('label[for="input_is_organ_equivalent"]')).toContainText(organConfirmation);
   await page.locator('label[for="input_is_organ_equivalent"]').click();
   await page.locator("#radiation_type").selectOption("alpha");
   await calculate(page);
@@ -78,6 +157,12 @@ test("organ inverse requires confirmation and neutron energy; disabling clears d
   await page.locator("#neutron_energy_mev").fill("1");
   await calculate(page);
   await expect(report(page)).toContainText("20.691793");
+  for (const [energy, weight] of [["50", "5.495898"], ["50.000001", "5.499902"]]) {
+    await page.locator("#neutron_energy_mev").fill(energy);
+    await calculate(page);
+    await expect(report(page).getByText(energy + " MeV", { exact: true })).toBeVisible();
+    await expect(report(page)).toContainText(weight);
+  }
   await expect(report(page)).toContainText("one radiation type");
   await page.locator('label[for="input_is_organ_equivalent"]').click();
   await expect(page.locator("#neutron_energy_mev")).not.toBeVisible();
@@ -85,6 +170,58 @@ test("organ inverse requires confirmation and neutron energy; disabling clears d
   await expect(report(page)).not.toContainText("Corresponding Absorbed Dose");
   await expect(report(page).getByText("1 Sv", { exact: true })).toBeVisible();
 });
+test("an organ-dose assumption cannot follow a new value, unit or conversion mode", async ({ page }) => {
+  await conversion(page, "equivalent", "Sv", "1");
+  const confirm = page.locator("#input_is_organ_equivalent");
+  const type = page.locator("#radiation_type");
+  const value = page.locator("#input_value");
+  const unit = page.locator("#equivalent_unit");
+  for (const edit of ["value", "unit", "mode"]) {
+    await confirm.click();
+    await expect(type).toHaveValue("");
+    await type.selectOption("alpha");
+    await calculate(page);
+    await expect(report(page)).toContainText("Corresponding Absorbed Dose");
+    if (edit === "value") await value.fill("2");
+    if (edit === "unit") await unit.selectOption("mSv");
+    if (edit === "mode") {
+      await conversion(page, "activity", "MBq", "10");
+      await page.locator('label[for="conversion_mode-equivalent"]').click();
+      await expect(value).toHaveValue("");
+      await expect(unit).toHaveValue("");
+      await value.fill("10");
+      await unit.selectOption("mSv");
+    }
+    await expect(confirm).toHaveAttribute("aria-checked", "false");
+    await expect(type).toHaveCount(0);
+    await expect(report(page)).toHaveCount(0);
+    await calculate(page);
+    await expect(report(page)).toContainText("Quantity limitation");
+    await expect(report(page)).not.toContainText("Corresponding Absorbed Dose");
+  }
+});
+
+test("switching radiation types or revoking confirmation clears the neutron energy", async ({ page }) => {
+  await conversion(page, "equivalent", "Sv", "1");
+  const confirm = page.locator("#input_is_organ_equivalent");
+  const type = page.locator("#radiation_type");
+  const energy = page.locator("#neutron_energy_mev");
+  await confirm.click();
+  await type.selectOption("neutron");
+  await energy.fill("1");
+  await type.selectOption("alpha");
+  await type.selectOption("neutron");
+  await expect(energy).toHaveValue("");
+  await energy.fill("2");
+  await confirm.click();
+  await confirm.click();
+  await expect(type).toHaveValue("");
+  await type.selectOption("neutron");
+  await expect(energy).toHaveValue("");
+  await calculate(page);
+  await expect(report(page).getByRole("alert")).toBeVisible();
+});
+
 for (const [age, region, phantom, expected] of [
   ["0yr", "head", "16", "1.1 mSv"], ["5yr", "abdomen", "16", "2 mSv"],
   ["10yr", "chest", "16", "1.3 mSv"], ["adult", "chest", "32", "1.4 mSv"],
