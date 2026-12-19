@@ -1223,21 +1223,21 @@
     },
     {
       "id": "lung-rads",
-      "name": "Lung-RADS v2022",
+      "name": "Lung-RADS v2026",
       "category": "Radiology",
-      "guidelineVersion": "Lung-RADS v2022",
+      "guidelineVersion": "Lung-RADS v2026",
       "sourcePath": "src/components/calculators/LUNGRADS.jsx",
       "registry": {
         "status": "seed-unverified",
         "lastVerified": null,
         "reviewScope": "registry row only; no implementation_evidence block",
-        "justification": "Implements Lung-RADS v2022; the ACR source is recorded but current-version status remains queued for authoritative review.",
+        "justification": "ACR v2026, pp. 1–2 and notes 1–15. This screening tool uses the clinician-selected most suspicious finding, comparison context and rounded mean diameters. Independent verification remains pending.",
         "sourceReferences": [
           {
             "authority": "American College of Radiology",
-            "title": "Lung CT Screening Reporting and Data System (Lung-RADS)",
+            "title": "Lung-RADS v2026 table and companion notes, November 2026",
             "role": "official-authority",
-            "url": "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/Lung-RADS"
+            "url": "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/Lung-RADS/Lung-RADS-v2026-Table-and-Notes.pdf"
           }
         ],
         "implementationEvidence": null
