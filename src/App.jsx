@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { FieldsWithSections } from "@/components/forms";
+import { guardNumberEntries, incompleteEntry, incompleteNumber } from "@/components/forms/numberInputSafety";
 import {
   ResultDisplay,
   CollapsibleReferences,
@@ -174,15 +175,12 @@ function InteractiveApp() {
   );
 }
 
-// Incomplete native input such as "-" can expose the same value as an empty
-// optional field. The browser distinguishes them even when onChange does not fire.
-function incompleteNumber(root) {
-  return Array.from(root?.querySelectorAll('input[type="number"]:enabled') ?? [])
-    .find((input) => input.validity.badInput);
-}
-
-function numberLabel(input) {
-  return input?.getAttribute("aria-label") || input?.labels?.[0]?.textContent?.trim() || "this field";
+function numberIssue(input) {
+  const label = input.getAttribute("aria-label") || input.labels?.[0]?.textContent?.trim() || "this field";
+  const detail = input.validity.customError
+    ? input.validationMessage
+    : "If the field is optional, you can clear it instead.";
+  return "Correct " + label + ". " + detail;
 }
 
 /*******************************************************************
@@ -235,6 +233,7 @@ function AppContent() {
   const [numericInputError, setNumericInputError] = useState(null);
   const computeErrorRef = useRef(null);
   const calculatorContentRef = useRef(null);
+  useEffect(() => guardNumberEntries(calculatorContentRef.current), []);
 
   // Reset local calculator feedback when switching calculators
   useEffect(() => {
@@ -288,12 +287,12 @@ function AppContent() {
   useEffect(() => {
     if (!numericInputError) return;
     const invalid = incompleteNumber(calculatorContentRef.current);
-    setNumericInputError(invalid ? numberLabel(invalid) : null);
+    setNumericInputError(invalid ? numberIssue(invalid) : null);
   }, [vals, ipssRows, mreRows, numericInputError]);
 
   const checkNumberEntry = () => {
     const invalid = incompleteNumber(calculatorContentRef.current);
-    setNumericInputError(invalid ? numberLabel(invalid) : null);
+    setNumericInputError(invalid ? numberIssue(invalid) : null);
     if (invalid) {
       setResults(null);
       setCopied(false);
@@ -334,6 +333,7 @@ function AppContent() {
 
   // Handle calculator selection
   const handleSelectCalculator = (calc, categoryName) => {
+    if (active === calc.id && !def?.isCustomComponent) clearIncompleteNumbers();
     setComputeError(null);
     setNumericInputError(null);
     selectCalculator(calc.id);
@@ -389,9 +389,27 @@ function AppContent() {
   // incomplete edits explicitly targeted by Reset or a dependent-field reset.
   const clearIncompleteNumbers = (updates, editedId) => {
     for (const input of calculatorContentRef.current.querySelectorAll('input[type="number"]')) {
-      if (!input.validity.badInput) continue;
-      if (!updates || (input.id !== editedId && updates[input.id] === "")) input.value = "";
+      if (!incompleteEntry(input)) continue;
+      if (!updates || (input.id !== editedId && updates[input.id] === "")) {
+        input.setCustomValidity("");
+        input.value = "";
+      }
     }
+  };
+
+  const applyFieldUpdates = (updates, editedId) => {
+    // A conditional field loses its DOM validity when hidden. Discard its
+    // rejected prefix in the same update before it can be scored or restored.
+    if (numericInputError) {
+      const next = { ...vals, ...updates };
+      for (const input of calculatorContentRef.current.querySelectorAll('input[type="number"]')) {
+        if (!incompleteEntry(input) || Object.hasOwn(updates, input.id)) continue;
+        const field = def.fields.find((f) => f.id === input.id);
+        if (field?.showIf && !field.showIf(next)) updates = { ...updates, [input.id]: "" };
+      }
+    }
+    clearIncompleteNumbers(updates, editedId);
+    batchUpdateFields(updates);
   };
 
   const reset = () => {
@@ -1189,11 +1207,11 @@ function AppContent() {
                   findIncompleteNumber={incompleteNumber}
                   fields={def.fields}
                   vals={vals}
-                  onFieldChange={updateField}
-                  onBatchUpdate={(updates, editedId) => {
-                    clearIncompleteNumbers(updates, editedId);
-                    batchUpdateFields(updates);
+                  onFieldChange={(id, value) => {
+                    if (numericInputError) applyFieldUpdates({ [id]: value }, id);
+                    else updateField(id, value);
                   }}
+                  onBatchUpdate={applyFieldUpdates}
                 />
               )}
 
@@ -1412,7 +1430,7 @@ function AppContent() {
                     Enter a valid number before calculating
                   </h3>
                   <p className="mt-1 text-sm text-red-800 dark:text-red-200">
-                    Correct {numericInputError}. If the field is optional, you can clear it instead.
+                    {numericInputError}
                   </p>
                 </div>
               )}
