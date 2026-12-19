@@ -16,6 +16,10 @@
  * Evidence and locators: docs/evidence/wells-pe-wording.md
  */
 
+// NICE NG158, 1.1.18 and 1.1.21. The same imaging options apply after a positive D-dimer.
+const imagingAlternatives = "For contrast allergy, estimated creatinine clearance below 30 mL/min or high radiation risk, assess suitability for V/Q SPECT instead of CTPA. If SPECT is unavailable, assess planar V/Q.";
+const scope = "NICE NG158 (UK) pathway for stable adults. Use separate pathways for pregnancy, children or instability and follow local guidance. This score alone cannot confirm or rule out PE. Unchecked items count as zero.";
+
 export const WellsPE = {
   id: "wells-pe",
   category: "Clinical Decision",
@@ -42,9 +46,11 @@ In the Wells 2001 emergency department cohort (930 patients), PE was found in 1.
 • PE Unlikely: ≤4 points (PE in 7.8% of these patients in Wells 2000)
 • PE Likely: >4 points
 
-The 2-tier model directly guides the diagnostic pathway:
-• PE Unlikely: D-dimer first. In the Christopher Study (van Belle 2006), 1,028 PE-unlikely patients with a normal D-dimer were left untreated; 0.5% (95% CI 0.2–1.1%) had nonfatal VTE over 3 months of follow-up. With the SimpliRED D-dimer in Wells 2000, PE occurred in 2.2% (derivation) and 1.7% (validation) of PE-unlikely patients with a negative result.
-• PE Likely: proceed directly to CT pulmonary angiography.
+${scope} Assess all seven findings before scoring.
+
+• PE Unlikely: D-dimer first if further testing is indicated. A positive result leads to the same imaging pathway as PE likely. In the Christopher Study (van Belle 2006), 1,028 PE-unlikely patients with a normal D-dimer were not treated with anticoagulants; 0.5% (95% CI 0.2–1.1%) had nonfatal VTE over 3 months of follow-up. With the SimpliRED D-dimer in Wells 2000, PE occurred in 2.2% (derivation) and 1.7% (validation) of PE-unlikely patients with a negative result.
+• PE Likely: arrange immediate imaging if possible with CT pulmonary angiography (CTPA) if suitable.
+${imagingAlternatives}
 
 This calculator implements the Wells 2000 score (seven items and both cut-point schemes); item wording follows NICE NG158 Table 2. PERC is not scored here; for scores below 2, a note gives the NICE and ACP conditions for using it.`,
     link: {
@@ -96,7 +102,10 @@ This calculator implements the Wells 2000 score (seven items and both cut-point 
     },
   ],
 
-  compute: (vals) => {
+  compute: (vals = {}) => {
+    if (WellsPE.fields.some(({ id }) => vals[id] !== undefined && typeof vals[id] !== "boolean")) {
+      return { Error: "Assess each clinical item using its checkbox. Supplied findings must be true or false." };
+    }
     const {
       clinical_dvt = false,
       alternative_less_likely = false,
@@ -164,19 +173,30 @@ This calculator implements the Wells 2000 score (seven items and both cut-point 
     if (score <= 4) {
       twoTierAssessment = "PE Unlikely (Wells 2000: PE in 7.8%)";
       recommendation =
-        "D-dimer testing recommended. If positive, proceed to CTPA. If negative: in the Christopher Study, PE-unlikely patients with a normal D-dimer were left untreated, and 0.5% (95% CI 0.2–1.1%) had nonfatal VTE over 3 months of follow-up.";
+        "If further testing is indicated, obtain a D-dimer result within 4 hours if possible. A positive result calls for immediate imaging when possible (CTPA if suitable). In the Christopher Study, 1,028 PE-unlikely patients with a normal D-dimer were not treated with anticoagulants; 0.5% (95% CI 0.2–1.1%) had nonfatal VTE over 3 months of follow-up.";
     } else {
       twoTierAssessment = "PE Likely";
       recommendation =
-        "Proceed directly to CT pulmonary angiography (CTPA). D-dimer testing is not recommended as it cannot safely exclude PE at this probability.";
+        "Arrange immediate imaging if possible using CT pulmonary angiography (CTPA) if suitable. Do not rely on D-dimer to rule out PE at this probability.";
     }
+
+    const delay = score <= 4
+      ? "If the D-dimer result will take over 4 hours or indicated imaging cannot be done immediately"
+      : "If imaging cannot be done immediately";
 
     // Build result
     const result = {
       "Wells Score": `${score} points`,
       "2-Tier Assessment (Recommended)": twoTierAssessment,
       "3-Tier Assessment": `${threeTierCategory} Probability (Wells 2001 cohort: PE in ${threeTierRate})`,
+      "Clinical scope": scope,
       Recommendation: recommendation,
+      "Imaging alternatives": imagingAlternatives,
+      "Testing delays": `${delay}, NICE NG158 advises offering interim therapeutic anticoagulation while awaiting the indicated result, after assessing contraindications and bleeding risk.`,
+      Reassessment:
+        (score <= 4 ? "After a negative D-dimer in this pathway, see NG158 1.1.21 for stopping interim therapy. " : "") +
+        "After negative PE imaging, follow NG158 1.1.20. Consider proximal leg vein ultrasound if DVT is suspected. Otherwise the guideline advises stopping interim therapy. " +
+        "These stopping rules do not apply to anticoagulation for other indications, including long-term secondary prevention or short-term VTE prophylaxis in COVID-19.",
     };
 
     if (breakdown.length > 0) {
@@ -188,19 +208,23 @@ This calculator implements the Wells 2000 score (seven items and both cut-point 
     // Additional clinical notes
     const notes = [];
 
-    // Same low band as the 3-tier model (<2). The note states NICE NG158 1.1.16's conditions and ACP 2015
-    // Best Practice Advice 2, because a Wells score below 2 alone does not make PERC applicable (primary
-    // judge on #342). Sentences, not "; ", so the note stays one entry in "Clinical Notes".
+    // Kline et al. (2008). Only one of these items can be selected below 2.
+    // The surgery/immobilization item does not establish the separate PERC criterion.
     if (score < 2) {
-      notes.push(
-        "Consider the PERC rule only if the overall clinical impression (history, examination and initial tests such as ECG or chest X-ray) gives low clinical suspicion of PE and other diagnoses are feasible (NICE NG158 1.1.16). A Wells score below 2 is not enough on its own. With a low pretest probability and all PERC criteria met, ACP 2015 advises against D-dimer testing or imaging. PERC is not validated in people with COVID-19.",
-      );
-    }
-
-    if (score > 6) {
-      notes.push(
-        "High clinical probability - anticoagulation may be considered while awaiting imaging if no contraindications",
-      );
+      const incompatible = heart_rate ? "Heart rate above 100 bpm"
+        : hemoptysis ? "Hemoptysis"
+        : previous_pe_dvt ? "Prior venous thromboembolism"
+        : null;
+      if (incompatible) {
+        result["PERC limitation"] =
+          `${incompatible} fails a required PERC criterion. Do not use PERC to rule out PE in this case.`;
+      } else {
+        result["PERC assessment"] =
+          "This form does not assess PERC. PERC requires a pulse below 100 bpm. Exactly 100 fails PERC but adds no Wells points.";
+        notes.push(
+          "Consider the PERC rule only if the overall clinical impression (history, examination and initial tests such as ECG or chest X-ray) gives low clinical suspicion of PE and other diagnoses are feasible (NICE NG158 1.1.16). A Wells score below 2 is not enough on its own. With a low pretest probability and all PERC criteria met, ACP 2015 advises against D-dimer testing or imaging. PERC is not validated in people with COVID-19.",
+        );
+      }
     }
 
     if (malignancy) {
@@ -211,7 +235,7 @@ This calculator implements the Wells 2000 score (seven items and both cut-point 
 
     if (clinical_dvt && previous_pe_dvt) {
       notes.push(
-        "History of VTE with current DVT symptoms suggests high recurrence risk",
+        "Review prior VTE and current DVT findings separately. The Wells PE score does not predict recurrence.",
       );
     }
 
@@ -219,7 +243,7 @@ This calculator implements the Wells 2000 score (seven items and both cut-point 
       result["Clinical Notes"] = notes.join("; ");
     }
 
-    result._severity = score <= 4 ? "success" : "danger";
+    result._severity = score <= 4 ? "info" : "danger";
 
     return result;
   },
@@ -230,7 +254,7 @@ This calculator implements the Wells 2000 score (seven items and both cut-point 
       u: "https://pubmed.ncbi.nlm.nih.gov/10744147/",
     },
     {
-      t: "NICE NG158. Recommendation 1.1.17, Table 2: two-level PE Wells score and criterion definitions, adapted from Wells et al. 2000.",
+      t: "NICE NG158. UK guidance, Table 2 and 1.1.16–1.1.21. PE score, initial testing, imaging alternatives and delays.",
       u: "https://www.nice.org.uk/guidance/ng158/chapter/Recommendations",
     },
     {
@@ -248,6 +272,10 @@ This calculator implements the Wells 2000 score (seven items and both cut-point 
     {
       t: "Raja AS, Greenberg JO, Qaseem A, et al. Evaluation of Patients With Suspected Acute Pulmonary Embolism: Best Practice Advice From the Clinical Guidelines Committee of the American College of Physicians. Ann Intern Med. 2015;163(9):701-711.",
       u: "https://doi.org/10.7326/M14-1772",
+    },
+    {
+      t: "Kline JA et al. Prospective multicenter evaluation of the pulmonary embolism rule-out criteria. J Thromb Haemost. 2008;6:772–780.",
+      u: "https://pubmed.ncbi.nlm.nih.gov/18318689/",
     },
   ],
 };
