@@ -12,14 +12,18 @@
  * - Middleton WD, et al. Radiology. 2017;285(1):274-281 (Validation Study)
  */
 
+const ECHOGENIC_FOCI_LABELS = {
+  echogenic_foci_none: "No scored echogenic foci / large comet-tail artifacts only",
+  echogenic_foci_macro: "Macrocalcifications",
+  echogenic_foci_peripheral: "Peripheral (rim) calcifications",
+  echogenic_foci_punctate: "Punctate echogenic foci",
+};
+const ECHOGENIC_FOCI_FIELDS = Object.keys(ECHOGENIC_FOCI_LABELS);
 const COMPOSITION_ONLY_FIELDS = [
   "echogenicity",
   "shape",
   "margin",
-  "echogenic_foci_none",
-  "echogenic_foci_macro",
-  "echogenic_foci_peripheral",
-  "echogenic_foci_punctate",
+  ...ECHOGENIC_FOCI_FIELDS,
 ];
 
 const COMPOSITION_VALUES = ["cystic", "spongiform", "mixed", "solid"];
@@ -31,49 +35,38 @@ const ECHOGENICITY_VALUES = [
 ];
 const SHAPE_VALUES = ["wider", "taller"];
 const MARGIN_VALUES = ["smooth", "ill_defined", "lobulated", "ete"];
-const ECHOGENIC_FOCI_FIELDS = [
-  "echogenic_foci_none",
-  "echogenic_foci_macro",
-  "echogenic_foci_peripheral",
-  "echogenic_foci_punctate",
-];
 
 const isCompositionOnly = (composition) =>
   composition === "cystic" || composition === "spongiform";
 
-const positiveNumberPattern = /^[+]?\d*\.?\d+(?:[eE][+-]?\d+)?$/;
+const positiveNumberPattern = /^\+?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$/;
 const hasInputValue = (value) => value !== undefined && value !== null && value !== "";
 
 function parseNoduleSize(value) {
-  if (value === undefined || value === null) return { value: null };
-  if (typeof value === "string" && value.trim() === "") return { value: null };
-
-  if (typeof value === "number") {
-    if (!Number.isFinite(value) || value <= 0) {
-      return { error: "Nodule size must be a finite positive number or blank." };
-    }
-    return { value };
+  if (value == null || (typeof value === "string" && !value.trim())) {
+    return { display: null, wholeMm: null };
   }
-
-  if (typeof value !== "string" || !positiveNumberPattern.test(value.trim())) {
-    return { error: "Nodule size must be a finite positive number or blank." };
-  }
-
-  const parsed = Number(value.trim());
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return { error: "Nodule size must be a finite positive number or blank." };
-  }
-  return { value: parsed };
-}
-
-function validateEchogenicFoci(vals) {
-  if (Object.prototype.hasOwnProperty.call(vals, "echogenic_foci")) {
+  const display = typeof value === "number" || typeof value === "string"
+    ? String(value).trim()
+    : "";
+  const size = Number(display);
+  if (!positiveNumberPattern.test(display) || !Number.isFinite(size) || size <= 0) {
     return {
       error:
-        "Echogenic foci require the explicit checkboxes; the legacy single-value field is unsupported.",
+        "Nodule size must be a finite positive number or blank. Use a period for decimals.",
     };
   }
 
+  // Every cutoff is an integer number of millimeters. Read that part from
+  // the decimal digits so 1.4999999999999999 cm cannot round up to 15 mm.
+  const [mantissa, exponent = "0"] = display.replace(/^\+/, "").split(/e/i);
+  const [whole, fraction = ""] = mantissa.split(".");
+  const end = whole.length + Number(exponent) + 1;
+  const wholeMm = end <= 0 ? 0 : Number((whole + fraction).slice(0, end).padEnd(end, "0"));
+  return { display, wholeMm };
+}
+
+function validateEchogenicFoci(vals) {
   const foci = Object.fromEntries(
     ECHOGENIC_FOCI_FIELDS.map((field) => [
       field,
@@ -111,6 +104,9 @@ function validateEchogenicFoci(vals) {
       (foci.echogenic_foci_peripheral ? 2 : 0) +
       (foci.echogenic_foci_punctate ? 3 : 0),
     punctate: foci.echogenic_foci_punctate,
+    selected: ECHOGENIC_FOCI_FIELDS.filter((field) => foci[field]).map(
+      (field) => ECHOGENIC_FOCI_LABELS[field],
+    ),
   };
 }
 
@@ -120,16 +116,25 @@ function buildResult({
   groupRisk,
   totalScore,
   pointBreakdown,
+  selectedFoci = [],
   fnaRecommendation,
   followUpRecommendation,
   size,
   notes = [],
+  definiteExtension = false,
 }) {
   const result = {
+    ...(definiteExtension && {
+      "Critical Finding":
+        "Definite extrathyroidal extension. Consider this nodule malignant until proven otherwise.",
+      Source: "ACR TI-RADS 2017, alternative assessment chart, note 3.",
+    }),
     "TI-RADS Category": `${category} - ${categoryName}`,
     "Total Points": `${totalScore} points`,
     "Point Breakdown": pointBreakdown,
-    "Source-reported group risk estimate": `${groupRisk} (source-reported group estimate; not an individual probability)`,
+    ...(!definiteExtension && {
+      "Source-reported group risk estimate": `${groupRisk} (source-reported group estimate; not an individual probability)`,
+    }),
     "FNA Recommendation": fnaRecommendation,
   };
 
@@ -137,6 +142,9 @@ function buildResult({
     result["Follow-up Recommendation"] = followUpRecommendation;
   }
   if (size !== null) result["Nodule Size"] = `${size} cm`;
+  if (selectedFoci.length > 0) {
+    result["Selected Echogenic Foci"] = selectedFoci.join("; ");
+  }
   if (notes.length > 0) result["Clinical Notes"] = notes.join("; ");
 
   result._severity =
@@ -231,38 +239,40 @@ This calculator follows the 2017 ACR TI-RADS guidelines.`,
     {
       id: "margin",
       label: "Margin",
+      subLabel:
+        "Reserve definite extension for clear invasion of adjacent soft tissue or vessels. Abutment or contour bulging alone is insufficient.",
       type: "radio",
       showIf: (vals) => !isCompositionOnly(vals.composition),
       opts: [
         { value: "smooth", label: "Smooth (0 pts)" },
         { value: "ill_defined", label: "Ill-defined (0 pts)" },
         { value: "lobulated", label: "Lobulated or irregular (2 pts)" },
-        { value: "ete", label: "Extrathyroidal extension (3 pts)" },
+        { value: "ete", label: "Definite extrathyroidal extension (3 pts)" },
       ],
     },
 
     // SECTION 5: ECHOGENIC FOCI
     {
       id: "echogenic_foci_none",
-      label: "No scored echogenic foci / large comet-tail artifacts only (0 pts)",
+      label: `${ECHOGENIC_FOCI_LABELS.echogenic_foci_none} (0 pts)`,
       type: "checkbox",
       showIf: (vals) => !isCompositionOnly(vals.composition),
     },
     {
       id: "echogenic_foci_macro",
-      label: "Macrocalcifications (1 pt)",
+      label: `${ECHOGENIC_FOCI_LABELS.echogenic_foci_macro} (1 pt)`,
       type: "checkbox",
       showIf: (vals) => !isCompositionOnly(vals.composition),
     },
     {
       id: "echogenic_foci_peripheral",
-      label: "Peripheral (rim) calcifications (2 pts)",
+      label: `${ECHOGENIC_FOCI_LABELS.echogenic_foci_peripheral} (2 pts)`,
       type: "checkbox",
       showIf: (vals) => !isCompositionOnly(vals.composition),
     },
     {
       id: "echogenic_foci_punctate",
-      label: "Punctate echogenic foci (3 pts)",
+      label: `${ECHOGENIC_FOCI_LABELS.echogenic_foci_punctate} (3 pts)`,
       type: "checkbox",
       showIf: (vals) => !isCompositionOnly(vals.composition),
     },
@@ -271,8 +281,10 @@ This calculator follows the 2017 ACR TI-RADS guidelines.`,
     {
       id: "nodule_size",
       label: "Maximum Nodule Dimension (cm)",
-      type: "number",
-      subLabel: "Largest diameter in any plane",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
+      subLabel: "Largest diameter in any plane. Use a period for decimals.",
     },
   ],
 
@@ -287,7 +299,7 @@ This calculator follows the 2017 ACR TI-RADS guidelines.`,
 
     const sizeResult = parseNoduleSize(nodule_size);
     if (sizeResult.error) return { Error: sizeResult.error };
-    const size = sizeResult.value;
+    const { display: size, wholeMm } = sizeResult;
 
     if (Object.prototype.hasOwnProperty.call(vals || {}, "echogenic_foci")) {
       return {
@@ -413,19 +425,30 @@ This calculator follows the 2017 ACR TI-RADS guidelines.`,
       TR4: { fna: 1.5, follow: 1.0, schedule: "Follow-up at 1, 2, 3, and 5 years" },
       TR5: { fna: 1.0, follow: 0.5, schedule: "Annual follow-up for up to 5 years" },
     };
+    const definiteExtension = margin === "ete";
     let fnaRecommendation = "No FNA recommended";
     let followUpRecommendation = "";
     if (thresholds[category.id]) {
       const { fna, follow, schedule } = thresholds[category.id];
       const fnaLabel = fna.toFixed(1);
       const followLabel = follow.toFixed(1);
-      if (size === null) {
+      // ACR alternative chart, note 3. Preserve an applicable FNA indication,
+      // but never reassure on size alone in the setting of frank invasion.
+      if (definiteExtension) {
+        const sizeAdvice = wholeMm !== null && wholeMm >= fna * 10
+          ? `FNA recommended (>=${fnaLabel} cm). `
+          : "Size alone cannot determine whether to sample this nodule. ";
+        fnaRecommendation = sizeAdvice + "Clinical evaluation of suspected invasive disease is needed.";
+      } else if (size === null) {
         fnaRecommendation =
           `FNA at >=${fnaLabel} cm; surveillance at >=${followLabel} cm; no routine TI-RADS follow-up below ${followLabel} cm`;
-      } else if (size >= fna) {
+      } else if (wholeMm >= fna * 10) {
         fnaRecommendation = `FNA recommended (>=${fnaLabel} cm)`;
-      } else if (size >= follow) {
-        fnaRecommendation = `No FNA recommended (<${fnaLabel} cm)`;
+      } else if (wholeMm >= follow * 10) {
+        // ACR TI-RADS white paper, Fig. 1 and p. 591, selected 5–9 mm TR5 nodules.
+        fnaRecommendation = category.id === "TR5"
+          ? "Below the 1.0 cm threshold for routine FNA. In selected cases, the patient and referring clinician may decide together to pursue FNA."
+          : `No FNA recommended (<${fnaLabel} cm)`;
         followUpRecommendation = schedule;
       } else {
         fnaRecommendation =
@@ -434,9 +457,6 @@ This calculator follows the 2017 ACR TI-RADS guidelines.`,
     }
 
     const notes = [];
-    if (margin === "ete") {
-      notes.push("Extrathyroidal extension is highly suspicious for malignancy");
-    }
     if (fociResult.punctate) {
       notes.push(
         "Punctate echogenic foci may represent psammomatous calcifications, associated with papillary thyroid carcinoma",
@@ -453,10 +473,12 @@ This calculator follows the 2017 ACR TI-RADS guidelines.`,
 
     return buildResult({
       category: category.id,
+      definiteExtension,
       categoryName: category.name,
       groupRisk: category.groupRisk,
       totalScore,
       pointBreakdown: `Composition: ${compositionPts} | Echogenicity: ${echogenicityPts} | Shape: ${shapePts} | Margin: ${marginPts} | Echogenic Foci: ${fociResult.points}`,
+      selectedFoci: fociResult.selected,
       fnaRecommendation,
       followUpRecommendation,
       size,
@@ -468,6 +490,10 @@ This calculator follows the 2017 ACR TI-RADS guidelines.`,
     {
       t: "Tessler FN, Middleton WD, Grant EG, et al. ACR Thyroid Imaging, Reporting and Data System (TI-RADS): White Paper of the ACR TI-RADS Committee. J Am Coll Radiol. 2017;14(5):587-595.",
       u: "https://doi.org/10.1016/j.jacr.2017.01.046",
+    },
+    {
+      t: "American College of Radiology. ACR TI-RADS Assessment Categories, alternative chart. Definite extrathyroidal extension, note 3.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/TI-RADS/TI-RADS-Assessment-Categories-Alternative-chart.pdf",
     },
     {
       t: "Grant EG, Tessler FN, Hoang JK, et al. Thyroid Ultrasound Reporting Lexicon: White Paper of the ACR Thyroid Imaging, Reporting and Data System (TIRADS) Committee. J Am Coll Radiol. 2015;12(12):1272-1279.",
@@ -487,7 +513,7 @@ This calculator follows the 2017 ACR TI-RADS guidelines.`,
     },
     {
       t: "ACR TI-RADS Calculator and Resources - American College of Radiology",
-      u: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/TI-RADS",
+      u: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/TI-RADS",
     },
   ],
 };
