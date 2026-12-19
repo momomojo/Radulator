@@ -30,6 +30,25 @@ import {
 
 const CALCULATOR_NAME = "LI-RADS v2018";
 
+// Compare the complete findings row, separately from warnings that name exclusions.
+async function expectAncillaryReport(page, expected) {
+  const results = page.getByRole("status", { name: "Calculator results" });
+  const value = results.getByText(expected, { exact: true });
+  await expect(value).toBeVisible();
+  await page.emulateMedia({ media: "print" });
+  await expect(value).toBeVisible();
+  await page.emulateMedia({ media: "screen" });
+  await page.evaluate(() => {
+    window.copiedReport = "";
+    navigator.clipboard.writeText = async (text) => { window.copiedReport = text; };
+  });
+  await page.getByRole("button", { name: /^(Copy results|Results copied)$/ }).click();
+  const line = await page.evaluate(() =>
+    window.copiedReport.split("\n").find((text) => text.startsWith("Ancillary Features:")),
+  );
+  expect(line).toBe("Ancillary Features: " + expected);
+}
+
 async function selectDiagnosticInputs(page) {
   await page.locator('label[for="study_adequate-adequate"]').click();
   await page.locator('label[for="observation_context-untreated_unproven"]').click();
@@ -207,7 +226,9 @@ test.describe("LI-RADS v2018 Calculator", () => {
 
       await page.locator('label[for="high_risk_population"]').click();
       await selectDiagnosticInputs(page);
-      await page.locator('label[for="benign_status-distinctive_nodule"]').click();
+      const distinctive = page.locator('label[for="benign_status-distinctive_nodule"]');
+      await expect(distinctive).toContainText("background nodules");
+      await distinctive.click();
       await page.fill('input[id="observation_size"]', "15");
       await page.locator('label[for="aphe-none"]').click();
       await page.locator('label[for="washout-absent"]').click();
@@ -218,6 +239,7 @@ test.describe("LI-RADS v2018 Calculator", () => {
 
       await expect(results.locator("text=LR-3").first()).toBeVisible();
       await expect(results.locator("text=Base Category (before ancillary)")).toBeVisible();
+      await expect(results).toContainText("background nodules");
       await expect(results.locator("text=LR-2").first()).toBeVisible();
     });
   });
@@ -929,18 +951,28 @@ test.describe("LI-RADS v2018 Calculator", () => {
       await expect(results).not.toContainText("Upgraded from LR-3");
       await expect(results).toContainText("mutually exclusive subtypes");
       await expect(results).toContainText("characterize it as an enhancing capsule");
+      await expectAncillaryReport(page, "None counted (see Clinical Notes)");
+
+      await page.locator('label[for="capsule-absent"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText("LR-4 (Probably HCC)");
+      await expectAncillaryReport(
+        page,
+        "Favoring HCC — Nonenhancing capsule (only when no enhancing rim is visible)",
+      );
 
       await page.locator("#ancillary_hcc").selectOption("none");
-      await page.locator('label[for="capsule-absent"]').click();
       await page.locator('label[for="threshold_growth-present"]').click();
       await page.locator("#ancillary_malignancy").selectOption("subthreshold_growth");
       await page.getByRole("button", { name: "Calculate", exact: true }).click();
       await expect(results).toContainText("LR-3 (Intermediate Probability)");
       await expect(results).toContainText("Only threshold growth is counted");
+      await expectAncillaryReport(page, "None counted (see Clinical Notes)");
       const confirm = page.getByRole("radio", { name: "Yes, distinct comparisons" });
       await confirm.check();
       await page.getByRole("button", { name: "Calculate", exact: true }).click();
       await expect(results).toContainText("Upgraded from LR-3 to LR-4");
+      await expectAncillaryReport(page, "Favoring malignancy — Subthreshold growth (unequivocal on CT/MRI)");
       await page.locator("#ancillary_malignancy").selectOption("none");
       await expect(confirm).toHaveCount(0);
       await page.locator("#ancillary_malignancy").selectOption("subthreshold_growth");

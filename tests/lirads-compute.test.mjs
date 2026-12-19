@@ -954,10 +954,16 @@ test("uncertain threshold growth does not impute growth or auto-upgrade", () => 
 
 test("only the distinctive nodule pathway reports that basis, including after adjustment", () => {
   const base = { ...indeterminate, ...majors(18, "none") };
-  assert.equal(LIRADS.compute(base)["Distinctive Nodule Basis"], undefined);
+  const generic = LIRADS.compute(base);
+  assert.equal(generic["Distinctive Nodule Basis"], undefined);
+  assert.equal(generic["LI-RADS Category"], CATEGORY_LABELS["LR-3"]);
+  const status = LIRADS.fields.find((field) => field.id === "benign_status");
+  const choice = status.opts.find((opt) => opt.value === "distinctive_nodule");
+  assert.match(choice.label, /imaging appearance .*background nodules/i);
   for (const ancillary_malignancy of ["none", "restricted_diffusion"]) {
     const result = LIRADS.compute({ ...base, benign_status: "distinctive_nodule", ancillary_malignancy });
-    assert.match(result["Distinctive Nodule Basis"], /Distinctive solid nodule <20 mm.*LR-2/);
+    assert.match(result["Distinctive Nodule Basis"], /Distinctive solid nodule <20 mm.*imaging appearance .*background nodules.*LR-2/);
+    assert.equal(result["LI-RADS Category"], ancillary_malignancy === "none" ? "LR-2 (Probably Benign)" : CATEGORY_LABELS["LR-3"]);
   }
 });
 
@@ -980,6 +986,7 @@ test("capsule subtypes stay explicit and nonenhancing capsule can upgrade LR-3",
   });
   assert.equal(nonenhancing["LI-RADS Category"], CATEGORY_LABELS["LR-4"]);
   assert.equal(nonenhancing["Base Category (before ancillary)"], "LR-3");
+  assert.match(nonenhancing["Ancillary Features"], /Favoring HCC — Nonenhancing capsule/);
   assert.match(nonenhancing["Ancillary Adjustment"], /ancillary features favoring malignancy/);
 
   // A reported enhancing capsule remains a major feature, while the conflicting
@@ -992,6 +999,8 @@ test("capsule subtypes stay explicit and nonenhancing capsule can upgrade LR-3",
   assert.equal(conflicting["LI-RADS Category"], CATEGORY_LABELS["LR-3"]);
   assert.equal(conflicting["Ancillary Adjustment"], undefined);
   assert.match(conflicting["Clinical Notes"], /mutually exclusive subtypes/);
+  assert.match(conflicting["Major Features"], /Enhancing Capsule: Present/);
+  assert.equal(conflicting["Ancillary Features"], "None counted (see Clinical Notes)");
   const separate = LIRADS.compute({
     ...base,
     capsule: "present",
@@ -999,6 +1008,7 @@ test("capsule subtypes stay explicit and nonenhancing capsule can upgrade LR-3",
     ancillary_malignancy: "restricted_diffusion",
   });
   assert.equal(separate["LI-RADS Category"], CATEGORY_LABELS["LR-4"]);
+  assert.equal(separate["Ancillary Features"], "Favoring malignancy — Restricted diffusion");
 
   // If enhancement is uncertain, preserve the uncertainty and let the explicit
   // nonenhancing ancillary feature carry the upgrade.
@@ -1009,6 +1019,7 @@ test("capsule subtypes stay explicit and nonenhancing capsule can upgrade LR-3",
   });
   assert.equal(uncertain["LI-RADS Category"], CATEGORY_LABELS["LR-4"]);
   assert.match(uncertain["Major Features"], /Enhancing Capsule: Uncertain/);
+  assert.match(uncertain["Ancillary Features"], /Favoring HCC — Nonenhancing capsule/);
 });
 
 test("nontargetoid LR-M preserves the separate-growth-comparison warning", () => {
@@ -1091,9 +1102,27 @@ test("the same interval cannot upgrade LR-3 a second time", () => {
     const result = LIRADS.compute({ ...entry, separate_comparisons: answer });
     assert.equal(result["LI-RADS Category"], CATEGORY_LABELS["LR-3"]);
     assert.match(result["Clinical Notes"], /Only threshold growth is counted/);
+    assert.match(result["Major Features"], /Threshold Growth: Present/);
+    assert.equal(result["Ancillary Features"], "None counted (see Clinical Notes)");
     assert.doesNotMatch(result["Clinical Notes"], /LR-M/);
   }
   const distinct = LIRADS.compute({ ...entry, separate_comparisons: "confirmed" });
   assert.equal(distinct["LI-RADS Category"], CATEGORY_LABELS["LR-4"]);
   assert.match(distinct["Clinical Notes"], /confirmed on different comparisons/);
+  assert.match(distinct["Ancillary Features"], /Favoring malignancy — Subthreshold growth/);
+});
+
+test("excluding both duplicates preserves an independent benign feature and both warnings", () => {
+  const result = LIRADS.compute({
+    ...indeterminate,
+    ...majors(15, "none", { growth: true, capsule: true }),
+    ancillary_malignancy: "subthreshold_growth",
+    ancillary_hcc: "nonenhancing_capsule",
+    ancillary_benign: "undistorted_vessels",
+  });
+  assert.match(result["Major Features"], /Enhancing Capsule: Present.*Threshold Growth: Present/);
+  assert.match(result["Clinical Notes"], /Only the enhancing capsule was counted/);
+  assert.match(result["Clinical Notes"], /Only threshold growth is counted/);
+  assert.equal(result["Ancillary Features"], "Favoring benignity — Undistorted vessels");
+  assert.match(result["Ancillary Adjustment"], /Downgraded/);
 });

@@ -120,9 +120,19 @@ subthreshold. The form keeps threshold growth absent unless explicit and
 directs definite but subtype-uncertain growth to the optional subthreshold
 ancillary feature, with no automatic upgrade or imputation.
 
-The distinctive solid-nodule branch (Core printed p. 41 and FAQ-037–039) starts
-below 20 mm without major/LR-M features at LR-2. `Distinctive Nodule Basis` is
-now preserved through an ancillary move to LR-3 and the generic copy path.
+The distinctive solid-nodule option requires a difference in imaging
+appearance relative to background nodules (Core printed pp. 27 and 41,
+FAQ-037–039). A 15 mm solid nodule meeting this definition without major
+HCC, LR-M or ancillary features starts at LR-2. The same major features
+on the generic indeterminate pathway give LR-3. The result records the
+basis for the distinctive pathway even after an ancillary upgrade.
+
+The calculated ancillary findings row and category adjustment use the same
+accepted features. A duplicate capsule subtype or an unconfirmed second
+growth comparison stays out of that row. The original inputs remain visible,
+and the report keeps the major features and the reconciliation warnings.
+A confirmed separate growth interval or a genuine nonenhancing capsule
+remains reportable. These are the Chapter 16 rules described above and below.
 
 ### Capsule, hemorrhage and final-check safeguards
 

@@ -56,6 +56,8 @@ const OBSERVATION_CONTEXT_LABELS = {
   path_proven_hepatocellular_benign:
     "Path-proven hepatocellular benign or precursor observation",
 };
+const DISTINCTIVE_NODULE =
+  "Distinctive solid nodule <20 mm with an imaging appearance different from background nodules";
 const ANCILLARY_GROUPS = [
   ["ancillary_malignancy", "Favoring malignancy"],
   ["ancillary_hcc", "Favoring HCC"],
@@ -152,17 +154,22 @@ function withPathologyReminder(result, observationContext) {
     : contextualResult;
 }
 
-function summarizeAncillaryFeatures(shown) {
+// The report and the category adjustment use the same accepted features.
+function assessAncillaryFeatures(features) {
   const selected = [];
+  let hasFavoringMalignancy = false;
+  let hasFavoringBenignity = false;
   for (const [id, group] of ANCILLARY_GROUPS) {
-    const value = shown[id];
+    const value = features[id];
     if (value === undefined || value === "" || value === "none") continue;
     const field = LIRADS.fields.find((candidate) => candidate.id === id);
     const option = field.opts.find((candidate) => candidate.value === value);
     if (!option) return null;
     selected.push(group + " — " + option.label);
+    if (id === "ancillary_benign") hasFavoringBenignity = true;
+    else hasFavoringMalignancy = true;
   }
-  return selected.join(" · ") || "None selected";
+  return { summary: selected.join(" · "), hasFavoringMalignancy, hasFavoringBenignity };
 }
 
 const lrmResult = (features, basis, clinicalNotes = []) => ({
@@ -309,8 +316,7 @@ Note the diagnostic algorithm is for an untreated observation without pathologic
         },
         {
           value: "distinctive_nodule",
-          label:
-            "Distinctive solid nodule <20mm - assess major and ancillary features",
+          label: DISTINCTIVE_NODULE,
         },
         {
           value: "definitely_benign",
@@ -822,18 +828,19 @@ Note the diagnostic algorithm is for an untreated observation without pathologic
       ancillary_hcc === "blood_products" ? BLOOD_PRODUCTS_NOTE : "";
     const sizeReductionNote =
       ancillary_benign === "size_reduction" ? SIZE_REDUCTION_NOTE : "";
-    const capsuleSubtypeNote =
-      capsule === "present" && ancillary_hcc === "nonenhancing_capsule"
-        ? CAPSULE_SUBTYPE_NOTE
-        : "";
+    const conflictingCapsules = hasCapsule && ancillary_hcc === "nonenhancing_capsule";
     const ancillaryNotes = [
       growthComparisonWarning,
       bloodProductsNote,
       sizeReductionNote,
-      capsuleSubtypeNote,
+      conflictingCapsules ? CAPSULE_SUBTYPE_NOTE : "",
     ].filter(Boolean);
-    const ancillarySummary = summarizeAncillaryFeatures(shown);
-    if (ancillarySummary === null) {
+    const ancillary = assessAncillaryFeatures({
+      ancillary_malignancy: deferSubthreshold ? "none" : ancillary_malignancy,
+      ancillary_hcc: conflictingCapsules ? "none" : ancillary_hcc,
+      ancillary_benign,
+    });
+    if (ancillary === null) {
       return { Error: "Select a listed ancillary feature or None for each applicable group." };
     }
 
@@ -954,19 +961,11 @@ Note the diagnostic algorithm is for an untreated observation without pathologic
     hccProbability = categoryDetails[baseCategory].hcc;
 
     // Step 7: Apply ancillary feature adjustments
-    const hasAncillaryMalignancy =
-      !deferSubthreshold && ancillary_malignancy !== "none" && ancillary_malignancy !== "";
-    const hasAncillaryHCC =
-      !capsuleSubtypeNote && ancillary_hcc !== "none" && ancillary_hcc !== "";
-    const hasAncillaryBenign =
-      ancillary_benign !== "none" && ancillary_benign !== "";
-
     let finalCategory = baseCategory;
     let ancillaryAdjustment = "";
 
     // Check for conflicting ancillary features
-    const hasFavoringMalignancy = hasAncillaryMalignancy || hasAncillaryHCC;
-    const hasFavoringBenignity = hasAncillaryBenign;
+    const { hasFavoringMalignancy, hasFavoringBenignity } = ancillary;
 
     if (hasFavoringMalignancy && hasFavoringBenignity) {
       ancillaryAdjustment =
@@ -1011,7 +1010,8 @@ Note the diagnostic algorithm is for an untreated observation without pathologic
     // Build result object
     const result = {
       "LI-RADS Category": `${finalCategory} (${categoryName})`,
-      "Ancillary Features": ancillarySummary,
+      "Ancillary Features": ancillary.summary ||
+        (deferSubthreshold || conflictingCapsules ? "None counted (see Clinical Notes)" : "None selected"),
       "HCC Probability": hccProbability,
       "Major Features": majorFeatures,
       "Additional Major Features Count": `${additionalFeatures} of 3 (washout, capsule, threshold growth)`,
@@ -1020,7 +1020,7 @@ Note the diagnostic algorithm is for an untreated observation without pathologic
 
     if (distinctiveNodule) {
       result["Distinctive Nodule Basis"] =
-        "Distinctive solid nodule <20 mm with no qualifying major or LR-M features. Initial category LR-2.";
+        DISTINCTIVE_NODULE + ". No qualifying major HCC or LR-M features. Initial category LR-2.";
     }
 
     // Preserve the adjustment decision in the portable report even when the
