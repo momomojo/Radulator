@@ -1873,19 +1873,25 @@
       "id": "thypro-39",
       "name": "ThyPRO-39",
       "category": "Interventional",
-      "guidelineVersion": "ThyPRO-39 (Watt 2014)",
+      "guidelineVersion": "ThyPRO-39 (Watt 2015) · reported scores only",
       "sourcePath": "src/components/calculators/ThyPRO39.jsx",
       "registry": {
         "status": "seed-unverified",
         "lastVerified": null,
         "reviewScope": "registry row only; no implementation_evidence block",
-        "justification": "Implements a published patient-reported outcome instrument rather than a versioned guideline; scoring and licensing remain queued for audit.",
+        "justification": "Records externally scored 0–100 measures and compares matched reports. Item administration, raw scoring, severity thresholds and individual response classification are outside scope.",
         "sourceReferences": [
           {
             "authority": "Watt et al.",
-            "title": "Development of a short version of the thyroid-related patient-reported outcome ThyPRO",
+            "title": "Development of a Short Version of the Thyroid-Related Patient-Reported Outcome ThyPRO",
             "role": "primary-publication",
-            "url": "https://doi.org/10.1210/jc.2014-1322"
+            "url": "https://doi.org/10.1089/thy.2015.0209"
+          },
+          {
+            "authority": "Nordqvist et al.",
+            "title": "Determining minimal important change for the thyroid-related quality of life questionnaire ThyPRO",
+            "role": "primary-publication",
+            "url": "https://doi.org/10.1530/EC-21-0026"
           }
         ],
         "implementationEvidence": null

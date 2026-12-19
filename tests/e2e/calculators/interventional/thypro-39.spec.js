@@ -1,21 +1,4 @@
-/**
- * ThyPRO-39 Calculator - E2E Tests
- *
- * Tests the Thyroid-Related Patient-Reported Outcome questionnaire
- * for thyroid-specific quality of life assessment.
- *
- * Test Coverage:
- * - UI: Title, all 39 questions, 5 response options, info, references
- * - All-zero score: All subscales = 0, composite = 0, "Low (0–25)"
- * - All-max score: All subscales = 100, composite = 100, "Very High (76–100)"
- * - Single subscale scoring
- * - Mixed scores with individual subscale verification
- * - Severity boundary tests (25/26, 50/51, 75/76)
- * - Validation: incomplete responses
- * - References: 5 DOI links present
- * - Responsive design
- */
-
+import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
 import {
   navigateToCalculator,
@@ -23,545 +6,342 @@ import {
   verifyMobileResponsive,
 } from "../../../helpers/calculator-test-helper.js";
 
-const CALCULATOR_NAME = "ThyPRO-39";
-
-// Map question numbers (1-39) to field IDs
-const QUESTION_IDS = [
-  "gs1",
-  "gs2",
-  "gs3", // 1-3: Goiter Symptoms
-  "hy1",
-  "hy2",
-  "hy3",
-  "hy4", // 4-7: Hyperthyroid Symptoms
-  "ho1",
-  "ho2",
-  "ho3",
-  "ho4", // 8-11: Hypothyroid Symptoms
-  "ey1",
-  "ey2",
-  "ey3", // 12-14: Eye Symptoms
-  "ti1",
-  "ti2",
-  "ti3", // 15-17: Tiredness
-  "co1",
-  "co2",
-  "co3", // 18-20: Cognitive Problems
-  "an1",
-  "an2",
-  "an3", // 21-23: Anxiety
-  "de1",
-  "de2",
-  "de3", // 24-26: Depression
-  "em1",
-  "em2",
-  "em3", // 27-29: Emotional Susceptibility
-  "sl1",
-  "sl2",
-  "sl3", // 30-32: Impaired Social Life
-  "dl1",
-  "dl2",
-  "dl3", // 33-35: Impaired Daily Life
-  "cc1",
-  "cc2",
-  "cc3", // 36-38: Cosmetic Complaints
-  "qol1", // 39: Overall QoL
-];
-
-// Likert value to label mapping
-const LIKERT_MAP = {
-  0: "Not at all",
-  1: "A little",
-  2: "Some",
-  3: "Quite a bit",
-  4: "Very much",
+const results = (page) =>
+  page.getByRole("status", { name: "Calculator results" });
+const calculate = (page) =>
+  page.getByRole("button", { name: "Calculate", exact: true }).click();
+const record = (page) => page.locator("#assessment_mode-scores").check();
+const compare = (page) => page.locator("#assessment_mode-compare").check();
+const confirm = (page) => page.locator("#source_checked-yes").check();
+const download = async (page) => {
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Download ThyPRO39-/ }).click();
+  return (await pending).path();
 };
 
-/**
- * Click the radio input for a specific question and Likert value.
- * Uses the unique input id: "${fieldId}-${value}"
- */
-async function selectAnswer(page, questionNum, likertValue) {
-  const fieldId = QUESTION_IDS[questionNum - 1];
-  const radioId = `${fieldId}-${likertValue}`;
-  await page.locator(`label[for="${radioId}"]`).click();
-}
+test.beforeEach(async ({ page }) => {
+  await navigateToCalculator(page, "ThyPRO-39");
+  await expect(page.getByTestId("calculator-title").first()).toContainText(
+    "ThyPRO-39",
+  );
+});
 
-/**
- * Set calculator workflow mode.
- */
-async function selectAssessmentMode(page, mode) {
-  await page.locator(`label[for="assessment_mode-${mode}"]`).click();
-}
+test("makes the external scoring requirement clear before entry", async ({
+  page,
+}) => {
+  await expect(page.getByText(/Exclude raw items/).first()).toBeVisible();
+  await expect(page.getByTestId("calculator-info")).toContainText(
+    "distinct conversions",
+  );
+  await expect(page.locator("#gs1-2")).toHaveCount(0);
+  await expect(page.locator("#composite")).toHaveCount(0);
+  await calculate(page);
+  await expect(results(page)).toContainText("Select a reporting mode");
+});
 
-/**
- * Answer all 39 questions with the same Likert value
- */
-async function answerAllQuestions(page, likertValue) {
-  for (let q = 1; q <= 39; q++) {
-    await selectAnswer(page, q, likertValue);
+test("cites the short form, scoring appendix and change study", async ({
+  page,
+}) => {
+  for (const expected of [
+    "10.1089/thy.2015.0209",
+    "NCT04124705/SAP_001.pdf#page=48",
+    "10.1530/EC-21-0026",
+  ]) {
+    await expect(
+      page.locator('a[href*="' + expected + '"]').first(),
+    ).toHaveAttribute(
+      "href",
+      "https://" +
+        (expected.startsWith("10.")
+          ? "doi.org/"
+          : "cdn.clinicaltrials.gov/large-docs/05/") +
+        expected,
+    );
   }
-}
+});
 
-/**
- * Answer all 39 questions for a prefixed id set (baseline/follow-up).
- */
-async function answerAllQuestionsWithPrefix(page, prefix, likertValue) {
-  for (const questionId of QUESTION_IDS) {
-    const radioId = `${prefix}${questionId}-${likertValue}`;
-    await page.locator(`label[for="${radioId}"]`).click();
+test("one report has exactly 14 optional scores, including separate overall and composite", async ({
+  page,
+}) => {
+  await record(page);
+  await expect(page.locator("input[inputmode=decimal]")).toHaveCount(14);
+  await expect(page.locator("#goiter")).toHaveAttribute("inputmode", "decimal");
+  await page.locator("#overall").fill("25");
+  await page.locator("#goiter").fill("37");
+  await page.locator("#tiredness").fill("50");
+  await calculate(page);
+  for (const text of ["Overall QoL", "25 / 100", "37 / 100", "50 / 100"])
+    await expect(results(page)).toContainText(text);
+  await expect(results(page)).not.toContainText("Composite Score");
+});
+
+test("preserves typed partial or malformed values and never leaves stale output or exports", async ({
+  page,
+}) => {
+  await record(page);
+  const input = page.locator("#goiter");
+  await input.fill("37");
+  await calculate(page);
+  await expect(results(page)).toContainText("37 / 100");
+
+  for (const typed of ["-", "1e", "5,5", "2/4", "37%", "12mg", "−4"]) {
+    await input.fill("");
+    await input.pressSequentially(typed);
+    await expect(input).toHaveValue(typed);
+    await expect(results(page)).toHaveCount(0);
+    await calculate(page);
+    await expect(results(page)).toContainText("Check Goiter Symptoms");
+    await expect(results(page)).not.toContainText("55 / 100");
+    await expect(results(page).getByText("Download CSV")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: /Copy results|Results copied/i }),
+    ).toHaveCount(0);
   }
+});
+
+for (const value of ["0", "25", "25.01", "50", "50.01", "75", "75.01", "100"]) {
+  test(
+    "preserves reported composite " + value + " without a severity band",
+    async ({ page }) => {
+      await record(page);
+      await page.locator("#composite").fill(value);
+      await calculate(page);
+      await expect(results(page)).toContainText(value + " / 100");
+      await expect(results(page)).not.toContainText(
+        /\b(low|moderate|high|severe)\b/i,
+      );
+    },
+  );
 }
 
-/**
- * Answer a range of questions with a given Likert value
- */
-async function answerQuestionRange(page, start, end, likertValue) {
-  for (let q = start; q <= end; q++) {
-    await selectAnswer(page, q, likertValue);
-  }
+for (const value of ["", "-1", "101", "1.00001"]) {
+  test(
+    "rejects empty or invalid score [" + value + "] without download",
+    async ({ page }) => {
+      await record(page);
+      await page.locator("#goiter").fill(value);
+      await calculate(page);
+      await expect(results(page)).toContainText(
+        /Enter at least one|Check Goiter Symptoms/,
+      );
+      await expect(results(page).getByText("Download CSV")).toHaveCount(0);
+    },
+  );
 }
 
-test.describe("ThyPRO-39 Calculator", () => {
-  test.beforeEach(async ({ page }) => {
-    await navigateToCalculator(page, CALCULATOR_NAME);
-    await expect(page.getByTestId('calculator-title').first()).toContainText("ThyPRO-39");
-  });
+test("blocks mismatched reports even when both scores are present", async ({
+  page,
+}) => {
+  await compare(page);
+  await page.locator("#b_goiter").fill("50");
+  await page.locator("#f_goiter").fill("30");
+  await page.locator("#source_checked-no").check();
+  await calculate(page);
+  await expect(results(page)).toContainText("Verify that both reports");
+  await expect(results(page)).not.toContainText("-20 points");
+});
 
-  test.describe("UI Elements", () => {
-    test("should display calculator title and description", async ({
-      page,
-    }) => {
-      await expect(page.getByTestId('calculator-title').first()).toContainText("ThyPRO-39");
-      await expect(
-        page.locator("text=Thyroid-Related Patient-Reported Outcome").first(),
-      ).toBeVisible();
-    });
+test("requires fresh confirmation after score and mode changes", async ({
+  page,
+}) => {
+  await compare(page);
+  await page.locator("#b_goiter").fill("50");
+  await page.locator("#f_goiter").fill("44");
+  await confirm(page);
+  await calculate(page);
+  await expect(results(page)).toContainText("-6 points");
 
-    test("should display info panel with scoring details", async ({ page }) => {
-      const infoPanel = page.getByTestId("calculator-info");
-      await expect(infoPanel).toBeVisible();
-      await expect(infoPanel).toContainText("ThyPRO-39");
-      await expect(infoPanel).toContainText("39-item");
-      await expect(infoPanel).toContainText("13 subscales");
-      await expect(infoPanel).toContainText("past 4 weeks");
-      await expect(infoPanel).toContainText("0–100");
-      await expect(infoPanel).toContainText("No published severity cutoffs");
-      await expect(infoPanel).toContainText("Minimal Important Change");
-    });
+  await page.locator("#b_goiter").fill("49");
+  await expect(page.locator("#source_checked-yes")).not.toBeChecked();
+  await expect(results(page)).toHaveCount(0);
+  await calculate(page);
+  await expect(results(page)).toContainText("Verify that both reports");
+  await expect(results(page).getByText("Download CSV")).toHaveCount(0);
 
-    test("should display Goiter Symptoms subscale questions (1-3)", async ({
-      page,
-    }) => {
-      await expect(
-        page.locator("text=1. Pressure or tightness in your throat"),
-      ).toBeVisible();
-      await expect(
-        page.locator("text=2. A lump or knot feeling in your throat"),
-      ).toBeVisible();
-      await expect(
-        page.locator("text=3. Visible swelling in the front of your neck"),
-      ).toBeVisible();
-    });
+  await page.locator("#f_goiter").fill("43");
+  await confirm(page);
+  await calculate(page);
+  await expect(results(page)).toContainText("-6 points");
 
-    test("should display Overall QoL question (39)", async ({ page }) => {
-      await page
-        .locator("text=39. Overall, how much has your thyroid condition")
-        .scrollIntoViewIfNeeded();
-      await expect(
-        page.locator(
-          "text=39. Overall, how much has your thyroid condition affected your quality of life?",
-        ),
-      ).toBeVisible();
-    });
+  await record(page);
+  await compare(page);
+  await expect(page.locator("#source_checked-yes")).not.toBeChecked();
+  await calculate(page);
+  await expect(results(page)).toContainText("Verify that both reports");
+  await expect(results(page).getByText("Download CSV")).toHaveCount(0);
+});
 
-    test("should display subscale labels as subLabels", async ({ page }) => {
-      await expect(page.locator("text=Goiter Symptoms").first()).toBeVisible();
-      await expect(
-        page.locator("text=Hyperthyroid Symptoms").first(),
-      ).toBeVisible();
-    });
-
-    test("should display 5 Likert response options for first question", async ({
-      page,
-    }) => {
-      // Verify the 5 radio inputs exist for gs1
-      await expect(page.locator('label[for="gs1-0"]')).toBeVisible();
-      await expect(page.locator('label[for="gs1-1"]')).toBeVisible();
-      await expect(page.locator('label[for="gs1-2"]')).toBeVisible();
-      await expect(page.locator('label[for="gs1-3"]')).toBeVisible();
-      await expect(page.locator('label[for="gs1-4"]')).toBeVisible();
-
-      // Verify labels contain the right text
-      await expect(page.locator('label[for="gs1-0"]')).toContainText(
-        "Not at all",
-      );
-      await expect(page.locator('label[for="gs1-4"]')).toContainText(
-        "Very much",
-      );
-    });
-  });
-
-  test.describe("Scoring", () => {
-    test("All-zero score: all items = 0 should give all subscales 0.0", async ({
-      page,
-    }) => {
-      await answerAllQuestions(page, 0);
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toBeVisible();
-
-      // All subscale scores should be 0.0
-      await expect(results).toContainText("Goiter Symptoms: 0.0 / 100");
-      await expect(results).toContainText("Hyperthyroid Symptoms: 0.0 / 100");
-      await expect(results).toContainText("Hypothyroid Symptoms: 0.0 / 100");
-      await expect(results).toContainText("Eye Symptoms: 0.0 / 100");
-      await expect(results).toContainText("Tiredness: 0.0 / 100");
-      await expect(results).toContainText("Cognitive Problems: 0.0 / 100");
-      await expect(results).toContainText("Anxiety: 0.0 / 100");
-      await expect(results).toContainText("Depression: 0.0 / 100");
-      await expect(results).toContainText(
-        "Emotional Susceptibility: 0.0 / 100",
-      );
-      await expect(results).toContainText("Impaired Social Life: 0.0 / 100");
-      await expect(results).toContainText("Impaired Daily Life: 0.0 / 100");
-      await expect(results).toContainText("Cosmetic Complaints: 0.0 / 100");
-      await expect(results).toContainText("Overall QoL: 0.0 / 100");
-      await expect(results).toContainText("Composite Score: 0.0 / 100");
-      await expect(results).toContainText("Low (0–25)");
-    });
-
-    test("All-max score: all items = 4 should give all subscales 100.0", async ({
-      page,
-    }) => {
-      await answerAllQuestions(page, 4);
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toBeVisible();
-
-      await expect(results).toContainText("Goiter Symptoms: 100.0 / 100");
-      await expect(results).toContainText("Hyperthyroid Symptoms: 100.0 / 100");
-      await expect(results).toContainText("Hypothyroid Symptoms: 100.0 / 100");
-      await expect(results).toContainText("Eye Symptoms: 100.0 / 100");
-      await expect(results).toContainText("Tiredness: 100.0 / 100");
-      await expect(results).toContainText("Cognitive Problems: 100.0 / 100");
-      await expect(results).toContainText("Anxiety: 100.0 / 100");
-      await expect(results).toContainText("Depression: 100.0 / 100");
-      await expect(results).toContainText(
-        "Emotional Susceptibility: 100.0 / 100",
-      );
-      await expect(results).toContainText("Impaired Social Life: 100.0 / 100");
-      await expect(results).toContainText("Impaired Daily Life: 100.0 / 100");
-      await expect(results).toContainText("Cosmetic Complaints: 100.0 / 100");
-      await expect(results).toContainText("Overall QoL: 100.0 / 100");
-      await expect(results).toContainText("Composite Score: 100.0 / 100");
-      await expect(results).toContainText("Very High (76–100)");
-    });
-
-    test("Single subscale: goiter items max, rest zero", async ({ page }) => {
-      // Goiter (Q1-3) = 4, all rest = 0
-      await answerQuestionRange(page, 1, 3, 4);
-      await answerQuestionRange(page, 4, 39, 0);
-
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toBeVisible();
-
-      await expect(results).toContainText("Goiter Symptoms: 100.0 / 100");
-      await expect(results).toContainText("Hyperthyroid Symptoms: 0.0 / 100");
-      await expect(results).toContainText("Tiredness: 0.0 / 100");
-      // Goiter is NOT in composite, so composite should be 0
-      await expect(results).toContainText("Composite Score: 0.0 / 100");
-      await expect(results).toContainText("Low (0–25)");
-    });
-
-    test("Mixed scores: varied selections across subscales", async ({
-      page,
-    }) => {
-      // Goiter (Q1-3): value 1 -> (3/12)*100 = 25.0
-      await answerQuestionRange(page, 1, 3, 1);
-      // Hyperthyroid (Q4-7): value 2 -> (8/16)*100 = 50.0
-      await answerQuestionRange(page, 4, 7, 2);
-      // Hypothyroid (Q8-11): value 3 -> (12/16)*100 = 75.0
-      await answerQuestionRange(page, 8, 11, 3);
-      // Eye (Q12-14): value 4 -> (12/12)*100 = 100.0
-      await answerQuestionRange(page, 12, 14, 4);
-      // Tiredness (Q15-17): value 1 -> (3/12)*100 = 25.0
-      await answerQuestionRange(page, 15, 17, 1);
-      // Cognitive (Q18-20): value 2 -> (6/12)*100 = 50.0
-      await answerQuestionRange(page, 18, 20, 2);
-      // Anxiety (Q21-23): value 0 -> 0.0
-      await answerQuestionRange(page, 21, 23, 0);
-      // Depression (Q24-26): value 3 -> (9/12)*100 = 75.0
-      await answerQuestionRange(page, 24, 26, 3);
-      // Emotional (Q27-29): value 4 -> (12/12)*100 = 100.0
-      await answerQuestionRange(page, 27, 29, 4);
-      // Social (Q30-32): value 1 -> (3/12)*100 = 25.0
-      await answerQuestionRange(page, 30, 32, 1);
-      // Daily (Q33-35): value 2 -> (6/12)*100 = 50.0
-      await answerQuestionRange(page, 33, 35, 2);
-      // Cosmetic (Q36-38): value 0 -> 0.0
-      await answerQuestionRange(page, 36, 38, 0);
-      // QoL (Q39): value 3 -> (3/4)*100 = 75.0
-      await selectAnswer(page, 39, 3);
-
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toBeVisible();
-
-      await expect(results).toContainText("Goiter Symptoms: 25.0 / 100");
-      await expect(results).toContainText("Hyperthyroid Symptoms: 50.0 / 100");
-      await expect(results).toContainText("Hypothyroid Symptoms: 75.0 / 100");
-      await expect(results).toContainText("Eye Symptoms: 100.0 / 100");
-      await expect(results).toContainText("Tiredness: 25.0 / 100");
-      await expect(results).toContainText("Cognitive Problems: 50.0 / 100");
-      await expect(results).toContainText("Anxiety: 0.0 / 100");
-      await expect(results).toContainText("Depression: 75.0 / 100");
-      await expect(results).toContainText(
-        "Emotional Susceptibility: 100.0 / 100",
-      );
-      await expect(results).toContainText("Impaired Social Life: 25.0 / 100");
-      await expect(results).toContainText("Impaired Daily Life: 50.0 / 100");
-      await expect(results).toContainText("Cosmetic Complaints: 0.0 / 100");
-      await expect(results).toContainText("Overall QoL: 75.0 / 100");
-
-      // Composite: Ti=3 + Co=6 + An=0 + De=9 + Em=12 + Sl=3 + Dl=6 + QoL=3 = 42
-      // Items: 3+3+3+3+3+3+3+1 = 22, max = 22*4 = 88
-      // Score = (42/88)*100 = 47.727... ≈ 47.7
-      await expect(results).toContainText("Composite Score: 47.7 / 100");
-      await expect(results).toContainText("Moderate (26–50)");
-    });
-  });
-
-  test.describe("Longitudinal Mode", () => {
-    test("Delta mode: baseline high and follow-up low should show improvement", async ({
-      page,
-    }) => {
-      await selectAssessmentMode(page, "delta");
-      await answerAllQuestionsWithPrefix(page, "b_", 3);
-      await answerAllQuestionsWithPrefix(page, "f_", 1);
-
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toContainText(
-        "Composite Score (Baseline): 75.0 / 100",
-      );
-      await expect(results).toContainText(
-        "Composite Score (Follow-up): 25.0 / 100",
-      );
-      await expect(results).toContainText(
-        "Composite Score Δ: -50.0 points (Improved)",
-      );
-      await expect(results).toContainText("Overall Trajectory: Improved");
-    });
-
-    test("Delta mode should require all 78 responses", async ({ page }) => {
-      await selectAssessmentMode(page, "delta");
-      await answerAllQuestionsWithPrefix(page, "b_", 2);
-
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toContainText("Please complete all questions");
-      await expect(results).toContainText("39 remaining");
-      await expect(results).toContainText("Follow-up:");
-    });
-  });
-
-  test.describe("Severity Boundaries", () => {
-    test("Composite score at boundary 25.0 -> Low (0–25)", async ({ page }) => {
-      // Non-composite scales (Q1-14, Q36-38): value 0
-      await answerQuestionRange(page, 1, 14, 0);
-      await answerQuestionRange(page, 36, 38, 0);
-      // Composite items (Q15-35, Q39): all value 1 -> sum = 22
-      // 22 / 88 * 100 = 25.0
-      await answerQuestionRange(page, 15, 35, 1);
-      await selectAnswer(page, 39, 1);
-
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toContainText("Composite Score: 25.0 / 100");
-      await expect(results).toContainText("Low (0–25)");
-    });
-
-    test("Composite score just above 25 -> Moderate (26–50)", async ({
-      page,
-    }) => {
-      await answerQuestionRange(page, 1, 14, 0);
-      await answerQuestionRange(page, 36, 38, 0);
-      // 21 items at 1, QoL at 2 -> sum = 21 + 2 = 23
-      // 23 / 88 * 100 = 26.136... -> Moderate
-      await answerQuestionRange(page, 15, 35, 1);
-      await selectAnswer(page, 39, 2);
-
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toContainText("Moderate (26–50)");
-    });
-
-    test("Composite score at boundary 50.0 -> Moderate (26–50)", async ({
-      page,
-    }) => {
-      await answerQuestionRange(page, 1, 14, 0);
-      await answerQuestionRange(page, 36, 38, 0);
-      // All 22 composite items at 2 -> sum = 44
-      // 44 / 88 * 100 = 50.0
-      await answerQuestionRange(page, 15, 35, 2);
-      await selectAnswer(page, 39, 2);
-
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toContainText("Composite Score: 50.0 / 100");
-      await expect(results).toContainText("Moderate (26–50)");
-    });
-
-    test("Composite score just above 50 -> High (51–75)", async ({ page }) => {
-      await answerQuestionRange(page, 1, 14, 0);
-      await answerQuestionRange(page, 36, 38, 0);
-      // 21 items at 2, QoL at 3 -> sum = 42 + 3 = 45
-      // 45 / 88 * 100 = 51.136... -> High
-      await answerQuestionRange(page, 15, 35, 2);
-      await selectAnswer(page, 39, 3);
-
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toContainText("High (51–75)");
-    });
-
-    test("Composite score at boundary 75.0 -> High (51–75)", async ({
-      page,
-    }) => {
-      await answerQuestionRange(page, 1, 14, 0);
-      await answerQuestionRange(page, 36, 38, 0);
-      // All 22 composite items at 3 -> sum = 66
-      // 66 / 88 * 100 = 75.0
-      await answerQuestionRange(page, 15, 35, 3);
-      await selectAnswer(page, 39, 3);
-
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toContainText("Composite Score: 75.0 / 100");
-      await expect(results).toContainText("High (51–75)");
-    });
-
-    test("Composite score just above 75 -> Very High (76–100)", async ({
-      page,
-    }) => {
-      await answerQuestionRange(page, 1, 14, 0);
-      await answerQuestionRange(page, 36, 38, 0);
-      // 21 items at 3, QoL at 4 -> sum = 63 + 4 = 67
-      // 67 / 88 * 100 = 76.136... -> Very High
-      await answerQuestionRange(page, 15, 35, 3);
-      await selectAnswer(page, 39, 4);
-
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toContainText("Very High (76–100)");
-    });
-  });
-
-  test.describe("Validation", () => {
-    test("should require all questions to be answered", async ({ page }) => {
-      await page.getByRole('button', { name: 'Calculate' }).click();
-      await expect(
-        page.locator("text=Please answer all 39 questions"),
-      ).toBeVisible();
-    });
-
-    test("should show error with partial answers", async ({ page }) => {
-      await answerQuestionRange(page, 1, 10, 0);
-      await page.getByRole('button', { name: 'Calculate' }).click();
-      const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toContainText("Please answer all 39 questions");
-      await expect(results).toContainText("29 remaining");
-      // Verify the error lists specific missing subscales with question numbers
-      await expect(results).toContainText("Hypothyroid Symptoms (Q11)");
-      await expect(results).toContainText("Overall QoL (Q39)");
-    });
-  });
-
-  test.describe("References", () => {
-    test("should display all 5 reference links with DOIs", async ({ page }) => {
-      // References use the CollapsibleReferences component with class "references-section"
-      const refsSection = page.locator(".references-section");
-      await refsSection.scrollIntoViewIfNeeded();
-      await expect(refsSection).toBeVisible();
-
-      // By default only 3 are shown; expand to see all 5
-      const expandButton = refsSection.locator(
-        'button:has-text("more reference")',
-      );
-      if (await expandButton.isVisible().catch(() => false)) {
-        await expandButton.click();
+test("ignores an import that finishes after scores are edited", async ({
+  page,
+}) => {
+  await compare(page);
+  await page.evaluate(() => {
+    const read = File.prototype.text;
+    File.prototype.text = async function () {
+      if (this.name === "slow.csv") {
+        await new Promise((resolve) => {
+          window.__releaseThyproImport = resolve;
+        });
       }
+      return read.call(this);
+    };
+  });
+  const header =
+    "ThyPRO39_scores_v1,composite,goiter,hyperthyroid,hypothyroid,eye,tiredness,cognition,anxiety,depressivity,emotional,social,daily,cosmetic,overall";
+  const row = ["single", "0", "12", ...Array(12).fill("")].join(",");
+  await page.locator("#import_baseline").setInputFiles({
+    name: "slow.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(header + "\n" + row),
+  });
+  await page.waitForFunction(() => typeof window.__releaseThyproImport === "function");
 
-      // Verify 5 reference links
-      const referenceLinks = await refsSection.locator('a[href^="http"]').all();
-      expect(referenceLinks.length).toBe(5);
+  await page.locator("#b_goiter").fill("90");
+  await page.locator("#f_goiter").fill("74");
+  await confirm(page);
+  await calculate(page);
+  await expect(results(page)).toContainText("-16 points");
 
-      // Verify key references
-      await expect(refsSection).toContainText("Watt T, et al");
-      await expect(refsSection).toContainText("Thyroid. 2015");
-      await expect(refsSection).toContainText("Singh R, et al");
-      await expect(refsSection).toContainText(
-        "Cardiovasc Intervent Radiol. 2025",
+  await page.evaluate(() => window.__releaseThyproImport());
+  await expect(page.locator("#import_baseline-import-status")).toContainText(
+    "Import canceled",
+  );
+  await expect(page.locator("#b_goiter")).toHaveValue("90");
+  await expect(page.locator("#f_goiter")).toHaveValue("74");
+  await expect(page.locator("#source_checked-yes")).toBeChecked();
+  await expect(results(page)).toContainText("-16 points");
+});
+
+test("a partial pair invalidates the entire comparison", async ({ page }) => {
+  await compare(page);
+  await page.locator("#b_composite").fill("33");
+  await page.locator("#f_composite").fill("22");
+  await page.locator("#f_tiredness").fill("0");
+  await confirm(page);
+  await calculate(page);
+  await expect(results(page)).toContainText("Enter both scores for Tiredness");
+  await expect(results(page)).not.toContainText("-11 points");
+});
+
+for (const [followup, expected] of [
+  ["0", "-50"],
+  ["44", "-6"],
+  ["50", "0"],
+  ["56", "+6"],
+  ["100", "+50"],
+]) {
+  test(
+    "paired reports show signed change " +
+      expected +
+      " without individual response classification",
+    async ({ page }) => {
+      await compare(page);
+      await page.locator("#b_composite").fill("50");
+      await page.locator("#f_composite").fill(followup);
+      await confirm(page);
+      await calculate(page);
+      await expect(results(page)).toContainText(
+        "50 → " + followup + " (" + expected + " points)",
       );
-      // MIC paper (Watt 2021, Endocrine Connections)
-      await expect(refsSection).toContainText("Endocrine Connections. 2021");
+      await expect(results(page)).toContainText("Follow-up minus baseline");
+      await expect(results(page)).not.toContainText(
+        /improved|worsened|stable|meaningful change/i,
+      );
+    },
+  );
+}
 
-      // Verify DOI links
-      await expect(
-        page.locator('a[href*="10.1089/thy.2015.0209"]'),
-      ).toBeVisible();
-      await expect(
-        page.locator('a[href*="10.1007/s00270-025-04055-1"]'),
-      ).toBeVisible();
-      await expect(
-        page.locator('a[href*="10.1210/jc.2014-1322"]'),
-      ).toBeVisible();
-      await expect(page.locator('a[href*="10.1530/EC-20-0520"]')).toBeVisible();
+test("switching modes and editing numbers invalidate prior output and isolate hidden values", async ({
+  page,
+}) => {
+  await record(page);
+  await page.locator("#composite").fill("90");
+  await calculate(page);
+  await expect(results(page)).toContainText("90 / 100");
+  await compare(page);
+  await expect(results(page)).toHaveCount(0);
+  await page.locator("#b_goiter").fill("37");
+  await page.locator("#f_goiter").fill("15");
+  await confirm(page);
+  await calculate(page);
+  await expect(results(page)).toContainText("-22 points");
+  await expect(results(page)).not.toContainText("Composite Score");
+  await page.locator("#f_goiter").fill("25");
+  await expect(results(page)).toHaveCount(0);
+  await confirm(page);
+  await calculate(page);
+  await expect(results(page)).toContainText("-12 points");
+  await record(page);
+  await calculate(page);
+  await expect(results(page)).not.toContainText("Goiter Symptoms");
+});
+
+test("single-report CSV round trip clears unmatched prior scores and requires rechecking", async ({
+  page,
+}) => {
+  await record(page);
+  await page.locator("#goiter").fill("0");
+  await page.locator("#composite").fill("37.1234");
+  await calculate(page);
+  const report = await download(page);
+  await compare(page);
+  await page.locator("#b_anxiety").fill("21");
+  await page.locator("#f_composite").fill("11");
+  await confirm(page);
+  await page
+    .locator("#import_baseline")
+    .setInputFiles({
+      name: "report.csv",
+      mimeType: "text/csv",
+      buffer: await readFile(report),
     });
-  });
+  await expect(page.locator("#import_baseline-import-status")).toContainText(
+    "Baseline scores loaded",
+  );
+  await expect(page.locator("#source_checked-yes")).not.toBeChecked();
+  await expect(page.locator("#b_composite")).toHaveValue("37.1234");
+  await expect(page.locator("#b_goiter")).toHaveValue("0");
+  await expect(page.locator("#b_anxiety")).toHaveValue("");
+  await expect(page.locator("#f_composite")).toHaveValue("");
+  await page.locator("#f_composite").fill("40.1234");
+  await page.locator("#f_goiter").fill("37");
+  await confirm(page);
+  await calculate(page);
+  const comparison = await readFile(await download(page), "utf8");
+  expect(comparison).toContain("Composite Score,37.1234,40.1234,3");
+  expect(comparison).toContain("Goiter Symptoms,0,37,37");
+});
 
-  test.describe("UI/UX", () => {
-    test("should maintain theme consistency", async ({ page }) => {
-      await verifyThemeConsistency(page);
+test("invalid legacy CSV clears old results and confirmation without replacing entered scores", async ({
+  page,
+}) => {
+  await compare(page);
+  await page.locator("#b_goiter").fill("43");
+  await page.locator("#f_goiter").fill("30");
+  await confirm(page);
+  await calculate(page);
+  await expect(results(page)).toContainText("-13 points");
+  await page
+    .locator("#import_baseline")
+    .setInputFiles({
+      name: "legacy.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("Date,Mode,gs1,gs2,gs3\n2026-12-17,Single,2,2,2"),
     });
+  await expect(page.locator("#import_baseline-import-status")).toContainText(
+    "Import failed",
+  );
+  await expect(page.locator("#b_goiter")).toHaveValue("43");
+  await expect(page.locator("#source_checked-yes")).not.toBeChecked();
+  await expect(results(page)).toHaveCount(0);
+  await calculate(page);
+  await expect(results(page)).toContainText("Verify that both reports");
+});
 
-    test("should be responsive on mobile", async ({ page }) => {
-      await page.setViewportSize({ width: 375, height: 667 });
-      await expect(page.getByTestId('calculator-title').first()).toBeVisible();
-      await expect(page.locator("text=1. Pressure or tightness")).toBeVisible();
-      await verifyMobileResponsive(page);
-    });
-
-    test("should allow recalculation with different inputs", async ({
-      page,
-    }) => {
-      // First: all zeros
-      await answerAllQuestions(page, 0);
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      let results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toContainText("Composite Score: 0.0 / 100");
-
-      // Second: all max
-      await answerAllQuestions(page, 4);
-      await page.getByRole('button', { name: 'Calculate' }).click();
-
-      results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results).toContainText("Composite Score: 100.0 / 100");
-    });
-  });
+test("preserves theme and mobile layout for paired entry", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 760 });
+  await compare(page);
+  await expect(page.locator("#f_overall")).toBeVisible();
+  await verifyThemeConsistency(page);
+  await verifyMobileResponsive(page);
 });
