@@ -30,12 +30,18 @@ test("the two published scoring systems and their input definitions are visible"
     page
       .getByRole("radiogroup", { name: "Balthazar CT grade" })
       .getByRole("radio"),
-  ).toHaveCount(5);
+  ).toHaveCount(6);
   await expect(
     page.getByRole("radio", { name: "Over 30% through 50%" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("radio", { name: /or peripancreatic fat necrosis/ }),
+    page.getByRole("radio", { name: /^Peripancreatic fat necrosis/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: /Grade D .*phlegmon/i }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: /Exactly 30%.*Ortiz Morales/ }),
   ).toBeVisible();
   await expect(page.getByText(/Include pleural effusion/)).toBeVisible();
   const refs = page.locator("section.references-section");
@@ -62,7 +68,17 @@ const cases = [
   ["C", "under30", "abnormal", "one_or_more", "4/10 Moderate", "6/10 Moderate"],
   ["C", "exact30", "abnormal", "none", "6/10 Moderate", "4/10 Moderate"],
   ["C", "through50", "abnormal", "one_or_more", "6/10 Moderate", "8/10 Severe"],
-  ["C", "none", "collection", "none", "2/10 Mild", "4/10 Moderate"],
+  ["C", "none", "fat_necrosis", "none", "2/10 Mild", "4/10 Moderate"],
+  ["B", "none", "intrapancreatic", "none", "1/10 Mild", "4/10 Moderate"],
+  [
+    "D_phlegmon",
+    "through50",
+    "abnormal",
+    "none",
+    "7/10 Severe",
+    "6/10 Moderate",
+  ],
+  ["D_phlegmon", "none", "fat_necrosis", "none", "3/10 Mild", "4/10 Moderate"],
   ["D", "none", "collection", "none", "3/10 Mild", "4/10 Moderate"],
   ["D", "under30", "collection", "none", "5/10 Moderate", "6/10 Moderate"],
   ["D", "through50", "collection", "none", "7/10 Severe", "8/10 Severe"],
@@ -93,6 +109,14 @@ for (const [
     });
     await expect(result).toContainText(`CT Severity Index (CTSI): ${original}`);
     await expect(result).toContainText(`Modified CTSI: ${modified}`);
+    if (necrosis === "exact30") {
+      await expect(result).toContainText(
+        /Ortiz Morales.*4 original.*2 modified/,
+      );
+    }
+    if (grade === "D_phlegmon") {
+      await expect(result).toContainText(/Grade D .*phlegmon/i);
+    }
     await expect(result).toContainText(
       "Revised Atlanta clinical severity requires assessment",
     );
@@ -156,4 +180,22 @@ test("mobile timing advice flags early CT without prescribing a scan", async ({
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(375);
+});
+
+test("a peripancreatic collection cannot be scored as isolated intrapancreatic disease", async ({
+  page,
+}) => {
+  const result = await calculate(page, {
+    balthazar_grade: "B",
+    necrosis_extent: "none",
+    modified_inflammation: "intrapancreatic",
+    extrapancreatic: "none",
+  });
+  await expect(result).toContainText("1/10 Mild");
+  await calculate(page, { modified_inflammation: "collection" });
+  await expect(result).toContainText("conflict");
+  await expect(result).not.toContainText("/10");
+  await calculate(page, { balthazar_grade: "D" });
+  await expect(result).toContainText("3/10 Mild");
+  await expect(result).toContainText("4/10 Moderate");
 });

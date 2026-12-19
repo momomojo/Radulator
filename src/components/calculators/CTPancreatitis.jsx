@@ -8,7 +8,12 @@ const necrosis = [
     original: 2,
     modified: 2,
   },
-  { value: "exact30", label: "Exactly 30%", original: 4, modified: 2 },
+  {
+    value: "exact30",
+    label: "Exactly 30% (Ortiz Morales convention)",
+    original: 4,
+    modified: 2,
+  },
   {
     value: "through50",
     label: "Over 30% through 50%",
@@ -31,7 +36,14 @@ const grades = [
     points: 1,
   },
   { value: "C", label: "Peripancreatic inflammation", points: 2 },
-  { value: "D", label: "One peripancreatic fluid collection", points: 3 },
+  { value: "D", label: "One acute peripancreatic fluid collection", points: 3 },
+  {
+    value: "D_phlegmon",
+    grade: "D",
+    label:
+      "Phlegmon without a peripancreatic fluid collection (historical term)",
+    points: 3,
+  },
   {
     value: "E",
     label:
@@ -54,8 +66,19 @@ const inflammation = [
   },
   {
     value: "collection",
+    label: "Peripancreatic fluid collection, with or without other findings",
+    points: 4,
+  },
+  {
+    value: "fat_necrosis",
     label:
-      "Fluid collection in or around the pancreas, or peripancreatic fat necrosis",
+      "Peripancreatic fat necrosis without a peripancreatic fluid collection",
+    points: 4,
+  },
+  {
+    value: "intrapancreatic",
+    label:
+      "Intrapancreatic fluid collection without peripancreatic fluid collection or fat necrosis",
     points: 4,
   },
 ];
@@ -87,7 +110,7 @@ Original CTSI adds the Balthazar grade and necrosis points. Imaging severity is 
 
 Modified CTSI scores inflammation and necrosis separately and adds 2 points once for any extrapancreatic complications. Imaging severity is mild at 0–2, moderate at 4–6 and severe at 8–10.
 
-At exactly 30% necrosis, the tables below assign 4 original points and 2 modified points. Neither index determines clinical severity under the revised Atlanta classification.`,
+We use the published convention in Ortiz Morales et al., Tables 5 and 6. At exactly 30% necrosis, the original 30–50% band gives 4 points and the modified ≤30% band gives 2. At 50%, both give 4. Neither index determines clinical severity under the revised Atlanta classification.`,
     link: { label: "Compare CTSI scoring tables 5 and 6", url: tables },
   },
 
@@ -105,18 +128,19 @@ At exactly 30% necrosis, the tables below assign 4 original points and 2 modifie
     {
       id: "balthazar_grade",
       label: "Balthazar CT grade",
-      subLabel: "Select the highest applicable grade.",
+      subLabel:
+        "Select the highest applicable grade. Phlegmon is a historical CTSI finding, not a current Atlanta collection type.",
       type: "radio",
-      opts: grades.map(({ value, label }) => ({
+      opts: grades.map(({ value, label, grade = value }) => ({
         value,
-        label: `Grade ${value} — ${label}`,
+        label: `Grade ${grade} — ${label}`,
       })),
     },
     {
       id: "necrosis_extent",
       label: "Pancreatic parenchymal necrosis",
       subLabel:
-        "Estimate the nonenhancing fraction on contrast-enhanced CT. Exclude peripancreatic fat necrosis.",
+        "Estimate the nonenhancing fraction on contrast-enhanced CT. Exclude peripancreatic fat necrosis. At 30% use 4 original and 2 modified points (Ortiz Morales, Tables 5 and 6).",
       type: "radio",
       opts: [...necrosis, { value: "unknown", label: "Cannot assess" }],
     },
@@ -124,7 +148,7 @@ At exactly 30% necrosis, the tables below assign 4 original points and 2 modifie
       id: "modified_inflammation",
       label: "Inflammation for modified CTSI",
       subLabel:
-        "Assess separately. A fluid collection or fat necrosis takes precedence.",
+        "Assess separately. Phlegmon alone does not establish fluid collection or fat necrosis.",
       type: "radio",
       opts: [...inflammation, { value: "unknown", label: "Cannot assess" }],
     },
@@ -165,7 +189,9 @@ At exactly 30% necrosis, the tables below assign 4 original points and 2 modifie
     if (
       findings &&
       ((grade.value === "A") !== (findings.value === "normal") ||
-        (grade.value === "B" && findings.value === "collection") ||
+        (grade.value === "B" && findings.value === "fat_necrosis") ||
+        (findings.value === "collection" &&
+          !["D", "E"].includes(grade.value)) ||
         (grade.value === "D" && findings.value !== "collection"))
     ) {
       return {
@@ -180,11 +206,15 @@ At exactly 30% necrosis, the tables below assign 4 original points and 2 modifie
     const result = {
       "CT Severity Index (CTSI)": `${original}/10 ${severity}`,
       _severity: original >= 7 ? "danger" : original >= 4 ? "warning" : "info",
-      "Original components": `Grade ${grade.value} (${grade.points}) + parenchymal necrosis (${extent.original})`,
+      "Original components": `Grade ${grade.grade ?? grade.value} — ${grade.label} (${grade.points}) + parenchymal necrosis (${extent.original})`,
       "Necrosis extent": extent.label,
       "Modified CTSI":
         "Not scored. Assess both inflammation and extrapancreatic complications.",
     };
+    if (extent.value === "exact30") {
+      result["Scoring convention"] =
+        "Ortiz Morales et al., Tables 5 and 6. Exactly 30% falls in the 30–50% band (4 original points) and the ≤30% band (2 modified points).";
+    }
     const extra = vals.extrapancreatic;
     if (findings && (extra === "one_or_more" || extra === "none")) {
       const extraPoints = extra === "one_or_more" ? 2 : 0;
@@ -192,8 +222,11 @@ At exactly 30% necrosis, the tables below assign 4 original points and 2 modifie
       const band =
         modified <= 2 ? "Mild" : modified <= 6 ? "Moderate" : "Severe";
       result["Modified CTSI"] = `${modified}/10 ${band}`;
+      if (modified >= 8) result._severity = "danger";
+      else if (modified >= 4 && result._severity === "info")
+        result._severity = "warning";
       result["Modified components"] =
-        `Inflammation (${findings.points}) + parenchymal necrosis (${extent.modified}) + extrapancreatic complications (${extraPoints})`;
+        `${findings.label} (${findings.points}) + parenchymal necrosis (${extent.modified}) + extrapancreatic complications (${extraPoints})`;
     }
 
     if (vals.timing !== "late") {

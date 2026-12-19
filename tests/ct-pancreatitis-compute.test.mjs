@@ -21,7 +21,17 @@ const cases = [
   ["C", "under30", "abnormal", "one_or_more", "4/10 Moderate", "6/10 Moderate"],
   ["C", "exact30", "abnormal", "none", "6/10 Moderate", "4/10 Moderate"],
   ["C", "through50", "abnormal", "none", "6/10 Moderate", "6/10 Moderate"],
-  ["C", "none", "collection", "none", "2/10 Mild", "4/10 Moderate"],
+  ["C", "none", "fat_necrosis", "none", "2/10 Mild", "4/10 Moderate"],
+  ["B", "none", "intrapancreatic", "none", "1/10 Mild", "4/10 Moderate"],
+  [
+    "D_phlegmon",
+    "through50",
+    "abnormal",
+    "none",
+    "7/10 Severe",
+    "6/10 Moderate",
+  ],
+  ["D_phlegmon", "none", "fat_necrosis", "none", "3/10 Mild", "4/10 Moderate"],
   ["D", "none", "collection", "none", "3/10 Mild", "4/10 Moderate"],
   ["D", "through50", "collection", "none", "7/10 Severe", "8/10 Severe"],
   ["E", "over50", "collection", "one_or_more", "10/10 Severe", "10/10 Severe"],
@@ -67,6 +77,10 @@ test("ambiguous old 30% band, unassessable necrosis and contradictions withhold 
     score("A", "exact30"),
     score("A", "none", "abnormal", "none"),
     score("B", "none", "collection", "none"),
+    score("B", "none", "fat_necrosis", "none"),
+    score("C", "none", "collection", "none"),
+    score("D", "none", "intrapancreatic", "none"),
+    score("D_phlegmon", "none", "collection", "none"),
     score("C", "30", "abnormal", "one_or_more"),
     score("C", "50", "abnormal", "none"),
     score("C", "unknown", "abnormal", "none"),
@@ -77,4 +91,33 @@ test("ambiguous old 30% band, unassessable necrosis and contradictions withhold 
     assert.ok(result.Error);
     assert.equal(Object.keys(result).length, 1);
   }
+});
+
+test("the explicit 30% convention and grade D finding survive in the result", () => {
+  const at30 = score("D_phlegmon", "exact30", "abnormal", "none");
+  assert.match(at30["Original components"], /Grade D .*phlegmon/i);
+  assert.match(
+    at30["Scoring convention"],
+    /Ortiz Morales.*4 original.*2 modified/,
+  );
+  assert.equal(at30["Modified CTSI"], "4/10 Moderate");
+  assert.equal(
+    score("D_phlegmon", "through50", "abnormal", "none")["Scoring convention"],
+    undefined,
+  );
+});
+
+test("the visual alert reflects the more severe imaging band", () => {
+  assert.equal(
+    score("B", "none", "intrapancreatic", "none")._severity,
+    "warning",
+  );
+  assert.equal(
+    score("C", "through50", "abnormal", "one_or_more")._severity,
+    "danger",
+  );
+  assert.equal(
+    score("D_phlegmon", "through50", "abnormal", "none")._severity,
+    "danger",
+  );
 });
