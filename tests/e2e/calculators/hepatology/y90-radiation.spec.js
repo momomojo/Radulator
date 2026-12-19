@@ -522,3 +522,36 @@ test("residual volume follows fractional tumor edits without whole-mL rounding",
   await calculate.click();
   await expect(report).toContainText("Normal Volume: 1.5 mL (1.5 g)");
 });
+
+test("decimal bounds withhold the report when a rounded input would pass", async ({ page }) => {
+  await openCalculator(page);
+  await fillPartition(page, {
+    segment_volume: "1025", tumor_volume: "85", tn_ratio: "11",
+    target_dose: "800", lung_shunt: "17.6",
+  });
+  const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+  const results = page.getByRole("status", { name: "Calculator results" });
+  await calculate.click();
+  await expect(results).toContainText("30.0 Gy");
+  await expect(results).toContainText("At or below 30 Gy");
+  for (const [field, outside, endpoint, error] of [
+    ["target_dose", "800.0000000000000001", "800", /Target dose must/],
+    ["target_dose", "79.9999999999999999", "80", /Target dose must/],
+    ["tn_ratio", "0.99999999999999999", "1", /Tumor-to-normal ratio must/],
+    ["tn_ratio", "50.0000000000000001", "50", /Tumor-to-normal ratio must/],
+    ["tumor_volume", "1025.0000000000000001", "5", /Tumor volume must/],
+    ["segment_volume", "9.9999999999999999", "10", /Target segment volume must/],
+    ["segment_volume", "2000.000000000000001", "2000", /Target segment volume must/],
+    ["patient_weight", "500.0000000000000001", "500", /Patient weight must/],
+    ["patient_height", "300.0000000000000001", "300", /Patient height must/],
+  ]) {
+    await page.locator("#" + field).fill(outside);
+    await calculate.click();
+    await expect(results).toContainText(error);
+    await expect(results).not.toContainText("Estimated Lung Dose");
+    await expect(page.getByRole("button", { name: "Copy results" })).toHaveCount(0);
+    await page.locator("#" + field).fill(endpoint);
+    await calculate.click();
+    await expect(results).toContainText("Estimated Lung Dose");
+  }
+});

@@ -408,3 +408,36 @@ test("normal volume retains the decimal difference between the entered compartme
     assert.equal(compute({ ...input, tumor_volume })["Normal Volume"], expected);
   }
 });
+
+test("software bounds use the same exact decimal inputs as the lung report", () => {
+  const partition = {
+    dosimetry_model: "partition", segment_volume: "1025", tumor_volume: "85",
+    tn_ratio: "11", target_dose: "800", lung_shunt: "17.6",
+  };
+  const exact = compute(partition);
+  assert.equal(exact["Estimated Lung Dose"], "30.0 Gy");
+  assert.match(exact["Single-Treatment Lung Dose Check"], /^At or below/);
+  for (const [field, endpoint, outside, message] of [
+    ["target_dose", "800", "800.0000000000000001", /Target dose/],
+    ["target_dose", "8e1", "7.99999999999999999e1", /Target dose/],
+    ["segment_volume", "10", "9.9999999999999999", /Target segment volume/],
+    ["segment_volume", "2000", "2000.000000000000001", /Target segment volume/],
+    ["tn_ratio", "1", "0.99999999999999999", /Tumor-to-normal ratio/],
+    ["tn_ratio", "50", "50.0000000000000001", /Tumor-to-normal ratio/],
+    ["lung_shunt", "50", "50.0000000000000001", /Lung shunt/],
+    ["vial_residual", "20", "20.0000000000000001", /Vial residual/],
+    ["patient_weight", "500", "500.0000000000000001", /Patient weight/],
+    ["patient_height", "300", "300.0000000000000001", /Patient height/],
+  ]) {
+    const input = { ...partition, tumor_volume: "5" };
+    assert.ok(compute({ ...input, [field]: endpoint })["Estimated Lung Dose"], field);
+    const rejected = compute({ ...input, [field]: outside });
+    assert.deepEqual(Object.keys(rejected), ["Error"], field);
+    assert.match(rejected.Error, message);
+  }
+  assert.match(compute({ ...partition, target_dose: "800.0000000000000001" }).Error, /Target dose/);
+  const tumor = (tumor_volume) => compute({ ...partition, tumor_volume });
+  assert.ok(tumor("1024.9999999999999999")["Estimated Lung Dose"]);
+  assert.match(tumor("1025").Error, /Normal tissue mass/);
+  assert.match(tumor("1025.0000000000000001").Error, /Tumor volume/);
+});

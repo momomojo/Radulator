@@ -68,14 +68,17 @@ function normalVolumeMl(volume, tumor) {
   return String(units / scale) + (fraction ? "." + fraction : "");
 }
 
+// Validate the same decimals used by the lung comparison. Number alone
+// can round an out-of-range measurement to an allowed endpoint.
+function inDecimalRange(input, min, max) {
+  const [value, scale] = decimalFraction(input);
+  const [upper, upperScale] = decimalFraction(max);
+  return value >= BigInt(min) * scale && value * upperScale <= upper * scale;
+}
+
 function validPercent(input, max) {
   const n = Number(input);
-  if (n === max) {
-    // A value just outside the entry range can round to its endpoint.
-    const [value, scale] = decimalFraction(input);
-    return value <= BigInt(max) * scale;
-  }
-  return n === 0 || (n / 100 > 0 && n < max);
+  return inDecimalRange(input, 0, max) && (n === 0 || n / 100 > 0);
 }
 
 // Preserve the entered fraction. Rounding 20.04% to 20.0% hides a label boundary.
@@ -298,10 +301,10 @@ ${GUIDANCE_SCOPE}`,
     const lungShuntPercent = numericValue(lung_shunt);
     const residualPercent = numericValue(vial_residual);
 
-    if (segVol < 10 || segVol > 2000) {
+    if (!inDecimalRange(segment_volume, 10, 2000)) {
       return { Error: "Target segment volume must be between 10-2000 mL" };
     }
-    if (dose < 80 || dose > 800) {
+    if (!inDecimalRange(target_dose, 80, 800)) {
       return { Error: "Target dose must be between 80-800 Gy" };
     }
     if (!validPercent(lung_shunt, 50)) {
@@ -331,13 +334,13 @@ ${GUIDANCE_SCOPE}`,
       }
       tumVol = numericValue(tumor_volume);
       tnRatio = numericValue(tn_ratio);
-      if (tumVol <= 0 || tumVol > segVol) {
+      if (tumVol <= 0 || !inDecimalRange(tumor_volume, 0, segment_volume)) {
         return {
           Error:
             "Tumor volume must be positive and ≤ segment volume for partition model",
         };
       }
-      if (tnRatio < 1 || tnRatio > 50) {
+      if (!inDecimalRange(tn_ratio, 1, 50)) {
         return {
           Error:
             "Tumor-to-normal ratio must be between 1-50 for partition model",
@@ -358,10 +361,10 @@ ${GUIDANCE_SCOPE}`,
       }
       const weight = hasWeight ? numericValue(patient_weight) : null;
       const height = hasHeight ? numericValue(patient_height) : null;
-      if (hasWeight && (weight <= 0 || weight > 500)) {
+      if (hasWeight && (weight <= 0 || !inDecimalRange(patient_weight, 0, 500))) {
         return { Error: "Patient weight must be between 0-500 kg if provided" };
       }
-      if (hasHeight && (height <= 0 || height > 300)) {
+      if (hasHeight && (height <= 0 || !inDecimalRange(patient_height, 0, 300))) {
         return { Error: "Patient height must be between 0-300 cm if provided" };
       }
       if (hasWeight && hasHeight) {
