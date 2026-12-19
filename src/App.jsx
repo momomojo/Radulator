@@ -6,6 +6,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Check, ClipboardList } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { singleMeasurementEvents } from "@/lib/measurementTransfer";
 import { Button } from "@/components/ui/button";
 import { FieldsWithSections } from "@/components/forms";
 import {
@@ -139,6 +140,21 @@ const categories = calcDefs.reduce((acc, calc) => {
 }, {});
 
 const allTags = [...new Set(calcDefs.flatMap((calc) => calc.tags || []))].sort();
+
+// Print text that can wrap so a narrow sample column cannot hide an exponent.
+function PostCrhInput({ value, ...props }) {
+  return (
+    <div className="min-w-0">
+      <Input {...props} value={value} className="text-sm print:hidden" />
+      <span
+        data-print-value
+        className="hidden break-all text-xs leading-tight print:block"
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
 
 /*******************************************************************
   App Wrapper - Provides Context
@@ -1290,77 +1306,56 @@ function AppContent() {
                     {ipssRows.map((r, i) => (
                       <div
                         key={i}
-                        className="grid grid-cols-8 gap-2 items-center min-w-[56rem] [&>input]:min-w-0 print:min-w-0 print:grid-cols-7"
+                        className="grid grid-cols-8 gap-2 items-center min-w-[56rem] print:break-inside-avoid print:min-w-0 print:grid-cols-7"
                       >
-                        <Input
+                        <PostCrhInput
                           placeholder="+3"
                           value={r.time}
                           inputMode="decimal"
-                          className="text-sm"
                           aria-label={`Post-CRH sample ${i + 1} time in minutes`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { time: e.target.value })
-                          }
+                          {...singleMeasurementEvents((time) => updateIpssRow(i, { time }))}
                         />
-                        <Input
+                        <PostCrhInput
                           placeholder="pg/mL"
                           value={r.leftACTH}
                           inputMode="decimal"
-                          className="text-sm"
                           aria-label={`Post-CRH sample ${i + 1} left ACTH`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { leftACTH: e.target.value })
-                          }
+                          {...singleMeasurementEvents((leftACTH) => updateIpssRow(i, { leftACTH }))}
                         />
-                        <Input
+                        <PostCrhInput
                           placeholder="pg/mL"
                           value={r.rightACTH}
                           inputMode="decimal"
-                          className="text-sm"
                           aria-label={`Post-CRH sample ${i + 1} right ACTH`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { rightACTH: e.target.value })
-                          }
+                          {...singleMeasurementEvents((rightACTH) => updateIpssRow(i, { rightACTH }))}
                         />
-                        <Input
+                        <PostCrhInput
                           placeholder="pg/mL"
                           value={r.periphACTH}
                           inputMode="decimal"
-                          className="text-sm"
                           aria-label={`Post-CRH sample ${i + 1} peripheral ACTH`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { periphACTH: e.target.value })
-                          }
+                          {...singleMeasurementEvents((periphACTH) => updateIpssRow(i, { periphACTH }))}
                         />
-                        <Input
+                        <PostCrhInput
                           placeholder="ng/mL"
                           value={r.leftPRL}
                           inputMode="decimal"
-                          className="text-sm"
                           aria-label={`Post-CRH sample ${i + 1} left prolactin`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { leftPRL: e.target.value })
-                          }
+                          {...singleMeasurementEvents((leftPRL) => updateIpssRow(i, { leftPRL }))}
                         />
-                        <Input
+                        <PostCrhInput
                           placeholder="ng/mL"
                           value={r.rightPRL}
                           inputMode="decimal"
-                          className="text-sm"
                           aria-label={`Post-CRH sample ${i + 1} right prolactin`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { rightPRL: e.target.value })
-                          }
+                          {...singleMeasurementEvents((rightPRL) => updateIpssRow(i, { rightPRL }))}
                         />
-                        <Input
+                        <PostCrhInput
                           placeholder="ng/mL"
                           value={r.periphPRL}
                           inputMode="decimal"
-                          className="text-sm"
                           aria-label={`Post-CRH sample ${i + 1} peripheral prolactin`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { periphPRL: e.target.value })
-                          }
+                          {...singleMeasurementEvents((periphPRL) => updateIpssRow(i, { periphPRL }))}
                         />
                         <Button
                           variant="secondary"
