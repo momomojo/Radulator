@@ -128,8 +128,9 @@ test.describe('ALBI Score Calculator', () => {
       await expectResultText(page, /ALBI Score:\s*-3\.579/);
     });
 
-    test('re-entering displayed SI conversions preserves US grade and report values', async ({ page, browserName }) => {
+    test('re-entering displayed SI conversions preserves US score, grade and report values', async ({ page, browserName }) => {
       const cases = [
+        { albumin: '4.415914297181194', bilirubin: '2.9', albuminSI: '44.159142971811946', bilirubinSI: '49.6016', grade: 1, score: '-2.635' },
         { albumin: '3.9', bilirubin: '0.71', albuminSI: '39.0', bilirubinSI: '12.14384', grade: 2, score: '-2.599' },
         { albumin: '3.1', bilirubin: '4.5', albuminSI: '31.0', bilirubinSI: '76.968', grade: 2, score: '-1.390' },
       ];
@@ -146,6 +147,7 @@ test.describe('ALBI Score Calculator', () => {
 
         await page.getByRole('button', { name: 'Copy results', exact: true }).click();
         const copied = await readClipboard();
+        expect(copied).toContain(`ALBI Score: ${testCase.score}`);
         expect(copied).toContain(`Converted Albumin (SI): ${testCase.albuminSI} g/L`);
         expect(copied).toContain(`Converted Bilirubin (SI): ${testCase.bilirubinSI} μmol/L`);
 

@@ -308,8 +308,17 @@ test("input-review warning formats converted SI values without changing calculat
   assert.equal(displayed["ALBI Grade"], "Grade 1");
 });
 
-test("displayed US-to-SI conversions preserve grade when re-entered", () => {
+test("displayed US-to-SI conversions preserve score and grade when re-entered", () => {
   for (const testCase of [
+    {
+      // Shortening the SI albumin to 15 significant digits crosses the
+      // -2.6345 display boundary without changing the grade.
+      albumin: "4.415914297181194",
+      bilirubin: "2.9",
+      expectedAlbuminSI: "44.159142971811946 g/L",
+      expectedBilirubinSI: "49.6016 μmol/L",
+      expectedGrade: "Grade 1",
+    },
     {
       albumin: "3.9",
       bilirubin: "0.71",
@@ -345,10 +354,12 @@ test("displayed US-to-SI conversions preserve grade when re-entered", () => {
 
     const si = ALBIScore.compute({
       unit_system: "SI",
-      albumin: testCase.expectedAlbuminSI.split(" ")[0],
-      bilirubin: testCase.expectedBilirubinSI.split(" ")[0],
+      albumin: us["Converted Albumin (SI)"].split(" ")[0],
+      bilirubin: us["Converted Bilirubin (SI)"].split(" ")[0],
     });
     assert.equal(si["ALBI Grade"], testCase.expectedGrade);
+    assert.equal(si["ALBI Score"], us["ALBI Score"]);
+    assert.equal(Boolean(si["Input Check"]), Boolean(us["Input Check"]));
     assert.equal(si["Bilirubin (SI)"], us["Converted Bilirubin (SI)"]);
     assert.equal(si["Albumin (SI)"], us["Converted Albumin (SI)"]);
   }

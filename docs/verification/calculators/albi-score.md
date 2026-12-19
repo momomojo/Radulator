@@ -41,8 +41,14 @@ Switching between US and SI after data entry clears both measurements and
 the previous result. The original review above predates this change. All 16
 focused compute groups and 42 browser checks passed locally, including
 copy and print. Re-entering SI 31.0/76.968 from US 3.1/4.5 retains Grade 2.
-The grade still uses the unrounded predictor. The hotfix needs fresh signed
-review on the submitted commit.
+At US 4.415914297181194/2.9, re-entering the shortened albumin changed
+the reported score from −2.635 to −2.634. The displayed SI values now
+retain −2.635 on re-entry. Grade still uses the unrounded predictor.
+
+Johnson et al. ([Results, top left of PDF page 6](https://www.ogaki-mh.jp/syoukaki/download/Oncology2015.pdf#page=6),
+also [PMC, Results around Table 2](https://pmc.ncbi.nlm.nih.gov/articles/PMC4322258/#sec16))
+give the equation, SI units and raw cutoffs below. The display and input
+safeguards are software choices. This hotfix needs fresh signed review.
 
 ## Supported clinical task
 
@@ -59,7 +65,7 @@ treatment eligibility, post-transplant prediction or treatment-specific nomogram
 | Grade boundaries | Raw score ≤−2.60 → G1; >−2.60 to ≤−1.39 → G2; >−1.39 → G3. Inclusive endpoints and neighborhoods are independently tested |
 | Conversions | Albumin g/dL ×10; bilirubin mg/dL ×17.104. US4/1 → SI40/17.104 → −2.586156…/G2. No intermediate rounding |
 | Precision | Three-decimal score does not determine grade: −2.5999 displays−2.600/G2;−1.3899 displays−1.390/G3. Report explains unrounded grading |
-| Laboratory display | Preserve entered SI values. Trim conversion noise only if re-entry gives the same grade and input warning. For example, US 3.9/0.71 displays SI 39.0/12.14384. Both give Grade 2. |
+| Laboratory display | Preserve entered SI values. Trim conversion noise only if re-entry gives the same three-decimal score, grade and input warning. For example, US 3.9/0.71 displays SI 39.0/12.14384. Both give Grade 2. |
 | Valid input | Positive finite numbers or entire decimal strings; reject prefixes, blanks, booleans, arrays/objects, nonfinite values, conversion overflow and underflow to zero. Never coerce caller objects |
 | Units/state | Browser must select SI/US. Pure core retains omitted-unit SI compatibility only. Invalid explicit units fail. Switching units clears the result and both measurements. First unit selection preserves values. Reset clears the form. |
 | Review warnings | SI albumin outside5–60 or bilirubin outside1–1000 triggers an input check, inclusive endpoints. Software review thresholds, not physiological/validated model boundaries. Keep valid numerical score/grade with warning and laboratory/unit check |

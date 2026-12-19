@@ -25,16 +25,21 @@ const formatLabValue = (value) => {
 // requires a positive value and preserves precision beyond tenths.
 const labInput = { type: "text", inputMode: "decimal", singleMeasurement: true };
 
-// Preserve SI measurements on re-entry. Trim conversion noise only when
-// replay through the same formula preserves both grade and input warning.
+const formatScore = (score) => score.toFixed(3);
+
+// Shorten converted measurements only when re-entry preserves the report.
 function reportLabs(result) {
   const { albuminSI, bilirubinSI } = result;
   if (result.usedUSUnits) {
     const albumin = Number(albuminSI.toPrecision(15));
     const bilirubin = Number(bilirubinSI.toPrecision(15));
     const replay = calculateAlbi({ unit_system: "SI", albumin, bilirubin });
-    if (replay.ok && replay.grade === result.grade &&
-        replay.inputReviewRequired === result.inputReviewRequired) {
+    if (
+      replay.ok &&
+      formatScore(replay.score) === formatScore(result.score) &&
+      replay.grade === result.grade &&
+      replay.inputReviewRequired === result.inputReviewRequired
+    ) {
       return [formatLabValue(albumin), formatLabValue(bilirubin)];
     }
   }
@@ -141,7 +146,7 @@ Scope: ALBI describes liver-function prognosis in studied HCC and chronic-liver-
       ...(clinicalResult.inputReviewRequired ? {
         "Input Check": `Outside application review thresholds (albumin 5–60 g/L; bilirubin 1–1000 μmol/L). Entered albumin ${clinicalResult.albuminInput} ${clinicalResult.usedUSUnits ? "g/dL" : "g/L"} and bilirubin ${clinicalResult.bilirubinInput} ${clinicalResult.usedUSUnits ? "mg/dL" : "μmol/L"}; SI values: ${albSI} g/L and ${biliSI} μmol/L. Verify against the laboratory report and units. These are software input checks, not physiological or validated model boundaries. Numerical computability does not establish clinical applicability.`,
       } : {}),
-      "ALBI Score": albiScore.toFixed(3),
+      "ALBI Score": formatScore(albiScore),
       "ALBI Grade": `Grade ${albiGrade}`,
       "Score Precision": "Score displayed to three decimals; grade uses the unrounded score. A rounded score at a cutoff can therefore accompany the next grade.",
       Interpretation: gradeInterpretation,
@@ -156,7 +161,7 @@ Scope: ALBI describes liver-function prognosis in studied HCC and chronic-liver-
     if (clinicalResult.usedUSUnits) {
       result["Converted Bilirubin (SI)"] = `${biliSI} μmol/L`;
       result["Converted Albumin (SI)"] = `${albSI} g/L`;
-      result["Note"] = "Calculation performed using SI units (shown above)";
+      result["Note"] = "Calculated with unrounded SI conversions. Displayed values may omit extra digits while preserving the reported score, grade and input warning.";
     } else {
       result["Bilirubin (SI)"] = `${biliSI} μmol/L`;
       result["Albumin (SI)"] = `${albSI} g/L`;
