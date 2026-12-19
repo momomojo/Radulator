@@ -486,3 +486,28 @@ export async function prepareReportClipboard(page, browserName) {
   }
   return () => page.evaluate(() => navigator.clipboard.readText());
 }
+
+// Read the result itself so explanatory text elsewhere cannot mask a lost warning.
+export async function checkReportExports(page, browserName, { include, exclude = [] }) {
+  const report = page.getByRole("status", { name: "Calculator results" });
+  const check = (text, surface) => {
+    const normalized = text.replace(/\s+/g, " ");
+    for (const pattern of include) expect(normalized, surface).toMatch(pattern);
+    for (const pattern of exclude) expect(normalized, surface).not.toMatch(pattern);
+  };
+
+  await expect(report).toBeVisible();
+  check(await report.innerText(), "Screen");
+  const readClipboard = await prepareReportClipboard(page, browserName);
+  await page.getByRole("button", { name: "Copy results", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Results copied" })).toBeVisible();
+  check(await readClipboard(), "Copy results");
+
+  await page.emulateMedia({ media: "print" });
+  try {
+    await expect(report).toBeVisible();
+    check(await report.innerText(), "Print layout");
+  } finally {
+    await page.emulateMedia({ media: "screen" });
+  }
+}

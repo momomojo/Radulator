@@ -12,13 +12,31 @@
       "basis_type": "classification-system",
       "verification_status": "seed-unverified",
       "last_verified": null,
-      "justification": "Implements published AAST organ injury scales; the mixed 2018/2025 version claim still requires an official AAST version audit.",
+      "justification": "The renal paths use the 2018 and 2025 revisions separately. Jeon Table 1 reproduces the 2025 imaging criteria. The original 2025 article identity is verified through PubMed. A whole-calculator audit remains outstanding.",
       "sources": [
         {
           "authority": "American Association for the Surgery of Trauma",
           "title": "AAST Organ Injury Scale 2018 revision publication",
           "role": "primary-publication",
           "url": "https://doi.org/10.1097/TA.0000000000002058"
+        },
+        {
+          "authority": "Keihani et al.",
+          "title": "Kidney organ injury scaling: 2025 update",
+          "role": "primary-publication",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/39836096/"
+        },
+        {
+          "authority": "Korean Society of Interventional Radiology",
+          "title": "Jeon, Table 1. Reproduction of AAST 2025 renal imaging criteria and notes",
+          "role": "supporting-publication",
+          "url": "https://kjironline.org/upload/pdf/kjir-2025-00052.pdf#page=3"
+        },
+        {
+          "authority": "American Urological Association",
+          "title": "Urotrauma guideline, amended 2020, renal trauma statements 3–8",
+          "role": "context-guideline",
+          "url": "https://www.auanet.org/Documents/education/clinical-guidance/Urotrauma.pdf#page=9"
         }
       ]
     },

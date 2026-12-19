@@ -297,10 +297,11 @@ function computeWithRule(predicate) {
 
 test("the real calculator satisfies every runtime binding", () => {
   const runtime = audit.verifyRuntime(AASTTraumaGrading);
-  assert.equal(runtime.vectors, 312);
+  assert.equal(runtime.vectors, 327);
   assert.deepEqual(Object.keys(runtime.bindings).sort(), audit.CLAIM_BINDINGS.map((binding) => binding.claim_id).sort());
   assert.equal(runtime.unchanged.publication_derived, false);
-  assert.deepEqual(runtime.unchanged.paths, ["kidney2025", "kidneyDefault"]);
+  assert.deepEqual(runtime.unchanged.paths, []);
+  assert.deepEqual(runtime.bindings["kidney-2025-highest-per-kidney"].paths, ["kidney2025", "kidneyDefault"]);
   assert.equal(runtime.aast_reference.linked, false);
 });
 
@@ -377,18 +378,29 @@ test("mutation checks: runtime regressions are rejected", () => {
           ? AASTTraumaGrading.compute({ ...vals, pancreas_duct_location: "body_tail" })
           : AASTTraumaGrading.compute(vals),
     }),
-    // Primary judge on #304: the 2025 kidney path keeps the calculator's earlier advance until Keihani 2025 is verified.
-    "multiple-injury advance dropped on the 2025 kidney path": mutant({
+    "legacy count-based increase restored on the 2025 kidney path": mutant({
       compute: (vals) =>
-        vals.organ === "kidney" && vals.kidney_ois_version !== "2018"
-          ? AASTTraumaGrading.compute({ ...vals, multiple_injuries: false })
+        vals.organ === "kidney" && vals.kidney_ois_version !== "2018" && vals.multiple_injuries === true
+          ? computeWithRule((_, base) => base < 3)(vals)
           : AASTTraumaGrading.compute(vals),
     }),
-    "multiple-injury checkbox hidden on the 2025 kidney path": mutant({
+    "multiple-injury checkbox exposed on the 2025 kidney path": mutant({
       fields: withField("multiple_injuries", (field) => ({
         ...field,
-        showIf: (vals) => ["liver", "spleen", "pancreas"].includes(vals.organ),
+        showIf: (vals) => field.showIf(vals) || (vals.organ === "kidney" && vals.kidney_ois_version === "2025"),
       })),
+    }),
+    "stale 2018 urinary flag leaking advice into a 2025 result": mutant({
+      compute: (vals) => {
+        const result = AASTTraumaGrading.compute(vals);
+        if (vals.kidney_2018_urinary_extrav && vals.kidney_ois_version !== "2018") result["Kidney-Specific Note"] = "stale";
+        return result;
+      },
+    }),
+    "multifragmentation silently assumes no active bleeding": mutant({
+      compute: (vals) => AASTTraumaGrading.compute({
+        ...vals, kidney_vascular: vals.kidney_laceration === "shattered" ? vals.kidney_vascular || "none" : vals.kidney_vascular,
+      }),
     }),
     "pancreas grade-advance note shown at base grade III and above": mutant({
       compute: (vals) => {
@@ -462,6 +474,7 @@ test("live exact-head audit and the compute regression tests pass", () => {
     [
       ["kozar2018", "raw-bytes", 174748, "bcd66906506efee3757ce1ea39e0da66bf30e39ffa7ccf3c33cc2678b3430965"],
       ["aastInjuryScoringTables", "raw-bytes", 98372, "41fb2fd22ca9df053d861bea50e10a8026a046c06cfe4313cef9743c9ddc649e"],
+      ["jeon2025", "raw-bytes", 458829, "7ef18905d5357f7045bc2707a9e7fdd716d1f65f0697551f30c20e756bffa860"],
       ["pubmed30462622", "raw-bytes", 1474, "da35009c9ef5910296f34614591307c25c4b1d2b6ca4deeae109932ae7a5eec8"],
       ["pubmed39836096", "raw-bytes", 2069, "909f136488d4777571f78604db5b9183751e88f61fc338a54f70ee45f0f723ec"],
       ["pubmed39898876", "raw-bytes", 3705, "fad50e9dcbc52c90879d1d7fdf6100de46cd94481ce9c1e2a27c9bf7f4d62911"],
@@ -473,6 +486,11 @@ test("live exact-head audit and the compute regression tests pass", () => {
   assert.equal(tables.verified_host, "aast");
   assert.equal(tables.media_type, "application/pdf");
   assert.equal(tables.final_url, "https://www.aast.org/static/1f4dadd1-4370-4465-b93235cce352a7f5/InjuryScoringTables-3.pdf");
+  const jeon = artifacts.get("jeon2025");
+  assert.equal(jeon.media_type, "application/pdf");
+  assert.equal(jeon.doi, "10.64961/kjir.2025.00052");
+  assert.ok(["kjir", "kjir-www"].includes(jeon.verified_host));
+  assert.match(jeon.final_url, /^https:\/\/(?:www\.)?kjironline\.org\/upload\/pdf\/kjir-2025-00052\.pdf$/);
   for (const pmid of ["30462622", "39836096", "39898876"]) {
     const artifact = artifacts.get(`pubmed${pmid}`);
     assert.equal(artifact.verified_host, "ncbi");
@@ -496,6 +514,8 @@ test("live exact-head audit and the compute regression tests pass", () => {
       "kozar2018-delayed-excretory-phase",
       "aast-scale-page-pancreas-multiple-injury-note",
       "aast-scale-page-pancreas-table-credit",
+      "jeon2025-table1-renal-imaging",
+      "jeon2025-table1-renal-notes",
       "kozar2018-pubmed-identity",
       "keihani2025-pubmed-identity",
       "notrica2025-pubmed-identity",
@@ -506,6 +526,19 @@ test("live exact-head audit and the compute regression tests pass", () => {
   );
   const statements = new Map(result.source_statements.map((statement) => [statement.id, statement]));
   const digests = (id) => statements.get(id).spans.map(({ sha256 }) => sha256);
+  for (const id of ["jeon2025-table1-renal-imaging", "jeon2025-table1-renal-notes"]) {
+    assert.equal(statements.get(id).source, jeon.key);
+    assert.equal(statements.get(id).pdf_page, 3);
+    assert.equal(statements.get(id).printed_page, 11);
+    assert.match(statements.get(id).locator, /Table 1/);
+  }
+  assert.deepEqual(digests("jeon2025-table1-renal-imaging"), [
+    "6240e95f36c4c9a1d947c7c90788893bf70ba248e126e1609229f1c4385c2f84",
+    "8f59efb68b957923213d3f639aa21a11e0fd405a879aa26efa2b0438eb85d399",
+  ]);
+  assert.deepEqual(digests("jeon2025-table1-renal-notes"), [
+    "a6040b6501b1114db2a01f79f0f8af54c05cb027638e5d0209c5c64b8e07e420",
+  ]);
   assert.deepEqual(digests("kozar2018-table3-kidney-notes"), [
     "b039c9dd44be2b078d880698ef176fdfb197aafaed3ab9a94784c1cdc204182a",
     "9890ed6ae41178c64c3064697c32e9b08671b5b90b7f507959a7cf8f9ef2ca67",
@@ -533,7 +566,11 @@ test("live exact-head audit and the compute regression tests pass", () => {
   ]);
   assert.deepEqual(statements.get("kozar2018-table3-kidney-notes").absent_anchors, ["Advance one grade for multiple"]);
   // Source-side mutation checks run on the real spans at audit time.
-  assert.equal(result.source_mutation_checks.length, 15);
+  assert.equal(result.source_mutation_checks.length, 23);
+  assert.deepEqual(
+    result.source_mutation_checks.filter((c) => c.statement_id === "jeon2025-table1-renal-notes").map((c) => c.replaced),
+    ["separately", "highest", "notupgraded"],
+  );
   assert.ok(result.source_mutation_checks.every((check) => check.rejected === true));
   assert.deepEqual(
     result.source_mutation_checks
@@ -558,6 +595,7 @@ test("live exact-head audit and the compute regression tests pass", () => {
       ["spleen-2018-multiple-injury-advance", ["kozar2018-intro-multiple-grade-i-ii", "kozar2018-table1-spleen-notes"]],
       ["kidney-2018-bilateral-advance", ["kozar2018-table3-kidney-notes"]],
       ["kidney-2018-no-multiple-injury-advance", ["kozar2018-table3-kidney-notes"]],
+      ["kidney-2025-highest-per-kidney", ["keihani2025-pubmed-identity", "jeon2025-table1-renal-imaging", "jeon2025-table1-renal-notes"]],
       ["liver-2018-grade-ii-laceration-length", ["kozar2018-table2-liver-grade-ii-laceration-length"]],
       [
         "kidney-2018-urinary-extravasation-sublabel",
@@ -579,11 +617,11 @@ test("live exact-head audit and the compute regression tests pass", () => {
       ],
     ],
   );
-  assert.equal(result.runtime.vectors, 312);
+  assert.equal(result.runtime.vectors, 327);
   assert.equal(result.runtime.unchanged.publication_derived, false);
   assert.equal(result.runtime.aast_reference.linked, false);
   assert.deepEqual(result.scope.not_asserted, [
-    "whether the 2025 kidney revision (Keihani 2025) keeps any grade-advance rule: full text not openly retrievable",
+    "publisher full text of Keihani 2025 beyond the PubMed identity and Jeon Table 1 reproduction of the imaging criteria and notes",
     "whether the 2024 pancreas revision (Notrica 2025) keeps any grade-advance rule: full text not openly retrievable",
     "content of the Kozar 2018 erratum (PMID 31348410): not openly retrievable; indirect evidence points to an author-name correction",
     "2024 pancreas grade V ductal subgrades (not modeled by the calculator)",

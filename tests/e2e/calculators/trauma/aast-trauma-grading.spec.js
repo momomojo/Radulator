@@ -21,6 +21,7 @@
 import { existsSync } from "node:fs";
 import { test, expect } from "@playwright/test";
 import {
+  checkReportExports,
   navigateToCalculator,
   verifyThemeConsistency,
   verifyMobileResponsive,
@@ -85,10 +86,8 @@ test.describe("AAST Trauma Grading Calculator", () => {
       await page.locator('label[for="organ-spleen"]').click();
       await expect(multiple).toBeVisible();
 
-      // Kidney: shown on the 2025 path (also used with no version), hidden on the 2018 path, whose
-      // table's modifier is bilateral injury (primary judge on #304).
       await page.locator('label[for="organ-kidney"]').click();
-      await expect(multiple).toBeVisible();
+      await expect(multiple).toBeHidden();
       await page.locator('label[for="kidney_ois_version-2018"]').click();
       await expect(multiple).toBeHidden();
 
@@ -378,7 +377,9 @@ test.describe("AAST Trauma Grading Calculator", () => {
       await expect(page.getByText("Kidney Hematoma").first()).toBeVisible();
       await expect(page.getByText("Kidney Laceration").first()).toBeVisible();
       await expect(
-        page.getByText("Urinary Extravasation").first(),
+        page.getByText("Urinary Extravasation on delayed excretory phase", {
+          exact: true,
+        }),
       ).toBeVisible();
       await expect(
         page.getByText("Kidney Vascular Injury").first(),
@@ -389,7 +390,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
     test("should classify Grade I kidney injury - contusion", async ({
       page,
     }) => {
-      await page.getByText("Contusion without laceration").click();
+      await page.getByText("Contusion (Grade I if isolated)").click();
 
       await page.click('button:has-text("Calculate")');
 
@@ -402,7 +403,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
     test("should classify Grade II kidney injury - small laceration", async ({
       page,
     }) => {
-      await page.getByText("Laceration <2.5 cm, no collecting system").click();
+      await page.getByText("Laceration <2.5 cm (Grade II if isolated").click();
 
       await page.click('button:has-text("Calculate")');
 
@@ -428,7 +429,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
       page,
     }) => {
       await page
-        .getByText("Collecting system laceration / urinary extravasation")
+        .getByText("Laceration extending into collecting system")
         .click();
 
       await page.click('button:has-text("Calculate")');
@@ -443,7 +444,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
     test("should classify Grade IV kidney injury - UPJ disruption", async ({
       page,
     }) => {
-      await page.getByText("Complete or near-complete UPJ disruption").click();
+      await page.getByText("Complete or near-complete UPJ disruption (Grade IV)", { exact: true }).click();
 
       await page.click('button:has-text("Calculate")');
 
@@ -456,18 +457,19 @@ test.describe("AAST Trauma Grading Calculator", () => {
       page,
     }) => {
       await page
-        .getByText("Main renal artery or vein laceration with active bleeding")
+        .getByText("Main renal artery or vein laceration or transection with active bleeding")
         .click();
 
       await page.click('button:has-text("Calculate")');
 
       const results = page.getByRole('status', { name: 'Calculator results' });
       await expect(results.locator("text=Grade 5").first()).toBeVisible();
-      await expect(results.locator("text=nephrectomy").first()).toBeVisible();
+      await expect(results).toContainText("immediate intervention");
+      await expect(results).toContainText("urgent assessment for hemorrhage control");
     });
 
     test("should note urinary extravasation on result", async ({ page }) => {
-      await page.getByText("Laceration <2.5 cm, no collecting system").click();
+      await page.getByText("Laceration <2.5 cm (Grade II if isolated").click();
       await page.locator('label[for="kidney_urinary_extrav"]').click();
 
       await page.click('button:has-text("Calculate")');
@@ -480,19 +482,73 @@ test.describe("AAST Trauma Grading Calculator", () => {
       await expect(results.locator("text=Grade 3").first()).toBeVisible();
     });
 
-    test("should show kidney-specific note about urinary extravasation resolution", async ({
+    test("should identify complications requiring drainage without an assumed resolution rate", async ({
       page,
     }) => {
       await page
-        .getByText("Collecting system laceration / urinary extravasation")
+        .getByText("Laceration extending into collecting system")
         .click();
       await page.locator('label[for="kidney_urinary_extrav"]').click();
 
       await page.click('button:has-text("Calculate")');
 
       const results = page.getByRole('status', { name: 'Calculator results' });
-      await expect(results.locator("text=80-90%").first()).toBeVisible();
-      await expect(results.locator("text=spontaneously").first()).toBeVisible();
+      await expect(results).toContainText("Urinary drainage");
+      await expect(results).toContainText("enlarging urinoma");
+      await expect(results).not.toContainText("80-90%");
+    });
+
+    test("avulsion warning is copied and printed without inventing urinary leakage", async ({
+      page,
+      browserName,
+    }) => {
+      await page.locator('label[for="organ-kidney"]').click();
+      await page.locator('label[for="kidney_ois_version-2025"]').click();
+      await page.locator("#kidney_laceration-upj_disruption").check();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await checkReportExports(page, browserName, {
+        include: [/Renal Avulsion Warning/, /prompt intervention/],
+        exclude: [/Urinary extravasation present/],
+      });
+    });
+
+    test("UPJ confirmation keeps its full criterion visible and preserves the error caveat", async ({
+      page,
+    }) => {
+      await page.locator('label[for="organ-kidney"]').click();
+      await page.locator('label[for="kidney_ois_version-2025"]').click();
+      const upjConfirmation = page.locator(
+        'label[for="kidney_upj_disruption"]',
+      );
+      await expect(upjConfirmation).toContainText(
+        "Complete or near-complete UPJ disruption",
+      );
+      await upjConfirmation.click();
+      await page.locator('label[for="kidney_laceration-shattered"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      const error = results.getByRole("alert");
+      await expect(error).toContainText("Check Kidney Vascular Injury");
+      await expect(error).toContainText("prompt intervention");
+      await expect(error).toContainText("endoscopic or open");
+      await expect(error).not.toContainText("AAST Grade");
+    });
+
+    test("2018 depth alone prompts review for leakage without presuming its absence", async ({
+      page,
+    }) => {
+      await page.locator('label[for="organ-kidney"]').click();
+      await page.locator('label[for="kidney_ois_version-2018"]').click();
+      await page
+        .locator('label[for="kidney_2018_laceration-lte1cm"]')
+        .click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("Grade 2");
+      await expect(results).toContainText("Check for urinary extravasation on delayed images");
+      await expect(results).not.toContainText("without urinary extravasation");
     });
   });
 
@@ -573,6 +629,9 @@ test.describe("AAST Trauma Grading Calculator", () => {
       await page.locator('label[for="kidney_ois_version-2018"]').click();
       await expect(bilateral(page)).toBeVisible();
       await expect(bilateral(page)).toHaveText("Bilateral Renal Injuries");
+      await expect(
+        page.getByText("In 2018 only, bilateral injuries advance one grade up to Grade III."),
+      ).toBeVisible();
       await expect(multiple(page)).toBeHidden();
     });
 
@@ -613,31 +672,42 @@ test.describe("AAST Trauma Grading Calculator", () => {
       ).toHaveCount(0);
     });
 
-    // Primary judge on #304: the 2025 kidney path (also used with no version) keeps the calculator's earlier
-    // multiple-injury advance, unchanged until Keihani 2025's table notes are verified.
-    test("kidney 2025 and no-version kidney: multiple-injury checkbox kept, no bilateral checkbox", async ({
-      page,
-    }) => {
-      await page.locator('label[for="organ-kidney"]').click();
-      // No version chosen: the 2025 path is shown.
-      await expect(multiple(page)).toBeVisible();
-      await expect(bilateral(page)).toBeHidden();
-      await page.locator('label[for="kidney_ois_version-2025"]').click();
-      await expect(multiple(page)).toBeVisible();
-      await expect(bilateral(page)).toBeHidden();
-    });
+    for (const version of ["default", "2025"]) {
+      test("kidney " + version + ": two injuries and a stale liver checkbox leave the highest grade unchanged", async ({ page }) => {
+        await page.locator("#organ-liver").check();
+        await multiple(page).click();
+        await page.locator('label[for="organ-kidney"]').click();
+        if (version === "2025") await page.locator('label[for="kidney_ois_version-2025"]').click();
+        await expect(multiple(page)).toBeHidden();
+        await expect(bilateral(page)).toBeHidden();
+        await page.locator("#kidney_hematoma-perinephric_hrd_lt3_5").check();
+        await page.locator("#kidney_laceration-lt2_5cm").check();
+        await page.click('button:has-text("Calculate")');
+        await expect(results(page).getByText("Grade 2", { exact: true }).first()).toBeVisible();
+        await expect(results(page)).toContainText("Grade each kidney separately");
+        await expect(results(page)).not.toContainText("Multiple Injury Adjustment");
+        await expect(results(page)).not.toContainText("2-4 weeks");
+      });
+    }
 
-    test("kidney 2025: multiple injuries advance one grade, as before", async ({
-      page,
-    }) => {
-      await page.locator('label[for="organ-kidney"]').click();
-      await page.locator('label[for="kidney_hematoma-contusion"]').click();
-      await multiple(page).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(results(page).getByText("Grade 2", { exact: true }).first()).toBeVisible();
-      await expect(results(page).getByText("Multiple injuries (+1 grade)").first()).toBeVisible();
-    });
+    for (const [from, to, leak, injury] of [
+      ["2018", "2025", "kidney_2018_urinary_extrav", "kidney_hematoma-contusion"],
+      ["2025", "2018", "kidney_urinary_extrav", "kidney_2018_hematoma-contusion"],
+    ]) {
+      test("urinary leakage on " + from + " cannot generate advice on " + to, async ({ page }) => {
+        await page.locator('label[for="organ-kidney"]').click();
+        await page.locator("#kidney_ois_version-" + from).check();
+        await page.locator('label[for="' + leak + '"]').click();
+        await page.click('button:has-text("Calculate")');
+        await expect(results(page)).toContainText("Kidney-Specific Note");
+        await page.locator("#kidney_ois_version-" + to).check();
+        await page.locator("#" + injury).check();
+        await page.click('button:has-text("Calculate")');
+        await expect(results(page).getByText("Grade 1", { exact: true }).first()).toBeVisible();
+        await expect(results(page)).not.toContainText("Kidney-Specific Note");
+        await expect(results(page)).not.toContainText("Urinary extravasation present");
+      });
+    }
 
     test("a multiple-injury value left checked on liver never advances a kidney 2018 grade", async ({
       page,
@@ -983,7 +1053,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
 
     test("should show OIS version in results for kidney", async ({ page }) => {
       await page.getByText("Kidney", { exact: true }).click();
-      await page.getByText("Contusion without laceration").click();
+      await page.getByText("Contusion (Grade I if isolated)").click();
 
       await page.click('button:has-text("Calculate")');
 
@@ -1081,11 +1151,32 @@ test.describe("AAST Trauma Grading Calculator", () => {
       ).toBeVisible();
     });
 
+    test("should retain the UPJ warning when multifragmentation and active bleeding coexist", async ({
+      page,
+    }) => {
+      await page.getByText("Multifragmented kidney").click();
+      await page.getByText("Active bleeding from kidney").click();
+      await page.locator('label[for="kidney_upj_disruption"]').click();
+
+      await page.click('button:has-text("Calculate")');
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results.locator("text=Grade 5").first()).toBeVisible();
+      await expect(results).toContainText("Multifragmented kidney with active bleeding");
+      await expect(results).toContainText("Complete or near-complete UPJ disruption");
+      await expect(results).toContainText("Renal Avulsion Warning");
+    });
+
     test("should grade multifragmented kidney without active bleeding as Grade IV", async ({
       page,
     }) => {
       await page.getByText("Multifragmented kidney").click();
 
+      await page.click('button:has-text("Calculate")');
+      const pending = page.getByRole('status', { name: 'Calculator results' });
+      await expect(pending).toContainText("Check Kidney Vascular Injury");
+      await expect(pending).not.toContainText("AAST Grade");
+      await page.locator("#kidney_vascular-none").check();
       await page.click('button:has-text("Calculate")');
 
       const results = page.getByRole('status', { name: 'Calculator results' });
@@ -1098,7 +1189,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
     test("should grade urinary extravasation as Grade III (downgraded in 2025)", async ({
       page,
     }) => {
-      await page.getByText("Laceration <2.5 cm, no collecting system").click();
+      await page.getByText("Laceration <2.5 cm (Grade II if isolated").click();
       await page.locator('label[for="kidney_urinary_extrav"]').click();
 
       await page.click('button:has-text("Calculate")');
@@ -1120,6 +1211,9 @@ test.describe("AAST Trauma Grading Calculator", () => {
       await expect(
         page.getByText("Kidney Vascular Injury").first(),
       ).toBeVisible();
+      await expect(
+        page.locator('label[for="kidney_2018_urinary_extrav"]'),
+      ).toContainText("delayed excretory phase");
     });
 
     test("should classify Grade I - contusion (2018)", async ({ page }) => {
@@ -1138,7 +1232,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
       page,
     }) => {
       await page
-        .getByText("≤1 cm parenchymal depth without urinary extravasation")
+        .getByText("≤1 cm parenchymal depth (Grade II if no urinary extravasation)")
         .click();
 
       await page.click('button:has-text("Calculate")');
@@ -1152,7 +1246,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
     }) => {
       await page
         .getByText(
-          ">1 cm depth without collecting system rupture or urinary extravasation",
+          ">1 cm depth (Grade III if no collecting system rupture or urinary extravasation)",
         )
         .click();
 
@@ -1575,7 +1669,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
       page,
     }) => {
       await page.locator('label[for="organ-kidney"]').click();
-      await page.getByText("Contusion without laceration").click();
+      await page.getByText("Contusion (Grade I if isolated)").click();
       await page.click('button:has-text("Calculate")');
 
       const results = page.getByRole('status', { name: 'Calculator results' });

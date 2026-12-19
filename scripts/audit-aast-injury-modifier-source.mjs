@@ -17,6 +17,8 @@
 //   AAST file (identical pinned bytes) is used only after the AAST host's transport retries are
 //   exhausted.
 // - AAST's Injury Scoring Tables PDF, p. 6, Table 10: historical pancreas table note and credit.
+// - Jeon, Table 1, p. 11. Journal reproduction of the 2025 renal imaging table and notes.
+//   The primary article identity is checked separately through PubMed 39836096.
 // - PubMed plain-text abstracts (efetch rettype=abstract, retmode=text, tool parameter, no email)
 //   for Kozar 2018, Keihani 2025 and Notrica 2025. This form carries no retrieval metadata, so it
 //   changes only when the record changes.
@@ -110,6 +112,20 @@ export const ARTIFACTS = Object.freeze({
         url: "https://www.aast.org/static/1f4dadd1-4370-4465-b93235cce352a7f5/InjuryScoringTables-3.pdf",
         final_url_exact: true,
       }),
+    ]),
+  }),
+  jeon2025: Object.freeze({
+    key: "jeon2025",
+    authority: "Korean Society of Interventional Radiology (reproduction of the AAST 2025 renal imaging table)",
+    document: "Jeon CH. Interventional Radiology in the Management of Urologic Trauma: A Contemporary Review. Korean J Interv Radiol. 2025;30(1):9-18",
+    doi: "10.64961/kjir.2025.00052",
+    media_type: "application/pdf",
+    bytes: 458_829,
+    sha256: "7ef18905d5357f7045bc2707a9e7fdd716d1f65f0697551f30c20e756bffa860",
+    pages: 10,
+    hosts: Object.freeze([
+      Object.freeze({ key: "kjir", url: "https://kjironline.org/upload/pdf/kjir-2025-00052.pdf", final_url_exact: true }),
+      Object.freeze({ key: "kjir-www", url: "https://www.kjironline.org/upload/pdf/kjir-2025-00052.pdf", final_url_exact: true }),
     ]),
   }),
   pubmed30462622: pubmedArtifact(
@@ -260,6 +276,35 @@ export const KOZAR_STATEMENTS = Object.freeze([
   }),
 ]);
 
+// The original publisher abstract identifies the revision but omits the modifier.
+// Pin the journal reproduction, including the Table 1 heading and full imaging rows.
+export const RENAL_2025_STATEMENTS = Object.freeze([
+  Object.freeze({
+    id: "jeon2025-table1-renal-imaging",
+    pdf_page: 3,
+    printed_page: 11,
+    locator: "Table 1, 2025 renal OIS imaging criteria and definitions",
+    start: "table 1. kidney organ injury scale",
+    paraphrase: "Grade the selected imaging findings. Renal length and hematoma measurements are axial. Urinary leakage is grade III. Active bleeding raises multifragmentation from IV to V.",
+    spans: [
+      { from: "Kidney Organ Injury Scale (AAST 2025,", to: "MFK with active bleeding.", length: 763, sha256: "6240e95f36c4c9a1d947c7c90788893bf70ba248e126e1609229f1c4385c2f84" },
+      { from: "Hematoma around the kidney", to: "a single axial image.", length: 685, sha256: "8f59efb68b957923213d3f639aa21a11e0fd405a879aa26efa2b0438eb85d399" },
+    ],
+    must_contain: [["2.5cm", "2cm"], ["3.5cm", "3cm"], ["urinaryextravasation", "vascularbleeding"], ["mfkwithactivebleeding", "mfkwithoutactivebleeding"], ["singleaxialimage", "coronalimage"]],
+  }),
+  Object.freeze({
+    id: "jeon2025-table1-renal-notes",
+    pdf_page: 3,
+    printed_page: 11,
+    locator: "Table 1, notes on grading each kidney and multiple injuries",
+    start: "table 1. kidney organ injury scale",
+    end: "grade iii vascular injuries",
+    paraphrase: "Apply the highest injury grade within each kidney separately. Multiple injuries do not increase it.",
+    spans: [{ from: "Each kidney should be graded", to: "higher level of injury.", length: 126, sha256: "a6040b6501b1114db2a01f79f0f8af54c05cb027638e5d0209c5c64b8e07e420" }],
+    must_contain: [["separately", "together"], ["highest", "lowest"], ["notupgraded", "upgraded"]],
+  }),
+]);
+
 // Preserve the case-sensitive statement hashes from the historical table. Both spans must
 // occur inside Table 10 on PDF page 6, before the adjacent esophagus table.
 export const AAST_TABLE_STATEMENTS = Object.freeze([
@@ -381,7 +426,7 @@ export const RUNTIME_TEXT = Object.freeze({
     "• Liver and spleen: multiple grade I–II injuries advance one grade, up to Grade III",
     "• Kidney (2018 scale): bilateral renal injuries advance one grade, up to Grade III",
     "• Pancreas: the 1990 scale's multiple-injury advance is kept, up to Grade III, until the 2024 revision's notes are verified",
-    "• Kidney 2025 path: the earlier multiple-injury advance (up to Grade III) is unchanged until the 2025 revision's notes are verified",
+    "• Kidney (2025 scale, default): grade each kidney separately by its highest injury without an increase for multiple injuries.",
   ],
   kozar_reference_prefix:
     "Kozar RA, Crandall M, Shanmuganathan K, et al. Organ injury scaling 2018 update: Spleen, liver, and kidney. J Trauma Acute Care Surg. 2018;85(6):1119-1122.",
@@ -389,6 +434,8 @@ export const RUNTIME_TEXT = Object.freeze({
   keihani_reference_prefix:
     "Keihani S, Tominaga GT, Matta R, et al. Kidney organ injury scaling: 2025 update. J Trauma Acute Care Surg. 2025;98(3):448-451.",
   keihani_reference_url: "https://pubmed.ncbi.nlm.nih.gov/39836096/",
+  renal_2025_note: "Grade each kidney separately by its highest injury. Multiple or bilateral injuries do not increase the 2025 grade. This estimate covers only the imaging findings entered.",
+  jeon_reference_url: "https://kjironline.org/upload/pdf/kjir-2025-00052.pdf#page=3",
   notrica_reference_url: "https://doi.org/10.1097/TA.0000000000004522",
   aast_reference_text: "AAST Official Website - Organ Injury Scale",
   aast_dead_reference_url_part: "resources-detail/injury-scoring-scale",
@@ -440,14 +487,13 @@ export const BASE_VECTORS = Object.freeze({
   }),
 });
 
-// The modifier each path owns; null means no modifier is verified and none may apply.
+// The modifier each path owns. A null value means neither modifier applies.
 export const OWNED_MODIFIER = Object.freeze({
   liver: "multiple_injuries",
   spleen: "multiple_injuries",
   kidney2018: "kidney_2018_bilateral",
-  // The calculator's earlier advance, unchanged until Keihani 2025's table notes are verified (primary judge on #304).
-  kidney2025: "multiple_injuries",
-  kidneyDefault: "multiple_injuries",
+  kidney2025: null,
+  kidneyDefault: null,
   pancreas: "multiple_injuries", // the 1990 AAST pancreas scale's advance, kept until the 2024 notes are verified
 });
 const MODIFIER_FIELDS = Object.freeze(["multiple_injuries", "kidney_2018_bilateral"]);
@@ -476,6 +522,11 @@ export const CLAIM_BINDINGS = Object.freeze([
     claim_id: "kidney-2018-no-multiple-injury-advance",
     runtime: "kidney 2018: multiple_injuries hidden and never applied",
     source_statement_ids: ["kozar2018-table3-kidney-notes"],
+  }),
+  Object.freeze({
+    claim_id: "kidney-2025-highest-per-kidney",
+    runtime: "For each kidney and both 2025 entry paths use the highest selected grade, independent of injury count. Only the active version supplies urinary findings.",
+    source_statement_ids: ["keihani2025-pubmed-identity", "jeon2025-table1-renal-imaging", "jeon2025-table1-renal-notes"],
   }),
   Object.freeze({
     claim_id: "liver-2018-grade-ii-laceration-length",
@@ -521,13 +572,6 @@ export const CLAIM_BINDINGS = Object.freeze([
     ],
   }),
 ]);
-
-// App-owned fail-safe policy (provenance only, not a source claim): where no modifier is
-// verified, none is shown or applied, stale hidden values never change a grade, and grade I-II
-// results say so.
-// Paths whose modifier behavior is the calculator's earlier one, unchanged because the current revision's notes could
-// not be verified (not publication-derived).
-export const UNCHANGED_PATHS = Object.freeze(["kidney2025", "kidneyDefault"]);
 
 // ---------------------------------------------------------------------------------------------
 // Text handling
@@ -921,8 +965,8 @@ export function verifyRuntime(calculator) {
     [{}, false, false],
     [{ organ: "liver" }, true, false],
     [{ organ: "spleen" }, true, false],
-    [{ organ: "kidney" }, true, false],
-    [{ organ: "kidney", kidney_ois_version: "2025" }, true, false],
+    [{ organ: "kidney" }, false, false],
+    [{ organ: "kidney", kidney_ois_version: "2025" }, false, false],
     [{ organ: "kidney", kidney_ois_version: "2018" }, false, true],
     [{ organ: "pancreas" }, true, false],
     [{ organ: "liver", kidney_ois_version: "2018" }, true, false],
@@ -987,6 +1031,26 @@ export function verifyRuntime(calculator) {
     }
   }
 
+  // Reproduced 2025 renal imaging table and notes. Retained fields must not
+  // leak a finding, adjustment or recommendation between the two revisions.
+  for (const path of ["kidney2025", "kidneyDefault"]) {
+    const input = { ...BASE_VECTORS[path][2], kidney_hematoma: "perinephric_hrd_lt3_5" };
+    const clean = calculator.compute(input);
+    assert.equal(gradeOf(clean, path), 2);
+    assert.equal(clean["Renal Grading"], RUNTIME_TEXT.renal_2025_note);
+    assert.deepEqual(calculator.compute({ ...input, multiple_injuries: true, kidney_2018_bilateral: true, kidney_2018_urinary_extrav: true }), clean);
+    assert.equal(gradeOf(calculator.compute({ ...input, kidney_urinary_extrav: true }), path), 3);
+    assert.equal(gradeOf(calculator.compute({ ...input, kidney_hematoma: "hrd_gte3_5" }), path), 3);
+    const fragmented = { ...BASE_VECTORS[path][4], kidney_laceration: "shattered" };
+    assert.ok(calculator.compute(fragmented).Error, path + " needs a bleeding assessment");
+    assert.equal(gradeOf(calculator.compute({ ...fragmented, kidney_vascular: "none" }), path), 4);
+    assert.equal(gradeOf(calculator.compute({ ...fragmented, kidney_vascular: "active_from_kidney" }), path), 5);
+    vectors += 7;
+  }
+  const earlier = BASE_VECTORS.kidney2018[1];
+  assert.deepEqual(calculator.compute({ ...earlier, kidney_urinary_extrav: true }), calculator.compute({ ...earlier }));
+  vectors += 1;
+
   // Pancreatic duct injuries: location decides grade III/IV; no location, no grade.
   for (const duct of DUCT_SUBGRADES) {
     for (const location of [undefined, "", "neck", "HEAD"]) {
@@ -1029,6 +1093,7 @@ export function verifyRuntime(calculator) {
   const byUrl = (url) => refs.filter((ref) => ref.u === url);
   assert.equal(byUrl(RUNTIME_TEXT.kozar_reference_url).length, 1, "Kozar 2018 must be cited once by DOI");
   assert.ok(byUrl(RUNTIME_TEXT.kozar_reference_url)[0].t.startsWith(RUNTIME_TEXT.kozar_reference_prefix), "Kozar 2018 reference text drifted");
+  assert.equal(byUrl(RUNTIME_TEXT.jeon_reference_url).length, 1, "Jeon Table 1 must link to the journal reproduction");
   assert.equal(byUrl(RUNTIME_TEXT.keihani_reference_url).length, 1, "Keihani 2025 must be cited once by PubMed link");
   assert.ok(byUrl(RUNTIME_TEXT.keihani_reference_url)[0].t.startsWith(RUNTIME_TEXT.keihani_reference_prefix), "Keihani 2025 reference authors/title drifted");
   assert.equal(byUrl(RUNTIME_TEXT.notrica_reference_url).length, 1, "Notrica 2025 must be cited once by DOI");
@@ -1048,6 +1113,13 @@ export function verifyRuntime(calculator) {
       "spleen-2018-multiple-injury-advance": { path: "spleen", modifier: "multiple_injuries", base_grades: [1, 2, 3, 4, 5], ceiling: 3, description_follows_final_grade: true },
       "kidney-2018-bilateral-advance": { path: "kidney2018", modifier: "kidney_2018_bilateral", base_grades: [1, 2, 3, 4, 5], ceiling: 3, description_follows_final_grade: true },
       "kidney-2018-no-multiple-injury-advance": { path: "kidney2018", modifier: "multiple_injuries", shown: false, applied: false },
+      "kidney-2025-highest-per-kidney": {
+        paths: ["kidney2025", "kidneyDefault"],
+        source: "Jeon Table 1 reproduction of the 2025 renal imaging criteria",
+        multiple_applied: false,
+        bilateral_applied: false,
+        note: RUNTIME_TEXT.renal_2025_note,
+      },
       "liver-2018-grade-ii-laceration-length": { field: "liver_laceration", option: "1_3cm", label: RUNTIME_TEXT.liver_grade_ii_laceration_label, grade: 2 },
       "kidney-2018-urinary-extravasation-sublabel": { field: "kidney_2018_urinary_extrav", sublabel: RUNTIME_TEXT.kidney_2018_urinary_extrav_sublabel, grade: 4 },
       "pancreas-2024-grade-v-sublabel": { field: "pancreas_destructive", sublabel: RUNTIME_TEXT.pancreas_destructive_sublabel, grade: 5 },
@@ -1059,15 +1131,7 @@ export function verifyRuntime(calculator) {
         notrica_url: RUNTIME_TEXT.notrica_reference_url,
       },
     },
-    unchanged: {
-      provenance: "radulator-unchanged-pending-primary-text",
-      publication_derived: false,
-      paths: [...UNCHANGED_PATHS],
-      modifier: "multiple_injuries",
-      ceiling: 3,
-      bilateral_applied: false,
-      reason: "Keihani 2025's table notes could not be retrieved, so the calculator's earlier multiple-injury advance is unchanged",
-    },
+    unchanged: { paths: [], publication_derived: false },
     aast_reference: { text: RUNTIME_TEXT.aast_reference_text, linked: false, publication_derived: false },
   };
 }
@@ -1096,6 +1160,12 @@ export async function runAudit({ calculator, fetchImpl = fetch, sleepImpl = dela
     sectionText: foldText,
     normalize: foldText,
   }, mismatches, mutationChecks);
+  const renal = await verifyPdfStatements(retrieved.jeon2025.bytes, {
+    artifact: ARTIFACTS.jeon2025,
+    statements: RENAL_2025_STATEMENTS,
+    sectionText: text => foldText(text).toLowerCase(),
+    normalize: compact,
+  }, mismatches, mutationChecks);
   const pubmed = verifyPubmed(
     Object.fromEntries(PUBMED_IDENTITIES.map(({ pmid }) => [pmid, retrieved[`pubmed${pmid}`].bytes])),
     mismatches,
@@ -1106,7 +1176,7 @@ export async function runAudit({ calculator, fetchImpl = fetch, sleepImpl = dela
     `pinned source spans drifted (re-review each statement at its locator before re-pinning):\n${JSON.stringify(mismatches, null, 2)}`,
   );
 
-  const verified = new Map([...kozar, ...aastTables, ...pubmed]);
+  const verified = new Map([...kozar, ...aastTables, ...renal, ...pubmed]);
   const boundIds = new Set(CLAIM_BINDINGS.flatMap((binding) => binding.source_statement_ids));
   for (const binding of CLAIM_BINDINGS) {
     for (const statementId of binding.source_statement_ids) {
@@ -1152,7 +1222,7 @@ export async function runAudit({ calculator, fetchImpl = fetch, sleepImpl = dela
     runtime: { vectors: runtime.vectors, unchanged: runtime.unchanged, aast_reference: runtime.aast_reference },
     scope: {
       not_asserted: [
-        "whether the 2025 kidney revision (Keihani 2025) keeps any grade-advance rule: full text not openly retrievable",
+        "publisher full text of Keihani 2025 beyond the PubMed identity and Jeon Table 1 reproduction of the imaging criteria and notes",
         "whether the 2024 pancreas revision (Notrica 2025) keeps any grade-advance rule: full text not openly retrievable",
         "content of the Kozar 2018 erratum (PMID 31348410): not openly retrievable; indirect evidence points to an author-name correction",
         "2024 pancreas grade V ductal subgrades (not modeled by the calculator)",
