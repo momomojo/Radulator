@@ -153,7 +153,7 @@ test.describe("AVS Cortisol Calculator", () => {
       .first()
       .fill("50");
 
-    // Left adrenal vein sample (successful cannulation)
+    // Left adrenal vein sample above the historical epinephrine cutoff
     const leftCortInputs = page.getByLabel(
       /Left adrenal vein sample \d+ cortisol/,
     );
@@ -164,7 +164,7 @@ test.describe("AVS Cortisol Calculator", () => {
     await leftCortInputs.first().fill("120"); // 120 µg/dL (AV/PV = 8.0)
     await leftEpiInputs.first().fill("250"); // Delta = 200 pg/mL (>100)
 
-    // Right adrenal vein sample (successful cannulation, suppressed)
+    // Right adrenal vein sample above the historical epinephrine cutoff, suppressed
     const rightCortInputs = page.getByLabel(
       /Right adrenal vein sample \d+ cortisol/,
     );
@@ -181,16 +181,20 @@ test.describe("AVS Cortisol Calculator", () => {
 
     // Wait for results
 
-    // Verify cannulation success (exact match avoids the "Left Adrenal Vein
-    // Samples" section heading)
+    // Each arm reports only the numerical comparison with the historical cutoff.
+    const results = page.locator('div[role="status"][aria-atomic="false"]');
+    await expect(results.getByText("Historical epinephrine comparison", { exact: true })).toBeVisible();
+    await expect(results.getByText("Above historical cutoff", { exact: true })).toHaveCount(2);
+    await expect(results).toContainText("day 2 of dexamethasone administration");
+    await expect(results).toContainText("Numerical comparison only");
+    await expect(results).toContainText("does not establish cannulation");
+    await expect(results).not.toContainText(/Cannulation Success|✓ Successful|✗ Failed/);
     await expect(
       page.getByText("Left Adrenal", { exact: true }),
     ).toBeVisible();
-    await expect(page.locator("text=✓ Successful").first()).toBeVisible();
     await expect(
       page.getByText("Right Adrenal", { exact: true }),
     ).toBeVisible();
-    await expect(page.locator("text=✓ Successful").nth(1)).toBeVisible();
 
     // Verify AV/PV ratios
     const resultsText = await page
@@ -336,7 +340,7 @@ test.describe("AVS Cortisol Calculator", () => {
     expect(interpretation).toContain("does not establish bilateral hypersecretion");
   });
 
-  test("should detect failed cannulation when epinephrine delta <100 (Test Case 4)", async ({
+  test("should identify an arm with no draw above the historical cutoff (Test Case 4)", async ({
     page,
   }) => {
     // Patient metadata
@@ -352,7 +356,7 @@ test.describe("AVS Cortisol Calculator", () => {
       .first()
       .fill("50");
 
-    // Left adrenal vein sample (FAILED cannulation - low epi delta)
+    // Left adrenal vein sample below the historical epinephrine cutoff
     const leftCortInputs = page.getByLabel(
       /Left adrenal vein sample \d+ cortisol/,
     );
@@ -361,9 +365,9 @@ test.describe("AVS Cortisol Calculator", () => {
     );
 
     await leftCortInputs.first().fill("100");
-    await leftEpiInputs.first().fill("120"); // Delta = 70 (<100) - FAILED
+    await leftEpiInputs.first().fill("120"); // Delta = 70 (<100)
 
-    // Right adrenal vein sample (successful)
+    // Right adrenal vein sample above the historical epinephrine cutoff
     const rightCortInputs = page.getByLabel(
       /Right adrenal vein sample \d+ cortisol/,
     );
@@ -372,35 +376,30 @@ test.describe("AVS Cortisol Calculator", () => {
     );
 
     await rightCortInputs.first().fill("80");
-    await rightEpiInputs.first().fill("200"); // Delta = 150 (>100) - SUCCESS
+    await rightEpiInputs.first().fill("200"); // Delta = 150 (>100)
 
     // Calculate
     await page.getByRole('button', { name: 'Calculate' }).click();
 
-    // Verify left cannulation failed
-    const leftStatus = page
-      .getByText("Left Adrenal", { exact: true })
-      .locator("..")
-      .locator("text=✗ Failed");
-    await expect(leftStatus).toBeVisible();
+    const results = page.locator('div[role="status"][aria-atomic="false"]');
+    await expect(results.getByText("Historical epinephrine comparison", { exact: true })).toBeVisible();
+    await expect(results.getByText("No draw above historical cutoff", { exact: true })).toHaveCount(1);
+    await expect(results.getByText("Above historical cutoff", { exact: true })).toHaveCount(1);
+    await expect(results).not.toContainText(/Cannulation Success|✓ Successful|✗ Failed/);
+    await expect(results).toContainText("day 2 of dexamethasone administration");
+    await expect(results).toContainText("Numerical comparison only");
+    await expect(results).toContainText("does not establish cannulation");
 
-    // Verify right cannulation succeeded
-    const rightStatus = page
-      .getByText("Right Adrenal", { exact: true })
-      .locator("..")
-      .locator("text=✓ Successful");
-    await expect(rightStatus).toBeVisible();
-
-    // Verify warning in interpretation
+    // Verify the low-cutoff interpretation without a technical verdict
     const interpretation = await page
       .locator('h3:has-text("Interpretation")')
       .locator("..")
       .locator("p")
       .first()
       .textContent();
-    expect(interpretation).toContain("⚠️");
-    expect(interpretation.toLowerCase()).toContain("cannulation");
-    expect(interpretation.toLowerCase()).toContain("unsuccessful");
+    expect(interpretation).toContain(
+      "Left has no draw above the historical epinephrine cutoff. No bilateral comparison. Assess sampling quality.",
+    );
   });
 
   test("should support multi-sample averaging for left adrenal vein", async ({
@@ -450,8 +449,10 @@ test.describe("AVS Cortisol Calculator", () => {
     // Calculate
     await page.getByRole('button', { name: 'Calculate' }).click();
 
-    // Verify both samples were successful
-    await expect(page.locator("text=✓ Successful").first()).toBeVisible();
+    const results = page.locator('div[role="status"][aria-atomic="false"]');
+    await expect(results.getByText("Historical epinephrine comparison", { exact: true })).toBeVisible();
+    await expect(results.getByText("Above historical cutoff", { exact: true })).toHaveCount(2);
+    await expect(results).not.toContainText(/Cannulation Success|✓ Successful|✗ Failed/);
 
     // Average of 100 and 120 = 110, so AV/PV ratio should be 11.0
     const leftRatioText = await page
@@ -831,7 +832,7 @@ test.describe("AVS Cortisol Calculator", () => {
     // Calculate
     await page.getByRole('button', { name: 'Calculate' }).click();
 
-    // Should calculate successfully
+    // Should calculate the numerical ratios
     const leftRatioText = await page
       .locator("p", { hasText: "Left AV/PV Cortisol Ratio" })
       .textContent();
@@ -873,12 +874,12 @@ test.describe("AVS Cortisol Calculator", () => {
     // Calculate
     await page.getByRole('button', { name: 'Calculate' }).click();
 
-    // With delta exactly at 100, cannulation should FAIL (must be >100, not ≥100)
-    const leftStatus = page
-      .getByText("Left Adrenal", { exact: true })
-      .locator("..")
-      .locator("text=✗ Failed");
-    await expect(leftStatus).toBeVisible();
+    // A delta of exactly 100 is excluded; the historical cutoff is strictly >100.
+    const results = page.locator('div[role="status"][aria-atomic="false"]');
+    await expect(results.getByText("Historical epinephrine comparison", { exact: true })).toBeVisible();
+    await expect(results.getByText("No draw above historical cutoff", { exact: true })).toHaveCount(1);
+    await expect(results.getByText("Above historical cutoff", { exact: true })).toHaveCount(1);
+    await expect(results).not.toContainText(/Cannulation Success|✓ Successful|✗ Failed/);
   });
 
   test("should take screenshot for documentation", async ({ page }) => {

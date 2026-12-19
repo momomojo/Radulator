@@ -9,13 +9,15 @@ import {
   ratioText,
 } from "./avsCortisolMath";
 
-// Historical thresholds for AVS during dexamethasone administration in bilateral
-// adrenal masses (Young et al. 2008, Acharya et al. 2019). Numerical
-// results alone do not diagnose a lesion or select treatment.
+// Johnson et al., JVIR 2021 abstract 191 supplies the operators and IVC
+// reference. The day-two timing comes from Young et al., 2008 Methods.
 const thresholds =
-  "Young-based protocol · AV minus IVC epinephrine >100 pg/mL per draw. Use one qualifying draw per side for interpretation. Multiple qualifying draws yield descriptive means only.";
+  "Historical cutoff · AV minus IVC epinephrine >100 pg/mL per draw. Numerical comparison only. This does not establish cannulation. Use one qualifying draw per side for interpretation. Multiple qualifying draws yield descriptive means only.";
 const limits =
-  "Interpret only in confirmed ACTH-independent cortisol excess with bilateral adrenal masses under a matching protocol. Review the timing of dexamethasone administration and sampling quality with the endocrine team. Published cutoffs vary. These ratios cannot determine pathology or treatment.";
+  "The historical pattern comparison requires ACTH-independent cortisol excess with bilateral adrenal masses, paired AV and IVC samples, and AVS on day 2 of dexamethasone administration (Young et al.). PV here denotes the selected IVC. Confirm timing and sampling quality with the endocrine team. Published cutoffs vary. These ratios cannot determine pathology or treatment.";
+
+const cutoffLabel = (ratio) =>
+  ratio === null ? "No draw above historical cutoff" : "Above historical cutoff";
 
 function finitePositive(value) {
   return Number.isFinite(Number(value)) && Number(value) > 0;
@@ -89,19 +91,15 @@ function assessCortisol(ivc, left, right, confirmed) {
   if (issue) return issue;
   const [l, r] = arms.map((item) => item.ratio);
   if (l === null || r === null) {
-    const failed = arms
-      .filter((item) => item.ratio === null)
-      .map((item) => item.side)
-      .join(" and ");
+    const belowCutoff = l === null ? "Left" : "Right";
     return {
       ivc,
       arms,
       clr: null,
       side: "Unavailable",
       interpretation:
-        "⚠️ " +
-        failed +
-        " cannulation unsuccessful by the selected epinephrine criterion. No bilateral comparison. Assess sampling quality.",
+        (l === null && r === null ? "Neither side has a draw" : belowCutoff + " has no draw") +
+        " above the historical epinephrine cutoff. No bilateral comparison. Assess sampling quality.",
     };
   }
   if (arms.some((item) => item.repeated)) {
@@ -147,7 +145,7 @@ export const AVSCortisol = {
   category: "Interventional",
   id: "avs-cortisol",
   name: "Adrenal Vein Sampling – Cortisol",
-  desc: "Comprehensive adrenal vein sampling interpretation for ACTH-independent hypercortisolism with multi-sample support.",
+  desc: "Paired adrenal vein sampling measurements and historical cortisol criteria for bilateral adrenal masses.",
   keywords: [
     "AVS",
     "cortisol",
@@ -157,7 +155,7 @@ export const AVSCortisol = {
   ],
   tags: ["Interventional", "Endocrinology", "Adrenal"],
   metaDesc:
-    "Free AVS Cortisol Calculator for Cushing's syndrome. Adrenal vein sampling interpretation with epinephrine validation, lateralization ratios, and Young criteria. CSV export.",
+    "Compare AV and IVC epinephrine, review cortisol ratios and export paired samples. Historical criteria for ACTH-independent cortisol excess with bilateral adrenal masses.",
   info: {
     text: thresholds + " " + limits,
   },
@@ -353,6 +351,10 @@ export const AVSCortisol = {
           site.name === ivc.name ? "Reference" : "Unused",
         ]),
         ...arms.flatMap((item) => item.draws),
+        ...arms.map(({ side, ratio }) => [
+          side + " epinephrine comparison",
+          cutoffLabel(ratio),
+        ]),
         ...arms.map((item) => [
           item.side + " AV/PV Ratio:",
           ratioText(item.ratio),
@@ -736,8 +738,8 @@ export const AVSCortisol = {
               onChange={(event) => setReviewed(event.target.checked)}
             />
             I confirm ACTH-independent cortisol excess, bilateral adrenal
-            masses, AVS during dexamethasone administration and paired
-            draws timed according to this protocol.
+            masses, AVS on day 2 of dexamethasone administration (Young et al.)
+            and paired adrenal and IVC samples timed to this protocol.
           </label>
         ) : (
           <p className="text-sm">
@@ -766,7 +768,7 @@ export const AVSCortisol = {
             ) : (
               <>
                 <div className="space-y-2 bg-gray-50 p-4 rounded-md">
-                  <h3 className="font-semibold text-lg">Cannulation Success</h3>
+                  <h3 className="font-semibold text-lg">Historical epinephrine comparison</h3>
                   <p>{thresholds}</p>
                   <p>
                     Side of nodule: {sideOfNodule || "Unspecified"}. Bilateral
@@ -782,7 +784,7 @@ export const AVSCortisol = {
                       <div key={side} className="break-words">
                         <p className="text-sm font-medium">{side} Adrenal</p>
                         <p className="font-semibold">
-                          {ratio === null ? "✗ Failed" : "✓ Successful"}
+                          {cutoffLabel(ratio)}
                         </p>
                         {draws.map(([name, time, cort, epi, delta, status]) => (
                           <p key={name} className="text-sm">
@@ -834,7 +836,7 @@ export const AVSCortisol = {
   },
   refs: [
     {
-      t: "JVIR 2021, abstract 191. Methods and the historical AV/IVC and CLR criteria for ACTH-independent cortisol excess.",
+      t: "Johnson et al. JVIR 2021, abstract 191, p. S84. Historical epinephrine difference, AV/IVC and CLR criteria.",
       u: "https://www.jvir.org/article/S1051044321005820/pdf#page=1",
     },
     {
@@ -846,7 +848,7 @@ export const AVSCortisol = {
       u: "https://doi.org/10.1007/s00268-018-4788-2",
     },
     {
-      t: "Young WF et al. 2008 – Cortisol lateralization criteria in AVS",
+      t: "Young WF et al. 2008 – Bilateral adrenal masses and day 2 sampling during dexamethasone administration.",
       u: "https://doi.org/10.1007/s00268-007-9332-8",
     },
   ],

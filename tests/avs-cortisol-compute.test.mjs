@@ -7,7 +7,16 @@ import {
   ratioText,
 } from "../src/components/calculators/avsCortisolMath.js";
 
-// JVIR 2021, abstract 191, Materials and Methods. AV minus IVC must exceed 100 pg/mL.
+// Johnson et al., JVIR 2021;32(5):S84, abstract 191, Materials and Methods.
+// Bilateral adrenal masses with ACTH-independent cortisol excess. Cortisol
+// and epinephrine were obtained from each AV and the IVC. The selection rule reads
+// “plasma epinephrine concentration in AV-IVC was > 100 pg/mL”
+// https://www.jvir.org/article/S1051044321005820/pdf#page=1
+// https://doi.org/10.1016/j.jvir.2021.03.197
+//
+// Young et al. supply the sampling day in Patients and Methods.
+// “Adrenal venous sampling was performed on the second day of dexamethasone administration.”
+// https://onlinelibrary.wiley.com/doi/10.1007/s00268-007-9332-8
 test("epinephrine selection and displayed delta agree across the strict threshold", () => {
   for (const [vein, text, included] of [
     ["1024.12", "99.99", false],
@@ -37,8 +46,10 @@ test("different decimal scales and exponents are aligned before subtraction", ()
   assert.equal(epinephrineDelta("invalid", "10"), null);
 });
 
-// JVIR 2021 abstract 191, Methods. Compare decimal measurements before
-// rounding either AV/IVC ratio or the higher/lower ratio for display.
+// Johnson et al., abstract 191 above, specifies the following AV/IVC cortisol ratios
+// “> 6.5 on one side and ≤3.3 on the contralateral side with CLR ≥ 2.3”
+// Test one boundary at a time, keeping the other two satisfied. The 2023
+// post hoc thresholds are a different analysis and are not substituted here.
 test("nearby decimals retain their side of each interpretation threshold", () => {
   const assess = (left, right) =>
     compareCortisol(cortisolRatio([left], "10"), cortisolRatio([right], "10"));

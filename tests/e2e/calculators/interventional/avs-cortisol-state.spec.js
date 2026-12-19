@@ -10,6 +10,29 @@ const calculate = (page) =>
   page.getByRole("button", { name: "Calculate", exact: true }).click();
 const nativeState = (field) =>
   field.evaluate((input) => ({ value: input.value, bad: input.validity.badInput }));
+const technicalArmVerdict = /Cannulation Success|✓ Successful|✗ Failed/;
+
+async function expectHistoricalComparisonReport(page, statuses) {
+  const current = report(page);
+  await expect(current.getByText("Historical epinephrine comparison", { exact: true })).toBeVisible();
+  for (const [status, count] of Object.entries(statuses)) {
+    await expect(current.getByText(status, { exact: true })).toHaveCount(count);
+  }
+  await expect(current).toContainText("day 2 of dexamethasone administration");
+  await expect(current).toContainText("Numerical comparison only");
+  await expect(current).toContainText("does not establish cannulation");
+  await expect(current).not.toContainText(technicalArmVerdict);
+}
+
+function expectHistoricalComparisonCsv(csv, statuses) {
+  for (const [side, status] of Object.entries(statuses)) {
+    expect(csv).toContain(`${side} epinephrine comparison,${status}`);
+  }
+  expect(csv).toContain("day 2 of dexamethasone administration");
+  expect(csv).toContain("Numerical comparison only");
+  expect(csv).toContain("does not establish cannulation");
+  expect(csv).not.toMatch(technicalArmVerdict);
+}
 
 test.describe("AVS cortisol current-input report ownership", () => {
   test.beforeEach(async ({ page }) => {
@@ -288,10 +311,87 @@ test.describe("Cortisol sampling prerequisites and numerical report", () => {
     }
     await calculate(page);
     await expect(report(page)).toBeVisible();
+    await expect(report(page)).not.toContainText(technicalArmVerdict);
     await expect(report(page)).not.toContainText(
       /Infinity|\bNaN\b|adenoma on|hyperplasia/i,
     );
   }
+
+  test("reviewer case stays numerical when a left nodule is unconfirmed", async ({
+    page,
+  }) => {
+    await enter(page, [10, 10, 80, 111, 20, 150]);
+    await page.getByLabel("Side of Nodule", { exact: true }).selectOption("Left");
+    await calculate(page);
+    await expectHistoricalComparisonReport(page, {
+      "Above historical cutoff": 2,
+    });
+    await expect(report(page)).toContainText("Descriptive ratios only");
+    await expect(report(page)).not.toContainText(/predominant cortisol|criteria not met/i);
+
+    const pending = page.waitForEvent("download");
+    await download(page).click();
+    const csv = await readFile(await (await pending).path(), "utf8");
+    expectHistoricalComparisonCsv(csv, {
+      Left: "Above historical cutoff",
+      Right: "Above historical cutoff",
+    });
+    expect(csv).toContain("Descriptive ratios only");
+    expect(csv).not.toMatch(/predominant cortisol|criteria not met/i);
+  });
+
+  test("reviewer case keeps the confirmed bilateral pattern", async ({ page }) => {
+    await enter(page, [10, 10, 80, 111, 20, 150]);
+    await page.getByLabel("Side of Nodule", { exact: true }).selectOption("Bilateral");
+    const confirm = page.getByRole("checkbox", { name: /ACTH-independent/ });
+    await expect(confirm).toHaveAccessibleName(/day 2 of dexamethasone administration/i);
+    await expect(confirm).toHaveAccessibleName(/Young et al\./i);
+    await expect(confirm).toHaveAccessibleName(/paired .* samples timed/i);
+    await confirm.check();
+    await calculate(page);
+    await expectHistoricalComparisonReport(page, {
+      "Above historical cutoff": 2,
+    });
+    await expect(report(page)).toContainText("Criteria met for a LEFT");
+
+    const pending = page.waitForEvent("download");
+    await download(page).click();
+    const csv = await readFile(await (await pending).path(), "utf8");
+    expectHistoricalComparisonCsv(csv, {
+      Left: "Above historical cutoff",
+      Right: "Above historical cutoff",
+    });
+    expect(csv).toContain("Criteria met for a LEFT");
+  });
+
+  test("below-cutoff arm is explicit on screen and in CSV", async ({ page }) => {
+    await enter(page, [10, 50, 100, 150, 30, 200]);
+    await expectHistoricalComparisonReport(page, {
+      "No draw above historical cutoff": 1,
+      "Above historical cutoff": 1,
+    });
+    await expect(report(page)).toContainText(
+      "Left has no draw above the historical epinephrine cutoff. No bilateral comparison. Assess sampling quality.",
+    );
+
+    const pending = page.waitForEvent("download");
+    await download(page).click();
+    const csv = await readFile(await (await pending).path(), "utf8");
+    expectHistoricalComparisonCsv(csv, {
+      Left: "No draw above historical cutoff",
+      Right: "Above historical cutoff",
+    });
+    expect(csv).toContain(
+      "Left 1,—,100,150,100.00,Excluded",
+    );
+    expect(csv).toContain(
+      "Right 1,—,30,200,150.00,Included",
+    );
+    expect(csv).toContain(
+      "Left has no draw above the historical epinephrine cutoff. No bilateral comparison. Assess sampling quality.",
+    );
+  });
+
   for (const [why, input] of [
     ["missing peripheral epinephrine", [10, "", 100, 150, 20, 150]],
     ["zero adrenal cortisol", [10, 100, 100, 300, 0, 300]],
@@ -407,7 +507,7 @@ test.describe("Cortisol sampling prerequisites and numerical report", () => {
     });
   }
 
-  test("failed draw is documented but not averaged on screen or in the actual CSV", async ({
+  test("an excluded draw is documented but not averaged on screen or in the actual CSV", async ({
     page,
   }) => {
     await enter(page, [10, 50, 100, 150, 30, 151]);
@@ -449,6 +549,9 @@ test.describe("Cortisol sampling prerequisites and numerical report", () => {
         await expect(report(page)).toHaveCount(0);
         await calculate(page);
       }
+      await expectHistoricalComparisonReport(page, {
+        "Above historical cutoff": 2,
+      });
       await expect(report(page)).toContainText(
         "CLR (Side-to-side Ratio): 4.000",
       );
@@ -459,13 +562,18 @@ test.describe("Cortisol sampling prerequisites and numerical report", () => {
       const pending = page.waitForEvent("download");
       await download(page).click();
       const csv = await readFile(await (await pending).path(), "utf8");
+      expectHistoricalComparisonCsv(csv, {
+        Left: "Above historical cutoff",
+        Right: "Above historical cutoff",
+      });
       expect(csv).toContain("Descriptive ratios only");
-      expect(csv).toContain("dexamethasone administration");
       expect(csv).not.toContain("dexamethasone suppression");
       expect(csv).not.toMatch(/predominant cortisol|criteria not met/i);
     }
     const confirm = page.getByRole("checkbox", { name: /ACTH-independent/ });
-    await expect(confirm).toHaveAccessibleName(/AVS during dexamethasone administration/);
+    await expect(confirm).toHaveAccessibleName(/AVS on day 2 of dexamethasone administration/i);
+    await expect(confirm).toHaveAccessibleName(/Young et al\./i);
+    await expect(confirm).toHaveAccessibleName(/paired .* samples timed/i);
     await confirm.check();
     await expect(download(page)).toHaveCount(0);
     await calculate(page);
@@ -486,7 +594,7 @@ test.describe("Cortisol sampling prerequisites and numerical report", () => {
     [
       "epinephrine difference of exactly 100",
       [10, 28.02, 90, 128.02, 20, 150],
-      "Left cannulation unsuccessful",
+      "No draw above historical cutoff",
     ],
     [
       "higher side at exactly 6.5",
@@ -539,6 +647,13 @@ test.describe("Cortisol sampling prerequisites and numerical report", () => {
     page,
   }) => {
     await enter(page, [10, 924.13, 80, 1024.13, 20, 1500]);
+    await expectHistoricalComparisonReport(page, {
+      "No draw above historical cutoff": 1,
+      "Above historical cutoff": 1,
+    });
+    await expect(report(page)).toContainText(
+      "Left has no draw above the historical epinephrine cutoff. No bilateral comparison. Assess sampling quality.",
+    );
     await expect(report(page)).toContainText(
       "Left 1 (—) · Cortisol 80 µg/dL, epinephrine 1024.13 pg/mL, Δ 100.00 pg/mL · Excluded",
     );
@@ -548,6 +663,10 @@ test.describe("Cortisol sampling prerequisites and numerical report", () => {
     const pending = page.waitForEvent("download");
     await download(page).click();
     const csv = await readFile(await (await pending).path(), "utf8");
+    expectHistoricalComparisonCsv(csv, {
+      Left: "No draw above historical cutoff",
+      Right: "Above historical cutoff",
+    });
     expect(csv).toContain("Left 1,—,80,1024.13,100.00,Excluded");
     expect(csv).toContain("Right 1,—,20,1500,575.87,Included");
   });
