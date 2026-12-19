@@ -189,7 +189,7 @@
       "basis_type": "consensus-statement",
       "verification_status": "seed-unverified",
       "last_verified": null,
-      "justification": "Review and task record: docs/verification/calculators/avs-hyperaldo.md. Bounded current-input report/export and selected-unit label repairs have local evidence. Numeric validity, sample pairing/aggregation and source-dependent clinical interpretation remain unresolved; no current-version or full-verification claim. An isolated tested numeric helper is not yet connected to the form. Signed release and live acceptance remain pending.",
+      "justification": "Review and task record: docs/verification/calculators/avs-hyperaldo.md. The form computes single-pair indices for explicitly identified samples, with separate published criteria. Automated checks cover numeric prerequisites and CSV parity. No institutional default, treatment decision or independent verification claim.",
       "sources": [
         {
           "authority": "Korean Endocrine Society",
