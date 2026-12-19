@@ -22,11 +22,14 @@ const organAssumption = ["input_is_organ_equivalent", ...organDetails];
 
 // Keep the original characters until the selected measurement is validated.
 const completeNumber = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+function isSingleNumber(raw) {
+  return !/[\t\r\n\u0085\u2028\u2029]/.test(raw) && completeNumber.test(String(raw).trim());
+}
 function entryComplete(raw) {
-  return !raw || completeNumber.test(String(raw).trim());
+  return !raw || isSingleNumber(raw);
 }
 
-const decimalInput = { type: "text", inputMode: "decimal" };
+const decimalInput = { type: "text", inputMode: "decimal", singleMeasurement: true };
 
 export const RadiationDoseConverter = {
   id: "radiation-dose-converter",
@@ -241,7 +244,7 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
       (!values.include_ct_dose ||
         (entryComplete(values.ctdi_vol) && entryComplete(values.scan_length)));
   },
-  canRunMessage: "Enter a valid number in each edited field. Use a period for decimals.",
+  canRunMessage: "Enter a valid number in each edited field. Paste one measurement at a time. Use a period for decimals.",
 
   compute: (vals) => {
     const {
@@ -264,7 +267,7 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
     const finiteDecimal = (value) => {
       if (typeof value !== "number" && typeof value !== "string") return NaN;
       const text = String(value).trim();
-      if (text.startsWith("-") || !completeNumber.test(text)) return NaN;
+      if (text.startsWith("-") || !isSingleNumber(value)) return NaN;
       const number = Number(text);
       if (!Number.isFinite(number) || number < 0) return NaN;
       // A positive decimal too small for Number must not become a known zero.

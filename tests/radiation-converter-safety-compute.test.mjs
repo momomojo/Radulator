@@ -119,7 +119,7 @@ test('the CT form exposes phantom confirmation without misleading universal age 
 });
 
 test('numeric drafts retain decimal separators for calculator validation', () => {
-  for (const draft of ['1,7', '1.', '1.7e', '1 7', '1\n7']) {
+  for (const draft of ['1,7', '1.', '1.7e', '1 7', '1\n7', '10\r\n', '\t1', '1\u20287', '↵']) {
     errorOnly({ ...absorbed, input_value: draft });
     errorOnly({ ...ct, ctdi_vol: draft });
     errorOnly({ ...ct, scan_length: draft });

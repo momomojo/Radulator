@@ -242,6 +242,16 @@ function Field({ f, val, vals, on, onBatch }) {
       </div>
     );
   }
+  // A single-line input can discard separators before onChange. Leave a
+  // visible, invalid draft so a previous measurement cannot remain reportable.
+  function guardMeasurement(event) {
+    const data = event.clipboardData ?? event.dataTransfer;
+    if (/[\t\r\n\u0085\u2028\u2029]/.test(data?.getData("text/plain"))) {
+      event.preventDefault();
+      on(f.id, "↵");
+    }
+  }
+
   return (
     <div className={`space-y-1 ${f.type === "date" ? "md:col-span-2" : ""}`}>
       <FieldLabel
@@ -261,6 +271,8 @@ function Field({ f, val, vals, on, onBatch }) {
         max={f.max}
         step={f.step}
         inputMode={f.inputMode}
+        onPaste={f.singleMeasurement ? guardMeasurement : undefined}
+        onDrop={f.singleMeasurement ? guardMeasurement : undefined}
       />
     </div>
   );

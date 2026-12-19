@@ -73,6 +73,70 @@ test("decimal drafts remain visible, reject comma input, and recover with scient
   await calculate(page);
   await expect(report(page).getByText("0.17 Gy", { exact: true })).toBeVisible();
 });
+async function rejectTransfer(field, kind, value) {
+  const prevented = await field.evaluate((el, [kind, value]) => {
+    const event = new Event(kind, { bubbles: true, cancelable: true });
+    const data = new DataTransfer();
+    data.setData("text/plain", value);
+    Object.defineProperty(event, kind === "paste" ? "clipboardData" : "dataTransfer", { value: data });
+    return !el.dispatchEvent(event);
+  }, [kind, value]);
+  expect(prevented).toBe(true);
+  await expect(field).toHaveValue("↵");
+}
+
+test("pasting measurements withdraws the previous dose without joining digits", async ({ page, context, browserName }) => {
+  const input = page.locator("#input_value");
+  const native = browserName === "chromium";
+  if (native) await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const paste = async (value, end) => {
+    if (!native) {
+      if (value.includes("\n")) return rejectTransfer(input, "paste", value);
+      return input.fill(value);
+    }
+    await page.evaluate((text) => navigator.clipboard.writeText(text), value);
+    await input.focus();
+    await input.evaluate((el, end) => el.setSelectionRange(0, end ?? el.value.length), end);
+    await input.press("ControlOrMeta+v");
+  };
+  await conversion(page, "absorbed", "Gy", "");
+  for (const [value, end] of [["1\n7"], ["10\r\n", 2]]) {
+    await paste("1200");
+    await calculate(page);
+    await expect(report(page).getByText("1200 Gy", { exact: true })).toBeVisible();
+    await paste(value, end);
+    await expect(input).toHaveValue("↵");
+    await expect(report(page)).not.toBeVisible();
+    await expect(page.getByRole("button", { name: "Calculate", exact: true })).toBeDisabled();
+    await expect(page.getByText(/one measurement at a time/i)).toBeVisible();
+  }
+  await paste("1.7");
+  await calculate(page);
+  await expect(report(page).getByText("1.7 Gy", { exact: true })).toBeVisible();
+});
+
+test("multiline paste and drop invalidate neutron and CT reports before browser normalization", async ({ page }) => {
+  await conversion(page, "equivalent", "Sv", "1");
+  await page.locator('label[for="input_is_organ_equivalent"]').click();
+  await page.locator("#radiation_type").selectOption("neutron");
+  await page.locator("#neutron_energy_mev").fill("1");
+  await ctInputs(page);
+  for (const [id, kind, value] of [
+    ["neutron_energy_mev", "paste", "1\r\n7"],
+    ["ctdi_vol", "drop", "1\r7"],
+    ["scan_length", "paste", "1\t7"],
+    ["input_value", "drop", "1\u20287"],
+  ]) {
+    await calculate(page);
+    await expect(report(page)).toContainText("20.691793");
+    const field = page.locator("#" + id);
+    await rejectTransfer(field, kind, value);
+    await expect(report(page)).not.toBeVisible();
+    await expect(page.getByRole("button", { name: "Calculate", exact: true })).toBeDisabled();
+    await field.fill("1");
+  }
+});
+
 test("no calculation selected produces an actionable error rather than reference-table success", async ({ page }) => {
   await calculate(page);
   await expect(report(page).getByRole("alert")).toBeVisible();
