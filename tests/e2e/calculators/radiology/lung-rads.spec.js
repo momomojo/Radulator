@@ -1,1001 +1,434 @@
 import { test, expect } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
 
-/**
- * E2E Tests for Lung-RADS v2022 Calculator
- * ACR Lung Imaging Reporting and Data System for lung cancer screening CT
- *
- * Lung-RADS Categories:
- * - Category 0: Incomplete (prior CT needed for comparison)
- * - Category 1: Negative (no nodules)
- * - Category 2: Benign appearance (<1% malignancy)
- * - Category 3: Probably benign (1-2% malignancy)
- * - Category 4A: Suspicious (5-15% malignancy)
- * - Category 4B: Suspicious (>15% malignancy)
- * - Category 4X: Features suspicious for malignancy (4A/4B with modifier)
- *
- * Key Size Thresholds (solid nodules):
- * - <6mm: Category 2
- * - 6-8mm (new): Category 3
- * - 8-15mm (new) or ≥6mm (growing): Category 4A
- * - ≥15mm (new): Category 4B
- */
+// ACR Lung-RADS v2026, assessment table pp. 1–2 and companion notes.
+// https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/Lung-RADS/Lung-RADS-v2026-Table-and-Notes.pdf
+const run = (page) =>
+  page.getByRole("button", { name: "Calculate", exact: true });
+const result = (page) =>
+  page.getByRole("status", { name: "Calculator results" });
+const copy = (page) =>
+  page.getByRole("button", { name: "Copy results", exact: true });
+const select = (page, id, answer) =>
+  page.locator('label[for="' + id + "-" + answer + '"]').click();
+async function enter(page, values) {
+  for (const [id, value] of Object.entries(values)) {
+    if (typeof value === "number")
+      await page.locator("#" + id).fill(String(value));
+    else await select(page, id, value);
+  }
+}
+async function assess(page, expected, advice) {
+  await run(page).click();
+  await expect(result(page)).toContainText("Lung-RADS Category: " + expected);
+  await expect(result(page)).toContainText(advice);
+  await expect(result(page)).not.toContainText(
+    /malignancy risk:|Infinity|NaN|v2022/i,
+  );
+}
+async function hold(page, reason) {
+  await run(page).click();
+  await expect(result(page)).toContainText(reason);
+  await expect(result(page)).not.toContainText("Lung-RADS Category:");
+  await expect(copy(page)).toHaveCount(0);
+}
+async function printedText(page) {
+  const pdf = await page.pdf({
+    format: "Letter",
+    printBackground: true,
+    preferCSSPageSize: true,
+  });
+  return execFileSync("pdftotext", ["-layout", "-", "-"], {
+    input: pdf,
+    encoding: "utf8",
+  });
+}
 
-test.describe("Lung-RADS v2022 Calculator", () => {
+test.describe("Lung-RADS v2026 screening CT", () => {
   test.beforeEach(async ({ page }) => {
-    await navigateToCalculator(page, "Lung-RADS v2022");
+    await navigateToCalculator(page, "Lung-RADS v2026");
+  });
+  for (const input of [
+    { nodule_type: "ground_glass", ggn_size: 30, ggn_change: "new" },
+    { nodule_type: "airway", airway: "proximal" },
+  ]) {
+    test(
+      input.nodule_type + " escalated to 4X keeps the referral pathway",
+      async ({ page }) => {
+        await enter(page, {
+          prior_ct: "yes",
+          ...input,
+          suspicious_features: "lymphadenopathy",
+        });
+        await assess(page, "4X", "Refer for further clinical evaluation");
+        await expect(result(page)).not.toContainText(
+          /tissue sampling|PET|LDCT|Low-dose CT/i,
+        );
+      },
+    );
+  }
+  test("comparison choices separate a single threshold crossing from serial growth and stepped follow-up", async ({
+    page,
+  }) => {
+    await enter(page, { prior_ct: "yes", nodule_type: "solid", solid_size: 8 });
+    await expect(
+      page.locator('label[for="solid_change-crossed"]'),
+    ).toContainText("without serial slow growth");
+    await expect(
+      page.locator('label[for="solid_change-stable"]'),
+    ).toContainText("outside stepped follow-up");
+    await select(page, "solid_change", "slow");
+    await select(page, "suspicious_features", "none");
+    await assess(page, "4B", "multidisciplinary");
+    await enter(page, { nodule_type: "step", step: "four_a" });
+    await assess(page, "3", "6 months");
+  });
+  test("a revised short-interval measurement needs a compatible comparison", async ({
+    page,
+  }) => {
+    await enter(page, {
+      prior_ct: "after_zero",
+      nodule_type: "ground_glass",
+      ggn_size: 30,
+      ggn_change: "crossed",
+      suspicious_features: "none",
+    });
+    await assess(page, "3", "6 months");
+    await page.locator("#ggn_size").fill("31");
+    await expect(result(page)).toHaveCount(0);
+    await hold(page, "Recheck the 1–3 month comparison");
+    expect(await printedText(page)).not.toContain("Lung-RADS Category:");
+    await select(page, "ggn_change", "growing");
+    await assess(page, "4B", "multidisciplinary discussion");
+  });
+  test("incompatible 2-mm growth histories hold the result and recover after correction", async ({
+    page,
+  }) => {
+    await enter(page, {
+      prior_ct: "yes",
+      nodule_type: "solid",
+      solid_size: 1,
+      solid_change: "growing",
+      suspicious_features: "none",
+    });
+    await run(page).click();
+    await expect(result(page)).toContainText("below 2 mm");
+    await expect(result(page)).not.toContainText("Lung-RADS Category:");
+    await expect(copy(page)).toHaveCount(0);
+    expect(await printedText(page)).not.toContain("Lung-RADS Category:");
+
+    await page.locator("#solid_size").fill("2");
+    await assess(page, "4A", "3 months");
+    await expect(copy(page)).toHaveCount(1);
+
+    await select(page, "nodule_type", "part_solid");
+    await enter(page, {
+      part_solid_total: 9,
+      part_solid_solid: 1,
+      part_solid_change: "growing_solid",
+      suspicious_features: "none",
+    });
+    await run(page).click();
+    await expect(result(page)).toContainText("below 2 mm");
+    await expect(result(page)).not.toContainText("Lung-RADS Category:");
+    await expect(copy(page)).toHaveCount(0);
+    expect(await printedText(page)).not.toContain("Lung-RADS Category:");
+
+    await page.locator("#part_solid_solid").fill("2");
+    await assess(page, "4A", "3 months");
+    await expect(copy(page)).toHaveCount(1);
   });
 
-  test.describe("Visual and UI Tests", () => {
-    test("should display calculator with correct title and description", async ({
-      page,
-    }) => {
-      await expect(page.getByTestId('calculator-title').first()).toContainText("Lung-RADS");
-      await expect(
-        page.getByText("Lung cancer screening CT classification"),
-      ).toBeVisible();
-    });
-
-    test("should have all required input fields", async ({ page }) => {
-      await expect(
-        page.locator(
-          'label:has-text("Prior Lung Cancer Screening CT Available")',
-        ),
-      ).toBeVisible();
-      await expect(
-        page.locator('label:has-text("Dominant Finding Type")'),
-      ).toBeVisible();
-    });
-
-    test("should display info section with Lung-RADS explanation", async ({
-      page,
-    }) => {
-      await expect(
-        page.getByText("Lung-RADS (Lung Imaging Reporting and Data System)"),
-      ).toBeVisible();
-      await expect(page.getByText("Category 0: Incomplete")).toBeVisible();
-    });
-
-    test("should show solid nodule size field when solid nodule selected", async ({
-      page,
-    }) => {
-      // Initially hidden
-      await expect(
-        page.locator('label:has-text("Solid Nodule Size (mm)")'),
-      ).not.toBeVisible();
-
-      // Select solid nodule type
-      await page.getByText("Solid nodule or mass").click();
-
-      // Should now be visible
-      await expect(
-        page.locator('label:has-text("Solid Nodule Size (mm)")'),
-      ).toBeVisible();
-    });
-
-    test("should show part-solid fields when part-solid nodule selected", async ({
-      page,
-    }) => {
-      // Select part-solid nodule type
-      await page
-        .getByText("Part-solid nodule (ground-glass with solid component)")
-        .click();
-
-      // Should show both size fields
-      await expect(
-        page.locator('label:has-text("Part-Solid Nodule Total Size (mm)")'),
-      ).toBeVisible();
-      await expect(
-        page.locator('label:has-text("Solid Component Size (mm)")'),
-      ).toBeVisible();
-    });
+  test("current guideline and screening context are visible", async ({
+    page,
+  }) => {
+    await expect(page.getByTestId("calculator-title").first()).toHaveText(
+      "Lung-RADS v2026",
+    );
+    await expect(
+      page.locator('a[href$="Lung-RADS-v2026-Table-and-Notes.pdf"]').first(),
+    ).toBeVisible();
+    await expect(page.locator("#solid_size")).toHaveCount(0);
+    await expect(page.locator('input[name="nodule_type"]')).toHaveCount(0);
+    await hold(page, "Screening CT context");
   });
-
-  test.describe("Category 0 - Incomplete", () => {
-    test("should classify as Category 0 when prior expected but unavailable", async ({
-      page,
-    }) => {
-      await page.getByText("No - prior expected but unavailable").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "10");
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("0 - Incomplete");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Management:')",
-        ),
-      ).toContainText("prior CT required");
+  for (const [prior, code, note] of [
+    ["no_expected", "0", "Compare"],
+    ["incomplete", "0", "additional"],
+  ]) {
+    test("temporary 0 for " + prior, async ({ page }) => {
+      await select(page, "prior_ct", prior);
+      await assess(page, code, note);
     });
+  }
+  test("cancer staging is outside screening", async ({ page }) => {
+    await select(page, "prior_ct", "cancer");
+    await hold(page, "staging");
   });
-
-  test.describe("Category 1 - Negative", () => {
-    test("should classify as Category 1 for no nodules (baseline)", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("No nodules (negative exam)").click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("1 - Negative");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Malignancy Probability:')",
-        ),
-      ).toContainText("<1%");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Management:')",
-        ),
-      ).toContainText("annual screening");
+  for (const [type, grade, advice] of [
+    ["none", "1", "12 months"],
+    ["benign", "1", "12 months"],
+    ["resolved", "1", "12 months"],
+    ["chronic", "2", "referral"],
+    ["infection", "0", "1–3 months"],
+  ]) {
+    test("selected exam finding " + type, async ({ page }) => {
+      await enter(page, { prior_ct: "yes", nodule_type: type });
+      await assess(page, grade, advice);
     });
-
-    test("should classify as Category 1 for no nodules (with prior available)", async ({
-      page,
-    }) => {
-      await page.getByText("Yes - prior screening CT available").click();
-      await page.getByText("No nodules (negative exam)").click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("1 - Negative");
+  }
+  for (const [change, mm, grade] of [
+    ["new", 3, "2"],
+    ["new", 4, "3"],
+    ["new", 5, "3"],
+    ["new", 6, "4A"],
+    ["new", 7, "4A"],
+    ["new", 8, "4B"],
+    ["", 5, "2"],
+    ["", 6, "3"],
+    ["", 8, "4A"],
+    ["", 15, "4B"],
+    ["slow", 7, "2"],
+    ["slow", 8, "4B"],
+    ["growing", 7, "4A"],
+    ["growing", 8, "4B"],
+    ["crossed", 6, "3"],
+  ]) {
+    test(
+      "solid " + (change || "baseline") + " " + mm + " mm",
+      async ({ page }) => {
+        await enter(page, {
+          prior_ct: change ? "yes" : "no_not_expected",
+          nodule_type: "solid",
+          solid_size: mm,
+        });
+        if (change) await select(page, "solid_change", change);
+        await select(page, "suspicious_features", "none");
+        await assess(
+          page,
+          grade,
+          {
+            2: "12 months",
+            3: "6 months",
+            "4A": "3 months",
+            "4B": "diagnostic evaluation",
+          }[grade],
+        );
+        if (grade === "4B") await expect(result(page)).toContainText("PET/CT");
+        else await expect(result(page)).not.toContainText("PET/CT");
+      },
+    );
+  }
+  test("a new large solid at the first infection follow-up requires a fresh nonzero assessment", async ({
+    page,
+  }) => {
+    await enter(page, {
+      prior_ct: "after_zero",
+      nodule_type: "solid",
+      solid_size: 10,
+      solid_change: "new",
+      suspicious_features: "none",
     });
+    await expect(page.locator("#nodule_type-infection")).toHaveCount(0);
+    await assess(page, "2", "short-interval exception");
   });
-
-  test.describe("Category 2 - Benign Appearance", () => {
-    test("should classify as Category 2 for definitely benign nodule", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page
-        .getByText("Definitely benign (calcified granuloma, hamartoma)")
-        .click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("2 - Benign Appearance");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Malignancy Probability:')",
-        ),
-      ).toContainText("<1%");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Management:')",
-        ),
-      ).toContainText("annual screening");
+  test("juxtapleural exemption is limited to the selected morphology and size under 10 mm", async ({
+    page,
+  }) => {
+    await enter(page, {
+      prior_ct: "yes",
+      nodule_type: "perifissural",
+      solid_size: 9,
     });
-
-    test("should classify as Category 2 for solid nodule <6mm (baseline)", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "4");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("2 - Benign Appearance");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Malignancy Probability:')",
-        ),
-      ).toContainText("<1%");
-    });
-
-    test("should classify as Category 2 for stable solid nodule 6-8mm", async ({
-      page,
-    }) => {
-      await page.getByText("Yes - prior screening CT available").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "7");
-      await page.getByText("Stable (unchanged for").click();
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("2 - Benign Appearance");
-    });
-
-    test("should classify as Category 2 for perifissural nodule <10mm", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Perifissural nodule (PFN)").click();
-      await page.fill('input[id="solid_size"]', "8");
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("2 - Benign Appearance");
-      await expect(
-        page.locator("section[aria-live='polite'] > div:has-text('Finding:')"),
-      ).toContainText("intrapulmonary lymph node");
-    });
-
-    test("should classify as Category 2 for small pure GGN <30mm (baseline)", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Pure ground-glass nodule (pGGN)").click();
-      await page.fill('input[id="ggn_size"]', "20");
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("2 - Benign Appearance");
-    });
+    await assess(page, "1", "12 months");
+    await page.locator("#solid_size").fill("10");
+    await hold(page, "less than 10");
   });
-
-  test.describe("Category 3 - Probably Benign", () => {
-    test("should classify as Category 3 for new solid nodule 6-8mm", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "7");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("3 - Probably Benign");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Malignancy Probability:')",
-        ),
-      ).toContainText("1-2%");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Management:')",
-        ),
-      ).toContainText("6-month LDCT");
+  for (const [change, total, solid, grade] of [
+    ["", 5, 2, "2"],
+    ["", 6, 4, "3"],
+    ["", 10, 6, "4A"],
+    ["", 10, 8, "4B"],
+    ["new", 5, 2, "3"],
+    ["new_solid", 5, 2, "4A"],
+    ["growing_solid", 10, 4, "4B"],
+    ["slow", 9, 4, "4B"],
+  ]) {
+    test(
+      "part-solid " +
+        (change || "baseline") +
+        " " +
+        total +
+        " and " +
+        solid +
+        " mm",
+      async ({ page }) => {
+        await enter(page, {
+          prior_ct: change ? "yes" : "no_not_expected",
+          nodule_type: "part_solid",
+          part_solid_total: total,
+          part_solid_solid: solid,
+        });
+        if (change) await select(page, "part_solid_change", change);
+        await select(page, "suspicious_features", "none");
+        await assess(page, grade, "mm solid component");
+        if (solid < 8)
+          await expect(result(page)).not.toContainText("PET/CT is an option");
+      },
+    );
+  }
+  for (const [change, mm, grade] of [
+    ["", 5, "1"],
+    ["new", 6, "2"],
+    ["new", 30, "3"],
+    ["stable", 30, "2"],
+    ["growing", 30, "4B"],
+  ]) {
+    test("pure GGN " + (change || "baseline") + " " + mm, async ({ page }) => {
+      await enter(page, {
+        prior_ct: change ? "yes" : "no_not_expected",
+        nodule_type: "ground_glass",
+        ggn_size: mm,
+      });
+      if (change) await select(page, "ggn_change", change);
+      await select(page, "suspicious_features", "none");
+      await assess(page, grade, grade === "4B" ? "Refer" : "months");
+      await expect(result(page)).not.toContainText(/tissue sampling|PET\/CT/);
     });
-
-    test("should classify as Category 3 for new solid nodule on follow-up", async ({
-      page,
-    }) => {
-      await page.getByText("Yes - prior screening CT available").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "6");
-      await page.getByText("New nodule").click();
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("3 - Probably Benign");
+  }
+  for (const [history, grade] of [
+    ["proximal", "4A"],
+    ["persistent", "4B"],
+    ["growing_sub", "4B"],
+    ["sub", "2"],
+  ]) {
+    test("airway " + history, async ({ page }) => {
+      await enter(page, {
+        prior_ct: "yes",
+        nodule_type: "airway",
+        airway: history,
+        suspicious_features: "none",
+      });
+      await assess(page, grade, grade === "4B" ? "Refer" : "months");
     });
-
-    test("should classify as Category 3 for large perifissural nodule >=10mm", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Perifissural nodule (PFN)").click();
-      await page.fill('input[id="solid_size"]', "12");
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("3 - Probably Benign");
-    });
-
-    test("should classify as Category 3 for growing pure GGN <30mm", async ({
-      page,
-    }) => {
-      await page.getByText("Yes - prior screening CT available").click();
-      await page.getByText("Pure ground-glass nodule (pGGN)").click();
-      await page.fill('input[id="ggn_size"]', "20");
-      await page.getByText("Growing", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("3 - Probably Benign");
-    });
-
-    test("should classify as Category 3 for large pure GGN >=30mm", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Pure ground-glass nodule (pGGN)").click();
-      await page.fill('input[id="ggn_size"]', "35");
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("3 - Probably Benign");
-    });
-
-    test("should classify as Category 3 for new part-solid nodule with solid <6mm", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page
-        .getByText("Part-solid nodule (ground-glass with solid component)")
-        .click();
-      await page.fill('input[id="part_solid_total"]', "15");
-      await page.fill('input[id="part_solid_solid"]', "4");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("3 - Probably Benign");
-    });
-
-    test("should classify as Category 3 for growing atypical cyst", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByLabel("Atypical pulmonary cyst").click();
-      await page.getByText("Growing", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("3 - Probably Benign");
-    });
-  });
-
-  test.describe("Category 4A - Suspicious (5-15% malignancy)", () => {
-    test("should classify as Category 4A for new solid nodule 8-15mm (baseline)", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "10");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4A - Suspicious");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Malignancy Probability:')",
-        ),
-      ).toContainText("5-15%");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Management:')",
-        ),
-      ).toContainText("3-month LDCT");
-    });
-
-    test("should classify as Category 4A for growing solid nodule 6-8mm", async ({
-      page,
-    }) => {
-      await page.getByText("Yes - prior screening CT available").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "7");
-      await page.getByText("Growing (").click();
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4A - Suspicious");
-    });
-
-    test("should classify as Category 4A for new part-solid with solid 6-8mm", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page
-        .getByText("Part-solid nodule (ground-glass with solid component)")
-        .click();
-      await page.fill('input[id="part_solid_total"]', "20");
-      await page.fill('input[id="part_solid_solid"]', "7");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4A - Suspicious");
-    });
-
-    test("should classify as Category 4A for growing solid component in part-solid (solid <6mm)", async ({
-      page,
-    }) => {
-      await page.getByText("Yes - prior screening CT available").click();
-      await page
-        .getByText("Part-solid nodule (ground-glass with solid component)")
-        .click();
-      await page.fill('input[id="part_solid_total"]', "15");
-      await page.fill('input[id="part_solid_solid"]', "4");
-      await page.getByText("Growing solid component").click();
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4A - Suspicious");
-    });
-
-    test("should classify as Category 4A for atypical cyst with thick wall", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByLabel("Atypical pulmonary cyst").click();
-      await page.getByText("Thick wall (>4mm)").click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4A - Suspicious");
-    });
-
-    test("should classify as Category 4A for atypical cyst with mural nodule", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByLabel("Atypical pulmonary cyst").click();
-      await page.getByText("Mural nodule present").click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4A - Suspicious");
-    });
-  });
-
-  test.describe("Category 4B - Suspicious (>15% malignancy)", () => {
-    test("should classify as Category 4B for new solid nodule >=15mm", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "18");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4B - Suspicious");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Malignancy Probability:')",
-        ),
-      ).toContainText(">15%");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Management:')",
-        ),
-      ).toContainText("PET/CT");
-    });
-
-    test("should classify as Category 4B for growing solid nodule 8-15mm", async ({
-      page,
-    }) => {
-      await page.getByText("Yes - prior screening CT available").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "12");
-      await page.getByText("Growing (").click();
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4B - Suspicious");
-    });
-
-    test("should classify as Category 4B for part-solid with solid >=8mm", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page
-        .getByText("Part-solid nodule (ground-glass with solid component)")
-        .click();
-      await page.fill('input[id="part_solid_total"]', "25");
-      await page.fill('input[id="part_solid_solid"]', "10");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4B - Suspicious");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Management:')",
-        ),
-      ).toContainText("Tissue sampling");
-    });
-
-    test("should classify as Category 4B for growing solid component 6-8mm in part-solid", async ({
-      page,
-    }) => {
-      await page.getByText("Yes - prior screening CT available").click();
-      await page
-        .getByText("Part-solid nodule (ground-glass with solid component)")
-        .click();
-      await page.fill('input[id="part_solid_total"]', "18");
-      await page.fill('input[id="part_solid_solid"]', "7");
-      await page.getByText("Growing solid component").click();
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4B - Suspicious");
-    });
-  });
-
-  test.describe("Category 4X - Suspicious with Additional Features", () => {
-    test("should classify as Category 4AX for 4A with spiculation", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "10");
-      await page.getByText("Spiculation").click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4AX");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('4X Modifier:')",
-        ),
-      ).toBeVisible();
-    });
-
-    test("should classify as Category 4BX for 4B with lymphadenopathy", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "18");
-      await page.getByText("Suspicious lymphadenopathy").click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4BX");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Management:')",
-        ),
-      ).toContainText("suspicious features");
-    });
-
-    test("should classify as Category 4AX for part-solid with other suspicious features", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page
-        .getByText("Part-solid nodule (ground-glass with solid component)")
-        .click();
-      await page.fill('input[id="part_solid_total"]', "20");
-      await page.fill('input[id="part_solid_solid"]', "6");
-      await page.getByText("Other highly suspicious features").click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4AX");
-    });
-
-    test("should NOT add X modifier when suspicious features is None", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "10");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4A - Suspicious");
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).not.toContainText("4AX");
-    });
-  });
-
-  test.describe("Input Validation", () => {
-    test("should show error when nodule type not selected", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      // Don't select nodule type
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.getByRole("status", { name: "Calculator results" }),
-      ).toContainText("select the dominant finding type");
-    });
-
-    test("should show error when solid nodule size not entered", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      // Don't enter size
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.getByRole("status", { name: "Calculator results" }),
-      ).toContainText("enter the solid nodule size");
-    });
-
-    test("should show error when part-solid total size not entered", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page
-        .getByText("Part-solid nodule (ground-glass with solid component)")
-        .click();
-      // Don't enter total size
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.getByRole("status", { name: "Calculator results" }),
-      ).toContainText("total part-solid nodule size");
-    });
-
-    test("should show error when GGN size not entered", async ({ page }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Pure ground-glass nodule (pGGN)").click();
-      // Don't enter size
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.getByRole("status", { name: "Calculator results" }),
-      ).toContainText("ground-glass nodule size");
-    });
-  });
-
-  test.describe("Conditional Field Display", () => {
-    test("should show nodule change options only when prior CT is available", async ({
-      page,
-    }) => {
-      // With baseline (no prior), no change options
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-
-      await expect(
-        page.locator('label:has-text("Nodule Change from Prior")'),
-      ).not.toBeVisible();
-
-      // Select prior available
-      await page.getByText("Yes - prior screening CT available").click();
-
-      // Now change options should be visible
-      await expect(
-        page.locator('label:has-text("Nodule Change from Prior")'),
-      ).toBeVisible();
-    });
-
-    test("should show part-solid change options when prior CT and part-solid selected", async ({
-      page,
-    }) => {
-      await page.getByText("Yes - prior screening CT available").click();
-      await page
-        .getByText("Part-solid nodule (ground-glass with solid component)")
-        .click();
-
-      await expect(
-        page.locator('label:has-text("Part-Solid Nodule Change")'),
-      ).toBeVisible();
-    });
-
-    test("should show GGN change options when prior CT and GGN selected", async ({
-      page,
-    }) => {
-      await page.getByText("Yes - prior screening CT available").click();
-      await page.getByText("Pure ground-glass nodule (pGGN)").click();
-
-      await expect(
-        page.locator('label:has-text("GGN Change from Prior")'),
-      ).toBeVisible();
-    });
-
-    test("should show cyst features when atypical cyst selected", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByLabel("Atypical pulmonary cyst").click();
-
-      await expect(
-        page.locator('label:has-text("Atypical Cyst Features")'),
-      ).toBeVisible();
-    });
-
-    test("should show suspicious features only for solid and part-solid nodules", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-
-      // Check solid nodule shows suspicious features
-      await page.getByText("Solid nodule or mass").click();
-      await expect(
-        page.locator('label:has-text("Additional Suspicious Features")'),
-      ).toBeVisible();
-
-      // Check part-solid shows suspicious features
-      await page
-        .getByText("Part-solid nodule (ground-glass with solid component)")
-        .click();
-      await expect(
-        page.locator('label:has-text("Additional Suspicious Features")'),
-      ).toBeVisible();
-
-      // Check GGN does NOT show suspicious features
-      await page.getByText("Pure ground-glass nodule (pGGN)").click();
-      await expect(
-        page.locator('label:has-text("Additional Suspicious Features")'),
-      ).not.toBeVisible();
-    });
-  });
-
-  test.describe("Clinical Notes", () => {
-    test("should show baseline scan note", async ({ page }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "7");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Clinical Notes:')",
-        ),
-      ).toContainText("Baseline scan");
-    });
-
-    test("should show short-term follow-up note for Category 3", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "7");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Clinical Notes:')",
-        ),
-      ).toContainText("Short-term follow-up");
-    });
-
-    test("should show part-solid malignancy risk note", async ({ page }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page
-        .getByText("Part-solid nodule (ground-glass with solid component)")
-        .click();
-      await page.fill('input[id="part_solid_total"]', "15");
-      await page.fill('input[id="part_solid_solid"]', "4");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Clinical Notes:')",
-        ),
-      ).toContainText("higher malignancy risk");
-    });
-  });
-
-  test.describe("Edge Cases and Boundary Values", () => {
-    test("should handle exactly 6mm solid nodule (threshold boundary)", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "6");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      // 6mm is at lower bound of 6-8mm range = Category 3
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("3 - Probably Benign");
-    });
-
-    test("should handle exactly 8mm solid nodule (threshold boundary)", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "8");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      // 8mm is at upper bound of 6-8mm range for baseline = still 4A
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4A - Suspicious");
-    });
-
-    test("should handle exactly 15mm solid nodule (threshold boundary)", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "15");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      // 15mm is >=15mm = Category 4B
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4B - Suspicious");
-    });
-
-    test("should handle exactly 30mm pure GGN (threshold boundary)", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Pure ground-glass nodule (pGGN)").click();
-      await page.fill('input[id="ggn_size"]', "30");
-      await page.click('button:has-text("Calculate")');
-
-      // 30mm is >=30mm = Category 3
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("3 - Probably Benign");
-    });
-
-    test("should handle exactly 10mm perifissural nodule (threshold boundary)", async ({
-      page,
-    }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Perifissural nodule (PFN)").click();
-      await page.fill('input[id="solid_size"]', "10");
-      await page.click('button:has-text("Calculate")');
-
-      // 10mm is >=10mm = Category 3
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("3 - Probably Benign");
-    });
-
-    test("should handle decimal nodule sizes", async ({ page }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "5.9");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      // 5.9mm is <6mm = Category 2
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("2 - Benign Appearance");
-    });
-
-    test("should handle very large nodule", async ({ page }) => {
-      await page.getByText("No - baseline scan (first screening)").click();
-      await page.getByText("Solid nodule or mass").click();
-      await page.fill('input[id="solid_size"]', "50");
-      await page.getByLabel("None", { exact: true }).click();
-      await page.click('button:has-text("Calculate")');
-
-      await expect(
-        page.locator(
-          "section[aria-live='polite'] > div:has-text('Lung-RADS Category:')",
-        ),
-      ).toContainText("4B - Suspicious");
-    });
-  });
-
-  test.describe("References", () => {
-    test("should display Lung-RADS references", async ({ page }) => {
-      await expect(
-        page.getByRole("heading", { name: "References" }),
-      ).toBeVisible();
-      await expect(page.getByText("ACR Lung-RADS v2022").first()).toBeVisible();
-    });
-
-    test("should have ACR Lung-RADS link", async ({ page }) => {
-      const acrLink = page.locator(
-        'a[href="https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/Lung-RADS"]',
+  }
+  for (const [cyst_features, grade] of [
+    ["cyst_grows", "3"],
+    ["wall_grows", "4B"],
+    ["multi_grows", "4A"],
+    ["multi_solid", "4B"],
+  ]) {
+    test("atypical pulmonary cyst " + cyst_features, async ({ page }) => {
+      await enter(page, {
+        prior_ct: "yes",
+        nodule_type: "atypical_cyst",
+        cyst_features,
+        suspicious_features: "none",
+      });
+      await assess(
+        page,
+        grade,
+        grade === "4B" ? "diagnostic evaluation" : "months",
       );
-      await expect(acrLink.first()).toBeVisible();
     });
-
-    test("should have valid DOI links for key studies", async ({ page }) => {
-      // References are collapsed by default (first 3) - expand to reveal all
-      const showMore = page.locator('button:has-text("more reference")');
-      if (await showMore.count()) {
-        await showMore.click();
-      }
-
-      // NLST study
-      const nlstLink = page.locator(
-        'a[href="https://doi.org/10.1056/NEJMoa1102873"]',
-      );
-      await expect(nlstLink).toBeVisible();
-
-      // NELSON trial
-      const nelsonLink = page.locator(
-        'a[href="https://doi.org/10.1056/NEJMoa1911793"]',
-      );
-      await expect(nelsonLink).toBeVisible();
+  }
+  test("4X is distinct, S is independent and a changed assessment clears old findings", async ({
+    page,
+  }) => {
+    await enter(page, {
+      prior_ct: "yes",
+      nodule_type: "solid",
+      solid_size: 5,
+      solid_change: "new",
+      suspicious_features: "spiculation",
     });
+    await page.locator("#significant").click();
+    await assess(page, "4X", "diagnostic evaluation");
+    await expect(result(page)).toContainText("Modifier: S");
+    await expect(result(page)).not.toContainText(
+      /PET\/CT is an option|4X Modifier/,
+    );
+    await select(page, "prior_ct", "no_not_expected");
+    await expect(result(page)).toHaveCount(0);
+    await expect(page.locator("#significant")).not.toBeChecked();
+    await select(page, "nodule_type", "solid");
+    await expect(page.locator("#solid_size")).toHaveValue("");
+    await expect(page.locator("#solid_change-new")).toHaveCount(0);
+    await expect(
+      page.locator("#suspicious_features-spiculation"),
+    ).not.toBeChecked();
+    await page.locator("#solid_size").fill("5");
+    await hold(page, "Additional imaging features");
+    await select(page, "suspicious_features", "none");
+    await assess(page, "2", "12 months");
+  });
+  test("stability cannot erase the previous category without a qualifying interval", async ({
+    page,
+  }) => {
+    await enter(page, {
+      prior_ct: "yes",
+      nodule_type: "solid",
+      solid_size: 16,
+      solid_change: "stable",
+      suspicious_features: "none",
+    });
+    await hold(page, "stepped pathway");
+    await select(page, "nodule_type", "step");
+    await hold(page, "Confirm prior");
+    for (const [step, code] of [
+      ["four_b", "4A"],
+      ["four_a", "3"],
+      ["three", "2"],
+    ]) {
+      await select(page, "step", step);
+      await assess(page, code, "months");
+    }
+  });
+  test("missing comparisons, invalid diameters and hidden measurements", async ({
+    page,
+  }) => {
+    await enter(page, {
+      prior_ct: "yes",
+      nodule_type: "solid",
+      solid_size: 8,
+      suspicious_features: "none",
+    });
+    await hold(page, "Solid nodule comparison");
+    await select(page, "solid_change", "new");
+    await assess(page, "4B", "PET/CT");
+    for (const amount of ["", "-2", "0", "6.5"]) {
+      await page.locator("#solid_size").fill(amount);
+      await hold(page, "whole-mm");
+    }
+    await enter(page, {
+      nodule_type: "part_solid",
+      part_solid_total: 6,
+      part_solid_solid: 8,
+      part_solid_change: "new",
+      suspicious_features: "none",
+    });
+    await hold(page, "cannot exceed");
+    await select(page, "nodule_type", "solid");
+    await expect(page.locator("#solid_size")).toHaveValue("");
+    await expect(page.locator("#solid_change-new")).not.toBeChecked();
+  });
+  test("mobile calculations display without horizontal overflow", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    await enter(page, {
+      prior_ct: "yes",
+      nodule_type: "solid",
+      solid_size: 7,
+      solid_change: "new",
+      suspicious_features: "none",
+    });
+    await assess(page, "4A", "3 months");
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+    ).toBe(true);
   });
 });
