@@ -89,7 +89,7 @@ test("incomplete classification inputs cannot be read as negative", () => {
 
 test("non-evaluable relevant segments replace the grade below 50% and modify it at ≥50%", () => {
   for (const [max_stenosis, expected] of [
-    ["0", "N"],
+    ["0", "N/P2"],
     ["1-24", "N/P2"],
     ["25-49", "N/P2"],
     ["50-69", "3/P2/N"],
@@ -134,7 +134,8 @@ test("non-evaluable stents and grafts keep N before other modifiers", () => {
     classification({
       ...prior,
       hrp_features: "two_or_more",
-      ischemia_result: "positive",
+      ischemia_result: "ffr_concordant",
+      physiology_target: "standard",
     }),
     "CAD-RADS 3/P2/N/HRP/I+/S/G",
   );
@@ -157,12 +158,12 @@ test("non-evaluable stents and grafts keep N before other modifiers", () => {
 test("a testing recommendation alone cannot assign an ischemia modifier", () => {
   assert.equal(classification({ ischemia_testing: "yes" }), "CAD-RADS 3/P2");
   for (const [ischemia_result, modifier] of [
-    ["positive", "I+"],
+    ["ffr_concordant", "I+"],
     ["negative", "I-"],
     ["borderline", "I±"],
   ]) {
     assert.equal(
-      classification({ ischemia_result }),
+      classification({ ischemia_result, physiology_target: "standard" }),
       "CAD-RADS 3/P2/" + modifier,
     );
   }
@@ -172,7 +173,7 @@ test("stale hidden branch answers cannot produce modifiers or intervention notes
   const result = compute({
     max_stenosis: "0",
     hrp_features: "two_or_more",
-    ischemia_result: "positive",
+    physiology_target: "standard",
     stent_status: "occluded",
     graft_status: "non_eval",
   });
@@ -206,24 +207,28 @@ test("stenosis edits retain applicable plaque, HRP and ischemia findings", () =>
     severe_location: "non_lm",
     plaque_burden: "P3",
     hrp_features: "two_or_more",
-    ischemia_result: "positive",
+    ischemia_result: "ffr_concordant",
+    physiology_target: "proximal",
   };
   const revised = applyFieldChange(prior, "max_stenosis", "50-69");
 
   assert.equal(revised.plaque_burden, "P3");
   assert.equal(revised.hrp_features, "two_or_more");
-  assert.equal(revised.ischemia_result, "positive");
+  assert.equal(revised.ischemia_result, "ffr_concordant");
+  assert.equal(revised.physiology_target, "");
+  assert.match(compute(revised).Error, /physiology target/);
   assert.equal(
-    classification(revised),
+    classification({ ...revised, physiology_target: "standard" }),
     "CAD-RADS 3/P3/HRP/I+",
   );
 
   const noPlaque = applyFieldChange(revised, "max_stenosis", "0");
   assert.equal(noPlaque.plaque_burden, "");
   assert.equal(noPlaque.hrp_features, "");
-  assert.equal(noPlaque.ischemia_result, "");
+  assert.equal(noPlaque.ischemia_result, "ffr_concordant");
   assert.equal(noPlaque.severe_location, "");
-  assert.equal(classification(noPlaque), "CAD-RADS 0");
+  assert.match(compute(noPlaque).Error, /manual review/);
+  assert.equal(classification({ ...noPlaque, ischemia_result: "none" }), "CAD-RADS 0");
 });
 
 test("left-main edits retain three-vessel conflict for explicit SIS reconciliation", () => {
@@ -253,4 +258,101 @@ test("left-main 4B can be graded without an unassessed three-vessel answer", () 
     }),
     "CAD-RADS 4B/P2",
   );
+});
+
+// Cury 2022 §§3.3.1 and 3.3.3. The segments used for stenosis grading
+// and the native plus graft plaque assessment are different populations.
+test("anatomic N retains reliable total SIS even at 0% in graded segments", () => {
+  const graft = {
+    study_quality: "limited",
+    max_stenosis: "0",
+    prior_intervention: "cabg",
+    graft_status: "patent",
+  };
+  assert.equal(classification(graft), "CAD-RADS N/P2/G");
+  assert.equal(classification({ ...graft, prior_intervention: "none" }), "CAD-RADS N/P2");
+  for (const [plaque_burden, reason] of [
+    ["absent", /no plaque identified/i],
+    ["none", /not assessed/i],
+  ]) {
+    const result = compute({ ...graft, plaque_burden });
+    assert.equal(result["CAD-RADS Classification"], "CAD-RADS N/G");
+    assert.match(result["Total plaque"], reason);
+  }
+  const diagnostic = { ...graft, study_quality: "diagnostic" };
+  assert.match(compute(diagnostic).Error, /P2.*manual review/i);
+  assert.equal(classification({ ...diagnostic, plaque_burden: "absent" }), "CAD-RADS 0/G");
+  assert.match(compute({ ...diagnostic, plaque_burden: "none" }).Error, /plaque/i);
+  assert.match(compute({ plaque_burden: "absent" }).Error, /plaque/i);
+});
+
+test("SIS stays visible across a change to zero when total burden is assessable", () => {
+  const prior = { ...routine, study_quality: "limited" };
+  const zero = applyFieldChange(prior, "max_stenosis", "0");
+  assert.equal(classification(zero), "CAD-RADS N/P2");
+  const corrected = applyFieldChange(zero, "study_quality", "diagnostic");
+  assert.equal(corrected.plaque_burden, "");
+  assert.equal(classification(corrected), "CAD-RADS 0");
+  assert.equal(classification(applyFieldChange(corrected, "study_quality", "limited")), "CAD-RADS N");
+});
+
+// Tables 6–7 and §§3.3.5.1–2. Never infer an I code from a positive test alone.
+test("CT physiology requires an eligible target and explicit adjudication", () => {
+  const valid = { ischemia_result: "ffr_concordant", physiology_target: "standard" };
+  for (const input of [
+    { ischemia_result: "positive" },
+    { ischemia_result: "unresolved" },
+    { ischemia_result: "ffr_concordant" },
+    { ...valid, max_stenosis: "1-24" },
+    { ...valid, max_stenosis: "25-49" },
+    { ...valid, max_stenosis: "100" },
+    { ...valid, max_stenosis: "70-99", three_vessel: "no", physiology_target: "other" },
+  ]) {
+    assert.deepEqual(Object.keys(compute(input)), ["Error"], JSON.stringify(input));
+  }
+  for (const [ischemia_result, code, explanation] of [
+    ["ffr_concordant", "I+", /lesion-specific/i],
+    ["ctp_concordant", "I+", /reversible/i],
+    ["negative", "I-", /negative/i],
+    ["fixed", "I-", /fixed infarct/i],
+    ["borderline", "I±", /borderline/i],
+    ["false_positive", "I-", /false positive/i],
+    ["indeterminate", "I±", /indeterminate/i],
+  ]) {
+    const result = compute({ ...valid, ischemia_result });
+    assert.equal(result["CAD-RADS Classification"], "CAD-RADS 3/P2/" + code);
+    assert.match(result["CT physiology"], explanation);
+  }
+  const two = { ...valid, max_stenosis: "25-49", physiology_target: "proximal" };
+  assert.equal(classification(two), "CAD-RADS 2/P2/I+");
+  assert.equal(classification({ ...two, ischemia_result: "ctp_concordant" }), "CAD-RADS 2/P2/I+");
+  const four = compute({ ...valid, severe_location: "lm_significant", ischemia_result: "negative" });
+  assert.match(four.Management, /angiography is recommended/i);
+});
+
+test("nondiagnostic physiology adds one N without inventing a non-evaluable coronary segment", () => {
+  const values = { ischemia_result: "nondiagnostic", physiology_target: "standard" };
+  const result = compute(values);
+  assert.equal(result["CAD-RADS Classification"], "CAD-RADS 3/P2/N");
+  assert.match(result["CT physiology"], /non-diagnostic/i);
+  assert.doesNotMatch(JSON.stringify(result), /non-evaluable coronary|negative CT|I[+±-]/i);
+  const both = { ...values, study_quality: "limited", hrp_features: "two_or_more" };
+  assert.equal(classification(both), "CAD-RADS 3/P2/N/HRP");
+  assert.equal(classification({ ...both, max_stenosis: "25-49" }), "CAD-RADS N/P2/HRP");
+});
+
+test("changing anatomy cannot silently discard known physiology", () => {
+  for (const ischemia_result of ["nondiagnostic", "unresolved", "ffr_concordant"]) {
+    const input = { ...routine, ischemia_result, physiology_target: "standard" };
+    const zero = applyFieldChange(input, "max_stenosis", "0");
+    assert.equal(zero.ischemia_result, ischemia_result);
+    assert.match(compute(zero).Error, /manual review/);
+    assert.equal(classification({ ...zero, ischemia_result: "none" }), "CAD-RADS 0");
+  }
+  const limited = compute({
+    study_quality: "limited", max_stenosis: "0", prior_intervention: "cabg",
+    graft_status: "patent", ischemia_result: "nondiagnostic",
+  });
+  assert.equal(limited["CAD-RADS Classification"], "CAD-RADS N/P2/G");
+  assert.match(limited["CT physiology"], /non-diagnostic/i);
 });

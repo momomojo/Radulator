@@ -6,21 +6,28 @@
  *
  * Primary Sources:
  * - Cury RC, et al. JACC Cardiovasc Imaging. 2022 (CAD-RADS 2.0)
- * - Tables 1, 2 and 4 and sections 3.1–3.3 (stable symptoms).
+ * - Tables 1, 2, 4 and 6–8, sections 3.1–3.3 (stable symptoms).
  */
 
 const evaluable = ({ study_quality }) =>
   study_quality === "diagnostic" || study_quality === "limited";
-const assessPlaque = (vals) =>
+const gradedPlaque = (vals) =>
   evaluable(vals) && vals.max_stenosis && vals.max_stenosis !== "0";
+const hasIntervention = ({ prior_intervention }) =>
+  ["stent", "cabg", "both"].includes(prior_intervention);
+// The stenosis maximum excludes bypassed native disease. Total plaque includes
+// both grafts and native vessels, and can still be reliable in an N study.
+const showBurden = (vals) =>
+  evaluable(vals) && !!vals.max_stenosis &&
+  (vals.max_stenosis !== "0" || vals.study_quality === "limited" || hasIntervention(vals));
 const locationStenoses = ["50-69", "70-99"];
 
-const clearAfterStenosisChange = (_, value) => {
-  const clear = [];
+const clearAfterStenosisChange = (vals, value) => {
+  const clear = ["physiology_target"];
   if (!locationStenoses.includes(value)) clear.push("severe_location");
   if (value !== "70-99") clear.push("three_vessel");
-  if (value === "0")
-    clear.push("plaque_burden", "hrp_features", "ischemia_result");
+  if (!showBurden({ ...vals, max_stenosis: value })) clear.push("plaque_burden");
+  if (value === "0") clear.push("hrp_features");
   return clear;
 };
 
@@ -47,7 +54,21 @@ function stenosisGrade(
   return grade;
 }
 
-const ischemiaCodes = { positive: "I+", negative: "I-", borderline: "I±" };
+// Tables 6–7. A clinician interprets the target lesion and adjudicates any
+// discordance. The calculator never converts a raw value into a modifier.
+const physiology = {
+  ffr_concordant: ["I+", "Concordant lesion-specific CT-FFR ≤0.75 in a vessel large enough for PCI"],
+  ctp_concordant: ["I+", "Stress CTP with concordant reversible or peri-infarct ischemia"],
+  negative: ["I-", "Negative study (lesion-specific CT-FFR >0.80 or no ischemia on stress CTP)"],
+  fixed: ["I-", "Fixed infarct without inducible ischemia on CTP. Document the infarct separately."],
+  borderline: ["I±", "Borderline lesion-specific CT-FFR 0.76–0.80 or equivocal stress CTP"],
+  false_positive: ["I-", "Discordant CT-FFR or CTP judged a false positive"],
+  indeterminate: ["I±", "Discordant CT-FFR or CTP judged indeterminate"],
+};
+const physiologyTargets = {
+  standard: "Tested lesion 50–90% (may differ from the maximum stenosis)",
+  proximal: "Selected proximal CAD-RADS 2 lesion (CT-FFR ≥40% or stress CTP >40%, both under 50%)",
+};
 const modifierText = {
   P1: "Mild plaque burden (1-2 segments)",
   P2: "Moderate plaque burden (3-4 segments)",
@@ -56,8 +77,8 @@ const modifierText = {
   N: "Non-evaluable coronary segment(s)",
   HRP: "High-risk plaque features present (≥2 in a single plaque)",
   "I+": "CT evidence of ischemia",
-  "I-": "Negative CT assessment for ischemia",
-  "I±": "Borderline CT assessment for ischemia",
+  "I-": "No CT evidence of inducible ischemia after interpretation",
+  "I±": "Borderline or indeterminate CT assessment for ischemia",
   S: "Stent(s) present",
   G: "Bypass graft(s) present",
 };
@@ -90,7 +111,7 @@ function stableManagement(grade, ischemia) {
       if (ischemia === "I-")
         return "Optimize medical therapy and integrate the negative ischemia result with anatomy and symptoms before considering invasive evaluation.";
       if (ischemia === "I±")
-        return "Review the borderline ischemia result with symptoms and lesion location to decide on invasive coronary angiography.";
+        return "Review the borderline or indeterminate ischemia result with symptoms and lesion location to decide on invasive coronary angiography.";
       return grade === "3"
         ? "Consider functional testing if it would change management, particularly for persistent symptoms despite medical therapy."
         : "Consider invasive coronary angiography or functional assessment based on anatomy and symptoms.";
@@ -127,9 +148,9 @@ Stenosis Categories:
 
 Modifiers (CAD-RADS 2.0):
 • /P: Plaque burden (P1=mild, P2=moderate, P3=severe, P4=extensive)
-• /N: Non-evaluable segment with ≥50% stenosis elsewhere. Use category N if no such stenosis is seen.
+• /N: Non-evaluable segment with ≥50% stenosis elsewhere. Use category N if no such stenosis is seen. A non-diagnostic CT-FFR or stress CTP study can add /N without changing the anatomic grade.
 • /HRP: At least two high-risk features in one plaque
-• /I+, /I-, /I±: Positive, negative or borderline CT-FFR or stress CT perfusion result
+• /I+, /I-, /I±: Interpreted CT-FFR or stress CT perfusion. Reconcile findings with anatomy before coding.
 • /S: Stent(s)
 • /G: Bypass graft(s)
 • /E: Non-atherosclerotic exceptions require separate assessment outside this calculator.
@@ -152,7 +173,7 @@ High-Risk Plaque Features:
       label: "Study Quality",
       subLabel:
         "Assess coronary vessels >1.5 mm. Select limited if any relevant segment cannot be evaluated. Management below is for stable chest pain only.",
-      clearOnChange: (_, value) =>
+      clearOnChange: (vals, value) =>
         value === "non_diagnostic"
           ? [
               "max_stenosis",
@@ -160,11 +181,11 @@ High-Risk Plaque Features:
               "three_vessel",
               "plaque_burden",
               "hrp_features",
-              "ischemia_result",
+              "physiology_target",
               "stent_status",
               "graft_status",
             ]
-          : [],
+          : showBurden({ ...vals, study_quality: value }) ? [] : ["plaque_burden"],
       type: "radio",
       opts: [
         { value: "diagnostic", label: "Diagnostic quality" },
@@ -189,7 +210,7 @@ High-Risk Plaque Features:
       type: "radio",
       showIf: evaluable,
       opts: [
-        { value: "0", label: "0% - No stenosis, no plaque" },
+        { value: "0", label: "0% - No stenosis or plaque in segments used for grading" },
         {
           value: "plaque_only",
           label: "0% with plaque and positive remodeling",
@@ -241,12 +262,13 @@ High-Risk Plaque Features:
       id: "plaque_burden",
       label: "Plaque Burden (P Modifier)",
       subLabel:
-        "Use the segment involvement score (SIS) only. Count each segment with plaque once, including native vessels and grafts. Calcium scores and visual estimates use separate criteria. If SIS is unreliable, select Not assessed.",
+        "Use reliable total segment involvement (SIS, 16-segment model). Include native plaque even when bypassed by a patent graft. Consider graft plaque in the combined assessment. Count each involved segment once. If unreliable, select Not assessed.",
       type: "radio",
-      showIf: assessPlaque,
+      showIf: showBurden,
       optional: true,
       opts: [
         { value: "none", label: "Not assessed / No modifier" },
+        { value: "absent", label: "No plaque identified - no P modifier" },
         { value: "P1", label: "P1 - Mild (1-2 segments)" },
         { value: "P2", label: "P2 - Moderate (3-4 segments)" },
         { value: "P3", label: "P3 - Severe (5-7 segments)" },
@@ -259,7 +281,7 @@ High-Risk Plaque Features:
       id: "hrp_features",
       label: "High-Risk Plaque Features (HRP Modifier)",
       type: "radio",
-      showIf: assessPlaque,
+      showIf: gradedPlaque,
       optional: true,
       opts: [
         { value: "none", label: "Fewer than two features in each plaque" },
@@ -275,15 +297,34 @@ High-Risk Plaque Features:
       id: "ischemia_result",
       label: "CT Ischemia Result",
       subLabel:
-        "Use an interpreted CT-FFR or stress CT perfusion result. A recommendation for testing does not qualify.",
+        "Use a clinician-interpreted CT-FFR or stress CT perfusion (CTP) study. An isolated low distal value or a test recommendation does not establish ischemia. A positive result requires anatomic concordance. Adjudicate discordance explicitly.",
       type: "radio",
-      showIf: assessPlaque,
+      showIf: (vals) =>
+        vals.study_quality === "non_diagnostic" || (evaluable(vals) && !!vals.max_stenosis),
+      clearOnChange: ["physiology_target"],
       optional: true,
       opts: [
-        { value: "none", label: "No result / No modifier" },
-        { value: "positive", label: "Positive (I+)" },
-        { value: "negative", label: "Negative (I-)" },
-        { value: "borderline", label: "Borderline (I±)" },
+        { value: "none", label: "No study performed" },
+        { value: "nondiagnostic", label: "Non-diagnostic CT-FFR or stress CTP (/N)" },
+        ...Object.entries(physiology).map(([value, [code, description]]) => ({
+          value,
+          label: description + " (" + code + ")",
+        })),
+        { value: "unresolved", label: "Unresolved findings or other scenario — manual review" },
+      ],
+    },
+    {
+      id: "physiology_target",
+      label: "CT physiology target",
+      subLabel: "Confirm the lesion evaluated. The maximum stenosis alone does not establish eligibility.",
+      type: "radio",
+      showIf: (vals) =>
+        ["25-49", "50-69", "70-99"].includes(vals.max_stenosis) &&
+        evaluable(vals) && Object.hasOwn(physiology, vals.ischemia_result),
+      opts: [
+        { value: "standard", label: physiologyTargets.standard },
+        { value: "proximal", label: physiologyTargets.proximal },
+        { value: "other", label: "Other or uncertain — manual review" },
       ],
     },
 
@@ -291,7 +332,11 @@ High-Risk Plaque Features:
     {
       id: "prior_intervention",
       label: "Prior Coronary Intervention",
-      clearOnChange: ["stent_status", "graft_status"],
+      clearOnChange: (vals, value) => [
+        "stent_status",
+        "graft_status",
+        ...(showBurden({ ...vals, prior_intervention: value }) ? [] : ["plaque_burden"]),
+      ],
       type: "radio",
       opts: [
         { value: "none", label: "No stents or bypass grafts" },
@@ -356,6 +401,7 @@ High-Risk Plaque Features:
       plaque_burden,
       hrp_features,
       ischemia_result,
+      physiology_target,
       prior_intervention,
       stent_status,
       graft_status,
@@ -387,13 +433,34 @@ High-Risk Plaque Features:
     const limited =
       study_quality !== "diagnostic" || status.includes("non_eval");
     const grade = stenosisGrade(shown, limited);
-    const plaque =
-      plaque_burden && plaque_burden !== "none" ? plaque_burden : null;
+    const plaque = ["P1", "P2", "P3", "P4"].includes(plaque_burden)
+      ? plaque_burden : null;
+    if (plaque_burden === "absent" && max_stenosis !== "0") {
+      return { Error: "Reconcile the reported disease with the absence of plaque before grading." };
+    }
+    if (grade === "0" && hasIntervention(shown) && plaque_burden !== "absent") {
+      return {
+        Error: (plaque || "Total plaque unassessed") +
+          " with no disease in graded segments requires manual review. Category 0 requires absence of plaque. Retain the intervention and total plaque findings.",
+      };
+    }
     const hrp = hrp_features === "two_or_more";
-    const ischemia = ischemiaCodes[ischemia_result];
+    const [ischemia, interpretation] = physiology[ischemia_result] || [];
+    const physiologyLimited = ischemia_result === "nondiagnostic";
+    const eligibleTarget =
+      (physiology_target === "standard" && ["3", "4A", "4B"].includes(grade)) ||
+      (physiology_target === "proximal" && grade === "2");
+    if (ischemia_result === "unresolved" || (ischemia && !eligibleTarget)) {
+      return {
+        Error: "Reconcile CT physiology with the anatomy. This tool covers a confirmed 50–90% target in CAD-RADS 3 or 4 and selected proximal CAD-RADS 2 lesions. Other or unresolved findings need manual review.",
+      };
+    }
+    if (physiologyLimited && grade === "0") {
+      return { Error: "Non-diagnostic CT physiology with no plaque or stenosis requires manual review. Confirm the examination and indication before coding." };
+    }
     const modifiers = [
       plaque,
-      limited && grade !== "N" && "N",
+      (limited || physiologyLimited) && grade !== "N" && "N",
       hrp && "HRP",
       ischemia,
       ["stent", "both"].includes(prior_intervention) && "S",
@@ -412,8 +479,23 @@ High-Risk Plaque Features:
           ? "No coronary segments were evaluable."
           : "Some coronary segments were non-evaluable. Interpret the grade in light of these limitations.";
     }
+    if (showBurden(shown) && !plaque) {
+      result["Total plaque"] = plaque_burden === "absent"
+        ? "No plaque identified in assessed segments."
+        : "Total SIS not assessed or unreliable. No P modifier assigned.";
+    }
+    if (ischemia) {
+      result["CT physiology"] = interpretation + " — " + physiologyTargets[physiology_target];
+    } else if (physiologyLimited) {
+      result["CT physiology"] = "Non-diagnostic CT-FFR or stress CTP. Ischemia remains unresolved.";
+      if (["1", "2", "3", "4A"].includes(grade)) {
+        result.Management = "Stable chest pain only. Review symptoms and anatomy to decide on further evaluation after a non-diagnostic physiology study.";
+      }
+    }
     if (modifiers.length) {
-      result.Modifiers = modifiers.map((code) => modifierText[code]).join("; ");
+      result.Modifiers = modifiers.map((code) =>
+        code === "N" && !limited ? "Non-diagnostic CT physiology" : modifierText[code],
+      ).join("; ");
     }
 
     const intervention = [];
@@ -462,6 +544,7 @@ High-Risk Plaque Features:
     if (["4A", "4B", "5"].includes(grade)) result._severity = "danger";
     else if (
       ["2", "3", "N"].includes(grade) ||
+      physiologyLimited ||
       hrp ||
       ["I+", "I±"].includes(ischemia) ||
       ["P3", "P4"].includes(plaque)
