@@ -45,7 +45,8 @@ test.describe("ACR TI-RADS Calculator", () => {
         page.getByText("Echogenicity", { exact: true }),
       ).toBeVisible();
       await expect(page.getByText("Shape", { exact: true })).toBeVisible();
-      await expect(page.getByText("Margin", { exact: true })).toBeVisible();
+      await expect(page.getByRole("radiogroup", { name: "Margin" })).toBeVisible();
+      await expect(page.getByText(/Abutment or contour bulging alone is insufficient/)).toBeVisible();
       await expect(page.getByText("Echogenic Foci").first()).toBeVisible();
     });
 
@@ -152,6 +153,42 @@ test.describe("ACR TI-RADS Calculator", () => {
 
       await expect(page.locator("text=FNA recommended")).toBeVisible();
       await expect(page.locator("text=2.5 cm")).toBeVisible();
+    });
+
+    test("preserves period decimals and rejects comma or unfinished size text accessibly", async ({ page }) => {
+      await page.getByText("Solid or almost completely solid (2 pts)").click();
+      await page.getByText("Hyperechoic or isoechoic (1 pt)").click();
+      await page.getByText("Wider-than-tall (0 pts)").click();
+      await page.getByText("Smooth (0 pts)").click();
+      await page
+        .getByText("No scored echogenic foci / large comet-tail artifacts only (0 pts)")
+        .click();
+
+      const size = page.locator("#nodule_size");
+      await expect(size).toHaveAttribute("type", "text");
+      await expect(size).toHaveAttribute("inputmode", "decimal");
+      await size.fill("1.7");
+      await page.click('button:has-text("Calculate")');
+      const result = page.getByRole("status", { name: "Calculator results" });
+      await expect(result).toContainText("Nodule Size: 1.7 cm");
+
+      await size.clear();
+      await size.pressSequentially("1,7");
+      await expect(size).toHaveValue("1,7");
+      await expect(result).not.toBeVisible();
+      await page.click('button:has-text("Calculate")');
+      await expect(result).toContainText("Use a period for decimals");
+      await expect(result.getByRole("alert")).toContainText("Use a period for decimals");
+
+      await size.fill("1.");
+      await expect(size).toHaveValue("1.");
+      await expect(result).not.toBeVisible();
+      await page.click('button:has-text("Calculate")');
+      await expect(result).toContainText("Use a period for decimals");
+
+      await size.fill("1.7");
+      await page.click('button:has-text("Calculate")');
+      await expect(result).toContainText("Nodule Size: 1.7 cm");
     });
   });
 
@@ -264,7 +301,7 @@ test.describe("ACR TI-RADS Calculator", () => {
       await expect(page.locator("text=FNA recommended")).toBeVisible();
     });
 
-    test("should recommend FNA for TR5 ≥1.0 cm", async ({ page }) => {
+    test("distinguishes routine TR5 FNA from selected subcentimeter cases", async ({ page }) => {
       await page.getByText("Solid or almost completely solid (2 pts)").click();
       await page.getByText("Very hypoechoic (3 pts)").click(); // 3 pts
       await page.getByText("Taller-than-wide (3 pts)").click(); // 3 pts
@@ -279,24 +316,44 @@ test.describe("ACR TI-RADS Calculator", () => {
       await expect(page.locator("text=TR5 - Highly Suspicious")).toBeVisible();
       await expect(page.locator("text=FNA recommended")).toBeVisible();
       await expect(page.locator("text=1.0 cm")).toBeVisible();
+      await page.fill("#nodule_size", "0.7");
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      const report = page.getByRole("status", { name: "Calculator results" });
+      await expect(report).toContainText("Below the 1.0 cm threshold for routine FNA");
+      await expect(report).toContainText("patient and referring clinician may decide together");
+      await expect(report).toContainText("Annual follow-up for up to 5 years");
+      await expect(report).not.toContainText("No FNA recommended");
     });
 
-    test("should show clinical notes for extrathyroidal extension", async ({
+    test("definite extension supersedes size-only reassurance and clears on reassessment", async ({
       page,
     }) => {
       await page.getByText("Solid or almost completely solid (2 pts)").click();
       await page.getByText("Hypoechoic (2 pts)").click();
       await page.getByText("Wider-than-tall (0 pts)").click();
-      await page.getByText("Extrathyroidal extension (3 pts)").click(); // 3 pts
+      await page.getByText("Definite extrathyroidal extension (3 pts)").click(); // 3 pts
       await page
         .getByText("No scored echogenic foci / large comet-tail artifacts only (0 pts)")
         .click();
 
+      await page.fill("#nodule_size", "0.7");
       await page.click('button:has-text("Calculate")');
+      const result = page.getByRole("status", { name: "Calculator results" });
+      await expect(result).toContainText("TR5 - Highly Suspicious");
+      await expect(result).toContainText("malignant until proven otherwise");
+      await expect(result).toContainText("Clinical evaluation");
+      await expect(result).not.toContainText(/Annual follow-up|No FNA|group risk estimate/);
 
-      await expect(
-        page.locator("text=Extrathyroidal extension is highly suspicious"),
-      ).toBeVisible();
+      await page.getByText("Hyperechoic or isoechoic (1 pt)").click();
+      await page.click('button:has-text("Calculate")');
+      await expect(result).toContainText("TR4 - Moderately Suspicious");
+      await expect(result).toContainText("malignant until proven otherwise");
+      await expect(result).not.toContainText("No FNA");
+
+      await page.getByText("Lobulated or irregular (2 pts)").click();
+      await page.click('button:has-text("Calculate")');
+      await expect(result).toContainText("No FNA or routine TI-RADS follow-up");
+      await expect(result).not.toContainText("malignant until proven otherwise");
     });
   });
 
@@ -351,6 +408,42 @@ test.describe("ACR TI-RADS Calculator", () => {
       const copied = await page.evaluate(() => window.__radulatorClipboard || "");
       expect(copied).toContain("TR3 - Mildly Suspicious");
       expect(copied).toContain("source-reported group estimate");
+
+      await page.evaluate(() => { window.__radulatorPrintCalls = 0; window.print = () => { window.__radulatorPrintCalls += 1; }; });
+      await page.getByRole("button", { name: "Print Results" }).click();
+      await expect.poll(() => page.evaluate(() => window.__radulatorPrintCalls)).toBe(1);
+    });
+
+    test("should preserve a just-below threshold size and list the selected foci in reports", async ({
+      page,
+    }) => {
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: { writeText: async (text) => { window.__radulatorClipboard = text; } },
+        });
+      });
+      await page.getByText("Solid or almost completely solid (2 pts)").click();
+      await page.getByText("Hyperechoic or isoechoic (1 pt)").click();
+      await page.getByText("Wider-than-tall (0 pts)").click();
+      await page.getByText("Smooth (0 pts)").click();
+      await page.getByText("Macrocalcifications (1 pt)").click();
+      await page.getByText("Peripheral (rim) calcifications (2 pts)").click();
+      await page.fill('input[id="nodule_size"]', "1.4999999999999999");
+      await page.click('button:has-text("Calculate")');
+
+      const result = page.getByRole("status", { name: "Calculator results" });
+      await expect(result).toContainText("Nodule Size: 1.4999999999999999 cm");
+      await expect(result).toContainText("No FNA recommended (<1.5 cm)");
+      await expect(result).toContainText("Follow-up at 1, 2, 3, and 5 years");
+      await expect(result).toContainText("Selected Echogenic Foci: Macrocalcifications; Peripheral (rim) calcifications");
+      await expect(result).not.toContainText("Punctate echogenic foci");
+
+      await page.getByRole("button", { name: "Copy results" }).click();
+      const copied = await page.evaluate(() => window.__radulatorClipboard || "");
+      expect(copied).toContain("Nodule Size: 1.4999999999999999 cm");
+      expect(copied).toContain("Selected Echogenic Foci: Macrocalcifications; Peripheral (rim) calcifications");
+      expect(copied).not.toContain("Punctate echogenic foci");
 
       await page.evaluate(() => { window.__radulatorPrintCalls = 0; window.print = () => { window.__radulatorPrintCalls += 1; }; });
       await page.getByRole("button", { name: "Print Results" }).click();
@@ -424,7 +517,7 @@ test.describe("ACR TI-RADS Calculator", () => {
     });
 
     test("should have correct number of reference links", async ({ page }) => {
-      // Expand collapsed references to show all 6
+      // Expand collapsed references to show all 7
       const expandBtn = page.locator(
         '.references-section button:has-text("more reference")',
       );
@@ -432,16 +525,18 @@ test.describe("ACR TI-RADS Calculator", () => {
         await expandBtn.click();
       }
 
-      const refLinks = page.locator(
-        'a[href^="https://doi.org"], a[href^="https://www.acr.org"]',
+      const refLinks = page.locator(".references-section a.reference-link");
+      await expect(refLinks).toHaveCount(7);
+      await expect(refLinks.filter({ hasText: "alternative chart" })).toHaveAttribute(
+        "href",
+        "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/TI-RADS/TI-RADS-Assessment-Categories-Alternative-chart.pdf",
       );
-      await expect(refLinks).toHaveCount(6);
     });
 
     test("should have valid DOI links for primary sources", async ({
       page,
     }) => {
-      // Expand collapsed references to show all 6
+      // Expand collapsed references to show all 7
       const expandBtn = page.locator(
         '.references-section button:has-text("more reference")',
       );
@@ -474,7 +569,7 @@ test.describe("ACR TI-RADS Calculator", () => {
     test("should have link to ACR TI-RADS official resources", async ({
       page,
     }) => {
-      // Expand collapsed references to show all 6
+      // Expand collapsed references to show all 7
       const expandBtn = page.locator(
         '.references-section button:has-text("more reference")',
       );
@@ -483,7 +578,7 @@ test.describe("ACR TI-RADS Calculator", () => {
       }
 
       const acrLink = page.locator(
-        'a[href="https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/TI-RADS"]',
+        'a[href="https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/TI-RADS"]',
       );
       await expect(acrLink).toBeVisible();
       await expect(acrLink).toContainText("ACR");
