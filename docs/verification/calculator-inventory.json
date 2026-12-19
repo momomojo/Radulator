@@ -814,7 +814,7 @@
       "id": "ct-pancreatitis",
       "name": "CT Severity Index (CTSI)",
       "category": "Hepatology/Liver",
-      "guidelineVersion": "Balthazar CTSI (2004)",
+      "guidelineVersion": "Balthazar CTSI (1990) and Mortele modified CTSI (2004)",
       "sourcePath": "src/components/calculators/CTPancreatitis.jsx",
       "registry": {
         "status": "seed-unverified",
