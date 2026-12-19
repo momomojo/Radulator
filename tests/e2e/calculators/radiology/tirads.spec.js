@@ -155,7 +155,7 @@ test.describe("ACR TI-RADS Calculator", () => {
       await expect(page.locator("text=2.5 cm")).toBeVisible();
     });
 
-    test("preserves period decimals and rejects comma or unfinished size text accessibly", async ({ page }) => {
+    async function selectSmoothTR3(page) {
       await page.getByText("Solid or almost completely solid (2 pts)").click();
       await page.getByText("Hyperechoic or isoechoic (1 pt)").click();
       await page.getByText("Wider-than-tall (0 pts)").click();
@@ -163,7 +163,10 @@ test.describe("ACR TI-RADS Calculator", () => {
       await page
         .getByText("No scored echogenic foci / large comet-tail artifacts only (0 pts)")
         .click();
+    }
 
+    test("preserves period decimals and rejects comma or unfinished size text accessibly", async ({ page }) => {
+      await selectSmoothTR3(page);
       const size = page.locator("#nodule_size");
       await expect(size).toHaveAttribute("type", "text");
       await expect(size).toHaveAttribute("inputmode", "decimal");
@@ -190,6 +193,51 @@ test.describe("ACR TI-RADS Calculator", () => {
       await page.click('button:has-text("Calculate")');
       await expect(result).toContainText("Nodule Size: 1.7 cm");
     });
+
+    for (const kind of ["paste", "drop"]) {
+      test(`multiline size ${kind} withdraws advice until one measurement is entered`, async ({
+        page,
+        context,
+        browserName,
+      }) => {
+        await selectSmoothTR3(page);
+        const size = page.locator("#nodule_size");
+        const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+        const result = page.getByRole("status", { name: "Calculator results" });
+        await size.fill("1.7");
+        await calculate.click();
+        await expect(result).toContainText("Follow-up at 1, 3, and 5 years");
+
+        // A single-line input could join the readings into 17 cm and trigger FNA.
+        await size.selectText();
+        if (kind === "paste" && browserName === "chromium") {
+          await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+          await page.evaluate(() => navigator.clipboard.writeText("1\n7"));
+          await size.press("ControlOrMeta+v");
+        } else {
+          const prevented = await size.evaluate((field, type) => {
+            const data = new DataTransfer();
+            data.setData("text/plain", "1\r\n7");
+            const event = new Event(type, { bubbles: true, cancelable: true });
+            Object.defineProperty(event, type === "paste" ? "clipboardData" : "dataTransfer", { value: data });
+            return !field.dispatchEvent(event);
+          }, kind);
+          expect(prevented).toBe(true);
+        }
+        await expect(size).toHaveValue("↵");
+        await expect(result).not.toBeVisible();
+        await expect(page.getByRole("button", { name: "Print Results" })).not.toBeVisible();
+        await calculate.click();
+        await expect(result.getByRole("alert")).toContainText("Use a period for decimals");
+        await expect(result).not.toContainText(/17 cm|FNA|Follow-up at/);
+
+        await size.fill("2.5");
+        await calculate.click();
+        await expect(result).toContainText("Nodule Size: 2.5 cm");
+        await expect(result).toContainText("FNA recommended (>=2.5 cm)");
+        await expect(result).not.toContainText("Follow-up at");
+      });
+    }
   });
 
   test.describe("TR4 - Moderately Suspicious Category", () => {
