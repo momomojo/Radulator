@@ -1,88 +1,94 @@
 import { test, expect } from "@playwright/test";
 import { navigateToCalculator } from "../helpers/calculator-test-helper.js";
 
-const printState = (page, id) =>
-  page.locator(
-    `[data-testid="checkbox-print-state"][data-checkbox-id="${id}"]`,
-  );
+const label = (page, id) => page.locator(`label[for="${id}"]`);
+const state = (page, id) => page.locator(`[data-checkbox-id="${id}"]`);
+const compact = (text) => text.replace(/\s+/g, "");
 
-const checkboxLabel = (page, id) => page.locator(`label[for="${id}"]`);
+// Keep page boundaries: a label on page one and a state on page two are not a pair.
+async function printedPages(page) {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const data = new Uint8Array(await page.pdf({ format: "Letter" }));
+  const pdf = await getDocument({ data, verbosity: 0 }).promise;
+  try {
+    const pages = [];
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const sheet = await pdf.getPage(n);
+      const { items } = await sheet.getTextContent();
+      pages.push(compact(items.map((item) => item.str).join("")));
+    }
+    return pages.join("\n");
+  } finally {
+    await pdf.destroy();
+  }
+}
 
-const switchControl = (page, id) =>
-  page.locator(`button[role="switch"][id="${id}"]`);
+async function checkPrint(page, browserName, expected, absent = []) {
+  const pairs = [];
+  for (const [id, selected] of Object.entries(expected)) {
+    await expect(page.locator(`#${id}`)).toHaveAttribute("aria-checked", String(selected));
+    await expect(state(page, id)).toBeHidden();
+  }
+  await page.emulateMedia({ media: "print" });
+  for (const [id, selected] of Object.entries(expected)) {
+    const status = selected ? "Selected" : "Not selected";
+    await expect(page.locator(`#${id}`)).toBeHidden();
+    await expect(label(page, id)).toBeVisible();
+    await expect(state(page, id)).toBeVisible();
+    await expect(state(page, id)).toHaveText(status);
+    const question = await label(page, id).innerText();
+    expect(question.trim()).not.toBe("");
+    pairs.push(compact(question + status));
+  }
+  for (const id of absent) {
+    await expect(label(page, id)).toHaveCount(0);
+    await expect(state(page, id)).toHaveCount(0);
+  }
+  if (browserName === "chromium") {
+    const pages = await printedPages(page);
+    for (const pair of pairs) expect(pages).toContain(pair);
+  }
+  await page.emulateMedia({ media: "screen" });
+}
 
-test("prints explicit shared checkbox states without stale hidden switches", async ({
+test("AAST prints each label and state through selection, reversal and organ changes", async ({
   page,
   browserName,
 }) => {
   await navigateToCalculator(page, "AAST Trauma Grading");
+  await expect(label(page, "multiple_injuries")).toHaveCount(0);
+  await expect(state(page, "multiple_injuries")).toHaveCount(0);
+  await label(page, "organ-liver").click();
+  await label(page, "liver_major_vein").click();
+  const checkLiver = (selected) =>
+    checkPrint(page, browserName, {
+      liver_major_vein: true,
+      multiple_injuries: selected,
+    });
+  await checkLiver(false);
+  await label(page, "multiple_injuries").click();
+  await checkLiver(true);
+  await label(page, "multiple_injuries").click();
+  await checkLiver(false);
+  await label(page, "organ-kidney").click();
+  await label(page, "kidney_ois_version-2018").click();
+  await checkPrint(page, browserName, { kidney_2018_bilateral: false }, [
+    "multiple_injuries",
+    "liver_major_vein",
+  ]);
+});
 
-  // No organ is selected yet, so organ-specific switches must not exist in
-  // either screen or print markup.
-  await expect(checkboxLabel(page, "multiple_injuries")).toHaveCount(0);
-  await expect(printState(page, "multiple_injuries")).toHaveCount(0);
-
-  await checkboxLabel(page, "organ-liver").click();
-  await expect(checkboxLabel(page, "liver_major_vein")).toBeVisible();
-  await expect(checkboxLabel(page, "multiple_injuries")).toBeVisible();
-  await expect(printState(page, "liver_major_vein")).toBeHidden();
-  await expect(printState(page, "multiple_injuries")).toBeHidden();
-
-  // Create a mixed state: one selected switch and one unchecked switch.
-  await checkboxLabel(page, "liver_major_vein").click();
-  await expect(switchControl(page, "liver_major_vein")).toHaveAttribute(
-    "aria-checked",
-    "true",
-  );
-
-  await page.emulateMedia({ media: "print" });
-  await expect(switchControl(page, "liver_major_vein")).toBeHidden();
-  await expect(switchControl(page, "multiple_injuries")).toBeHidden();
-  await expect(printState(page, "liver_major_vein")).toHaveText("Selected");
-  await expect(printState(page, "multiple_injuries")).toHaveText(
-    "Not selected",
-  );
-
-  // A state transition must update print text, including the unchecked state
-  // after a previously selected switch is turned off again.
-  await page.emulateMedia({ media: "screen" });
-  await checkboxLabel(page, "multiple_injuries").click();
-  await expect(switchControl(page, "multiple_injuries")).toHaveAttribute(
-    "aria-checked",
-    "true",
-  );
-  await page.emulateMedia({ media: "print" });
-  await expect(printState(page, "multiple_injuries")).toHaveText("Selected");
-
-  await page.emulateMedia({ media: "screen" });
-  await checkboxLabel(page, "multiple_injuries").click();
-  await expect(switchControl(page, "multiple_injuries")).toHaveAttribute(
-    "aria-checked",
-    "false",
-  );
-  await page.emulateMedia({ media: "print" });
-  await expect(printState(page, "multiple_injuries")).toHaveText(
-    "Not selected",
-  );
-
-  // Switching to the 2018 kidney path hides the multiple-injury switch. Its
-  // print annotation must disappear with it, while the visible bilateral
-  // switch still receives an explicit unchecked status.
-  await page.emulateMedia({ media: "screen" });
-  await checkboxLabel(page, "organ-kidney").click();
-  await checkboxLabel(page, "kidney_ois_version-2018").click();
-  await expect(checkboxLabel(page, "multiple_injuries")).toHaveCount(0);
-  await expect(printState(page, "multiple_injuries")).toHaveCount(0);
-  await expect(checkboxLabel(page, "kidney_2018_bilateral")).toBeVisible();
-
-  await page.emulateMedia({ media: "print" });
-  await expect(printState(page, "multiple_injuries")).toHaveCount(0);
-  await expect(printState(page, "kidney_2018_bilateral")).toHaveText(
-    "Not selected",
-  );
-
-  if (browserName === "chromium") {
-    const pdf = await page.pdf({ printBackground: true });
-    expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
-  }
+test("LI-RADS prints tumor-in-vein status only while the switch is shown", async ({
+  page,
+  browserName,
+}) => {
+  await navigateToCalculator(page, "LI-RADS v2018");
+  await label(page, "high_risk_population").click();
+  await label(page, "study_adequate").click();
+  await label(page, "benign_status-definitely_benign").click();
+  await checkPrint(page, browserName, { tumor_in_vein: false });
+  await label(page, "tumor_in_vein").click();
+  await checkPrint(page, browserName, { tumor_in_vein: true });
+  await label(page, "high_risk_population").click();
+  await checkPrint(page, browserName, { high_risk_population: false }, ["tumor_in_vein"]);
 });
