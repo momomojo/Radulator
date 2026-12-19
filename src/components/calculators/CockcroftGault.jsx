@@ -27,10 +27,14 @@ function parseFiniteNumber(value) {
   return Number.isFinite(number) ? number : NaN;
 }
 
-function formatInput(value, decimals = 1) {
-  const number = parseFiniteNumber(value);
-  const fixed = number.toFixed(decimals);
-  return Number(fixed) === number ? fixed : String(number);
+// Converted values are positive. Expand exponent notation so the working
+// value goes back through the same decimal-only parser without rounding.
+function formatWorkingValue(value) {
+  const [mantissa, exponent] = String(value).split("e");
+  if (exponent === undefined) return mantissa;
+  const digits = mantissa.replace(".", "");
+  const point = 1 + Number(exponent);
+  return point < 0 ? `0.${"0".repeat(-point)}${digits}` : digits.padEnd(point, "0");
 }
 
 export function formatOneDecimalHalfUp(value) {
@@ -114,24 +118,23 @@ export function computeCockcroftGault(vals) {
     };
   }
 
-  // Use the shortest decimal that round-trips to the actual conversion.
-  // A second rounding here can change the reported CrCl after re-entry.
+  const enteredWeight = String(formula_weight).trim();
+  const enteredCreatinine = String(serum_creatinine).trim();
+  const creatinineInput = `${enteredCreatinine} ${scr_unit === "umol_l" ? "µmol/L" : "mg/dL"}`;
   const result = {
     "Estimated creatinine clearance (Cockcroft-Gault)": `${formatOneDecimalHalfUp(rawCrCl)} mL/min`,
-    Age: `${formatInput(age_years, 0)} years`,
+    Age: `${String(age_years).trim()} years`,
     "Formula Weight": weight_unit === "lb"
-      ? `Entered: ${formatInput(formula_weight)} lb. Working value: ${formulaWeightKg} kg (${formatInput(formula_weight)} × ${LB_TO_KG} kg/lb)`
-      : `${formatInput(formula_weight)} kg`,
+      ? `Entered: ${enteredWeight} lb. Working value: ${formatWorkingValue(formulaWeightKg)} kg (${enteredWeight} × ${LB_TO_KG} kg/lb)`
+      : `${enteredWeight} kg`,
     "Formula Weight Basis": `${weightBasisLabels[weight_basis]}; clinician-selected, no automatic weight selection applied.`,
-    "Serum Creatinine Input": `${formatInput(serum_creatinine, scr_unit === "umol_l" ? 0 : 2)} ${
-      scr_unit === "umol_l" ? "µmol/L" : "mg/dL"
-    }`,
+    "Serum Creatinine Input": creatinineInput,
     "Serum Creatinine Used":
       scr_unit === "umol_l"
-        ? `Entered: ${formatInput(serum_creatinine, 0)} µmol/L. Working value: ${serumCreatinineMgDl} mg/dL (${formatInput(serum_creatinine, 0)} ÷ ${UMOL_PER_MG_DL})`
-        : `${formatInput(serum_creatinine, 2)} mg/dL`,
+        ? `Entered: ${creatinineInput}. Working value: ${formatWorkingValue(serumCreatinineMgDl)} mg/dL (${enteredCreatinine} ÷ ${UMOL_PER_MG_DL})`
+        : creatinineInput,
     ...((weight_unit === "lb" || scr_unit === "umol_l") && {
-      "Conversion Note": "Extra digits preserve the calculation. The precision of the original measurement is unchanged.",
+      "Conversion Note": "Extra digits preserve the calculation. They do not imply additional measurement precision.",
     }),
     "Formula Coefficient": coefficientDef.label,
     "Coefficient Limitation":

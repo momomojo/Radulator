@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
+import { navigateToCalculator, prepareReportClipboard } from "../../../helpers/calculator-test-helper.js";
 import { checkMeasurementTransfers } from "../../../helpers/measurement-transfer.js";
 
 const CALCULATOR_NAME = "Cockcroft-Gault eCrCl";
@@ -230,9 +230,9 @@ test.describe("Cockcroft-Gault eCrCl Calculator", () => {
 
     let results = resultsRegion(page);
     await expect(results).toContainText("60.0 mL/min");
-    await expect(results).toContainText("Entered: 100.0 lb");
+    await expect(results).toContainText("Entered: 100 lb");
     await expect(results).toContainText("Working value: 45.359237 kg");
-    await expect(results).toContainText("100.0 × 0.45359237 kg/lb");
+    await expect(results).toContainText("100 × 0.45359237 kg/lb");
     await expect(results).not.toContainText("45.4 kg");
 
     await chooseRadio(page, "weight_unit", "kg");
@@ -262,6 +262,28 @@ test.describe("Cockcroft-Gault eCrCl Calculator", () => {
     await calculate(page);
     await expect(resultsRegion(page)).toContainText("60.1 mL/min");
   });
+
+  for (const [weight, scr] of [["100", "88.4"], ["100.0", "88.40"]]) {
+    test(`preserves ${weight} lb and ${scr} µmol/L on screen, in copy and print`, async ({ page, browserName }) => {
+      const clipboard = await prepareReportClipboard(page, browserName);
+      await fillCockcroftGault(page, {
+        weight_unit: "lb", formula_weight: weight,
+        scr_unit: "umol_l", serum_creatinine: scr,
+      });
+      await calculate(page);
+      const results = resultsRegion(page);
+      const expected = [
+        `Entered: ${weight} lb. Working value: 45.359237 kg`,
+        `Entered: ${scr} µmol/L. Working value: 1 mg/dL`,
+      ];
+      for (const text of expected) await expect(results).toContainText(text);
+      await page.getByRole("button", { name: "Copy results", exact: true }).click();
+      const report = await clipboard();
+      for (const text of expected) expect(report).toContain(text);
+      await page.emulateMedia({ media: "print" });
+      for (const text of expected) await expect(results.getByText(text)).toBeVisible();
+    });
+  }
 
   test("changing creatinine units requires re-entry and preserves the actual decimal input", async ({ page }) => {
     await fillCockcroftGault(page, { age_years: "72", formula_weight: "72", serum_creatinine: "1" });

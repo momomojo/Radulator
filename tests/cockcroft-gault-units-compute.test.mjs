@@ -33,9 +33,9 @@ test("converted working values stay re-enterable without changing the rounded es
     pounds["Estimated creatinine clearance (Cockcroft-Gault)"],
     "60.0 mL/min",
   );
-  assert.match(pounds["Formula Weight"], /Entered: 100\.0 lb/);
+  assert.match(pounds["Formula Weight"], /Entered: 100 lb/);
   assert.match(pounds["Formula Weight"], /Working value: 45\.359237 kg/);
-  assert.match(pounds["Formula Weight"], /100\.0 × 0\.45359237 kg\/lb/);
+  assert.match(pounds["Formula Weight"], /100 × 0\.45359237 kg\/lb/);
   assert.doesNotMatch(pounds["Formula Weight"], /45\.4 kg/);
 
   const si = computeCockcroftGault({
@@ -87,5 +87,40 @@ test("the reported age distinguishes estimates on either side of 60 mL/min", () 
     });
     assert.equal(result.Age, age_years + " years");
     assert.equal(result["Estimated creatinine clearance (Cockcroft-Gault)"], expected + " mL/min");
+  }
+});
+
+test("entered measurements retain their recorded decimal places", () => {
+  for (const suffix of ["", ".0", ".00"]) {
+    const result = computeCockcroftGault({
+      ...patient, age_years: "72" + suffix, formula_weight: "72" + suffix,
+      scr_unit: "mg_dl", serum_creatinine: "1" + suffix,
+    });
+    assert.equal(result.Age, "72" + suffix + " years");
+    assert.equal(result["Formula Weight"], "72" + suffix + " kg");
+    assert.equal(result["Serum Creatinine Input"], "1" + suffix + " mg/dL");
+    assert.equal(result["Serum Creatinine Used"], result["Serum Creatinine Input"]);
+    assert.equal(result["Estimated creatinine clearance (Cockcroft-Gault)"], "68.0 mL/min");
+  }
+});
+
+test("converted values can be entered as plain decimals even at notation limits", () => {
+  // Synthetic parser probes, not clinical measurements.
+  for (const [formula_weight, serum_creatinine] of [
+    ["100", "0.00001"], ["0.0000001", "0.00001"],
+    ["10000000000000000000000", "100000000000000000000000"],
+  ]) {
+    const result = computeCockcroftGault({
+      ...patient, weight_unit: "lb", formula_weight, serum_creatinine,
+    });
+    const kg = /Working value: (\d+(?:\.\d+)?) kg/.exec(result["Formula Weight"])?.[1];
+    const mg = /Working value: (\d+(?:\.\d+)?) mg\/dL/.exec(result["Serum Creatinine Used"])?.[1];
+    assert.equal(Number(kg), Number(formula_weight) * 0.45359237);
+    assert.equal(Number(mg), Number(serum_creatinine) / 88.4);
+    const reentered = computeCockcroftGault({
+      ...patient, formula_weight: kg, scr_unit: "mg_dl", serum_creatinine: mg,
+    });
+    const key = "Estimated creatinine clearance (Cockcroft-Gault)";
+    assert.equal(reentered[key], result[key]);
   }
 });
