@@ -1,3 +1,6 @@
+import { ages, regions, ctFactors } from "./ctDoseReference.js";
+import { formatDecimalProduct, formatExactDecimal } from "./ctDoseFormatting.js";
+
 /**
  * Radiation Dose Converter
  * Comprehensive unit conversion for radiation dose quantities
@@ -300,15 +303,21 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
         return { Error: "Converted values cannot be represented reliably. Check the value and units." };
       }
     }
+    let ctReference;
     if (include_ct_dose) {
+      // The converter's separate abdomen and pelvis options both use the combined row.
+      const regionId = ["abdomen", "pelvis"].includes(body_region) ? "abdomen_pelvis" : body_region;
+      const region = regions.find((row) => row.value === regionId);
+      const ageIndex = ages.findIndex((age) => age.converterValue === patient_age);
       const dose = finiteDecimal(ctdi_vol);
       const length = finiteDecimal(scan_length);
       if (!(dose > 0) || !(length > 0) ||
           !["head", "neck", "chest", "abdomen", "pelvis", "trunk"].includes(body_region) ||
-          !["0yr", "1yr", "5yr", "10yr", "adult"].includes(patient_age) ||
+          !region || ageIndex < 0 ||
           !["16", "32", "unknown"].includes(ct_phantom)) {
         return { Error: "Enter finite positive CTDIvol and scan length. Use a period for decimals. Select age, region and scanner CTDI phantom basis." };
       }
+      ctReference = ctFactors(region, ageIndex);
       if (!Number.isFinite(dose * length) || dose * length === 0) {
         return { Error: "DLP cannot be represented reliably. Check CTDIvol and scan length." };
       }
@@ -378,35 +387,33 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
       }
     }
 
-    // AAPM Report 96, Table 3, printed p.13: age-specific reference factors.
-    if (include_ct_dose) {
+    if (ctReference) {
       const dlp = finiteDecimal(ctdi_vol) * finiteDecimal(scan_length);
-      const table = {
-        head: [.011, .0067, .0040, .0032, .0021],
-        neck: [.017, .012, .011, .0079, .0059],
-        chest: [.039, .026, .018, .013, .014],
-        abdomen: [.049, .030, .020, .015, .015],
-        pelvis: [.049, .030, .020, .015, .015],
-        trunk: [.044, .028, .019, .014, .015],
-      };
-      const ageIndex = ["0yr", "1yr", "5yr", "10yr", "adult"].indexOf(patient_age);
-      const requiredPhantom = patient_age !== "adult" || ["head", "neck"].includes(body_region) ? "16" : "32";
+      const { factor: kFactor, requiredPhantom } = ctReference;
       result["CT Dose Calculation"] = "AAPM Report 96 (2008), Table 3 reference estimate";
-      result["Input - CTDIvol"] = formatValue(finiteDecimal(ctdi_vol), "mGy");
-      result["Input - Scan Length"] = formatValue(finiteDecimal(scan_length), "cm");
-      result["DLP (Dose Length Product)"] = dlp >= .1 && dlp < 1e6 ? `${dlp.toFixed(1)} mGy·cm` : formatValue(dlp, "mGy·cm");
-      result["CT reference scope"] = `${body_region}; ${patient_age}; scanner phantom ${ct_phantom} cm. Abdomen/pelvis share the published combined-region factor. DLP here is CTDIvol × length, not a replacement for scanner-reported series DLP.`;
+      const sourceDose = formatExactDecimal([ctdi_vol]);
+      const sourceLength = formatExactDecimal([scan_length]);
+      const displayDlp = formatExactDecimal([ctdi_vol, scan_length]);
+      if (!sourceDose || !sourceLength || !displayDlp) {
+        return { Error: "DLP cannot be represented reliably. Check CTDIvol and scan length." };
+      }
+      result["Input - CTDIvol"] = `${sourceDose} mGy`;
+      result["Input - Scan Length"] = `${sourceLength} cm`;
+      result["DLP (Dose Length Product)"] = `${displayDlp} mGy·cm`;
+      const phantom = ct_phantom === "unknown" ? "unknown" : `${ct_phantom} cm`;
+      result["CT reference scope"] = `${body_region}; ${patient_age}; scanner phantom ${phantom}. Abdomen/pelvis share the published combined-region factor. DLP here is CTDIvol × length, not a replacement for scanner-reported series DLP.`;
       if (ct_phantom !== requiredPhantom) {
         result["CT estimate limitation"] = `Effective-dose estimate withheld: this age/region table requires the ${requiredPhantom} cm CTDI phantom basis. Confirm the scanner basis; no phantom conversion is assumed.`;
       } else {
-        const kFactor = table[body_region][ageIndex];
         const effectiveDose = dlp * kFactor;
-        if (!Number.isFinite(effectiveDose) || effectiveDose === 0) {
+        const displayedDose = formatDecimalProduct([ctdi_vol, scan_length, kFactor]);
+        if (!Number.isFinite(effectiveDose) || effectiveDose === 0 || !displayedDose) {
           return { Error: "Estimated effective dose cannot be represented reliably. Check CTDIvol and scan length." };
         }
         result["k-factor"] = `${kFactor} mSv/(mGy·cm) [${requiredPhantom} cm phantom]`;
         result["CT Formula"] = "E (mSv) = DLP × k";
-        result["Estimated Effective Dose"] = formatValue(effectiveDose, "mSv");
+        // AAPM Report 96 §3.8, printed p. 12. Round only the final estimate.
+        result["Estimated Effective Dose"] = `${displayedDose} mSv`;
       }
       result["Important Limitations"] = "Historical AAPM96 population/reference estimate, not individualized organ dose, patient risk, or a judgment of exposure appropriateness. Age and region factors are not universal multipliers; no interpolation or protocol optimization is performed.";
     }

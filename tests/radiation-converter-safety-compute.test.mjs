@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { Buffer } from 'node:buffer';
-
-const source = await readFile(new URL('../src/components/calculators/RadiationDoseConverter.jsx', import.meta.url), 'utf8');
-const { RadiationDoseConverter } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+import { RadiationDoseConverter } from '../src/components/calculators/RadiationDoseConverter.jsx';
 const compute = RadiationDoseConverter.compute;
 const absorbed = { conversion_mode: 'absorbed', absorbed_unit: 'Gy', input_value: '1' };
 const ct = { include_ct_dose: true, ctdi_vol: '10', scan_length: '10', body_region: 'head', patient_age: 'adult', ct_phantom: '16' };
@@ -96,6 +92,8 @@ test('unknown or mismatched phantom preserves DLP but withholds unsupported effe
     assert.equal(result['DLP (Dose Length Product)'], '100.0 mGy·cm');
     assert.equal(result['Estimated Effective Dose'], undefined);
     assert.match(result['CT estimate limitation'] ?? '', /phantom/i);
+    const basis = ct_phantom === 'unknown' ? 'unknown' : '32 cm';
+    assert.ok(result['CT reference scope'].includes(`scanner phantom ${basis}.`));
   }
 });
 
