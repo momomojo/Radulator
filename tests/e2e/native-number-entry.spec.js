@@ -99,18 +99,22 @@ test.describe("shared native number entry guard", () => {
     await expect(results(page)).toContainText("1.4 mSv");
 
     const ctdi = page.locator("#ctdi_vol");
-    await enterNativeBadNumber(page, ctdi);
+    await ctdi.fill("-");
+    await expect(ctdi).toHaveValue("-");
     await expect(results(page)).not.toBeVisible();
     await expect(
       page.getByRole("button", { name: "Copy results", exact: true }),
     ).not.toBeVisible();
     await expect(
-      page.getByRole("alert").filter({ hasText: "Enter a valid number" }),
+      page.getByRole("status").filter({ hasText: "Enter a valid number" }),
     ).toBeVisible();
 
-    await calculate(page);
+    await expect(page.getByRole("button", { name: "Calculate", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Print Results", exact: true })).not.toBeVisible();
     await expect(results(page)).not.toBeVisible();
 
+    await ctdi.fill("1e");
+    await expect(page.getByRole("button", { name: "Calculate", exact: true })).toBeDisabled();
     await clearBadNumberAndType(page, ctdi, "12.5");
     await calculate(page);
     await expect(results(page)).toContainText("1.75 mSv");
@@ -123,8 +127,9 @@ test.describe("shared native number entry guard", () => {
     await page.locator("#absorbed_unit").selectOption("Gy");
     const includeCT = page.locator('label[for="include_ct_dose"]');
     await includeCT.click();
-    await enterNativeBadNumber(page, page.locator("#ctdi_vol"));
-    const error = page.getByRole("alert").filter({ hasText: "Enter a valid number" });
+    await page.locator("#ctdi_vol").fill("-");
+    await expect(page.locator("#ctdi_vol")).toHaveValue("-");
+    const error = page.getByRole("status").filter({ hasText: "Enter a valid number" });
     await expect(error).toBeVisible();
     await includeCT.click();
     await expect(error).not.toBeVisible();

@@ -118,6 +118,16 @@ test('the CT form exposes phantom confirmation without misleading universal age 
   assert.doesNotMatch(JSON.stringify(region.opts), /k =/);
 });
 
+test('numeric drafts retain decimal separators for calculator validation', () => {
+  for (const draft of ['1,7', '1.', '1.7e', '1 7', '1\n7']) {
+    errorOnly({ ...absorbed, input_value: draft });
+    errorOnly({ ...ct, ctdi_vol: draft });
+    errorOnly({ ...ct, scan_length: draft });
+    errorOnly({ ...equivalent, input_is_organ_equivalent: true, radiation_type: 'neutron', neutron_energy_mev: draft });
+  }
+  assert.equal(compute({ ...absorbed, input_value: '1.7e-1' })['Gray (Gy)'], '0.17 Gy');
+});
+
 const equivalent = { conversion_mode: 'equivalent', equivalent_unit: 'Sv', input_value: '1' };
 test('Sv conversion cannot silently become organ dose or effective-dose risk advice', () => {
   const unconfirmed = compute({ ...equivalent, radiation_type: 'alpha' });
@@ -130,6 +140,9 @@ test('Sv conversion cannot silently become organ dose or effective-dose risk adv
 });
 
 test('organ-dose inverse validates consent, radiation and neutron energy without defaults', () => {
+  const cleared = compute({ ...equivalent, input_is_organ_equivalent: '', radiation_type: 'alpha' });
+  assert.deepEqual(cleared, compute(equivalent));
+  assert.equal(cleared['Corresponding Absorbed Dose'], undefined);
   errorOnly({ ...equivalent, input_is_organ_equivalent: 'false' });
   for (const radiation_type of ['', 'unknown', 'neutron_med']) {
     errorOnly({ ...equivalent, input_is_organ_equivalent: true, radiation_type });
@@ -140,10 +153,15 @@ test('organ-dose inverse validates consent, radiation and neutron energy without
 });
 
 test('IAEA115 neutron-energy weighting covers all three source branches', () => {
+  for (const neutron_energy_mev of ['0.99999999999999999', '50.000000000000001']) {
+    const held = compute({ ...equivalent, input_is_organ_equivalent: true, radiation_type: 'neutron', neutron_energy_mev });
+    assert.match(held.Error, /significant digits/);
+  }
   const fixtures = [[.1, 10.02154755744613], [.999999, 20.69999999999697], [1, 20.69179307706779], [10, 8.809424145952329], [50, 5.495897812701171], [50.000001, 5.499901603812235], [100, 4.859271740927569]];
   for (const [neutron_energy_mev, expected] of fixtures) {
     const result = compute({ ...equivalent, input_is_organ_equivalent: true, radiation_type: 'neutron', neutron_energy_mev });
     assert.equal(result.Error, undefined);
+    assert.equal(result['Incident neutron energy'], neutron_energy_mev + ' MeV');
     assert.ok(Math.abs(Number.parseFloat(result['wR Factor']) - expected) < .0001, JSON.stringify(result));
   }
   for (const [radiation_type, expected] of [['photon', 1], ['beta', 1], ['proton', 2], ['alpha', 20]]) {
