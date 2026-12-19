@@ -27,7 +27,7 @@ test.describe("Guideline Version Badges", () => {
       { name: "ACR NI-RADS", expected: "ACR NI-RADS 2018 / MRI v2025" },
       {
         name: "ACR O-RADS",
-        expected: "ACR O-RADS US v2022 for simple ovarian cysts only",
+        expected: "ACR O-RADS US v2022 for simple cysts and selected non-simple lesions",
       },
       { name: "Fleischner 2017", expected: "Fleischner 2017" },
       { name: "Wells Criteria for PE", expected: "Wells Criteria (2000)" },

@@ -15,6 +15,9 @@ function FieldsWithSections({
   const [expandedSections, setExpandedSections] = useState({});
 
   const handleFieldChange = (field, value) => {
+    const message = field.confirmChange?.(vals, value);
+    if (message && !window.confirm(message)) return;
+
     const clearOnChange =
       typeof field.clearOnChange === "function"
         ? field.clearOnChange(vals, value)
