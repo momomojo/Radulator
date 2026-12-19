@@ -2414,6 +2414,52 @@ export async function verifyPublisherArtifacts({
   return artifacts;
 }
 
+// The reviewed 113 cases cover the standard tables. Check limited exams
+// separately against the incomplete-scan section of the same verified PDF.
+export function verifyIncompleteCoverage(page, compute) {
+  const start = page.indexOf("Incidentally Detected Lung Nodules on Incomplete Thoracic CT Scans");
+  const end = page.indexOf("Partial Thoracic CT Scans for Nodule Follow-up", start);
+  assert.ok(start >= 0 && end > start, "Missing Fleischner p. 240 section boundaries");
+  const sectionSha256 = sha256(Buffer.from(page.slice(start, end).trim(), "utf8"));
+  assert.equal(
+    sectionSha256,
+    "d6c17d58a4abf7349cc8b9a9689251256c269727a01b19b24b7e981f3158f4a6",
+    "Fleischner p. 240 incomplete-exam guidance changed",
+  );
+  const early = /^Proceed with complete chest CT without IV contrast.*as early as possible/;
+  const interval = /^Complete chest CT without IV contrast.*\(3–12 months\)/;
+  const cases = [
+    [5, "no", /^For most nodules <6 mm, no further investigation.*optional at 12 months/],
+    [6, "no", interval],
+    [8, "no", interval],
+    [9, "no", early],
+    [16, "no", early],
+    [5, "yes", early],
+  ];
+  for (const [size, concern, expected] of cases) {
+    const result = compute({
+      guideline_applicability: "eligible",
+      nodule_characterization: "indeterminate_thin_section",
+      thoracic_exam_coverage: "incomplete_nodule_visible",
+      incomplete_exam_concern: concern,
+      nodule_type: "solid",
+      nodule_count: "single",
+      size_mode: "measured",
+      nodule_size: String(size),
+      ...(size === 9 ? { nodule_long_axis: "10", nodule_short_axis: "8" } : {}),
+      ...(size === 16 ? { nodule_long_axis: "18", nodule_short_axis: "14" } : {}),
+    });
+    assert.equal(result["Fleischner Applicability"], "Incomplete thoracic CT");
+    assert.match(result.Recommendation, expected);
+    assert.doesNotMatch(result.Recommendation, /PET|tissue sampling/i);
+    assert.ok(!Object.hasOwn(result, "Follow-up Interval"));
+    if (size === 6 || size === 8) {
+      assert.match(result["Decision Boundary"], /clinical risk.*prior study may suffice/);
+    }
+  }
+  return { page: 13, section_sha256: sectionSha256, cases: cases.length };
+}
+
 export async function runAudit() {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
   const fixture = JSON.parse(readFileSync(FIXTURE_PATH, "utf8"));
@@ -2607,6 +2653,10 @@ export async function runAudit() {
       sectionIds: measurementSectionIds,
       figureIds: measurementFigureIds,
     },
+  );
+  const incompleteCoverage = verifyIncompleteCoverage(
+    guidelineLocatorTexts.get("guideline-vor-pdf:pdf-page:13"),
+    Fleischner.compute,
   );
   const locatorTexts = new Map([
     ...guidelineLocatorTexts,
@@ -2811,6 +2861,7 @@ export async function runAudit() {
     correct_measurement_doi_present: true,
     known_wrong_measurement_doi_absent: true,
     calculator_content_invariants_match: true,
+    incomplete_coverage: incompleteCoverage,
     source_bytes_committed: false,
   };
 }

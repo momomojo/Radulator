@@ -169,6 +169,7 @@ test.describe("shared native number entry guard", () => {
     for (const [field, value] of Object.entries({
       guideline_applicability: "eligible",
       nodule_characterization: "indeterminate_thin_section",
+      thoracic_exam_coverage: "complete_thoracic",
       nodule_type: "solid",
       nodule_count: "single",
       size_mode: "measured",
@@ -177,11 +178,12 @@ test.describe("shared native number entry guard", () => {
     }
     await page.locator("#nodule_size").fill("10");
     const axis = page.locator("#nodule_long_axis");
-    await enterNativeBadNumber(page, axis, "1e");
+    // Measurements retain unfinished text instead of using native number inputs.
+    await axis.fill("1e");
+    await expect(axis).toHaveValue("1e");
     // Both measurements leave the axis field mounted. The old digits must go.
     await page.locator("#nodule_size").fill("12");
     await expect(axis).toHaveValue("");
-    expect(await axis.evaluate((el) => el.validity.badInput)).toBe(false);
     await axis.press("End");
     await axis.press("2");
     await expect(axis).toHaveValue("2");

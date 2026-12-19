@@ -77,12 +77,35 @@ const CHARACTERIZATION_RESULTS = {
   },
 };
 
+const THORACIC_COVERAGE_RESULTS = {
+  incomplete_or_uncertain: {
+    "Fleischner Applicability": "Thoracic coverage incomplete or uncertain",
+    Reason:
+      "The nodule or the extent of thoracic coverage cannot be fully assessed on the available examination.",
+    "Next Step":
+      "Obtain a complete chest CT with contiguous thin sections to fully characterize the nodule and assess for additional nodules before assigning a Fleischner schedule.",
+    _severity: "warning",
+  },
+};
+
 function wholeMillimeter(value) {
   return /^-?\d+$/.test(String(value ?? "").trim());
 }
 
+function allowsThoracicDecisionInputs(vals) {
+  return (
+    vals.guideline_applicability === "eligible" &&
+    vals.nodule_characterization === "indeterminate_thin_section" &&
+    (vals.thoracic_exam_coverage === "complete_thoracic" ||
+      (vals.thoracic_exam_coverage === "incomplete_nodule_visible" &&
+        ["yes", "no"].includes(vals.incomplete_exam_concern)))
+  );
+}
+
 const RESET_AFTER_APPLICABILITY = [
   "nodule_characterization",
+  "thoracic_exam_coverage",
+  "incomplete_exam_concern",
   "nodule_type",
   "nodule_count",
   "multiple_size_threshold",
@@ -103,6 +126,14 @@ const RESET_AFTER_APPLICABILITY = [
 
 const RESET_AFTER_CHARACTERIZATION = RESET_AFTER_APPLICABILITY.filter(
   (fieldId) => fieldId !== "nodule_characterization",
+);
+
+const RESET_AFTER_COVERAGE = RESET_AFTER_CHARACTERIZATION.filter(
+  (fieldId) => fieldId !== "thoracic_exam_coverage",
+);
+
+const RESET_AFTER_INCOMPLETE_CONCERN = RESET_AFTER_COVERAGE.filter(
+  (fieldId) => fieldId !== "incomplete_exam_concern",
 );
 
 const RESET_AFTER_TYPE = [
@@ -260,6 +291,68 @@ function solidSolitaryOutcome(size, highRisk) {
   };
 }
 
+const EARLY_CHEST_CT =
+  "Proceed with complete chest CT without IV contrast, as appropriate, as early as possible before assigning a Fleischner table schedule";
+const PARTIAL_CT_SOURCE =
+  "Fleischner Society 2017, incomplete thoracic CT section and ACR Appropriateness Criteria, Variant 4 and Appendix 3";
+
+function incompleteThoracicOutcome(size, { cohortAtLeast6, concern, features, context }) {
+  if (size > 8 || concern === "yes" || features.length) {
+    const findings = [];
+    if (size > 8) findings.push("The selected nodule is >8 mm.");
+    if (concern === "yes" && !findings.length)
+      findings.push("At least one visible nodule was flagged as >8 mm or very suspicious.");
+    findings.push(...features, ...context);
+    if (concern === "no")
+      findings.push("Reconcile the negative red-flag assessment with these findings before finalizing. Do not defer complete evaluation.");
+    return {
+      recommendation: EARLY_CHEST_CT,
+      decisionBoundary: findings.join(" "),
+    };
+  }
+
+  // ACR Appendix 3 reserves early completion for >8 mm or very suspicious
+  // nodules. Growth or selected morphology needs individual review but does
+  // not by itself establish that the very-suspicious criterion was met.
+  if (context.length && (size >= 6 || cohortAtLeast6)) {
+    const threshold = cohortAtLeast6
+      ? "The cohort contains at least one nodule ≥6 mm."
+      : "The growing nodule is 6–8 mm.";
+    return {
+      recommendation:
+        "Review the images and any prior CT promptly. Determine timing for complete chest CT without IV contrast based on growth and clinical risk. Reassess for very suspicious features.",
+      decisionBoundary: context.join(" ") + " " + threshold,
+    };
+  }
+
+  if (context.length) {
+    return {
+      recommendation:
+        "Review the images and any prior CT promptly to determine the need and timing for complete chest CT without IV contrast. Reassess for very suspicious features before choosing follow-up.",
+      decisionBoundary: context.join(" "),
+    };
+  }
+
+  if (size < 6 && !cohortAtLeast6) {
+    return {
+      recommendation:
+        "For most nodules <6 mm, no further investigation is recommended. If suspicious morphology, upper-lobe location or both raise the estimated cancer risk to 1% to 5%, complete chest CT without IV contrast may still be needed (optional at 12 months)",
+      decisionBoundary:
+        "The selected nodule is <6 mm on an incomplete thoracic CT and no larger or very suspicious nodule requiring earlier evaluation was reported.",
+    };
+  }
+
+  const basis = size < 6
+    ? "The selected nodule is <6 mm, but the cohort contains at least one nodule ≥6 mm."
+    : "The selected nodule is 6–8 mm on an incomplete thoracic CT.";
+  return {
+    recommendation:
+      "Complete chest CT without IV contrast, as appropriate, after an appropriate interval (3–12 months) to confirm stability and evaluate additional findings",
+    decisionBoundary:
+      basis + " Select timing according to clinical risk. Stability on retrospective comparison with a prior study may suffice for the completion decision only. Separately assess any need for ongoing surveillance, especially for persistent subsolid nodules. If follow-up is needed, image the complete chest.",
+  };
+}
+
 export const Fleischner = {
   id: "fleischner",
   category: "Radiology",
@@ -289,6 +382,9 @@ Scope gate:
 Characterization and technique gate:
 • Establish an indeterminate nodule on contiguous thin sections ≤1.5 mm (typically 1.0 mm) with multiplanar reconstructions
 • Definitively benign fat/calcification and typical intrapulmonary-lymph-node morphology do not enter the follow-up table
+• Record whether the examination includes the entire thorax; a thin-section nodule on an abdominal, neck, heart, or spine CT is still an incomplete thoracic examination
+• For incomplete thoracic CT, the coverage branch addresses <6 mm, 6–8 mm, and >8 mm nodules before any standard table schedule or diagnostic alternative is considered
+• For incomplete thoracic CT, assess all visible nodules for a nodule >8 mm or very suspicious morphology; if present, obtain complete chest CT without IV contrast as early as possible. If unknown, review the images promptly before choosing an interval
 • Review all available prior imaging for growth or stability
 • Use a low-radiation technique for follow-up CT
 
@@ -367,15 +463,69 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
       ],
     },
     {
+      id: "thoracic_exam_coverage",
+      label: "Thoracic Examination Coverage",
+      subLabel:
+        "A thin-section abdominal, neck, heart, or spine CT can still be an incomplete thoracic examination. Select the coverage that matches the actual exam.",
+      type: "radio",
+      clearOnChange: RESET_AFTER_COVERAGE,
+      required: true,
+      showIf: (vals) =>
+        vals.guideline_applicability === "eligible" &&
+        vals.nodule_characterization === "indeterminate_thin_section",
+      opts: [
+        {
+          value: "complete_thoracic",
+          label:
+            "Complete thoracic CT: the entire chest is included and the nodule is characterized on thin sections",
+        },
+        {
+          value: "incomplete_nodule_visible",
+          label:
+            "Incomplete thoracic CT (for example, abdomen/neck/spine): the nodule is completely visible and characterized on thin sections",
+        },
+        {
+          value: "incomplete_or_uncertain",
+          label:
+            "The nodule is incompletely visualized or the extent of chest coverage is unknown",
+        },
+      ],
+    },
+    {
+      id: "incomplete_exam_concern",
+      label: "Incomplete Thoracic CT Red-Flag Assessment",
+      subLabel:
+        "For an incomplete thoracic CT only: assess all visible nodules and select yes if any visible nodule is >8 mm or has very suspicious morphology. If yes, calculate now for next steps or add selected-nodule details. If unknown, review the images promptly.",
+      type: "radio",
+      clearOnChange: RESET_AFTER_INCOMPLETE_CONCERN,
+      required: true,
+      showIf: (vals) =>
+        vals.guideline_applicability === "eligible" &&
+        vals.nodule_characterization === "indeterminate_thin_section" &&
+        vals.thoracic_exam_coverage === "incomplete_nodule_visible",
+      opts: [
+        {
+          value: "yes",
+          label: "Yes — any visible nodule >8 mm or very suspicious morphology",
+        },
+        {
+          value: "no",
+          label: "No — no visible nodule >8 mm and no very suspicious morphology",
+        },
+        {
+          value: "unknown",
+          label: "Unknown / not assessed",
+        },
+      ],
+    },
+    {
       id: "nodule_type",
       label: "Selected Nodule Type",
       subLabel:
         "For multiple nodules, select the morphology of the most suspicious nodule.",
       type: "radio",
       clearOnChange: RESET_AFTER_TYPE,
-      showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section",
+      showIf: allowsThoracicDecisionInputs,
       opts: [
         { value: "solid", label: "Solid nodule" },
         { value: "ground_glass", label: "Pure ground-glass nodule" },
@@ -387,9 +537,7 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
       label: "Number of Nodules",
       type: "radio",
       clearOnChange: RESET_AFTER_COUNT,
-      showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section",
+      showIf: allowsThoracicDecisionInputs,
       opts: [
         { value: "single", label: "Single nodule" },
         { value: "multiple", label: "Multiple nodules" },
@@ -408,9 +556,7 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         "solid_component_growth_basis",
       ],
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
-        vals.nodule_count === "multiple",
+        allowsThoracicDecisionInputs(vals) && vals.nodule_count === "multiple",
       opts: [
         { value: "all_lt6", label: "Every nodule is <6 mm" },
         { value: "any_ge6", label: "At least one nodule is ≥6 mm" },
@@ -423,9 +569,7 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         "Do not enter a false-precision measurement for a nodule ≤3 mm.",
       type: "radio",
       clearOnChange: RESET_AFTER_SIZE_PATH,
-      showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section",
+      showIf: allowsThoracicDecisionInputs,
       opts: [
         { value: "lte3_unmeasured", label: "≤3 mm — categorical; do not measure" },
         { value: "measured", label: ">3 mm — enter a recorded whole-mm size" },
@@ -436,11 +580,12 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
       label: "Selected Nodule Overall Size (whole mm)",
       subLabel:
         "For multiple nodules, enter the most suspicious nodule; measure on lung windows.",
-      type: "number",
+      type: "text",
+      inputMode: "numeric",
+      singleMeasurement: true,
       clearOnChange: RESET_AFTER_SIZE,
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
         vals.size_mode === "measured",
     },
     {
@@ -448,15 +593,16 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
       label: "Overall Nodule Maximum Long Axis (whole mm)",
       subLabel:
         "Enter both axes to calculate and validate the rounded average for part-solid nodules 6–9 mm; for nodules ≥10 mm, both axes are recorded.",
-      type: "number",
+      type: "text",
+      inputMode: "numeric",
+      singleMeasurement: true,
       clearOnChange: [
         "solid_component_size_mode",
         "solid_component",
         "solid_component_growth_basis",
       ],
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
         vals.size_mode === "measured" &&
         (Number(vals.nodule_size) >= 10 ||
           (vals.nodule_type === "part_solid" &&
@@ -467,10 +613,11 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
       label: "Overall Nodule Perpendicular Short Axis (whole mm)",
       subLabel:
         "Measure perpendicular to the maximum long axis in the same plane; the rounded average must match the entered overall size.",
-      type: "number",
+      type: "text",
+      inputMode: "numeric",
+      singleMeasurement: true,
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
         vals.size_mode === "measured" &&
         (Number(vals.nodule_size) >= 10 ||
           (vals.nodule_type === "part_solid" &&
@@ -483,8 +630,7 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         "Small solid-component measurements may be unreliable; do not force an exact number at or below 3 mm.",
       type: "radio",
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
         vals.nodule_type === "part_solid" &&
         vals.size_mode === "measured" &&
         Number(vals.nodule_size) >= 6,
@@ -506,10 +652,11 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
       label: "Largest Solid Component (whole mm)",
       subLabel:
         "For a component >3 mm, enter the maximum long-axis diameter on lung-window images.",
-      type: "number",
+      type: "text",
+      inputMode: "numeric",
+      singleMeasurement: true,
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
         vals.nodule_type === "part_solid" &&
         vals.size_mode === "measured" &&
         Number(vals.nodule_size) >= 6 &&
@@ -527,8 +674,7 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         "solid_component_growth_basis",
       ],
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
         ["ground_glass", "part_solid"].includes(vals.nodule_type),
       opts: [
         {
@@ -556,8 +702,7 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         "Linear growth requires an average-diameter increase of ≥2 mm on comparable CT; smaller changes may be spurious. Validated volumetry may be used only for a reliably measurable nodule under its reproducibility protocol; a categorical ≤3 mm nodule cannot establish quantitative growth.",
       type: "radio",
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
         vals.nodule_type === "ground_glass" &&
         vals.subsolid_temporal_state === "pure_ggo_growth",
       opts: [
@@ -582,8 +727,7 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         "Confirm a visually established new component or established growth on comparable CT. A discrete component cannot be reliably defined when the overall nodule is <6 mm; quantitative growth also requires a reliably measurable component.",
       type: "radio",
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
         ["ground_glass", "part_solid"].includes(vals.nodule_type) &&
         vals.subsolid_temporal_state === "new_or_growing_solid_component",
       opts: [
@@ -614,8 +758,8 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         "Required for solid nodules; select holistically rather than from one isolated factor.",
       type: "radio",
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
+        vals.thoracic_exam_coverage === "complete_thoracic" &&
         vals.nodule_type === "solid",
       opts: [
         { value: "low", label: "Low risk (<5%)" },
@@ -627,8 +771,7 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
       label: "Solitary 5 mm Subsolid-Nodule Context",
       type: "radio",
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
         ["ground_glass", "part_solid"].includes(vals.nodule_type) &&
         vals.nodule_count === "single" &&
         vals.size_mode === "measured" &&
@@ -648,8 +791,8 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         "Recommendation 2 allows a larger or more suspicious dominant nodule to use the solitary-nodule pathway.",
       type: "radio",
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
+        vals.thoracic_exam_coverage === "complete_thoracic" &&
         vals.nodule_type === "solid" &&
         vals.nodule_count === "multiple" &&
         vals.multiple_size_threshold === "any_ge6",
@@ -669,8 +812,7 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         "Particularly suspicious examples include lobulated margins or cystic components.",
       type: "radio",
       showIf: (vals) =>
-        vals.guideline_applicability === "eligible" &&
-        vals.nodule_characterization === "indeterminate_thin_section" &&
+        allowsThoracicDecisionInputs(vals) &&
         vals.nodule_type === "part_solid" &&
         vals.nodule_count === "single" &&
         vals.size_mode === "measured" &&
@@ -713,6 +855,67 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
       return result
         ? noTableResult(result)
         : { Error: "Please select a valid thin-section characterization state." };
+    }
+
+    // Existing direct compute vectors predate the explicit coverage question;
+    // absent coverage therefore retains their complete-thorax semantics. The
+    // rendered form marks this new field required so a live assessment cannot
+    // silently assume complete coverage.
+    const thoracicExamCoverage =
+      Object.hasOwn(vals, "thoracic_exam_coverage")
+        ? vals.thoracic_exam_coverage
+        : "complete_thoracic";
+    if (
+      ![
+        "complete_thoracic",
+        "incomplete_nodule_visible",
+        "incomplete_or_uncertain",
+      ].includes(thoracicExamCoverage)
+    ) {
+      return { Error: "Please specify the thoracic examination coverage." };
+    }
+    if (thoracicExamCoverage === "incomplete_or_uncertain") {
+      const result = lookupOwn(
+        THORACIC_COVERAGE_RESULTS,
+        thoracicExamCoverage,
+      );
+      return result
+        ? noTableResult(result)
+        : { Error: "Please select a valid thoracic examination coverage state." };
+    }
+
+    const incompleteExamConcern = vals.incomplete_exam_concern ?? "";
+    if (thoracicExamCoverage === "incomplete_nodule_visible") {
+      if (!["yes", "no", "unknown"].includes(incompleteExamConcern)) {
+        return {
+          Error:
+            "For an incomplete thoracic CT, specify whether any visible nodule is >8 mm or very suspicious before assigning a pathway.",
+        };
+      }
+      if (incompleteExamConcern === "yes" && !vals.nodule_type && !vals.nodule_count && !vals.size_mode) {
+        return noTableResult({
+          Recommendation: EARLY_CHEST_CT,
+          "Fleischner Applicability": "Incomplete thoracic CT",
+          Reason: "At least one visible nodule was flagged as >8 mm or very suspicious. Review the entire chest before assigning a table interval.",
+          "Source Framework": PARTIAL_CT_SOURCE,
+          _severity: "warning",
+        });
+      }
+      if (incompleteExamConcern === "unknown") {
+        return noTableResult({
+          Recommendation:
+            "Review the available images promptly. If a nodule >8 mm or very suspicious morphology cannot be excluded, consider complete chest CT without IV contrast as early as possible.",
+          "Fleischner Applicability": "Incomplete thoracic CT",
+          Reason:
+            "The incomplete thoracic CT does not establish whether any visible nodule is >8 mm or very suspicious.",
+          "Decision Boundary":
+            "Red-flag status is unknown. This is a precaution pending clarification. The guideline gives no specific interval for unassessed findings.",
+          "Thoracic Examination":
+            "Incomplete thoracic CT; red-flag assessment unknown",
+          "Source Framework": PARTIAL_CT_SOURCE,
+          _severity: "warning",
+        });
+      }
     }
 
     const noduleType = vals.nodule_type ?? "";
@@ -977,46 +1180,6 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
       }
     }
 
-    if (noduleType === "solid" && !["low", "high"].includes(vals.risk_level)) {
-      return {
-        Error: "Select the clinician-estimated risk stratum for a solid nodule.",
-      };
-    }
-
-    if (
-      ["ground_glass", "part_solid"].includes(noduleType) &&
-      noduleCount === "single" &&
-      size === 5 &&
-      !["routine", "selected_suspicious_near_6"].includes(
-        vals.sub6_subsolid_context,
-      )
-    ) {
-      return {
-        Error:
-          "Specify whether the solitary 5 mm subsolid nodule is ordinary or meets the selected suspicious near-6-mm exception.",
-      };
-    }
-    let dominantSolidManagement = null;
-    if (
-      noduleType === "solid" &&
-      noduleCount === "multiple" &&
-      multipleSizeThreshold === "any_ge6"
-    ) {
-      dominantSolidManagement = vals.dominant_solid_management ?? "";
-      if (!["multiple_table", "solitary_override"].includes(dominantSolidManagement)) {
-        return {
-          Error:
-            "Specify whether to use the multiple-solid row or the solitary pathway for a larger or more suspicious dominant nodule.",
-        };
-      }
-      if (dominantSolidManagement === "solitary_override" && size < 6) {
-        return {
-          Error:
-            "The solitary dominant-nodule override requires a selected dominant nodule ≥6 mm; otherwise use the multiple-solid table row.",
-        };
-      }
-    }
-
     if (
       noduleType === "part_solid" &&
       noduleCount === "single" &&
@@ -1038,6 +1201,108 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         Error:
           "Confirm whether particularly suspicious part-solid morphology is present before assigning a pathway.",
       };
+    }
+
+    const solitaryFive = noduleCount === "single" && size === 5 &&
+      ["ground_glass", "part_solid"].includes(noduleType);
+    const independentConcern = thoracicExamCoverage === "incomplete_nodule_visible" &&
+      (incompleteExamConcern === "yes" ||
+        subsolidTemporalState === "pure_ggo_growth" ||
+        subsolidTemporalState === "new_or_growing_solid_component");
+    if (solitaryFive && !independentConcern &&
+        !["routine", "selected_suspicious_near_6"].includes(vals.sub6_subsolid_context)) {
+      return {
+        Error:
+          "Specify whether the solitary 5 mm subsolid nodule is ordinary or meets the selected suspicious near-6-mm exception.",
+      };
+    }
+
+    if (thoracicExamCoverage === "incomplete_nodule_visible") {
+      const cohortAtLeast6 =
+        noduleCount === "multiple" && multipleSizeThreshold === "any_ge6";
+      const features = [];
+      const context = [];
+      const evolvingComponent = subsolidTemporalState === "new_or_growing_solid_component";
+      if (evolvingComponent)
+        features.push("Confirmed solid-component evolution. " + growthBasis + ".");
+      if (subsolidTemporalState === "pure_ggo_growth")
+        context.push("Confirmed pure-ground-glass growth. " + growthBasis + ".");
+      if (solitaryFive && vals.sub6_subsolid_context === "selected_suspicious_near_6")
+        context.push("Selected suspicious subsolid nodule close to 6 mm.");
+      if (noduleType === "part_solid" && noduleCount === "single" && size >= 6 && vals.component_concern === "yes")
+        features.push("Very suspicious morphology was reported for the part-solid nodule.");
+      if (subsolidTemporalState === "persistent_stable" && solidSize >= 6)
+        features.push("Persistent part-solid nodule with a solid component ≥6 mm.");
+      if (solidSize > 8) features.push("Solid component >8 mm.");
+
+      const incompleteOutcome = incompleteThoracicOutcome(size, {
+        cohortAtLeast6,
+        concern: incompleteExamConcern,
+        features,
+        context,
+      });
+      const typeLabel =
+        noduleType === "solid"
+          ? "Solid"
+          : noduleType === "ground_glass"
+            ? evolvingComponent
+              ? "Recharacterize as part-solid due to the confirmed solid component"
+              : "Pure ground-glass"
+            : "Part-solid";
+      const sizeLabel =
+        sizeMode === "lte3_unmeasured"
+          ? "≤3 mm category (unmeasured)"
+          : `${size} mm`;
+      const incompleteResult = noTableResult({
+        Recommendation: incompleteOutcome.recommendation,
+        "Fleischner Applicability": "Incomplete thoracic CT",
+        Reason:
+          "The nodule is completely visible and thin-section characterized, but the examination does not include the entire thorax. The standard Fleischner table result is deferred until the complete-chest evaluation is addressed.",
+        "Decision Boundary": incompleteOutcome.decisionBoundary,
+        "Nodule Characteristics": `${typeLabel}, ${
+          noduleCount === "single" ? "single" : "multiple"
+        }, selected nodule ${sizeLabel}`,
+        "Thoracic Examination":
+          "Incomplete thoracic CT; nodule completely visible on thin sections",
+        "Source Framework": PARTIAL_CT_SOURCE,
+      });
+      if (noduleCount === "multiple") {
+        incompleteResult["Multiple-Nodule Threshold"] =
+          multipleSizeThreshold === "any_ge6"
+            ? "At least one nodule is ≥6 mm"
+            : "Every nodule is <6 mm";
+      }
+      return {
+        ...incompleteResult,
+        _severity: "warning",
+      };
+    }
+
+    if (noduleType === "solid" && !["low", "high"].includes(vals.risk_level)) {
+      return {
+        Error: "Select the clinician-estimated risk stratum for a solid nodule.",
+      };
+    }
+
+    let dominantSolidManagement = null;
+    if (
+      noduleType === "solid" &&
+      noduleCount === "multiple" &&
+      multipleSizeThreshold === "any_ge6"
+    ) {
+      dominantSolidManagement = vals.dominant_solid_management ?? "";
+      if (!["multiple_table", "solitary_override"].includes(dominantSolidManagement)) {
+        return {
+          Error:
+            "Specify whether to use the multiple-solid row or the solitary pathway for a larger or more suspicious dominant nodule.",
+        };
+      }
+      if (dominantSolidManagement === "solitary_override" && size < 6) {
+        return {
+          Error:
+            "The solitary dominant-nodule override requires a selected dominant nodule ≥6 mm; otherwise use the multiple-solid table row.",
+        };
+      }
     }
 
     const single = noduleCount === "single";
@@ -1288,6 +1553,8 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
       Rationale: rationale,
       "Decision Boundary": decisionBoundary,
       "Nodule Characteristics": `${typeLabel}, ${single ? "single" : "multiple"}, selected nodule ${sizeLabel}`,
+      "Thoracic Examination":
+        "Complete thoracic CT; entire chest included on thin sections",
       "Measurement Basis": measurementBasis({
         sizeMode,
         size,
@@ -1376,6 +1643,10 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
     {
       t: "NCBI Bookshelf Table 5.2. Revised Fleischner guidelines (2017) for subsolid nodules (open cross-check reproduction).",
       u: "https://www.ncbi.nlm.nih.gov/books/NBK553863/table/ch5.Tab2/",
+    },
+    {
+      t: "American College of Radiology. Appropriateness Criteria: Incidentally Detected Indeterminate Pulmonary Nodule (Variant 4 and Appendix 3, incomplete thoracic CT).",
+      u: "https://gravitas.acr.org/ACPortal/TopicNarrativePdf?topicId=113#page=27",
     },
     {
       t: "American College of Radiology. Lung-RADS Assessment Categories v2022 (screening context only).",

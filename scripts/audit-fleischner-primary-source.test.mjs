@@ -1100,6 +1100,14 @@ await assert.rejects(
 );
 assert.equal(deniedRequests, 1);
 
+assert.throws(
+  () => auditModule.verifyIncompleteCoverage(
+    "Incidentally Detected Lung Nodules on Incomplete Thoracic CT Scans changed Partial Thoracic CT Scans for Nodule Follow-up",
+    () => assert.fail("Changed evidence must stop before calculation"),
+  ),
+  /p. 240 incomplete-exam guidance changed/,
+);
+
 const run = spawnSync(
   process.execPath,
   [
@@ -1436,7 +1444,13 @@ assert.equal(audit.correct_guideline_doi_present, true);
 assert.equal(audit.correct_measurement_doi_present, true);
 assert.equal(audit.known_wrong_measurement_doi_absent, true);
 assert.equal(audit.calculator_content_invariants_match, true);
+assert.deepEqual(audit.incomplete_coverage, {
+  page: 13,
+  section_sha256: "d6c17d58a4abf7349cc8b9a9689251256c269727a01b19b24b7e981f3158f4a6",
+  cases: 6,
+});
 assert.equal(audit.source_bytes_committed, false);
+console.log("Fleischner incomplete-exam guidance verified on p. 240 against six additional cases.");
 
 for (const notice of challengeNotices) {
   console.log(notice);
