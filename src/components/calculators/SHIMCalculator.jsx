@@ -1,17 +1,3 @@
-/**
- * SHIM Score Calculator
- * Sexual Health Inventory for Men (IIEF-5)
- *
- * Assesses erectile dysfunction using a 5-question validated questionnaire.
- * Score range: 0-25 (standard clinical range: 5-25)
- *
- * References:
- * - Rosen RC, et al. Int J Impot Res. 1999;11(6):319-26. (Original validation)
- * - Cappelleri JC, et al. Int J Impot Res. 2005;17(4):307-15. (IIEF-5 review)
- * - AUA Guideline on Erectile Dysfunction (2018 Amendment)
- * - Rosen RC, et al. Urology. 1997;49(6):822-30. (Original IIEF)
- */
-
 export const SHIMCalculator = {
   id: "shim",
   category: "Urology",
@@ -29,12 +15,13 @@ export const SHIMCalculator = {
   metaDesc:
     "Free SHIM/IIEF-5 Score Calculator. Sexual Health Inventory for Men - validated erectile dysfunction screening questionnaire with severity classification.",
 
+  showReset: true,
   info: {
-    text: `The Sexual Health Inventory for Men (SHIM), also known as IIEF-5, is a validated 5-question assessment tool for erectile dysfunction.
+    text: `The Sexual Health Inventory for Men (SHIM or IIEF-5) screens for erectile dysfunction (ED) over the past 6 months.
 
-Interpretation is based on patient responses over the past 6 months. A score ≤21 suggests some degree of erectile dysfunction.
+Use the response that reflects the patient's experience. This calculator uses the AUA five-item scoring method. Each scored answer ranges from 1 to 5. Reports of no sexual activity or no attempted intercourse require clinical context and receive no severity category.
 
-This tool is widely used in clinical practice and research to assess ED severity and monitor treatment response.`,
+Screening bands are 5–7 severe, 8–11 moderate, 12–16 mild to moderate, 17–21 mild and 22–25 no ED on this screen.`,
   },
 
   fields: [
@@ -109,109 +96,85 @@ This tool is widely used in clinical practice and research to assess ED severity
     },
   ],
 
-  compute: (v) => {
-    const { q1, q2, q3, q4, q5 } = v;
-
-    // Validate all questions are answered
-    if (!q1 || !q2 || !q3 || !q4 || !q5) {
-      return {
-        Error: "Please answer all 5 questions to calculate the SHIM score.",
-      };
+  compute: ({ q1, q2, q3, q4, q5 }) => {
+    const answers = [q1, q2, q3, q4, q5];
+    if (
+      answers.some(
+        (value) => value === undefined || value === null || value === "",
+      )
+    ) {
+      return { Error: "Please answer all 5 questions." };
+    }
+    const scores = answers.map((value) =>
+      typeof value === "string" && /^[0-5]$/.test(value)
+        ? Number(value)
+        : value,
+    );
+    if (
+      scores.some(
+        (score, index) =>
+          !Number.isInteger(score) ||
+          score < (index === 0 ? 1 : 0) ||
+          score > 5,
+      )
+    ) {
+      return { Error: "Review the response values for all 5 questions." };
     }
 
-    // Parse values to integers
-    const score1 = parseInt(q1);
-    const score2 = parseInt(q2);
-    const score3 = parseInt(q3);
-    const score4 = parseInt(q4);
-    const score5 = parseInt(q5);
-
-    // Validate numeric values
-    if (
-      !Number.isInteger(score1) ||
-      score1 < 1 ||
-      score1 > 5 ||
-      !Number.isInteger(score2) ||
-      score2 < 0 ||
-      score2 > 5 ||
-      !Number.isInteger(score3) ||
-      score3 < 0 ||
-      score3 > 5 ||
-      !Number.isInteger(score4) ||
-      score4 < 0 ||
-      score4 > 5 ||
-      !Number.isInteger(score5) ||
-      score5 < 0 ||
-      score5 > 5
-    ) {
+    // A zero on items 3 through 5 means no intercourse attempt for the same period.
+    const noAttempt = scores.slice(2).filter((score) => score === 0).length;
+    if (noAttempt > 0 && noAttempt < 3) {
       return {
         Error:
-          "Invalid response values detected. Please check your selections.",
+          "Answers 3–5 disagree about attempted intercourse. Review the same 6-month period with the patient.",
+      };
+    }
+    if (scores[1] === 0 && noAttempt === 0) {
+      return {
+        Error:
+          "Answer 2 reports no sexual activity, but answers 3–5 describe intercourse. Review the same 6-month period with the patient.",
+      };
+    }
+    if (noAttempt === 3) {
+      return {
+        "Scoring status":
+          scores[1] === 0
+            ? "No sexual activity reported"
+            : "No intercourse attempted",
+        "Clinical context":
+          "A SHIM severity score is unavailable for this 6-month history. Discuss the circumstances and any concerns about erectile function with the patient.",
+        _severity: "info",
       };
     }
 
-    // Calculate total score
-    const totalScore = score1 + score2 + score3 + score4 + score5;
-
-    // Determine ED severity classification
-    let severity = "";
-    let interpretation = "";
-
-    if (totalScore >= 22 && totalScore <= 25) {
-      severity = "No ED";
-      interpretation =
-        "No evidence of erectile dysfunction. Erectile function is normal.";
-    } else if (totalScore >= 17 && totalScore <= 21) {
-      severity = "Mild ED";
-      interpretation =
-        "Mild erectile dysfunction. Consider lifestyle modifications and counseling. Medical treatment may be beneficial if desired.";
-    } else if (totalScore >= 12 && totalScore <= 16) {
-      severity = "Mild-to-Moderate ED";
-      interpretation =
-        "Mild-to-moderate erectile dysfunction. Medical evaluation and treatment options should be discussed. PDE5 inhibitors are often effective.";
-    } else if (totalScore >= 8 && totalScore <= 11) {
-      severity = "Moderate ED";
-      interpretation =
-        "Moderate erectile dysfunction. Medical evaluation recommended. Treatment with PDE5 inhibitors or other therapies should be considered.";
-    } else if (totalScore >= 5 && totalScore <= 7) {
-      severity = "Severe ED";
-      interpretation =
-        "Severe erectile dysfunction. Comprehensive medical evaluation recommended to identify underlying causes. Multiple treatment options should be explored.";
-    } else if (totalScore >= 0 && totalScore <= 4) {
-      // Non-standard range including "0" responses
-      severity = "Severe ED";
-      interpretation =
-        "Severe erectile dysfunction (may include no sexual activity). Comprehensive medical evaluation recommended. Consider cardiovascular and endocrine assessment as clinically indicated.";
-    }
-
-    const _severity =
-      totalScore >= 22 ? "success" : totalScore >= 12 ? "warning" : "danger";
-
+    const total = scores.reduce((sum, score) => sum + score, 0);
+    const band =
+      total >= 22
+        ? "No ED"
+        : total >= 17
+          ? "Mild ED"
+          : total >= 12
+            ? "Mild-to-Moderate ED"
+            : total >= 8
+              ? "Moderate ED"
+              : "Severe ED";
     return {
-      "Total SHIM Score": `${totalScore} / 25`,
-      "ED Severity": severity,
-      "Clinical Interpretation": interpretation,
-      Note: "Assessment based on past 6 months. Score ≤21 indicates some degree of erectile dysfunction.",
-      _severity,
+      "Total SHIM Score": `${total} / 25`,
+      "ED Severity": band,
+      "Clinical context":
+        "This 6-month screening category describes reported function. Review the patient's history and concerns before making a diagnosis or choosing treatment.",
+      _severity: total >= 22 ? "success" : total >= 12 ? "warning" : "danger",
     };
   },
 
   refs: [
     {
-      t: "Rosen RC, et al. The International Index of Erectile Function (IIEF): a multidimensional scale for assessment of erectile dysfunction. Urology. 1997;49(6):822-30.",
-      u: "https://doi.org/10.1016/s0090-4295(97)00238-0",
-    },
-    {
-      t: "Rosen RC, et al. Development and evaluation of an abridged, 5-item version of the International Index of Erectile Function (IIEF-5) as a diagnostic tool for erectile dysfunction. Int J Impot Res. 1999;11(6):319-26.",
+      t: "Rosen RC, et al. Development and evaluation of an abridged, 5-item version of the International Index of Erectile Function (IIEF-5). Int J Impot Res. 1999;11:319-326.",
       u: "https://doi.org/10.1038/sj.ijir.3900472",
     },
     {
-      t: "Cappelleri JC, et al. Diagnostic evaluation of the erectile function domain of the International Index of Erectile Function. Int J Impot Res. 2005;17(4):307-15.",
-      u: "https://doi.org/10.1038/sj.ijir.3901309",
-    },
-    {
-      t: "AUA Guideline: Erectile Dysfunction (2018 Amendment)",
-      u: "https://www.auanet.org/guidelines/guidelines/erectile-dysfunction-(ed)-guideline",
+      t: "American Urological Association. Erectile Dysfunction Guideline. 2018. Validated questionnaires and SHIM scoring, p. 10.",
+      u: "https://www.auanet.org/Documents/Guidelines/ED%20Website%20Final.pdf#page=10",
     },
   ],
 };
