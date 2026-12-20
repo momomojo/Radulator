@@ -1,39 +1,38 @@
-/**
- * BCLC (Barcelona Clinic Liver Cancer) Staging Calculator
- *
- * The Barcelona Clinic Liver Cancer (BCLC) staging system is the gold standard
- * for hepatocellular carcinoma (HCC) staging. It integrates tumor burden, liver
- * function (Child-Pugh), performance status (ECOG), and cancer symptoms to provide
- * prognostic stratification and evidence-based treatment recommendations.
- *
- * Primary Sources:
- * - Llovet JM, Bru C, Bruix J. Semin Liver Dis. 1999;19(3):329-338 (Original BCLC)
- * - Reig M, Forner A, Rimola J, et al. J Hepatol. 2022;76(3):681-693 (2022 Update)
- * - Pugh RN, Murray-Lyon IM, et al. Br J Surg. 1973;60(8):646-649 (Child-Pugh)
- */
+// BCLC 2022, Fig. 1 and stage definitions. Child-Pugh is reported separately
+// using the INR convention in Somnay et al., Table 2.
+function positiveMeasurement(value) {
+  if (typeof value === "string") {
+    if (!/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())) return false;
+    value = Number(value);
+  }
+  return Number.isFinite(value) && value > 0;
+}
+
+const liverReview = ["liver_reserve", "transplant_candidate"];
 
 export const BCLCStaging = {
   id: "bclc-staging",
   category: "Hepatology/Liver",
   name: "BCLC Staging (HCC)",
-  desc: "Barcelona Clinic Liver Cancer staging for hepatocellular carcinoma with treatment recommendations.",
+  desc: "Barcelona Clinic Liver Cancer staging for hepatocellular carcinoma with a separate Child-Pugh score.",
   guidelineVersion: "BCLC 2022",
   keywords: ["HCC", "hepatocellular", "liver cancer", "Barcelona", "staging"],
   tags: ["Hepatology", "Oncology", "Staging"],
   metaDesc:
-    "Free BCLC Staging Calculator for hepatocellular carcinoma. Barcelona Clinic Liver Cancer staging with integrated Child-Pugh, ECOG status, and evidence-based treatment recommendations.",
+    "Free BCLC Staging Calculator for hepatocellular carcinoma. Use the 2022 staging framework with clinical liver reserve, cancer-related ECOG status and tumor extent.",
 
   info: {
-    text: `The Barcelona Clinic Liver Cancer (BCLC) staging system is the most widely used classification for hepatocellular carcinoma (HCC). It integrates tumor burden, liver function, performance status, and cancer symptoms to provide prognostic stratification and evidence-based treatment recommendations.
+    text: `Initial staging of confirmed hepatocellular carcinoma using BCLC 2022. Assess liver reserve clinically and attribute performance limitations to the cancer.
 
-The system classifies patients into 5 stages:
-• Stage 0 (Very Early): Single tumor ≤2 cm
-• Stage A (Early): Single tumor OR up to 3 tumors ≤3 cm
-• Stage B (Intermediate): Multifocal disease without invasion
-• Stage C (Advanced): Vascular invasion or metastasis
-• Stage D (Terminal): Poor performance or decompensated cirrhosis
+With preserved liver function, ECOG 0 and no macrovascular invasion or extrahepatic spread:
+• Stage 0 (Very Early) — solitary tumor ≤2 cm
+• Stage A (Early) — solitary tumor >2 cm or 2–3 tumors each ≤3 cm
+• Stage B (Intermediate) — multifocal disease beyond stage A
 
-Endorsed by EASL, AASLD, and EORTC guidelines.`,
+• Stage C (Advanced) — macrovascular invasion or extrahepatic spread with preserved liver function and ECOG 0–2
+• Stage D (End stage) — major cancer-related symptoms (ECOG 3–4) or severe liver dysfunction warranting transplant consideration with no transplant option
+
+Child-Pugh is supplementary. Treatment choices and prognosis require multidisciplinary assessment. The 2026 treatment update is outside this calculator.`,
     link: {
       label: "View BCLC 2022 Guidelines",
       url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC8866082/",
@@ -73,6 +72,7 @@ Endorsed by EASL, AASLD, and EORTC guidelines.`,
     {
       id: "vascular_invasion",
       label: "Vascular Invasion",
+      subLabel: "Macrovascular tumor invasion only",
       type: "radio",
       opts: [
         { value: "none", label: "None" },
@@ -98,44 +98,50 @@ Endorsed by EASL, AASLD, and EORTC guidelines.`,
     // SECTION 3: PERFORMANCE STATUS
     {
       id: "ecog_ps",
-      label: "ECOG Performance Status",
+      label: "ECOG Performance Status Scale",
+      subLabel: "Use HCC-related limitations only. Exclude pre-existing disability. HCC-related ECOG 3–4 meets the symptom criterion for stage D regardless of transplant status.",
       type: "radio",
       opts: [
         { value: "0", label: "0 - Fully active, no restrictions" },
         {
           value: "1",
-          label: "1 - Restricted in strenuous activity, ambulatory",
+          label: "1 - Ambulatory and able to do light work, limited with strenuous activity",
         },
         {
           value: "2",
-          label: "2 - Ambulatory, self-care capable, unable to work",
+          label: "2 - Independent self-care, unable to work, up and about for more than half of waking hours",
         },
-        { value: "3", label: "3 - Limited self-care, confined >50% of time" },
-        { value: "4", label: "4 - Completely disabled, bedbound" },
+        { value: "3", label: "3 - Limited self-care, in bed or chair for more than half of waking hours" },
+        { value: "4", label: "4 - Completely dependent for care and confined to bed or chair" },
+        { value: "uncertain", label: "Uncertain attribution to HCC" },
       ],
     },
 
-    // SECTION 4: LIVER FUNCTION (Child-Pugh Components)
+    // SECTION 4: LIVER FUNCTION
     {
       id: "bilirubin",
+      clearOnChange: liverReview,
       label: "Total Bilirubin (mg/dL)",
       type: "number",
-      subLabel: "Normal: <1.2 mg/dL",
+      subLabel: "Use labs from the same blood draw",
     },
     {
       id: "albumin",
+      clearOnChange: liverReview,
       label: "Serum Albumin (g/dL)",
       type: "number",
-      subLabel: "Normal: 3.5-5.5 g/dL",
+      subLabel: "Check g/dL versus g/L",
     },
     {
       id: "inr",
+      clearOnChange: liverReview,
       label: "INR",
       type: "number",
-      subLabel: "Normal: <1.1",
+      subLabel: "1.7–2.2 scores 2 points in this Child-Pugh convention",
     },
     {
       id: "ascites",
+      clearOnChange: liverReview,
       label: "Ascites",
       type: "radio",
       opts: [
@@ -146,6 +152,7 @@ Endorsed by EASL, AASLD, and EORTC guidelines.`,
     },
     {
       id: "encephalopathy",
+      clearOnChange: liverReview,
       label: "Hepatic Encephalopathy",
       type: "radio",
       opts: [
@@ -154,252 +161,174 @@ Endorsed by EASL, AASLD, and EORTC guidelines.`,
         { value: "grade3-4", label: "Grade 3-4 (stupor/coma)" },
       ],
     },
+    {
+      id: "liver_reserve",
+      label: "Clinical Liver Reserve",
+      subLabel: "Hepatic decompensation, including jaundice, ascites or encephalopathy, indicates impaired reserve. Small or controlled ascites alone does not establish severe dysfunction. Assess severity clinically, independent of Child-Pugh class.",
+      type: "radio",
+      clearOnChange: ["transplant_candidate"],
+      opts: [
+        { value: "preserved", label: "Preserved" },
+        { value: "impaired", label: "Impaired, but severe dysfunction is not established" },
+        { value: "severe", label: "Severe dysfunction or decompensation judged to warrant transplant consideration" },
+        { value: "uncertain", label: "Uncertain" },
+      ],
+    },
 
     // SECTION 5: TRANSPLANT ELIGIBILITY
     {
       id: "transplant_candidate",
       label: "Liver Transplant Candidate?",
+      subLabel: "For the liver-only stage D criterion, confirm both severe dysfunction and the absence of a transplant option. Select Unknown if eligibility has not been established.",
       type: "radio",
       opts: [
-        { value: "yes", label: "Yes - eligible for transplant" },
-        { value: "no", label: "No - not a candidate" },
+        { value: "yes", label: "Yes - a transplant option is reported" },
+        { value: "no", label: "No - clinical team confirmed no transplant option" },
         { value: "unknown", label: "Unknown" },
       ],
     },
   ],
 
   compute: (vals) => {
-    const {
-      tumor_number = "",
-      largest_tumor_size = "",
-      all_tumors_size = "",
-      vascular_invasion = "",
-      extrahepatic_spread = "",
-      ecog_ps = "",
-      bilirubin = "",
-      albumin = "",
-      inr = "",
-      ascites = "",
-      encephalopathy = "",
-      transplant_candidate = "",
-    } = vals;
-
-    // Parse numeric values
-    const tumorSize = parseFloat(largest_tumor_size) || 0;
-    const bili = parseFloat(bilirubin) || 0;
-    const alb = parseFloat(albumin) || 0;
-    const inrVal = parseFloat(inr) || 0;
-    const ecog = parseInt(ecog_ps) || 0;
-
-    // STEP 1: Calculate Child-Pugh Score
-    // Formula from Pugh RN, et al. Br J Surg. 1973;60(8):646-649
-    let cpScore = 0;
-
-    // Bilirubin scoring
-    if (bili < 2) cpScore += 1;
-    else if (bili >= 2 && bili <= 3) cpScore += 2;
-    else if (bili > 3) cpScore += 3;
-
-    // Albumin scoring
-    if (alb > 3.5) cpScore += 1;
-    else if (alb >= 2.8 && alb <= 3.5) cpScore += 2;
-    else if (alb < 2.8) cpScore += 3;
-
-    // INR scoring
-    if (inrVal < 1.7) cpScore += 1;
-    else if (inrVal >= 1.7 && inrVal <= 2.2) cpScore += 2;
-    else if (inrVal > 2.2) cpScore += 3;
-
-    // Ascites scoring
-    if (ascites === "none") cpScore += 1;
-    else if (ascites === "slight") cpScore += 2;
-    else if (ascites === "moderate") cpScore += 3;
-
-    // Encephalopathy scoring
-    if (encephalopathy === "none") cpScore += 1;
-    else if (encephalopathy === "grade1-2") cpScore += 2;
-    else if (encephalopathy === "grade3-4") cpScore += 3;
-
-    // Determine Child-Pugh Class
-    let cpClass = "";
-    if (cpScore >= 5 && cpScore <= 6) cpClass = "A";
-    else if (cpScore >= 7 && cpScore <= 9) cpClass = "B";
-    else if (cpScore >= 10) cpClass = "C";
-
-    // STEP 2: BCLC Staging Algorithm
-    // Based on Reig M, et al. J Hepatol. 2022;76(3):681-693
-    // Decision tree: Check D → C → B/A/0
-
-    let bclcStage = "";
-    let treatment = "";
-    let prognosis = "";
-    let details = "";
-
-    // Check for Stage D criteria first (terminal)
-    if (ecog > 2 || (cpClass === "C" && transplant_candidate !== "yes")) {
-      bclcStage = "D";
-      treatment = "Best supportive care, symptomatic treatment";
-      prognosis = "Median survival: ~3 months";
-      details = "Terminal stage due to ";
-      if (ecog > 2) details += "poor performance status (ECOG >2)";
-      if (cpClass === "C" && transplant_candidate !== "yes") {
-        if (ecog > 2) details += " and ";
-        details +=
-          "decompensated cirrhosis (Child-Pugh C) without transplant option";
-      }
+    if (!vals || typeof vals !== "object" || Array.isArray(vals)) {
+      return { Error: "Complete the assessment before staging." };
     }
-    // Check for Stage C criteria (advanced)
-    else if (vascular_invasion !== "none" || extrahepatic_spread !== "none") {
-      bclcStage = "C";
-      treatment =
-        "Systemic therapy: Atezolizumab + Bevacizumab (1st line); Sorafenib or Lenvatinib (alternatives); Regorafenib, Cabozantinib (2nd line)";
-      prognosis = "Median survival: ~2 years with systemic therapy";
-      details = "Advanced stage due to ";
-      if (vascular_invasion !== "none") {
-        details += `vascular invasion (${vascular_invasion.replace(/_/g, " ")})`;
-      }
-      if (extrahepatic_spread !== "none") {
-        if (vascular_invasion !== "none") details += " and ";
-        details += `extrahepatic spread (${extrahepatic_spread.replace(/_/g, " ")})`;
-      }
-    }
-    // Stage 0, A, or B - depends on tumor burden
-    else {
-      // Stage 0: Single tumor ≤2 cm, ECOG 0, Child-Pugh A
+    const majorSymptoms = vals.ecog_ps === "3" || vals.ecog_ps === "4";
+    const selected = {};
+    for (const { id, label, type, opts } of BCLCStaging.fields) {
+      const value = Object.hasOwn(vals, id) ? vals[id] : undefined;
       if (
-        tumor_number === "single" &&
-        tumorSize <= 2 &&
-        ecog === 0 &&
-        cpClass === "A"
-      ) {
-        bclcStage = "0";
-        treatment =
-          "Resection or ablation (RFA/MWA) preferred; TACE if ablation not feasible";
-        prognosis = "Median survival: >5 years (5-year survival: 75%)";
-        details =
-          "Very early stage: Single tumor ≤2 cm, ECOG 0, preserved liver function";
+        id === "all_tumors_size" &&
+        vals.tumor_number === "single" &&
+        value === undefined
+      ) continue;
+      if (id === "transplant_candidate" && majorSymptoms &&
+          (value === "" || value === undefined)) continue;
+      if (type === "number" && !positiveMeasurement(value)) {
+        return { Error: `Enter a positive value for ${label}.` };
       }
-      // Stage A: Single tumor (any size) OR up to 3 tumors ≤3 cm each, ECOG 0
-      else if (
-        ecog === 0 &&
-        (tumor_number === "single" ||
-          (tumor_number === "2-3" && all_tumors_size === "yes"))
-      ) {
-        bclcStage = "A";
-        treatment =
-          "Resection or ablation; Liver transplant if high recurrence risk or multiple tumors; TACE as alternative";
-        prognosis = "Median survival: >5 years (median OS: 81 months)";
-        details = "Early stage: ";
-        if (tumor_number === "single") {
-          details += `Single tumor (${tumorSize} cm)`;
-        } else {
-          details += "2-3 tumors, all ≤3 cm (within Milan criteria)";
-        }
-        details += ", ECOG 0, preserved liver function";
-      }
-      // Stage B: Multifocal beyond Stage A criteria, ECOG 0
-      else if (ecog === 0) {
-        bclcStage = "B";
-        treatment =
-          "TACE (for well-defined nodules); Systemic therapy (for diffuse/extensive disease); Liver transplant (if extended criteria met + downstaging)";
-        prognosis = "Median survival: ~2.5 years (30 months)";
-        details = "Intermediate stage: Multifocal HCC beyond Stage A criteria";
-        if (tumor_number === ">3") {
-          details += " (>3 tumors)";
-        } else if (all_tumors_size === "no") {
-          details += " (at least one tumor >3 cm)";
-        }
-        details += ", ECOG 0, preserved liver function";
-      }
-      // Fallback for ECOG 1-2 without vascular invasion/metastasis
-      else {
-        bclcStage = "B-C";
-        treatment =
-          "Consider TACE or systemic therapy based on tumor burden and symptoms";
-        prognosis =
-          "Median survival: 2-3 years depending on performance status";
-        details =
-          "Borderline intermediate-advanced: No vascular invasion but impaired performance status (ECOG 1-2)";
+      if (type === "radio") {
+        const option = opts.find((item) => item.value === value);
+        if (!option) return { Error: `Select an answer for ${label}` };
+        selected[id] = option.label;
       }
     }
 
-    // Build output object
-    const result = {
-      "BCLC Stage": bclcStage,
-      "Stage Details": details,
-      "Child-Pugh Score": `${cpScore} points (Class ${cpClass})`,
-      "ECOG Performance Status": ecog_ps,
-      "Recommended Treatment": treatment,
-      "Expected Prognosis": prognosis,
-    };
+    const {
+      tumor_number, all_tumors_size, vascular_invasion, extrahepatic_spread,
+      ecog_ps, liver_reserve, ascites, encephalopathy, transplant_candidate,
+    } = vals;
+    const tumorSize = Number(vals.largest_tumor_size);
+    const bili = Number(vals.bilirubin);
+    const alb = Number(vals.albumin);
+    const inrVal = Number(vals.inr);
+    if (ecog_ps === "uncertain") {
+      return { Error: "Confirm which performance limitations are attributable to HCC before staging." };
+    }
+    const ecog = Number(ecog_ps);
 
-    // Add liver function interpretation
-    if (cpClass === "A") {
-      result["Liver Function"] = "Well-compensated cirrhosis (Class A)";
-    } else if (cpClass === "B") {
-      result["Liver Function"] = "Significantly compromised function (Class B)";
+    if (tumor_number === "single") {
+      if (all_tumors_size !== undefined && all_tumors_size !== "na") {
+        return { Error: "Check the tumor count. Select N/A for a single tumor." };
+      }
+    } else if (all_tumors_size !== (tumorSize <= 3 ? "yes" : "no")) {
+      return { Error: "Check the largest diameter and the ≤3 cm answer." };
+    }
+
+    const cpScore =
+      (bili < 2 ? 1 : bili <= 3 ? 2 : 3) +
+      (alb > 3.5 ? 1 : alb >= 2.8 ? 2 : 3) +
+      (inrVal < 1.7 ? 1 : inrVal <= 2.2 ? 2 : 3) +
+      (ascites === "none" ? 1 : ascites === "slight" ? 2 : 3) +
+      (encephalopathy === "none" ? 1 : encephalopathy === "grade1-2" ? 2 : 3);
+    const cpClass = cpScore <= 6 ? "A" : cpScore <= 9 ? "B" : "C";
+
+    const severe = liver_reserve === "severe";
+    if (liver_reserve === "preserved" &&
+        (ascites !== "none" || encephalopathy !== "none" || cpClass === "C")) {
+      return {
+        Error: "Check liver reserve against the reported ascites, encephalopathy and Child-Pugh score before staging.",
+      };
+    }
+    // Reig 2022, stages 0, A and D. The symptom criterion is independent
+    // of the liver criterion. Neither mild impairment nor class alone suffices.
+    if (!majorSymptoms) {
+      if (liver_reserve === "uncertain") {
+        return { Error: "Confirm liver reserve with the clinical team before staging." };
+      }
+      if (liver_reserve === "impaired") {
+        return { Error: "Review the severity of liver dysfunction with the clinical team. Impairment alone does not establish the liver criterion for stage D, even without a transplant option." };
+      }
+      if (severe && transplant_candidate !== "no") {
+        return { Error: "Severe liver dysfunction with possible or uncertain transplant eligibility requires transplant team review before staging." };
+      }
+    }
+
+    const invasion = vascular_invasion !== "none";
+    const spread = extrahepatic_spread !== "none";
+    let stage;
+    let details;
+    if (majorSymptoms || severe) {
+      stage = "D";
+      details = majorSymptoms
+        ? "End stage due to major cancer-related symptoms (ECOG 3–4)"
+        : "End stage due to severe liver dysfunction without a transplant option";
+    } else if (invasion || spread) {
+      stage = "C";
+      details = "Advanced stage with macrovascular tumor invasion or extrahepatic spread";
+    } else if (ecog !== 0) {
+      return {
+        Error: "ECOG 1–2 without macrovascular invasion or extrahepatic spread needs clinical review. Check the cause of symptoms and tumor extent.",
+      };
+    } else if (tumor_number === "single" && tumorSize <= 2) {
+      stage = "0";
+      details = "Very early stage with a solitary tumor ≤2 cm";
+    } else if (tumor_number === "single" || (tumor_number === "2-3" && tumorSize <= 3)) {
+      stage = "A";
+      details = tumor_number === "single"
+        ? "Early stage with a solitary tumor >2 cm"
+        : "Early stage with 2–3 tumors, all ≤3 cm";
     } else {
-      result["Liver Function"] = "Decompensated cirrhosis (Class C)";
+      stage = "B";
+      details = "Intermediate stage with multifocal disease beyond stage A";
     }
 
-    result._severity =
-      bclcStage === "0" || bclcStage === "A"
-        ? "success"
-        : bclcStage === "B"
-          ? "warning"
-          : "danger";
-
-    return result;
+    return {
+      "BCLC Stage": stage,
+      "Stage Details": details,
+      "Tumor Burden": `${selected.tumor_number}, largest diameter ${tumorSize} cm`,
+      "Macrovascular Invasion": selected.vascular_invasion,
+      "Extrahepatic Spread": selected.extrahepatic_spread,
+      "Cancer-related ECOG": ecog_ps,
+      "Clinical Liver Reserve": selected.liver_reserve,
+      ...(stage === "D" && {
+        "Transplant Option": selected.transplant_candidate || "Not assessed",
+        ...(majorSymptoms && {
+          "Staging Basis": "The symptom criterion is sufficient. This stage does not determine transplant eligibility.",
+        }),
+      }),
+      "Child-Pugh Score": `${cpScore} points (Class ${cpClass})`,
+      Scope: "BCLC 2022 initial staging only. Child-Pugh is supplementary and uses INR 1.7–2.2 for 2 points. Review management with the multidisciplinary team.",
+      _severity: stage === "0" || stage === "A" ? "success" : stage === "B" ? "warning" : "danger",
+    };
   },
 
   refs: [
     {
-      t: "Llovet JM, Bru C, Bruix J. Prognosis of hepatocellular carcinoma: the BCLC staging classification. Semin Liver Dis. 1999;19(3):329-338.",
-      u: "https://doi.org/10.1055/s-2007-1007122",
-    },
-    {
-      t: "Reig M, Forner A, Rimola J, et al. BCLC strategy for prognosis prediction and treatment recommendation: The 2022 update. J Hepatol. 2022;76(3):681-693.",
+      t: "Reig M, Forner A, Rimola J, et al. BCLC strategy for prognosis prediction and treatment recommendation. The 2022 update. J Hepatol. 2022;76:681–693. Figure 1 and stage definitions.",
       u: "https://pmc.ncbi.nlm.nih.gov/articles/PMC8866082/",
     },
     {
-      t: "Reig M, Forner A, Ávila MA, et al. BCLC strategy for prognosis prediction and treatment recommendations: The 2025 update. J Hepatol. 2025.",
-      u: "https://doi.org/10.1016/j.jhep.2025.10.020",
-    },
-    {
-      t: "Llovet JM, Brú C, Bruix J. The Barcelona approach: diagnosis, staging, and treatment of hepatocellular carcinoma. Liver Transpl. 2004;10(2 Suppl 1):S115-20.",
-      u: "https://doi.org/10.1002/lt.20034",
-    },
-    {
-      t: "Pugh RN, Murray-Lyon IM, Dawson JL, et al. Transection of the oesophagus for bleeding oesophageal varices. Br J Surg. 1973;60(8):646-649.",
-      u: "https://doi.org/10.1002/bjs.1800600817",
-    },
-    {
-      t: "StatPearls - Use of The Child Pugh Score in Liver Disease. NCBI Bookshelf. Updated 2024.",
-      u: "https://www.ncbi.nlm.nih.gov/books/NBK542308/",
-    },
-    {
-      t: "Oken MM, Creech RH, Tormey DC, et al. Toxicity and response criteria of the Eastern Cooperative Oncology Group. Am J Clin Oncol. 1982;5(6):649-655.",
-      u: "https://pubmed.ncbi.nlm.nih.gov/7165009/",
+      t: "Somnay K et al. Liver Fibrosis Leading to Cirrhosis. Biomedicines. 2024;12:2229. Table 2, Child-Pugh scoring with the INR 1.7–2.2 convention.",
+      u: "https://www.mdpi.com/2227-9059/12/10/2229",
     },
     {
       t: "ECOG-ACRIN Cancer Research Group. ECOG Performance Status Scale.",
       u: "https://ecog-acrin.org/resources/ecog-performance-status/",
     },
     {
-      t: "Finn RS, Qin S, Ikeda M, et al. Atezolizumab plus Bevacizumab in Unresectable Hepatocellular Carcinoma. N Engl J Med. 2020;382(20):1894-1905.",
-      u: "https://doi.org/10.1056/NEJMoa1915745",
-    },
-    {
-      t: "European Association for the Study of the Liver. EASL Clinical Practice Guidelines: Management of hepatocellular carcinoma. J Hepatol. 2018;69(1):182-236.",
-      u: "https://doi.org/10.1016/j.jhep.2018.03.019",
-    },
-    {
-      t: "Heimbach JK, Kulik LM, Finn RS, et al. AASLD guidelines for the treatment of hepatocellular carcinoma. Hepatology. 2018;67(1):358-380.",
-      u: "https://doi.org/10.1002/hep.29086",
-    },
-    {
-      t: "Vilstrup H, Amodio P, Bajaj J, et al. Hepatic encephalopathy in chronic liver disease: 2014 Practice Guideline. Hepatology. 2014;60(2):715-735.",
-      u: "https://doi.org/10.1002/hep.27210",
+      t: "Reig M, Sanduzzi-Zamparelli M, Forner A, et al. BCLC strategy for prognosis prediction and treatment recommendations. The 2026 update. J Hepatol. 2026;84:631–654. Further reading.",
+      u: "https://doi.org/10.1016/j.jhep.2025.10.020",
     },
   ],
 };
