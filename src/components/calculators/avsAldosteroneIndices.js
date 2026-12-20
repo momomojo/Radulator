@@ -7,6 +7,7 @@ function concentration(value, label) {
   if (value === undefined || value === null || value === "") {
     return unavailable(`${label} is missing.`);
   }
+  if (value?.rangeError) return unavailable(`${label} is outside the supported numerical range after unit conversion.`);
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     return unavailable(`${label} must be a positive finite concentration; zero or below-assay-limit values require separate handling.`);
   }
@@ -17,9 +18,14 @@ function divide(numerator, denominator) {
   if (numerator.reason) return unavailable(numerator.reason);
   if (denominator.reason) return unavailable(denominator.reason);
   const value = numerator.value / denominator.value;
-  return Number.isFinite(value) && value > 0
-    ? available(value)
-    : unavailable("Ratio is outside the supported numerical range.");
+  if (!Number.isFinite(value) || value <= 0) {
+    return unavailable("Ratio is outside the supported numerical range.");
+  }
+  // Equivalent unit conversions can put an exact integer a few binary
+  // rounding steps either side of a threshold. Never compare display strings.
+  const nearest = Math.round(value);
+  return available(nearest > 0 && Math.abs(value - nearest) <= 4 * Number.EPSILON * value
+    ? nearest : value);
 }
 
 export function calculateAldosteroneIndices({ peripheral = {}, left = {}, right = {} } = {}) {
@@ -36,16 +42,17 @@ export function calculateAldosteroneIndices({ peripheral = {}, left = {}, right 
   const missingSide = leftAC.reason || rightAC.reason;
   const higher = missingSide ? unavailable(missingSide) : available(Math.max(leftAC.value, rightAC.value));
   const lower = missingSide ? unavailable(missingSide) : available(Math.min(leftAC.value, rightAC.value));
+  const li = divide(higher, lower);
   return {
     leftSI: divide(l.c, p.c),
     rightSI: divide(r.c, p.c),
     leftAC,
     rightAC,
     peripheralAC,
-    li: divide(higher, lower),
+    li,
     cr: divide(lower, peripheralAC),
     avIvc: divide(higher, peripheralAC),
-    numericHigherSide: missingSide || leftAC.value === rightAC.value
+    numericHigherSide: missingSide || li.reason || li.value === 1
       ? null : leftAC.value > rightAC.value ? "Left" : "Right",
   };
 }

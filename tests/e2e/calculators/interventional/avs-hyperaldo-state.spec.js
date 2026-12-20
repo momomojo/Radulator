@@ -76,6 +76,104 @@ test.describe("AVS aldosterone current-input report ownership", () => {
     await expect(download(page)).toBeVisible();
   });
 
+  test("unfinished active values remain blocked across protocol changes", async ({ page }) => {
+    await fillProtocol(page, "Post");
+    const ivcAldosterone = page.getByRole("spinbutton", {
+      name: "Post infrarenal IVC aldosterone",
+      exact: true,
+    });
+    await ivcAldosterone.fill("");
+    await ivcAldosterone.pressSequentially("30e");
+    await calculate(page);
+    await expect(report(page)).toContainText(/Post infrarenal IVC aldosterone/);
+    await expect(download(page)).toHaveCount(0);
+
+    const pre = page.getByLabel("Pre-ACTH only", { exact: true });
+    const post = page.getByLabel("Post-ACTH only", { exact: true });
+    await pre.click();
+    await expect(post).toBeChecked();
+    await expect(ivcAldosterone).toBeFocused();
+    await expect(report(page)).toContainText(/Post infrarenal IVC aldosterone/);
+    await expect(download(page)).toHaveCount(0);
+    await ivcAldosterone.fill("30");
+    await pre.check();
+    await post.check();
+    await expect(ivcAldosterone).toHaveValue("30");
+  });
+
+  test("removing an earlier draw does not discard a later unfinished draw", async ({ page }) => {
+    await fillProtocol(page, "Post");
+    for (let i = 0; i < 2; i++) {
+      await page.getByRole("button", {
+        name: "Add Post Right Adrenal Vein sample",
+        exact: true,
+      }).click();
+    }
+    const unfinished = page.getByRole("spinbutton", {
+      name: "Post Right Adrenal Vein sample 3 aldosterone",
+      exact: true,
+    });
+    await unfinished.pressSequentially("82e");
+    await page.getByRole("button", {
+      name: "Remove Post Right Adrenal Vein sample 2",
+      exact: true,
+    }).click();
+    await calculate(page);
+    await expect(report(page)).toContainText(/Post Right Adrenal Vein sample 2 aldosterone/);
+    await expect(download(page)).toHaveCount(0);
+  });
+
+  test("warns before clearing the only unfinished reading for a unit change", async ({ page }) => {
+    const field = page.getByLabel("Post infrarenal IVC aldosterone", { exact: true });
+    await field.pressSequentially("11e");
+    const units = page.getByLabel("Aldosterone Units", { exact: true });
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await units.selectOption("pg/mL");
+    await expect(units).toHaveValue("ng/dL");
+    await expect.poll(() => field.evaluate((input) => input.validity.badInput)).toBe(true);
+    page.once("dialog", (dialog) => dialog.accept());
+    await units.selectOption("pg/mL");
+    await expect(units).toHaveValue("pg/mL");
+    await expect(field).toHaveValue("");
+    await expect.poll(() => field.evaluate((input) => input.validity.badInput)).toBe(false);
+  });
+
+  test("accepted aldosterone unit reset remounts cleared malformed controls", async ({ page }) => {
+    await fillProtocol(page, "Post");
+    const leftAldosterone = page.getByRole("spinbutton", {
+      name: "Post Left Adrenal Vein sample 1 aldosterone",
+      exact: true,
+    });
+    await leftAldosterone.fill("");
+    await leftAldosterone.pressSequentially("210e");
+    await calculate(page);
+    await expect(report(page)).toContainText(/Post Left Adrenal Vein sample 1 aldosterone/);
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByLabel("Aldosterone Units", { exact: true }).selectOption("pg/mL");
+    await expect(leftAldosterone).toHaveValue("");
+    await expect.poll(() => leftAldosterone.evaluate((input) => input.validity.badInput)).toBe(false);
+    await leftAldosterone.press("End");
+    await leftAldosterone.press("0");
+    await expect(leftAldosterone).toHaveValue("0");
+    await expect.poll(() => leftAldosterone.evaluate((input) => input.validity.badInput)).toBe(false);
+  });
+
+  test("complete ties do not add a missing-data comparison warning", async ({ page }) => {
+    await page.getByLabel("Both (comparison view)", { exact: true }).check();
+    await fillProtocol(page, "Pre");
+    await fillProtocol(page, "Post");
+    for (const prefix of ["Pre", "Post"]) {
+      await page.getByRole("spinbutton", {
+        name: `${prefix} Right Adrenal Vein sample 1 aldosterone`,
+        exact: true,
+      }).fill("1000");
+    }
+    await calculate(page);
+    await expect(report(page)).toContainText(/Equal adrenal A\/C/);
+    await expect(report(page)).not.toContainText(/Incomplete data for comparison view/);
+  });
+
   for (const mode of ["pre", "post", "both"]) {
     test(`${mode}: sample structure changes withdraw report without losing values`, async ({ page }) => {
       await page.locator(`input[name="avs-aldo-protocol"][value="${mode}"]`).check();
