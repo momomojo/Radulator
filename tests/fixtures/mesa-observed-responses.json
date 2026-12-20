@@ -1,0 +1,104 @@
+{
+  "source": "https://tools.mesa-nhlbi.org/Calcium/input.aspx",
+  "capturedAt": "2026-12-20T08:14:47.179Z",
+  "records": [
+    {
+      "key": "black:female:58:1",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0black female of age 58",
+      "scoreLabel": "1",
+      "percLabel": "75",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t1\t52"
+    },
+    {
+      "key": "black:female:59:2",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0black female of age 59",
+      "scoreLabel": "2",
+      "percLabel": "74",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t2\t62"
+    },
+    {
+      "key": "black:male:49:1",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0black male of age 49",
+      "scoreLabel": "1",
+      "percLabel": "74",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t1\t38"
+    },
+    {
+      "key": "black:male:50:2",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0black male of age 50",
+      "scoreLabel": "2",
+      "percLabel": "74",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t2\t45"
+    },
+    {
+      "key": "chinese:female:54:1",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0chinese female of age 54",
+      "scoreLabel": "1",
+      "percLabel": "75",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t1\t38"
+    },
+    {
+      "key": "chinese:female:55:2",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0chinese female of age 55",
+      "scoreLabel": "2",
+      "percLabel": "74",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t2\t47"
+    },
+    {
+      "key": "chinese:male:45:3",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0chinese male of age 45",
+      "scoreLabel": "3",
+      "percLabel": "75",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t3\t50"
+    },
+    {
+      "key": "hispanic:female:59:1",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0hispanic female of age 59",
+      "scoreLabel": "1",
+      "percLabel": "75",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t1\t41"
+    },
+    {
+      "key": "hispanic:female:60:2",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0hispanic female of age 60",
+      "scoreLabel": "2",
+      "percLabel": "74",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t2\t50"
+    },
+    {
+      "key": "hispanic:male:46:1",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0hispanic male of age 46",
+      "scoreLabel": "1",
+      "percLabel": "75",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t1\t50"
+    },
+    {
+      "key": "hispanic:male:47:2",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0hispanic male of age 47",
+      "scoreLabel": "2",
+      "percLabel": "74",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t2\t59"
+    },
+    {
+      "key": "white:female:55:1",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0white female of age 55",
+      "scoreLabel": "1",
+      "percLabel": "74",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t1\t38"
+    },
+    {
+      "key": "white:male:46:3",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0white male of age 46",
+      "scoreLabel": "3",
+      "percLabel": "75",
+      "Table1": "25th\t50th\t75th\t90th\n0\t0\t3\t48"
+    },
+    {
+      "key": "white:male:55:68",
+      "Label11": "Percentiles and Calcium Scores for: \u00a0\u00a0white male of age 55",
+      "scoreLabel": "68",
+      "percLabel": "75",
+      "Table1": "25th\t50th\t75th\t90th\n0\t6\t68\t234"
+    }
+  ]
+}

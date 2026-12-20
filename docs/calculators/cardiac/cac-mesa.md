@@ -94,6 +94,22 @@ Without that verification the proposed stage and burden remain unassigned.
 The absolute band, CAC-DRS and landmarks are still shown. Changing score, age,
 sex or race/ethnicity clears the entered band.
 
+### Evidence for the 14 exact ties
+
+The [response manifest](../../../tests/fixtures/mesa-observed-responses.json)
+retains the visible MESA fields from a second check on 2026-12-20 UTC.
+Each key gives the synthetic race/ethnicity, sex, age and observed score.
+`Label11` identifies the population, `scoreLabel` echoes the input and
+`percLabel` is the estimated percentile for that score. The third value
+in the data row of `Table1` is the 75th reference calcium score.
+
+`npm run test:compute` checks every response against the independently
+recorded December 19 examples and the runtime lookup. To compare with
+fresh responses, run `node scripts/check-mesa-observations.mjs` with
+Playwright Chromium installed. The command submits the 14 synthetic
+examples one at a time to MESA. It reads no patient input and leaves
+the reviewed manifest unchanged.
+
 ## Required audited examples
 
 These examples are preserved in Playwright coverage:

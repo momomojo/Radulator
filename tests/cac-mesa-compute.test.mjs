@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { CACMesa } from "../src/components/calculators/CACMesa.jsx";
 import { MESA_OBSERVED_PERCENTILES } from "../src/data/mesaObservedPercentiles.js";
@@ -46,4 +47,24 @@ test("MESA observed scores distinguish ties on either side of the proposed 75th 
     }
   }
   assert.deepEqual(MESA_OBSERVED_PERCENTILES, ties);
+});
+
+test("all 14 MESA ties match the observed percentile and reference scores in the official responses", () => {
+  const file = new URL("fixtures/mesa-observed-responses.json", import.meta.url);
+  const { source, capturedAt, records } = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(source, "https://tools.mesa-nhlbi.org/Calcium/input.aspx");
+  assert.equal(capturedAt.slice(0, 10), "2026-12-20");
+  const ties = observations.filter((row) => row[3] === row[7]);
+  assert.equal(ties.length, 14);
+  assert.equal(records.length, ties.length);
+  for (const [race, sex, age, score, percentile, ...refs] of ties) {
+    const key = [race, sex, age, score].join(":");
+    const response = records.find((r) => r.key === key);
+    assert.ok(response, key);
+    assert.equal(response.Label11.split(":").at(-1).trim(), `${race} ${sex} of age ${age}`, key);
+    assert.equal(response.scoreLabel, String(score), key);
+    assert.equal(response.percLabel, String(percentile), key);
+    assert.equal(response.Table1, "25th\t50th\t75th\t90th\n" + refs.join("\t"), key);
+    assert.equal(MESA_OBSERVED_PERCENTILES[key], Number(response.percLabel), key);
+  }
 });
