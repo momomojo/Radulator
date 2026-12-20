@@ -94,7 +94,7 @@
     },
     {
       "id": "stage2-includes-exact-nonzero-75th-reference",
-      "description": "A CAC score exactly equal to a nonzero MESA 75th-percentile reference score is Maron stage 2, preserving the inclusive boundary.",
+      "description": "MESA reports the 75th percentile for this observed score of 68, preserving the inclusive Maron stage 2 boundary.",
       "inputs": {
         "score": "68",
         "age": "55",
@@ -108,7 +108,7 @@
           { "key": "Absolute CAC Band", "equals": "CAC 1-99" },
           { "key": "Maron CAC Stage", "equals": "2" },
           { "key": "CAC Staging Burden", "equals": "Moderate calcified atherosclerotic burden" },
-          { "key": "CAC Stage Criterion", "includes": ">=75th MESA reference score (68)" },
+          { "key": "CAC Stage Criterion", "includes": "MESA observed-score estimate 75th percentile" },
           { "key": "MESA Reference Position", "equals": "At 75th reference score (68)" }
         ]
       }

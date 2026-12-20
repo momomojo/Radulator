@@ -10,7 +10,8 @@ protocol, or slice data.
 Outputs:
 
 - A score-only Agatston range: 0, 1-99, 100-299, 300-999, or >=1000.
-- The **Maron et al. 2024 proposed CAC stage and burden label**. Stage 1 requires
+- The **Maron et al. 2024 proposed CAC stage and burden label** for people
+  without clinical atherosclerotic cardiovascular disease. Stage 1 requires
   CAC 1-99 **and** a value below the 75th percentile; CAC 1-99 at or above the
   75th percentile is stage 2, as is CAC 100-299. Stages 3 and 4 correspond to
   CAC 300-999 and >=1000. Radulator compares the score with the official MESA
@@ -72,6 +73,42 @@ and records a separate SHA-256 for each group. A second live replay produced
 the same normalized source file and audit hash. No patient data or PHI was
 sent. The app uses only the static generated table and makes no runtime network
 calls.
+
+### When CAC 1-99 matches the whole-number 75th reference score
+
+[MESA](https://mesa-nhlbi.org/researchers/tools/cac-score-reference-values)
+reports a different quantity when an **observed** score is entered. A tie with
+the displayed 75th reference score alone cannot establish a percentile of 75
+or higher. For example, a Black man aged 49 with CAC 1 has a 75th reference
+score of 1 and an observed-score estimate of 74. A White man aged 55 with CAC
+68 has a 75th reference score of 68 and an estimate of 75. These fall on
+opposite sides of [Maron Table 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC11462328/).
+
+For these ties, `src/data/mesaObservedPercentiles.js` contains the displayed
+estimates from 14 synthetic [official lookups](https://tools.mesa-nhlbi.org/Calcium/input.aspx)
+on 2026-12-19. To check any row, enter all four parts of its key and compare the
+reported percentile of the observed score. The estimate applies only to that
+exact combination. No underlying unrounded rank is available. For other ties,
+the clinician can enter the observed percentile band after checking MESA.
+Without that verification the proposed stage and burden remain unassigned.
+The absolute band, CAC-DRS and landmarks are still shown. Changing score, age,
+sex or race/ethnicity clears the entered band.
+
+### Evidence for the 14 exact ties
+
+The [response manifest](../../../tests/fixtures/mesa-observed-responses.json)
+retains the visible MESA fields from a second check on 2026-12-20 UTC.
+Each key gives the synthetic race/ethnicity, sex, age and observed score.
+`Label11` identifies the population, `scoreLabel` echoes the input and
+`percLabel` is the estimated percentile for that score. The third value
+in the data row of `Table1` is the 75th reference calcium score.
+
+`npm run test:compute` checks every response against the independently
+recorded December 19 examples and the runtime lookup. To compare with
+fresh responses, run `node scripts/check-mesa-observations.mjs` with
+Playwright Chromium installed. The command submits the 14 synthetic
+examples one at a time to MESA. It reads no patient input and leaves
+the reviewed manifest unchanged.
 
 ## Required audited examples
 

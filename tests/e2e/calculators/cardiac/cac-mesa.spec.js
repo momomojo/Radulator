@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
+import { navigateToCalculator, checkReportExports } from "../../../helpers/calculator-test-helper.js";
 
 const resultsRegion = (page) =>
   page.getByRole("status", { name: "Calculator results" });
@@ -44,7 +44,9 @@ test.describe("CAC/MESA Calculator", () => {
     );
     await expect(page.getByText("Total Agatston CAC Score")).toBeVisible();
     await expect(page.getByText("Sex for MESA Reference")).toBeVisible();
-    await expect(page.getByText("Vessel Count for CAC-DRS")).toBeVisible();
+    await expect(page.locator("#vessel_count")).toHaveAccessibleName(
+      "Coronary vessels with calcium (optional for CAC-DRS)",
+    );
     await expect(
       page.getByText("It does not calculate Agatston score from CT pixels"),
     ).toBeVisible();
@@ -252,7 +254,7 @@ test.describe("CAC/MESA Calculator", () => {
     );
   });
 
-  test("keeps the nonzero MESA 75th-percentile equality boundary inclusive", async ({
+  test("includes an observed MESA estimate of 75 in proposed stage 2", async ({
     page,
   }) => {
     await fillCacMesa(page, {
@@ -276,13 +278,95 @@ test.describe("CAC/MESA Calculator", () => {
     await expectResultValue(
       results,
       "CAC Stage Criterion",
-      ">=75th MESA reference score (68)",
+      "MESA observed-score estimate 75th percentile",
     );
     await expectResultValue(
       results,
       "MESA Reference Position",
       "At 75th reference score (68)",
     );
+  });
+
+  test("distinguishes a 74th percentile estimate from a tied reference score", async ({ page, browserName }) => {
+    await fillCacMesa(page, {
+      score: 1,
+      age: 49,
+      sex: "male",
+      race: "black",
+      vessels: "1",
+    });
+    const results = resultsRegion(page);
+    await expectResultValue(results, "Maron CAC Stage", "1", { exact: true });
+    await expectResultValue(results, "MESA Reference Position", "At 75th reference score (1)");
+    await expectResultValue(results, "CAC-DRS", "A1/N1");
+    await expectResultValue(results, "Report Snippet", "MESA observed-score estimate 74th percentile");
+    await expectResultValue(results, "Clinical Boundary", "without clinical ASCVD");
+    await expectResultValue(results, "Report Snippet", "without clinical ASCVD");
+    await expectResultValue(results, "Report Snippet", "treated diabetes at baseline");
+    await checkReportExports(page, browserName, {
+      include: [
+        /Maron proposed CAC stage: 1/,
+        /MESA observed-score estimate 74th percentile/,
+        /without clinical ASCVD/,
+        /treated diabetes at baseline/,
+      ],
+      exclude: [/clinician-entered/],
+    });
+    await expect(page.locator("[name=observed_band]")).toHaveCount(0);
+  });
+
+  test("unverified ties preserve absolute findings and use only the current MESA response", async ({ page, browserName }) => {
+    await fillCacMesa(page, {
+      score: 56,
+      age: 54,
+      sex: "male",
+      race: "white",
+      vessels: "1",
+    });
+    const results = resultsRegion(page);
+    const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+    await expectResultValue(results, "Maron CAC Stage", "Not assigned");
+    await expectResultValue(results, "Absolute CAC Band", "CAC 1-99");
+    await expectResultValue(results, "CAC-DRS", "A1/N1");
+    await expectResultValue(results, "Report Snippet", "Check the observed score");
+    await expect(results).not.toContainText("supports stage 2..");
+    for (const [band, stage] of [
+      ["below", "1"],
+      ["at_or_above", "2"],
+      ["unknown", "Not assigned"],
+    ]) {
+      await page.locator(`#observed_band-${band}`).check();
+      await calculate.click();
+      await expectResultValue(results, "Maron CAC Stage", stage, { exact: true });
+      if (band === "at_or_above") {
+        await checkReportExports(page, browserName, {
+          include: [/Maron proposed CAC stage: 2/, /clinician-entered MESA/],
+          exclude: [/official lookup for this score/],
+        });
+      }
+      if (band !== "unknown") {
+        await expectResultValue(results, "Report Snippet", "clinician-entered MESA");
+      }
+    }
+
+    for (const [field, changed, previous] of [
+      ["score", "57", "56"],
+      ["age", "55", "54"],
+      ["race", "black", "white"],
+      ["sex", "female", "male"],
+    ]) {
+      await page.locator("#observed_band-below").check();
+      await calculate.click();
+      const input = page.locator(`#${field}`);
+      const edit = (value) =>
+        ["score", "age"].includes(field) ? input.fill(value) : input.selectOption(value);
+      await edit(changed);
+      await expect(page.locator("[name=observed_band]")).toHaveCount(0);
+      await edit(previous);
+      await expect(page.locator("#observed_band-below")).not.toBeChecked();
+      await calculate.click();
+      await expectResultValue(results, "Maron CAC Stage", "Not assigned");
+    }
   });
 
   test("keeps absolute output while marking MESA unavailable outside limits", async ({
