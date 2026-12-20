@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { HipDysplasiaIndices } from "../src/components/calculators/HipDysplasiaIndices.jsx";
 
@@ -141,25 +142,48 @@ test("reject missing pairs, invalid numbers and inconsistent bilateral measureme
     );
 });
 
-// Novais column pairs in Table 3, https://pmc.ncbi.nlm.nih.gov/articles/PMC9276911/
-// The lower endpoint enters its new band. No interpretation outside the study ages.
-test("reference values follow the selected landmark, age, sex and side", () => {
-  for (const [months, gender, right, left] of [
-    [1.8, "female", "24.04 ± 3.7°", "25.64 ± 4.0°"],
-    ["5.9999999999999999", "male", "24.14 ± 1.8°", "23.43 ± 3.0°"],
-    [5.99, "male", "24.14 ± 1.8°", "23.43 ± 3.0°"],
-    [6, "female", "24.60 ± 4.2°", "25.67 ± 3.9°"],
-    [11.9, "male", "23.41 ± 3.7°", "23.91 ± 4.0°"],
-    [12, "female", "23.84 ± 3.4°", "25.46 ± 4.0°"],
-    [48, "male", "16.92 ± 2.7°", "16.27 ± 3.4°"],
-    [167.64, "male", "10.78 ± 2.0°", "10.47 ± 3.8°"],
-  ]) {
-    const r = compute({ ...reference, age_months: months, gender });
-    assert.equal(r["Right AI reference"], right);
-    assert.equal(r["Left AI reference"], left);
-    assert.match(r["AI comparison"], /mean ± SD/);
-    assert.doesNotMatch(JSON.stringify(r), /Normal|dysplastic|abnormal/i);
+test("all 60 Novais pairs match the published columns at both edges of every age band", () => {
+  // Pin the independently normalized publisher table, not the calculator.
+  // See hip-dysplasia.md for the source columns and normalization.
+  const doc = readFileSync(
+    new URL("../docs/calculators/radiology/hip-dysplasia.md", import.meta.url),
+    "utf8",
+  );
+  const rows = Array.from(
+    doc.matchAll(/^\| (\d+) to under (\d+) \| (.+) \|$/gm),
+    ([, start, end, cells]) => [
+      Number(start),
+      Number(end),
+      ...cells.split(" | "),
+    ],
+  );
+  assert.equal(rows.length, 15);
+  assert.equal(
+    createHash("sha256").update(JSON.stringify(rows)).digest("hex"),
+    "8f5e5b89cf6a27357d375a82daaf223134fcb67b40cb8c83e1a81c335b56e766",
+  );
+
+  for (const [start, end, fr, fl, mr, ml] of rows) {
+    const first = start === 0 ? 1.8 : start;
+    const last = end === 168 ? 167.64 : `${end - 1}.9999999999999999`;
+    for (const months of [first, (start + end) / 2, last]) {
+      for (const [gender, right, left] of [
+        ["female", fr, fl],
+        ["male", mr, ml],
+      ]) {
+        const r = compute({ ...reference, age_months: months, gender });
+        const label = `${gender}, ${start} to under ${end} months`;
+        assert.ok(r["AI comparison"].includes(label), `${label} at ${months}`);
+        assert.equal(r["Right AI reference"], right, label);
+        assert.equal(r["Left AI reference"], left, label);
+        assert.match(r["AI comparison"], /mean ± SD/);
+        assert.doesNotMatch(JSON.stringify(r), /Normal|dysplastic|abnormal/i);
+      }
+    }
   }
+});
+
+test("no reference values for unmatched landmarks, sex or age", () => {
   for (const changed of [
     { age_months: "0" },
     { age_months: "1.79" },
@@ -171,6 +195,7 @@ test("reference values follow the selected landmark, age, sex and side", () => {
     { gender: "" },
     { gender: "unknown" },
     { landmark: "bony" },
+    { landmark: "unknown" },
     { landmark: "" },
   ]) {
     const r = compute({

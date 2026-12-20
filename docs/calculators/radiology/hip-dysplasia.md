@@ -42,7 +42,11 @@ The comparison uses the completed-month band that contains the entered age and r
 
 ### Novais reference values reproduced in Garcia Table 3
 
-These are the lateral sourcil values used by the calculator. The study age range began at 0.15 years and extended to 13.97 years. The calculator accepts that observed range and assigns the lower endpoint of each displayed band to that band.
+The [Novais study](https://pubmed.ncbi.nlm.nih.gov/27261963/#abstract) reports ages 0.15–13.97 years. The calculator limits comparison to 1.80–167.64 months inclusive, even though the first and last table rows span wider intervals.
+
+In [Garcia Table 3](https://link.springer.com/article/10.1007/s12178-022-09761-8/tables/3), read the age in years and the first four mean ± SD columns under Novais, in the same order as below. Compare with the upper-left Table 1 on [page 9 of the Children’s Health Ireland audit](https://media.childrenshealthireland.ie/documents/Independent_External_Medical_Audit_for_Childrens_Health_Ireland.pdf#page=9). In that reproduction skip both hip-count columns. The bony-margin Tönnis columns in Garcia use a different technique. [Maddock et al., Methods and Figure 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC6442514/#F1) show the baseline through the inferior iliac margins at the triradiate cartilages and the two different endpoints on the measured side (AI-S at the lateral sourcil and AI-L at the lateral bony edge). Their Discussion identifies the applicable reference populations.
+
+Multiply each endpoint in years by 12. Thus 0–0.5, 0.5–1 and 1–2 years give the first three rows, then yearly intervals continue through 13–14. Neither source table specifies which row owns an exact shared endpoint. Radulator uses the later row at each boundary, including exactly 6 and 12 months.
 
 | Age at imaging in months | Female right | Female left | Male right | Male left |
 | --- | --- | --- | --- | --- |
@@ -79,4 +83,10 @@ Review the radiograph, positioning, landmark choice, clinical examination, and p
 - Reimers J. The stability of the hip in children. A radiological study of the results of muscle surgery in cerebral palsy. *Acta Orthopaedica Scandinavica Supplementum*. 1980;184:1–100. [PubMed](https://pubmed.ncbi.nlm.nih.gov/6930145/)
 - American Academy for Cerebral Palsy and Developmental Medicine. [Hip Surveillance in Cerebral Palsy](https://www.aacpdm.org/publications/care-pathways/hip-surveillance-in-cerebral-palsy), radiography and reporting sections
 - Novais EN, Pan Z, Autruong PT, Meyers ML, Chang FM. Normal percentile reference curves and correlation of acetabular index and acetabular depth ratio in children. *Journal of Pediatric Orthopaedics*. 2018;38:163–169. [PubMed](https://pubmed.ncbi.nlm.nih.gov/27261963/)
-- Garcia S, Demetri L, Starcevich A, Gatto A, Swarup I. Developmental dysplasia of the hip. Controversies in management. *Current Reviews in Musculoskeletal Medicine*. 2022;15:272–282. Table 3 and acetabular index measurement methods. [Full text PDF](https://escholarship.org/content/qt24d8195p/qt24d8195p_noSplash_161e564d47ba59c33ead3972fe3b89c2.pdf#page=5)
+- Garcia S, Demetri L, Starcevich A, Gatto A, Swarup I. Developmental dysplasia of the hip. Controversies in management. *Current Reviews in Musculoskeletal Medicine*. 2022;15:272–282. [Table 3](https://link.springer.com/article/10.1007/s12178-022-09761-8/tables/3). [Measurement methods on printed p. 275](https://escholarship.org/content/qt24d8195p/qt24d8195p_noSplash_161e564d47ba59c33ead3972fe3b89c2.pdf#page=4)
+- Maddock CL, et al. Reliability of the sourcil method of acetabular index measurement in developmental dysplasia of the hip. *Journal of Children’s Orthopaedics*. 2019. [Figure 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC6442514/#F1) and [Discussion](https://pmc.ncbi.nlm.nih.gov/articles/PMC6442514/#Sec4).
+- Children’s Health Ireland. Independent External Medical Audit, sections 2.7.1–2.7.4. [Table 1, p. 9](https://media.childrenshealthireland.ie/documents/Independent_External_Medical_Audit_for_Childrens_Health_Ireland.pdf#page=9).
+
+### Checking the transcription
+
+The compute test checks the rows above against a SHA-256 digest derived from the publisher’s Table 3, then checks both sides and sexes at the first, interior and last tested ages of each row. To reproduce the digest, use each row’s two month endpoints as integers followed by the four values in table order, formatted as `24.04 ± 3.7°` (two decimals for the mean and one for the SD). Serialize the 15 arrays as one compact UTF-8 JSON array without a trailing newline. This offline test catches changes to the transcription or its use. It cannot detect a publisher update.

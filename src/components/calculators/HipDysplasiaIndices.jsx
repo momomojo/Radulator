@@ -2,7 +2,7 @@
 // Table 3. Each row starts at the listed month. Columns are the cohort
 // mean and SD in degrees for female right, female left, male right, male left.
 const referenceTable =
-  "https://escholarship.org/content/qt24d8195p/qt24d8195p_noSplash_161e564d47ba59c33ead3972fe3b89c2.pdf#page=5";
+  "https://link.springer.com/article/10.1007/s12178-022-09761-8/tables/3";
 
 // prettier-ignore
 const sourcilMeans = [
@@ -264,8 +264,16 @@ For acetabular index (AI), match the lateral landmark to the reference method. U
       u: "https://pubmed.ncbi.nlm.nih.gov/27261963/",
     },
     {
-      t: "Garcia S, et al. Developmental Dysplasia of the Hip. Controversies in Management. Curr Rev Musculoskelet Med. 2022;15:272-282. Table 3 and measurement methods.",
+      t: "Garcia S, et al. Developmental Dysplasia of the Hip. Controversies in Management. Curr Rev Musculoskelet Med. 2022;15:272-282. Table 3, Novais columns.",
       u: referenceTable,
+    },
+    {
+      t: "Children’s Health Ireland. Independent External Medical Audit, pp. 8–10. Page 9 reproduces the Novais acetabular index data in Table 1.",
+      u: "https://media.childrenshealthireland.ie/documents/Independent_External_Medical_Audit_for_Childrens_Health_Ireland.pdf#page=9",
+    },
+    {
+      t: "Maddock CL, et al. Reliability of the sourcil method of acetabular index measurement in developmental dysplasia of the hip. J Child Orthop. 2019. Figure 1 and measurement methods.",
+      u: "https://pmc.ncbi.nlm.nih.gov/articles/PMC6442514/#F1",
     },
   ],
 };

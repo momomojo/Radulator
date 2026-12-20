@@ -214,15 +214,28 @@ test("no reference extrapolation or default age", async ({ page }) => {
   await expect(result).toContainText("nonnegative age");
 });
 
-test("all four references link to the evidence", async ({ page }) => {
+test("references include the source table, reproduction and measurement methods", async ({
+  page,
+}) => {
   const refs = page.locator("section.references-section");
   const more = refs.getByRole("button", { name: /more reference/ });
   if (await more.isVisible()) await more.click();
-  for (const name of ["Reimers J", "AACPDM", "Novais EN", "Garcia S"]) {
+  for (const name of [
+    "Reimers J",
+    "AACPDM",
+    "Novais EN",
+    "Garcia S",
+    "Maddock",
+    "Health Ireland",
+  ]) {
     await expect(
       refs.getByRole("link").filter({ hasText: name }),
     ).toHaveAttribute("target", "_blank");
   }
+  await expect(refs.getByRole("link", { name: /Garcia S/ })).toHaveAttribute(
+    "href",
+    "https://link.springer.com/article/10.1007/s12178-022-09761-8/tables/3",
+  );
 });
 
 for (const width of [375, 768]) {
