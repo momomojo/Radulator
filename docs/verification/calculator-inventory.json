@@ -151,13 +151,25 @@
         "status": "seed-unverified",
         "lastVerified": null,
         "reviewScope": "registry row only; no implementation_evidence block",
-        "justification": "Uses published signal-intensity measurements rather than a versioned guideline; the source basis remains queued for audit.",
+        "justification": "SII and decimal adrenal-to-spleen ratio use matched magnitude signals. Optional study comparison applies only to the confirmed 1.5 T protocol. Thresholds vary by field strength and acquisition.",
         "sourceReferences": [
           {
-            "authority": "Mayo-Smith et al.",
-            "title": "Characterization of adrenal lesions with chemical shift MRI",
+            "authority": "Prospective comparison study",
+            "title": "Quantitative chemical-shift MRI of adrenal adenomas and metastases. Methods and thresholds.",
             "role": "primary-publication",
-            "url": "https://doi.org/10.2214/AJR.10.4547"
+            "url": "https://pubmed.ncbi.nlm.nih.gov/22805662/"
+          },
+          {
+            "authority": "Paired field-strength comparison study",
+            "title": "Characterization of adrenal lesions at chemical-shift MRI. Intraindividual 1.5 T and 3 T comparison.",
+            "role": "primary-publication",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/25714282/"
+          },
+          {
+            "authority": "ESE and ENSAT",
+            "title": "2023 adrenal incidentaloma guideline, Table 4 and chemical shift assessment",
+            "role": "context-guideline",
+            "url": "https://academic.oup.com/ejendo/article/189/1/G1/7198474"
           }
         ],
         "implementationEvidence": null
