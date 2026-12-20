@@ -64,6 +64,20 @@ test("a cutoff at display precision preserves the independent comparison", () =>
   assert.doesNotMatch(both, /meets its study criterion/);
 });
 
+test("rejects precision loss in either normalized signal or in the final ratio", () => {
+  for (const [s_ip, s_op] of [
+    [1e74, 1e74],
+    [1e74, 1],
+    [1, 1e74],
+  ]) {
+    const result = check({ a_ip: 8e-250, a_op: 6e-250, s_ip, s_op });
+    assert.match(result.Error, /cannot be represented reliably/);
+    assert.equal(result.Interpretation, undefined);
+  }
+  // Both individual quotients can be normal while their ratio is subnormal.
+  assert.ok(check({ a_ip: 1e200, a_op: 1e-120, s_ip: 1, s_op: 1 }).Error);
+});
+
 test("restricts context and blocks false zero from underflow", () => {
   for (const scope of [undefined, "other", "3T", "invalid", true]) {
     assert.match(

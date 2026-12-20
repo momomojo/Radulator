@@ -1,4 +1,4 @@
-// Below the smallest normal binary64 value, distinct signals can become equal.
+// Subnormal signals or intermediate ratios can lose significant digits.
 function usableSignal(number) {
   return number === 0 || (Number.isFinite(number) && Math.abs(number) >= 2 ** -1022);
 }
@@ -159,7 +159,7 @@ Compare each 1.5 T study measure independently. The signal intensity index thres
     const inPhaseRatio = a_ip / s_ip;
     const csiRatio = opposedRatio / inPhaseRatio;
     if (
-      ![siIdx, opposedRatio, inPhaseRatio, csiRatio].every(Number.isFinite) ||
+      ![siIdx, opposedRatio, inPhaseRatio, csiRatio].every(usableSignal) ||
       inPhaseRatio === 0 ||
       (a_op > 0 && csiRatio === 0)
     ) {

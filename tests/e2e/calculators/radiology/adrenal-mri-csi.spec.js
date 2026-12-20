@@ -91,6 +91,25 @@ for (const [a_op, expected] of [
   });
 }
 
+test("an unreliable ratio cannot produce a concordant result or report", async ({
+  page,
+}) => {
+  const result = await calculate(
+    page,
+    { a_ip: "8e-250", a_op: "6e-250", s_ip: "1e74", s_op: "1e74" },
+    "confirmed",
+  );
+  await expect(result).toContainText("cannot be represented reliably");
+  await expect(result).not.toContainText(/Both study criteria|CSI Ratio/);
+  await expect(
+    page.getByRole("button", { name: /Copy results|Print Results/ }),
+  ).toHaveCount(0);
+  await calculate(page, { a_ip: 8, a_op: 6, s_ip: 100, s_op: 100 });
+  await expect(result).toContainText("Signal Intensity Index (%): 25.0");
+  await expect(result).toContainText("CSI Ratio: 0.75");
+  await expect(result).toContainText("Discordant measurements");
+});
+
 test("mobile context edits remove old comparisons and invalid inputs withhold reports", async ({
   page,
 }) => {
