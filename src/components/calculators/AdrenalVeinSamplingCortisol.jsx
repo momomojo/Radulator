@@ -1,27 +1,151 @@
-// Adrenal Vein Sampling – Cortisol (Autonomous Cushing) Calculator – Enhanced Edition
-//
-// This calculator provides comprehensive cortisol lateralization analysis during
-// adrenal vein sampling for ACTH-independent cortisol excess (mild or subclinical
-// Cushing syndrome). It implements Young et al. criteria with full support for:
-// • Patient metadata (initials, date, side of nodule)
-// • Multiple samples per adrenal vein with averaging
-// • Infrarenal and suprarenal IVC measurements
-// • Automatic "Adrenal Blood" validation (epinephrine gradient >100 pg/mL)
-// • Visual indicators for cannulation success
-// • Comprehensive CSV output matching clinical workflow templates
-//
-// References: Young WF et al. World J Surg 2008; Acharya R et al. World J Surg 2019
-
 import React, { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  compareCortisol,
+  cortisolRatio,
+  epinephrineDelta,
+  ratioText,
+} from "./avsCortisolMath";
+
+// Johnson et al., JVIR 2021 abstract 191 supplies the operators and IVC
+// reference. The day-two timing comes from Young et al., 2008 Methods.
+const thresholds =
+  "Historical cutoff · AV minus IVC epinephrine >100 pg/mL per draw. Numerical comparison only. This does not establish cannulation. Use one qualifying draw per side for interpretation. Multiple qualifying draws yield descriptive means only.";
+const limits =
+  "The historical pattern comparison requires ACTH-independent cortisol excess with bilateral adrenal masses, paired AV and IVC samples, and AVS on day 2 of dexamethasone administration (Young et al.). PV here denotes the selected IVC. Confirm timing and sampling quality with the endocrine team. Published cutoffs vary. These ratios cannot determine pathology or treatment.";
+
+const cutoffLabel = (ratio) =>
+  ratio === null ? "No draw above historical cutoff" : "Above historical cutoff";
+
+function finitePositive(value) {
+  return Number.isFinite(Number(value)) && Number(value) > 0;
+}
+
+function blankSample(id) {
+  return { id, time: "", cortisol: "", epinephrine: "" };
+}
+
+function arm(side, samples, ivc) {
+  const draws = [];
+  for (const [i, row] of samples.entries()) {
+    if (!row.time && row.cortisol === "" && row.epinephrine === "") continue;
+    if (!finitePositive(row.cortisol) || !finitePositive(row.epinephrine)) {
+      return {
+        error:
+          side +
+          " sample " +
+          (i + 1) +
+          " requires both positive measured concentrations. Resolve below-limit results separately.",
+      };
+    }
+    const delta = epinephrineDelta(row.epinephrine, ivc.epinephrine);
+    if (!delta) return { error: "Check the epinephrine concentrations and units." };
+    draws.push([
+      side + " " + (i + 1),
+      row.time || "—",
+      row.cortisol,
+      row.epinephrine,
+      delta.text,
+      delta.included ? "Included" : "Excluded",
+    ]);
+  }
+  if (!draws.length)
+    return {
+      error:
+        "Insufficient data. Enter a paired sample on the " +
+        side.toLowerCase() +
+        ".",
+    };
+  const selected = draws.filter((row) => row[5] === "Included");
+  // Hormones are each entered in one common unit throughout. The cortisol
+  // conversion cancels in AV/IVC ratios, and ng/L = pg/mL for epinephrine.
+  if (!selected.length) return { side, draws, ratio: null };
+  const ratio = cortisolRatio(
+    selected.map((row) => row[2]),
+    ivc.cortisol,
+  );
+  if (!ratio)
+    return {
+      error:
+        side +
+        " AV/PV ratio outside the supported range. Review concentrations and units.",
+    };
+  return { side, draws, ratio, repeated: selected.length > 1 };
+}
+
+function assessCortisol(ivc, left, right, confirmed) {
+  if (
+    !ivc ||
+    !finitePositive(ivc.cortisol) ||
+    !finitePositive(ivc.epinephrine)
+  ) {
+    return {
+      error:
+        "Insufficient data. Choose a single IVC site with positive measured cortisol and epinephrine. Resolve zero or below-limit results separately.",
+    };
+  }
+  const arms = [arm("Left", left, ivc), arm("Right", right, ivc)];
+  const issue = arms.find((item) => item.error);
+  if (issue) return issue;
+  const [l, r] = arms.map((item) => item.ratio);
+  if (l === null || r === null) {
+    const belowCutoff = l === null ? "Left" : "Right";
+    return {
+      ivc,
+      arms,
+      clr: null,
+      side: "Unavailable",
+      interpretation:
+        (l === null && r === null ? "Neither side has a draw" : belowCutoff + " has no draw") +
+        " above the historical epinephrine cutoff. No bilateral comparison. Assess sampling quality.",
+    };
+  }
+  if (arms.some((item) => item.repeated)) {
+    return {
+      ivc,
+      arms,
+      clr: null,
+      side: "Unavailable",
+      interpretation:
+        "Descriptive means only. Multiple qualifying draws may differ by timing or dilution. Review individual values and enter a matched pair for the protocol comparison.",
+    };
+  }
+  const comparison = compareCortisol(l, r);
+  if (!comparison)
+    return {
+      error:
+        "Cortisol lateralization ratio outside the supported range. Review measurements.",
+    };
+  const { clr, side, met } = comparison;
+  if (!confirmed) {
+    return {
+      ivc,
+      arms,
+      clr,
+      side,
+      interpretation:
+        "Descriptive ratios only. The historical comparison requires bilateral adrenal masses, ACTH-independent cortisol excess and protocol-matched samples. Reconcile the clinical context before interpretation.",
+    };
+  }
+  const criteria = "Higher AV/PV >6.5, opposite AV/PV ≤3.3 and CLR ≥2.3.";
+  const interpretation = met
+    ? "Criteria met for a " +
+      side +
+      "-predominant cortisol pattern in this protocol. " +
+      criteria
+    : "Unilateral criteria not met. " +
+      criteria +
+      " This does not establish bilateral hypersecretion.";
+  return { ivc, arms, clr, side, interpretation };
+}
 
 export const AVSCortisol = {
   category: "Interventional",
   id: "avs-cortisol",
   name: "Adrenal Vein Sampling – Cortisol",
-  desc: "Comprehensive adrenal vein sampling interpretation for ACTH-independent hypercortisolism with multi-sample support.",
+  desc: "Paired adrenal vein sampling measurements and historical cortisol criteria for bilateral adrenal masses.",
   keywords: [
     "AVS",
     "cortisol",
@@ -31,16 +155,9 @@ export const AVSCortisol = {
   ],
   tags: ["Interventional", "Endocrinology", "Adrenal"],
   metaDesc:
-    "Free AVS Cortisol Calculator for Cushing's syndrome. Adrenal vein sampling interpretation with epinephrine validation, lateralization ratios, and Young criteria. CSV export.",
+    "Compare AV and IVC epinephrine, review cortisol ratios and export paired samples. Historical criteria for ACTH-independent cortisol excess with bilateral adrenal masses.",
   info: {
-    text:
-      "Adrenal vein sampling for ACTH-independent cortisol excess evaluates whether cortisol secretion lateralizes to one adrenal gland. This workflow uses epinephrine gradients to confirm adrenal blood sampling before interpreting cortisol ratios.\n\n" +
-      "Key Points:\n" +
-      "• Epinephrine gradient helps validate successful adrenal-vein cannulation\n" +
-      "• AV/PV cortisol ratios are interpreted only when sampling is adequate\n" +
-      "• Cortisol lateralization ratio supports unilateral vs bilateral secretion patterns\n" +
-      "• Indeterminate patterns should prompt multidisciplinary review rather than automatic treatment selection\n\n" +
-      "Use alongside biochemical testing, adrenal imaging, procedural notes, and local endocrine surgery/interventional radiology protocols.",
+    text: thresholds + " " + limits,
   },
   isCustomComponent: true,
   Component: function AVSCortisolCalculator() {
@@ -55,65 +172,96 @@ export const AVSCortisol = {
     const [suprarenalIVCCort, setSuprarenalIVCCort] = useState("");
     const [suprarenalIVCEpi, setSuprarenalIVCEpi] = useState("");
 
+    const leftSampleSequence = React.useRef(2);
+    const rightSampleSequence = React.useRef(2);
+
     // Left adrenal vein samples (support up to 2)
     const [leftSamples, setLeftSamples] = useState([
-      { time: "", cortisol: "", epinephrine: "" },
+      blankSample("left-1"),
     ]);
 
     // Right adrenal vein samples (support up to 4)
     const [rightSamples, setRightSamples] = useState([
-      { time: "", cortisol: "", epinephrine: "" },
+      blankSample("right-1"),
     ]);
 
+    const calculator = React.useRef(null);
     const [results, setResults] = useState(null);
+    const [reviewed, setReviewed] = useState(false);
+    const confirmed = sideOfNodule === "Bilateral" && reviewed;
+    const clearReport = () => {
+      setReviewed(false);
+      setResults(null);
+    };
 
     // Unit selections
     const [cortUnits, setCortUnits] = useState("µg/dL"); // "µg/dL" or "nmol/L"
     const [epiUnits, setEpiUnits] = useState("pg/mL"); // "pg/mL" or "ng/L" (same numerically)
 
-    // Unit conversion functions
-    const convertCortToStandard = (value) => {
-      // Standard: µg/dL
-      if (cortUnits === "nmol/L") return value / 27.59; // nmol/L to µg/dL
-      return value; // already in µg/dL
-    };
+    const hasCortisolReadings = () =>
+      [infrarenalIVCCort, suprarenalIVCCort].some((value) => value !== "") ||
+      leftSamples.some((sample) => sample.cortisol !== "") ||
+      rightSamples.some((sample) => sample.cortisol !== "") ||
+      Array.from(
+        calculator.current.querySelectorAll('[data-analyte="cortisol"]'),
+      ).some((field) => field.validity.badInput);
 
-    const formatCortForDisplay = (value) => {
-      // Convert from standard (µg/dL) to user's preferred units
-      if (cortUnits === "nmol/L") return (value * 27.59).toFixed(2);
-      return value.toFixed(2);
+    const handleCortUnitsChange = (event) => {
+      const nextUnits = event.target.value;
+      if (nextUnits === cortUnits) return;
+      if (!hasCortisolReadings()) {
+        setCortUnits(nextUnits);
+        clearReport();
+        return;
+      }
+
+      const confirmed = window.confirm(
+        `Changing cortisol units to ${nextUnits} will clear every cortisol reading, including the IVC and all visible or additional sample rows. Epinephrine values, sample times and patient information will be kept. Clear cortisol readings and continue?`,
+      );
+      if (!confirmed) return;
+
+      setInfrarenalIVCCort("");
+      setSuprarenalIVCCort("");
+      setLeftSamples((samples) =>
+        samples.map((sample) => ({ ...sample, cortisol: "" })),
+      );
+      setRightSamples((samples) =>
+        samples.map((sample) => ({ ...sample, cortisol: "" })),
+      );
+      setCortUnits(nextUnits);
+      clearReport();
     };
 
     const addLeftSample = () => {
       if (leftSamples.length < 2) {
-        setResults(null);
+        clearReport();
         setLeftSamples([
           ...leftSamples,
-          { time: "", cortisol: "", epinephrine: "" },
+          blankSample(`left-${leftSampleSequence.current++}`),
         ]);
       }
     };
 
     const addRightSample = () => {
       if (rightSamples.length < 4) {
-        setResults(null);
+        clearReport();
         setRightSamples([
           ...rightSamples,
-          { time: "", cortisol: "", epinephrine: "" },
+          blankSample(`right-${rightSampleSequence.current++}`),
         ]);
       }
     };
 
     const removeLeftSample = (index) => {
       if (leftSamples.length > 1) {
-        setResults(null);
+        clearReport();
         setLeftSamples(leftSamples.filter((_, i) => i !== index));
       }
     };
 
     const removeRightSample = (index) => {
       if (rightSamples.length > 1) {
-        setResults(null);
+        clearReport();
         setRightSamples(rightSamples.filter((_, i) => i !== index));
       }
     };
@@ -130,317 +278,132 @@ export const AVSCortisol = {
       setRightSamples(updated);
     };
 
-    const calculate = () => {
-      // Use suprarenal IVC if available, otherwise infrarenal - convert to standard units
-      const ivcCortStd = convertCortToStandard(
-        parseFloat(suprarenalIVCCort || infrarenalIVCCort) || 0,
-      );
-      const ivcEpi = parseFloat(suprarenalIVCEpi || infrarenalIVCEpi) || 0; // Epi units are already standard (pg/mL)
+    const [reference, setReference] = useState("");
+    const sites = [
+      {
+        name: "Infrarenal IVC",
+        cortisol: infrarenalIVCCort,
+        epinephrine: infrarenalIVCEpi,
+      },
+      {
+        name: "Suprarenal IVC",
+        cortisol: suprarenalIVCCort,
+        epinephrine: suprarenalIVCEpi,
+      },
+    ].filter((site) => site.cortisol !== "" || site.epinephrine !== "");
+    const fieldLabel = (input) =>
+      input.getAttribute("aria-label") || input.labels?.[0]?.textContent;
 
-      // Process left samples - convert to standard units and validate epinephrine INDIVIDUALLY
-      const leftValidSamples = leftSamples
-        .map((s) => ({
-          cortisol: convertCortToStandard(parseFloat(s.cortisol)),
-          epinephrine: parseFloat(s.epinephrine), // Epi already in pg/mL
-          time: s.time,
-        }))
-        .filter((s) => !isNaN(s.cortisol) && !isNaN(s.epinephrine));
-
-      // Process right samples - convert to standard units and validate epinephrine INDIVIDUALLY
-      const rightValidSamples = rightSamples
-        .map((s) => ({
-          cortisol: convertCortToStandard(parseFloat(s.cortisol)),
-          epinephrine: parseFloat(s.epinephrine), // Epi already in pg/mL
-          time: s.time,
-        }))
-        .filter((s) => !isNaN(s.cortisol) && !isNaN(s.epinephrine));
-
-      if (
-        leftValidSamples.length === 0 ||
-        rightValidSamples.length === 0 ||
-        ivcCortStd === 0
+    // Native date and time segments can change or clear without an input event.
+    const invalidateIncomplete = ({ target }) => {
+      if (target.validity?.badInput) {
+        if (reviewed || results?.arms) clearReport();
+      } else if (
+        results?.invalidField &&
+        results.invalidField === fieldLabel(target)
       ) {
-        setResults({
-          error:
-            "Insufficient data. Please enter at least one valid sample per side and IVC cortisol.",
-        });
-        return;
+        setResults(null);
       }
-
-      // Filter samples that pass epinephrine validation (each sample must have Epi Δ > 100 pg/mL)
-      const leftSuccessfulSamples = leftValidSamples.filter(
-        (s) => s.epinephrine - ivcEpi > 100,
-      );
-      const rightSuccessfulSamples = rightValidSamples.filter(
-        (s) => s.epinephrine - ivcEpi > 100,
-      );
-
-      // Cannulation success determined by whether ANY samples passed epinephrine threshold
-      const leftAdrenalBlood = leftSuccessfulSamples.length > 0;
-      const rightAdrenalBlood = rightSuccessfulSamples.length > 0;
-
-      // Calculate averages for display (all samples)
-      const leftAvgCort =
-        leftValidSamples.reduce((sum, s) => sum + s.cortisol, 0) /
-        leftValidSamples.length;
-      const leftAvgEpi =
-        leftValidSamples.reduce((sum, s) => sum + s.epinephrine, 0) /
-        leftValidSamples.length;
-      const rightAvgCort =
-        rightValidSamples.reduce((sum, s) => sum + s.cortisol, 0) /
-        rightValidSamples.length;
-      const rightAvgEpi =
-        rightValidSamples.reduce((sum, s) => sum + s.epinephrine, 0) /
-        rightValidSamples.length;
-
-      // Calculate Epi Δ for display using SUCCESSFUL samples only
-      const leftEpiDelta = leftAdrenalBlood
-        ? leftSuccessfulSamples.reduce((sum, s) => sum + s.epinephrine, 0) /
-            leftSuccessfulSamples.length -
-          ivcEpi
-        : leftAvgEpi - ivcEpi; // Fallback to all samples if no successful samples
-      const rightEpiDelta = rightAdrenalBlood
-        ? rightSuccessfulSamples.reduce((sum, s) => sum + s.epinephrine, 0) /
-            rightSuccessfulSamples.length -
-          ivcEpi
-        : rightAvgEpi - ivcEpi; // Fallback to all samples if no successful samples
-
-      // AV/PV cortisol ratios - ONLY use samples that passed epinephrine validation
-      let leftRatio = null;
-      let rightRatio = null;
-      let clr = null;
-
-      if (leftAdrenalBlood) {
-        const leftSuccessfulAvgCort =
-          leftSuccessfulSamples.reduce((sum, s) => sum + s.cortisol, 0) /
-          leftSuccessfulSamples.length;
-        leftRatio = leftSuccessfulAvgCort / ivcCortStd;
-      }
-
-      if (rightAdrenalBlood) {
-        const rightSuccessfulAvgCort =
-          rightSuccessfulSamples.reduce((sum, s) => sum + s.cortisol, 0) /
-          rightSuccessfulSamples.length;
-        rightRatio = rightSuccessfulAvgCort / ivcCortStd;
-      }
-
-      // CLR (cortisol lateralization ratio) - only compute if BOTH sides successful
-      if (leftAdrenalBlood && rightAdrenalBlood) {
-        clr = Math.max(leftRatio, rightRatio) / Math.min(leftRatio, rightRatio);
-      }
-
-      // Interpretation per Young criteria
-      let interpretation = "";
-      let dominantSide = "INDETERMINATE";
-
-      if (leftRatio !== null && rightRatio !== null) {
-        dominantSide = leftRatio > rightRatio ? "LEFT" : "RIGHT";
-      }
-
-      if (!leftAdrenalBlood || !rightAdrenalBlood) {
-        const failedSide =
-          !leftAdrenalBlood && !rightAdrenalBlood
-            ? "both sides"
-            : !leftAdrenalBlood
-              ? "left side"
-              : "right side";
-        interpretation = `⚠️ Cannulation unsuccessful on ${failedSide}. Epinephrine gradient must be >100 pg/mL above IVC for each sample per Young et al. protocol. Ratios cannot be reliably interpreted.`;
-      } else if (leftRatio > 6.5 && rightRatio <= 3.3 && clr >= 2.3) {
-        interpretation = `✓ Unilateral cortisol-secreting adenoma on LEFT side. Criteria met: left AV/PV >6.5 (${leftRatio.toFixed(2)}), right AV/PV ≤3.3 (${rightRatio.toFixed(2)}), CLR ≥2.3 (${clr.toFixed(2)}).`;
-      } else if (rightRatio > 6.5 && leftRatio <= 3.3 && clr >= 2.3) {
-        interpretation = `✓ Unilateral cortisol-secreting adenoma on RIGHT side. Criteria met: right AV/PV >6.5 (${rightRatio.toFixed(2)}), left AV/PV ≤3.3 (${leftRatio.toFixed(2)}), CLR ≥2.3 (${clr.toFixed(2)}).`;
-      } else if (clr <= 2) {
-        interpretation = `Bilateral cortisol hypersecretion likely (CLR ≤2, actual: ${clr.toFixed(2)}). Suggests bilateral adrenal hyperplasia.`;
-      } else {
-        interpretation = `Indeterminate lateralization. AV/PV ratios (L: ${leftRatio.toFixed(2)}, R: ${rightRatio.toFixed(2)}) and CLR (${clr.toFixed(2)}) do not meet criteria for unilateral disease. Consider multidisciplinary review.`;
-      }
-
-      const resultData = {
-        patientInitials,
-        procedureDate,
-        sideOfNodule,
-        ivcCort: ivcCortStd, // Store in standard units
-        ivcEpi,
-        leftSamples: leftValidSamples,
-        rightSamples: rightValidSamples,
-        leftAvgCort,
-        leftAvgEpi,
-        rightAvgCort,
-        rightAvgEpi,
-        leftEpiDelta,
-        rightEpiDelta,
-        leftAdrenalBlood,
-        rightAdrenalBlood,
-        leftRatio,
-        rightRatio,
-        clr,
-        dominantSide,
-        interpretation,
-      };
-
-      setResults(resultData);
     };
 
+    const calculate = () => {
+      for (const input of calculator.current.querySelectorAll("input")) {
+        if (input.validity.badInput) {
+          const label = fieldLabel(input);
+          setReviewed(false);
+          setResults({
+            invalidField: label,
+            error: `Check ${label}. Enter a complete ${input.type} or clear the field before calculating.`,
+          });
+          input.focus();
+          return;
+        }
+      }
+      const ivc =
+        sites.length === 1
+          ? sites[0]
+          : sites.find((site) => site.name === reference);
+      setResults(assessCortisol(ivc, leftSamples, rightSamples, confirmed));
+    };
     const downloadCSV = () => {
-      if (!results || results.error) return;
-      generateCSV(results);
-    };
-
-    const generateCSV = (data) => {
+      const { ivc, arms, clr, side, interpretation } = results;
       const lines = [
-        ["Adrenal Vein Sampling – Cortisol (Autonomous Cushing Syndrome)"],
-        [""],
-        ["Patient Information"],
-        ["Patient Initials:", data.patientInitials || "Not provided"],
-        ["Date of Procedure:", data.procedureDate || "Not provided"],
-        ["Side of Nodule:", data.sideOfNodule || "Not provided"],
-        [""],
-        ["Laboratory Units"],
-        ["Cortisol Units:", cortUnits],
-        ["Epinephrine Units:", epiUnits],
+        ["Adrenal vein sampling – Cortisol"],
+        ["Patient initials", patientInitials],
+        ["Procedure date", procedureDate],
+        ["Side of nodule", sideOfNodule || "Unspecified"],
+        ["Bilateral protocol and pairing confirmed", confirmed ? "Yes" : "No"],
+        ["IVC reference", ivc.name],
         [
-          "Note:",
-          "All values in CSV are displayed in the units you selected. Calculations use standard units (µg/dL for cortisol) internally.",
-        ],
-        [""],
-        ["Peripheral (IVC) Measurements"],
-        [`IVC Cortisol (${cortUnits}):`, formatCortForDisplay(data.ivcCort)],
-        [`IVC Epinephrine (${epiUnits}):`, data.ivcEpi.toFixed(2)],
-        [""],
-        ["Left Adrenal Vein Samples"],
-        [
-          "Sample",
+          "Site",
           "Time",
-          `Cortisol (${cortUnits})`,
-          `Epinephrine (${epiUnits})`,
-          "Epi Δ (pg/mL)",
-          "Adrenal Blood?",
+          "Cortisol (" + cortUnits + ")",
+          "Epinephrine (" + epiUnits + ")",
+          "Epinephrine delta (pg/mL)",
+          "In mean",
         ],
+        ...sites.map((site) => [
+          site.name,
+          "—",
+          site.cortisol,
+          site.epinephrine,
+          "—",
+          site.name === ivc.name ? "Reference" : "Unused",
+        ]),
+        ...arms.flatMap((item) => item.draws),
+        ...arms.map(({ side, ratio }) => [
+          side + " epinephrine comparison",
+          cutoffLabel(ratio),
+        ]),
+        ...arms.map((item) => [
+          item.side + " AV/PV Ratio:",
+          ratioText(item.ratio),
+        ]),
+        ["Side-to-side Cortisol Lateralization Ratio (CLR):", ratioText(clr)],
+        ["Numerically higher side", side],
+        [thresholds],
+        [interpretation],
+        [limits],
       ];
-
-      data.leftSamples.forEach((s, i) => {
-        const delta = s.epinephrine - data.ivcEpi;
-        lines.push([
-          `Left AV ${i + 1}`,
-          s.time || "—",
-          formatCortForDisplay(s.cortisol),
-          s.epinephrine.toFixed(2),
-          delta.toFixed(2),
-          delta > 100 ? "YES" : "NO",
-        ]);
-      });
-
-      lines.push(
-        [
-          "Left Average:",
-          "",
-          formatCortForDisplay(data.leftAvgCort),
-          data.leftAvgEpi.toFixed(2),
-          data.leftEpiDelta.toFixed(2),
-          data.leftAdrenalBlood ? "YES" : "NO",
-        ],
-        [""],
-        ["Right Adrenal Vein Samples"],
-        [
-          "Sample",
-          "Time",
-          `Cortisol (${cortUnits})`,
-          `Epinephrine (${epiUnits})`,
-          "Epi Δ (pg/mL)",
-          "Adrenal Blood?",
-        ],
-      );
-
-      data.rightSamples.forEach((s, i) => {
-        const delta = s.epinephrine - data.ivcEpi;
-        lines.push([
-          `Right AV ${i + 1}`,
-          s.time || "—",
-          formatCortForDisplay(s.cortisol),
-          s.epinephrine.toFixed(2),
-          delta.toFixed(2),
-          delta > 100 ? "YES" : "NO",
-        ]);
-      });
-
-      lines.push(
-        [
-          "Right Average:",
-          "",
-          formatCortForDisplay(data.rightAvgCort),
-          data.rightAvgEpi.toFixed(2),
-          data.rightEpiDelta.toFixed(2),
-          data.rightAdrenalBlood ? "YES" : "NO",
-        ],
-        [""],
-        ["Cortisol Lateralization Analysis"],
-        [
-          "Left AV/PV Ratio:",
-          data.leftRatio !== null
-            ? data.leftRatio.toFixed(3)
-            : "N/A (cannulation failed)",
-        ],
-        [
-          "Right AV/PV Ratio:",
-          data.rightRatio !== null
-            ? data.rightRatio.toFixed(3)
-            : "N/A (cannulation failed)",
-        ],
-        [
-          "Side-to-side Cortisol Lateralization Ratio (CLR):",
-          data.clr !== null
-            ? data.clr.toFixed(3)
-            : "N/A (bilateral cannulation required)",
-        ],
-        ["Dominant Side:", data.dominantSide],
-        [""],
-        ["Interpretation"],
-        [data.interpretation.replace(/✓|⚠️/g, "")],
-        [""],
-        ["Methodology"],
-        [
-          "Catheterization of an AV was considered successful if plasma epinephrine (Epi) concentration in the AV was 100 pg/mL above the PV (AV-PV >100 pg/mL), per protocol by Young et al.",
-        ],
-        [
-          "Cortisol gradients were then calculated by computing the AV/PV ratios. Only the AV cortisol values from samples with Epi levels >100 pg/mL above the PV were included in the analysis.",
-        ],
-        [
-          "We calculated the AV/PV ratio for each adrenal gland using the mean of the values. Side-to-side (higher cortisol/lower cortisol) cortisol lateralization ratios (CLR) were also calculated.",
-        ],
-        [
-          "The data were analyzed using criteria from study by Young et al. of an AV/PV cortisol ratio of >6.5 on one side and ≤3.3 on the contralateral side, and CLR ≥2.3 to indicate a unilateral cortisol-secreting adenoma.",
-        ],
-        ["A CLR of ≤2 was used to indicate bilateral cortisol hypersecretion."],
-        [""],
-        ["References"],
-        [
-          "Acharya R et al. Outcomes of adrenal venous sampling in patients with bilateral adrenal masses and ACTH-independent Cushing syndrome. World J Surg 2019 43(2) 527-533",
-        ],
-        [
-          "Young WF et al. The clinical conundrum of corticotropin-independent autonomous cortisol secretion in patients with bilateral adrenal masses. World J Surg 2008 32 856-862",
-        ],
-      );
-
-      const csvContent = lines.map((row) => row.join(",")).join("\n");
-
-      // Use data URI instead of Blob for better cross-browser compatibility
-      const dataUri =
-        "data:text/csv;charset=utf-8," + encodeURIComponent(csvContent);
+      const escape = (value) => {
+        const raw = String(value);
+        const text =
+          /^\s*[=@+-]/.test(raw) && !Number.isFinite(Number(raw))
+            ? "'" + raw
+            : raw;
+        return /[",\r\n]/.test(text)
+          ? '"' + text.replaceAll('"', '""') + '"'
+          : text;
+      };
+      const csv = lines.map((row) => row.map(escape).join(",")).join("\r\n");
       const link = document.createElement("a");
-      link.href = dataUri;
-      link.download = `AVS_Cortisol_${data.patientInitials || "Patient"}_${data.procedureDate || "Results"}.csv`;
-      link.style.display = "none";
+      link.href = URL.createObjectURL(
+        new Blob([csv], { type: "text/csv;charset=utf-8" }),
+      );
+      link.download = "AVS_Cortisol.csv";
       document.body.appendChild(link);
-
-      // Trigger download
       link.click();
-
-      // Clean up
-      document.body.removeChild(link);
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     };
 
     return (
-      <div className="space-y-6" onChangeCapture={() => setResults(null)}>
+      <div
+        ref={calculator}
+        className="space-y-6"
+        onKeyUp={invalidateIncomplete}
+        onBlur={invalidateIncomplete}
+        onInput={(event) => {
+          // Handle blank and incomplete values after React reads the edit.
+          // Clearing state during capture can restore the previous number.
+          if (event.target.value === "") clearReport();
+        }}
+        onChangeCapture={(event) => {
+          if (event.target.id === "avs-cortisol-protocol") setResults(null);
+          else if (event.target.id === "avs-cortisol-cortisol-units") return;
+          else clearReport();
+        }}
+      >
         {/* Patient Metadata */}
         <div className="bg-blue-50 border border-blue-200 rounded-md p-4">
           <h3 className="font-semibold mb-3">Patient Information</h3>
@@ -498,7 +461,7 @@ export const AVSCortisol = {
                 id="avs-cortisol-cortisol-units"
                 className="w-full border rounded p-2"
                 value={cortUnits}
-                onChange={(e) => setCortUnits(e.target.value)}
+                onChange={handleCortUnitsChange}
               >
                 <option value="µg/dL">µg/dL (micrograms per deciliter)</option>
                 <option value="nmol/L">nmol/L (nanomoles per liter)</option>
@@ -524,8 +487,8 @@ export const AVSCortisol = {
             </div>
           </div>
           <p className="text-xs text-gray-500 mt-2 italic">
-            All calculations are performed using standard units (µg/dL for
-            cortisol, pg/mL for epinephrine) regardless of your input units.
+            Use one set of units for all draws. Epinephrine in ng/L equals
+            pg/mL. Cortisol ratios are unitless.
           </p>
         </div>
 
@@ -536,55 +499,90 @@ export const AVSCortisol = {
             <div className="space-y-1">
               <Label>
                 Infrarenal IVC Cortisol{" "}
-                <span className="text-gray-500 text-sm">(µg/dL or nmol/L)</span>
+                <span className="text-gray-500 text-sm">({cortUnits})</span>
               </Label>
               <Input
+                key={`infrarenal-cortisol-${cortUnits}`}
+                data-analyte="cortisol"
                 type="number"
                 aria-label="Infrarenal IVC cortisol"
                 value={infrarenalIVCCort}
-                onChange={(e) => setInfrarenalIVCCort(e.target.value)}
+                onChange={(e) => {
+                  setReference("");
+                  setInfrarenalIVCCort(e.target.value);
+                }}
               />
             </div>
             <div className="space-y-1">
               <Label>
                 Infrarenal IVC Epinephrine{" "}
-                <span className="text-gray-500 text-sm">(pg/mL)</span>
+                <span className="text-gray-500 text-sm">({epiUnits})</span>
               </Label>
               <Input
                 type="number"
                 aria-label="Infrarenal IVC epinephrine"
                 value={infrarenalIVCEpi}
-                onChange={(e) => setInfrarenalIVCEpi(e.target.value)}
+                onChange={(e) => {
+                  setReference("");
+                  setInfrarenalIVCEpi(e.target.value);
+                }}
               />
             </div>
             <div className="space-y-1">
               <Label>
                 Suprarenal IVC Cortisol{" "}
-                <span className="text-gray-500 text-sm">(µg/dL or nmol/L)</span>
+                <span className="text-gray-500 text-sm">({cortUnits})</span>
               </Label>
               <Input
+                key={`suprarenal-cortisol-${cortUnits}`}
+                data-analyte="cortisol"
                 type="number"
                 aria-label="Suprarenal IVC cortisol"
                 value={suprarenalIVCCort}
-                onChange={(e) => setSuprarenalIVCCort(e.target.value)}
+                onChange={(e) => {
+                  setReference("");
+                  setSuprarenalIVCCort(e.target.value);
+                }}
               />
             </div>
             <div className="space-y-1">
               <Label>
                 Suprarenal IVC Epinephrine{" "}
-                <span className="text-gray-500 text-sm">(pg/mL)</span>
+                <span className="text-gray-500 text-sm">({epiUnits})</span>
               </Label>
               <Input
                 type="number"
                 aria-label="Suprarenal IVC epinephrine"
                 value={suprarenalIVCEpi}
-                onChange={(e) => setSuprarenalIVCEpi(e.target.value)}
+                onChange={(e) => {
+                  setReference("");
+                  setSuprarenalIVCEpi(e.target.value);
+                }}
               />
             </div>
           </div>
-          <p className="text-xs text-gray-600 mt-2">
-            Note: If both provided, suprarenal IVC will be used for
-            calculations.
+          {sites.length === 2 && (
+            <label className="block mt-2 text-sm">
+              IVC reference site
+              <select
+                className="mt-1 w-full rounded border p-2"
+                value={reference}
+                aria-label="IVC reference site"
+                onChange={(e) => setReference(e.target.value)}
+              >
+                <option value="">Choose one site for both hormones</option>
+                {sites.map((site) => (
+                  <option key={site.name} value={site.name}>
+                    {site.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <p className="text-sm mt-2">
+            {thresholds} Use a single matched IVC pair. Enter complete draws
+            from one protocol and confirm timing. Leave unused rows entirely
+            blank.
           </p>
         </div>
 
@@ -593,7 +591,7 @@ export const AVSCortisol = {
           <h3 className="font-semibold mb-3">Left Adrenal Vein Samples</h3>
           {leftSamples.map((sample, index) => (
             <div
-              key={index}
+              key={sample.id}
               className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3 items-end"
             >
               <div className="space-y-1">
@@ -610,11 +608,11 @@ export const AVSCortisol = {
               <div className="space-y-1">
                 <Label>
                   Cortisol{" "}
-                  <span className="text-gray-500 text-sm">
-                    (µg/dL or nmol/L)
-                  </span>
+                  <span className="text-gray-500 text-sm">({cortUnits})</span>
                 </Label>
                 <Input
+                  key={`${sample.id}-${cortUnits}`}
+                  data-analyte="cortisol"
                   type="number"
                   aria-label={`Left adrenal vein sample ${index + 1} cortisol`}
                   value={sample.cortisol}
@@ -626,7 +624,7 @@ export const AVSCortisol = {
               <div className="space-y-1">
                 <Label>
                   Epinephrine{" "}
-                  <span className="text-gray-500 text-sm">(pg/mL)</span>
+                  <span className="text-gray-500 text-sm">({epiUnits})</span>
                 </Label>
                 <Input
                   type="number"
@@ -663,7 +661,7 @@ export const AVSCortisol = {
           <h3 className="font-semibold mb-3">Right Adrenal Vein Samples</h3>
           {rightSamples.map((sample, index) => (
             <div
-              key={index}
+              key={sample.id}
               className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3 items-end"
             >
               <div className="space-y-1">
@@ -680,11 +678,11 @@ export const AVSCortisol = {
               <div className="space-y-1">
                 <Label>
                   Cortisol{" "}
-                  <span className="text-gray-500 text-sm">
-                    (µg/dL or nmol/L)
-                  </span>
+                  <span className="text-gray-500 text-sm">({cortUnits})</span>
                 </Label>
                 <Input
+                  key={`${sample.id}-${cortUnits}`}
+                  data-analyte="cortisol"
                   type="number"
                   aria-label={`Right adrenal vein sample ${index + 1} cortisol`}
                   value={sample.cortisol}
@@ -696,7 +694,7 @@ export const AVSCortisol = {
               <div className="space-y-1">
                 <Label>
                   Epinephrine{" "}
-                  <span className="text-gray-500 text-sm">(pg/mL)</span>
+                  <span className="text-gray-500 text-sm">({epiUnits})</span>
                 </Label>
                 <Input
                   type="number"
@@ -728,6 +726,28 @@ export const AVSCortisol = {
           </Button>
         </div>
 
+        {sideOfNodule === "Bilateral" ? (
+          <label
+            className="flex items-start gap-2 text-sm"
+            htmlFor="avs-cortisol-protocol"
+          >
+            <input
+              id="avs-cortisol-protocol"
+              type="checkbox"
+              checked={reviewed}
+              onChange={(event) => setReviewed(event.target.checked)}
+            />
+            I confirm ACTH-independent cortisol excess, bilateral adrenal
+            masses, AVS on day 2 of dexamethasone administration (Young et al.)
+            and paired adrenal and IVC samples timed to this protocol.
+          </label>
+        ) : (
+          <p className="text-sm">
+            Ratios are descriptive. The historical comparison applies only to
+            bilateral adrenal masses.
+          </p>
+        )}
+
         {/* Calculate Button */}
         <Button type="button" className="w-full" onClick={calculate}>
           Calculate
@@ -747,70 +767,55 @@ export const AVSCortisol = {
               </p>
             ) : (
               <>
-                <div className="bg-gray-50 p-4 rounded-md space-y-2">
-                  <h3 className="font-semibold text-lg">Cannulation Success</h3>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <p className="text-sm font-medium">Left Adrenal</p>
-                      <p
-                        className={`text-lg ${results.leftAdrenalBlood ? "text-green-600" : "text-red-600"}`}
-                      >
-                        {results.leftAdrenalBlood ? "✓ Successful" : "✗ Failed"}
-                      </p>
-                      <p className="text-xs text-gray-600">
-                        Epi Δ: {results.leftEpiDelta.toFixed(1)} pg/mL
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium">Right Adrenal</p>
-                      <p
-                        className={`text-lg ${results.rightAdrenalBlood ? "text-green-600" : "text-red-600"}`}
-                      >
-                        {results.rightAdrenalBlood
-                          ? "✓ Successful"
-                          : "✗ Failed"}
-                      </p>
-                      <p className="text-xs text-gray-600">
-                        Epi Δ: {results.rightEpiDelta.toFixed(1)} pg/mL
-                      </p>
-                    </div>
+                <div className="space-y-2 bg-gray-50 p-4 rounded-md">
+                  <h3 className="font-semibold text-lg">Historical epinephrine comparison</h3>
+                  <p>{thresholds}</p>
+                  <p>
+                    Side of nodule: {sideOfNodule || "Unspecified"}. Bilateral
+                    protocol and pairing confirmed: {confirmed ? "Yes" : "No"}.
+                  </p>
+                  <p>
+                    Reference — {results.ivc.name}. Cortisol{" "}
+                    {results.ivc.cortisol} {cortUnits}, epinephrine{" "}
+                    {results.ivc.epinephrine} {epiUnits}.
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {results.arms.map(({ side, ratio, draws }) => (
+                      <div key={side} className="break-words">
+                        <p className="text-sm font-medium">{side} Adrenal</p>
+                        <p className="font-semibold">
+                          {cutoffLabel(ratio)}
+                        </p>
+                        {draws.map(([name, time, cort, epi, delta, status]) => (
+                          <p key={name} className="text-sm">
+                            {name} ({time}) · Cortisol {cort} {cortUnits},
+                            epinephrine {epi} {epiUnits}, Δ {delta} pg/mL ·{" "}
+                            {status}
+                          </p>
+                        ))}
+                      </div>
+                    ))}
                   </div>
                 </div>
-
-                <div className="space-y-1 text-sm">
+                <div className="space-y-1 text-sm break-words">
+                  {results.arms.map(({ side, ratio }) => (
+                    <p key={side}>
+                      <strong>{side} AV/PV Cortisol Ratio:</strong>{" "}
+                      {ratioText(ratio)}
+                    </p>
+                  ))}
                   <p>
-                    <span className="font-medium">
-                      Left AV/PV Cortisol Ratio:
-                    </span>{" "}
-                    {results.leftRatio !== null
-                      ? results.leftRatio.toFixed(3)
-                      : "N/A (cannulation failed)"}
+                    <strong>CLR (Side-to-side Ratio):</strong>{" "}
+                    {ratioText(results.clr)}
                   </p>
                   <p>
-                    <span className="font-medium">
-                      Right AV/PV Cortisol Ratio:
-                    </span>{" "}
-                    {results.rightRatio !== null
-                      ? results.rightRatio.toFixed(3)
-                      : "N/A (cannulation failed)"}
-                  </p>
-                  <p>
-                    <span className="font-medium">
-                      CLR (Side-to-side Ratio):
-                    </span>{" "}
-                    {results.clr !== null
-                      ? results.clr.toFixed(3)
-                      : "N/A (bilateral cannulation required)"}
-                  </p>
-                  <p>
-                    <span className="font-medium">Dominant Side:</span>{" "}
-                    {results.dominantSide}
+                    <strong>Numerically higher side:</strong> {results.side}
                   </p>
                 </div>
-
-                <div className="bg-blue-50 border border-blue-200 rounded-md p-4">
+                <div className="bg-blue-50 border border-blue-200 rounded-md p-4 space-y-2">
                   <h3 className="font-semibold mb-2">Interpretation</h3>
                   <p className="text-sm">{results.interpretation}</p>
+                  <p className="text-sm">{limits}</p>
                 </div>
 
                 {/* Download CSV Button */}
@@ -831,11 +836,19 @@ export const AVSCortisol = {
   },
   refs: [
     {
+      t: "Johnson et al. JVIR 2021, abstract 191, p. S84. Historical epinephrine difference, AV/IVC and CLR criteria.",
+      u: "https://www.jvir.org/article/S1051044321005820/pdf#page=1",
+    },
+    {
+      t: "Johnson et al. 2023 – Adrenal venous sampling in patients with bilateral adrenal masses. Alternative post hoc cutoffs.",
+      u: "https://doi.org/10.1111/cen.14833",
+    },
+    {
       t: "Acharya R et al. 2019 – AVS outcomes in bilateral adrenal masses and ACTH-independent Cushing's syndrome",
       u: "https://doi.org/10.1007/s00268-018-4788-2",
     },
     {
-      t: "Young WF et al. 2008 – Cortisol lateralization criteria in AVS",
+      t: "Young WF et al. 2008 – Bilateral adrenal masses and day 2 sampling during dexamethasone administration.",
       u: "https://doi.org/10.1007/s00268-007-9332-8",
     },
   ],
