@@ -1100,6 +1100,26 @@ await assert.rejects(
 );
 assert.equal(deniedRequests, 1);
 
+assert.throws(
+  () => auditModule.verifyIncompleteCoverage(
+    new Map([
+      ["guideline-vor-pdf:pdf-page:13", "Incidentally Detected Lung Nodules on Incomplete Thoracic CT Scans changed Partial Thoracic CT Scans for Nodule Follow-up"],
+    ]),
+    new Map(),
+    () => assert.fail("Changed evidence must stop before calculation"),
+  ),
+  /p. 240 incomplete-exam guidance changed/,
+);
+
+assert.throws(
+  () => auditModule.verifyAcrCoverage(new Map([
+    ["acr:pdf-page:2", "Variant: 4 CT chest with IV contrast Usually Appropriate"],
+    ["acr:pdf-page:26", "Appendix 3. Incidentally detected nodule"],
+    ["acr:pdf-page:27", "Completion CT"],
+  ])),
+  /ACR Variant 4 p. 2 changed/,
+);
+
 const run = spawnSync(
   process.execPath,
   [
@@ -1436,7 +1456,20 @@ assert.equal(audit.correct_guideline_doi_present, true);
 assert.equal(audit.correct_measurement_doi_present, true);
 assert.equal(audit.known_wrong_measurement_doi_absent, true);
 assert.equal(audit.calculator_content_invariants_match, true);
+assert.deepEqual(audit.incomplete_coverage, {
+  page: 13,
+  section_sha256: "d6c17d58a4abf7349cc8b9a9689251256c269727a01b19b24b7e981f3158f4a6",
+  acr: {
+    url: "https://gravitas.acr.org/ACPortal/TopicNarrativePdf?topicId=113",
+    variant_4_sha256: "5974e7dacb8ac0018612259ae736975cb8baf5aca50e03e107c3bef35189f142",
+    appendix_3_sha256: "5f0649d3471b5793558f7f68aa7f4b88132f3ee2feb965f1658be264d07ed624",
+  },
+  solid: 6,
+  subsolid: 3,
+  coverage: 2,
+});
 assert.equal(audit.source_bytes_committed, false);
+console.log("Fleischner pp. 230, 237 and 240 and ACR Variant 4 and Appendix 3 verified. Six solid, three subsolid and two coverage checks passed.");
 
 for (const notice of challengeNotices) {
   console.log(notice);
