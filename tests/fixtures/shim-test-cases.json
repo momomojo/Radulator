@@ -1,5 +1,5 @@
 {
-  "description": "Comprehensive test cases for SHIM Score (Sexual Health Inventory for Men) Calculator",
+  "description": "Rosen 1999 and AUA 2018, questionnaire guidance, p. 10. This calculator scores five 1–5 answers only.",
   "calculator": "shim",
   "testCases": [
     {
@@ -14,8 +14,7 @@
       },
       "expected": {
         "Total SHIM Score": "5 / 25",
-        "ED Severity": "Severe ED",
-        "Clinical Interpretation": "Severe erectile dysfunction. Comprehensive medical evaluation recommended to identify underlying causes. Multiple treatment options should be explored."
+        "ED Severity": "Severe ED"
       },
       "notes": "All questions at minimum (1 point each)"
     },
@@ -31,8 +30,7 @@
       },
       "expected": {
         "Total SHIM Score": "6 / 25",
-        "ED Severity": "Severe ED",
-        "Clinical Interpretation": "Severe erectile dysfunction. Comprehensive medical evaluation recommended to identify underlying causes. Multiple treatment options should be explored."
+        "ED Severity": "Severe ED"
       },
       "notes": "Within severe ED range (5-7)"
     },
@@ -48,8 +46,7 @@
       },
       "expected": {
         "Total SHIM Score": "7 / 25",
-        "ED Severity": "Severe ED",
-        "Clinical Interpretation": "Severe erectile dysfunction. Comprehensive medical evaluation recommended to identify underlying causes. Multiple treatment options should be explored."
+        "ED Severity": "Severe ED"
       },
       "notes": "Upper boundary of severe ED (7)"
     },
@@ -65,8 +62,7 @@
       },
       "expected": {
         "Total SHIM Score": "8 / 25",
-        "ED Severity": "Moderate ED",
-        "Clinical Interpretation": "Moderate erectile dysfunction. Medical evaluation recommended. Treatment with PDE5 inhibitors or other therapies should be considered."
+        "ED Severity": "Moderate ED"
       },
       "notes": "Lower boundary of moderate ED (8)"
     },
@@ -82,8 +78,7 @@
       },
       "expected": {
         "Total SHIM Score": "10 / 25",
-        "ED Severity": "Moderate ED",
-        "Clinical Interpretation": "Moderate erectile dysfunction. Medical evaluation recommended. Treatment with PDE5 inhibitors or other therapies should be considered."
+        "ED Severity": "Moderate ED"
       },
       "notes": "Middle of moderate ED range (8-11)"
     },
@@ -99,8 +94,7 @@
       },
       "expected": {
         "Total SHIM Score": "11 / 25",
-        "ED Severity": "Moderate ED",
-        "Clinical Interpretation": "Moderate erectile dysfunction. Medical evaluation recommended. Treatment with PDE5 inhibitors or other therapies should be considered."
+        "ED Severity": "Moderate ED"
       },
       "notes": "Upper boundary of moderate ED (11)"
     },
@@ -116,8 +110,7 @@
       },
       "expected": {
         "Total SHIM Score": "12 / 25",
-        "ED Severity": "Mild-to-Moderate ED",
-        "Clinical Interpretation": "Mild-to-moderate erectile dysfunction. Medical evaluation and treatment options should be discussed. PDE5 inhibitors are often effective."
+        "ED Severity": "Mild-to-Moderate ED"
       },
       "notes": "Lower boundary of mild-to-moderate ED (12)"
     },
@@ -133,8 +126,7 @@
       },
       "expected": {
         "Total SHIM Score": "14 / 25",
-        "ED Severity": "Mild-to-Moderate ED",
-        "Clinical Interpretation": "Mild-to-moderate erectile dysfunction. Medical evaluation and treatment options should be discussed. PDE5 inhibitors are often effective."
+        "ED Severity": "Mild-to-Moderate ED"
       },
       "notes": "Middle of mild-to-moderate ED range (12-16)"
     },
@@ -150,8 +142,7 @@
       },
       "expected": {
         "Total SHIM Score": "16 / 25",
-        "ED Severity": "Mild-to-Moderate ED",
-        "Clinical Interpretation": "Mild-to-moderate erectile dysfunction. Medical evaluation and treatment options should be discussed. PDE5 inhibitors are often effective."
+        "ED Severity": "Mild-to-Moderate ED"
       },
       "notes": "Upper boundary of mild-to-moderate ED (16)"
     },
@@ -167,8 +158,7 @@
       },
       "expected": {
         "Total SHIM Score": "17 / 25",
-        "ED Severity": "Mild ED",
-        "Clinical Interpretation": "Mild erectile dysfunction. Consider lifestyle modifications and counseling. Medical treatment may be beneficial if desired."
+        "ED Severity": "Mild ED"
       },
       "notes": "Lower boundary of mild ED (17)"
     },
@@ -184,8 +174,7 @@
       },
       "expected": {
         "Total SHIM Score": "19 / 25",
-        "ED Severity": "Mild ED",
-        "Clinical Interpretation": "Mild erectile dysfunction. Consider lifestyle modifications and counseling. Medical treatment may be beneficial if desired."
+        "ED Severity": "Mild ED"
       },
       "notes": "Middle of mild ED range (17-21)"
     },
@@ -201,8 +190,7 @@
       },
       "expected": {
         "Total SHIM Score": "21 / 25",
-        "ED Severity": "Mild ED",
-        "Clinical Interpretation": "Mild erectile dysfunction. Consider lifestyle modifications and counseling. Medical treatment may be beneficial if desired."
+        "ED Severity": "Mild ED"
       },
       "notes": "Upper boundary of mild ED (21)"
     },
@@ -218,8 +206,7 @@
       },
       "expected": {
         "Total SHIM Score": "22 / 25",
-        "ED Severity": "No ED",
-        "Clinical Interpretation": "No evidence of erectile dysfunction. Erectile function is normal."
+        "ED Severity": "No ED"
       },
       "notes": "Lower boundary of No ED (22)"
     },
@@ -235,8 +222,7 @@
       },
       "expected": {
         "Total SHIM Score": "24 / 25",
-        "ED Severity": "No ED",
-        "Clinical Interpretation": "No evidence of erectile dysfunction. Erectile function is normal."
+        "ED Severity": "No ED"
       },
       "notes": "Near-perfect score"
     },
@@ -252,14 +238,13 @@
       },
       "expected": {
         "Total SHIM Score": "25 / 25",
-        "ED Severity": "No ED",
-        "Clinical Interpretation": "No evidence of erectile dysfunction. Erectile function is normal."
+        "ED Severity": "No ED"
       },
       "notes": "Perfect score - all questions at maximum (5 points each)"
     },
     {
       "id": "no-sexual-activity",
-      "name": "No Sexual Activity - Score with zeros",
+      "name": "No sexual activity",
       "inputs": {
         "q1": "1",
         "q2": "0",
@@ -268,11 +253,8 @@
         "q5": "0"
       },
       "expected": {
-        "Total SHIM Score": "1 / 25",
-        "ED Severity": "Severe ED",
-        "Clinical Interpretation": "Severe erectile dysfunction (may include no sexual activity). Comprehensive medical evaluation recommended. Consider cardiovascular and endocrine assessment as clinically indicated."
-      },
-      "notes": "Tests questions 2-5 with 'no sexual activity' responses (0 points)"
+        "status": "No sexual activity reported"
+      }
     },
     {
       "id": "mixed-responses-1",
@@ -286,8 +268,7 @@
       },
       "expected": {
         "Total SHIM Score": "10 / 25",
-        "ED Severity": "Moderate ED",
-        "Clinical Interpretation": "Moderate erectile dysfunction. Medical evaluation recommended. Treatment with PDE5 inhibitors or other therapies should be considered."
+        "ED Severity": "Moderate ED"
       },
       "notes": "High confidence but poor performance - tests individual question scoring"
     },
@@ -303,8 +284,7 @@
       },
       "expected": {
         "Total SHIM Score": "15 / 25",
-        "ED Severity": "Mild-to-Moderate ED",
-        "Clinical Interpretation": "Mild-to-moderate erectile dysfunction. Medical evaluation and treatment options should be discussed. PDE5 inhibitors are often effective."
+        "ED Severity": "Mild-to-Moderate ED"
       },
       "notes": "Varied responses across all questions"
     },
@@ -320,8 +300,7 @@
       },
       "expected": {
         "Total SHIM Score": "8 / 25",
-        "ED Severity": "Moderate ED",
-        "Clinical Interpretation": "Moderate erectile dysfunction. Medical evaluation recommended. Treatment with PDE5 inhibitors or other therapies should be considered."
+        "ED Severity": "Moderate ED"
       },
       "notes": "Tests critical boundary between Severe and Moderate ED"
     },
@@ -337,8 +316,7 @@
       },
       "expected": {
         "Total SHIM Score": "12 / 25",
-        "ED Severity": "Mild-to-Moderate ED",
-        "Clinical Interpretation": "Mild-to-moderate erectile dysfunction. Medical evaluation and treatment options should be discussed. PDE5 inhibitors are often effective."
+        "ED Severity": "Mild-to-Moderate ED"
       },
       "notes": "Tests critical boundary between Moderate and Mild-to-Moderate ED"
     },
@@ -354,8 +332,7 @@
       },
       "expected": {
         "Total SHIM Score": "17 / 25",
-        "ED Severity": "Mild ED",
-        "Clinical Interpretation": "Mild erectile dysfunction. Consider lifestyle modifications and counseling. Medical treatment may be beneficial if desired."
+        "ED Severity": "Mild ED"
       },
       "notes": "Tests critical boundary between Mild-to-Moderate and Mild ED"
     },
@@ -371,10 +348,61 @@
       },
       "expected": {
         "Total SHIM Score": "22 / 25",
-        "ED Severity": "No ED",
-        "Clinical Interpretation": "No evidence of erectile dysfunction. Erectile function is normal."
+        "ED Severity": "No ED"
       },
       "notes": "Tests critical boundary between Mild ED and No ED - most clinically significant threshold"
+    },
+    {
+      "id": "confident-inactive",
+      "inputs": {
+        "q1": "5",
+        "q2": "0",
+        "q3": "0",
+        "q4": "0",
+        "q5": "0"
+      },
+      "expected": {
+        "status": "No sexual activity reported"
+      }
+    },
+    {
+      "id": "activity-without-attempt",
+      "inputs": {
+        "q1": "5",
+        "q2": "4",
+        "q3": "0",
+        "q4": "0",
+        "q5": "0"
+      },
+      "expected": {
+        "status": "No intercourse attempted"
+      }
+    },
+    {
+      "id": "conflicting-attempt",
+      "inputs": {
+        "q1": "5",
+        "q2": "1",
+        "q3": "0",
+        "q4": "0",
+        "q5": "1"
+      },
+      "expected": {
+        "error": "attempted intercourse"
+      }
+    },
+    {
+      "id": "conflicting-activity",
+      "inputs": {
+        "q1": "5",
+        "q2": "0",
+        "q3": "1",
+        "q4": "1",
+        "q5": "1"
+      },
+      "expected": {
+        "error": "sexual activity"
+      }
     }
   ]
 }
