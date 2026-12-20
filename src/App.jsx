@@ -6,6 +6,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Check, ClipboardList } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { singleMeasurementEvents } from "@/lib/measurementTransfer";
 import { Button } from "@/components/ui/button";
 import { FieldsWithSections } from "@/components/forms";
 import {
@@ -139,6 +140,16 @@ const categories = calcDefs.reduce((acc, calc) => {
 }, {});
 
 const allTags = [...new Set(calcDefs.flatMap((calc) => calc.tags || []))].sort();
+
+const sampleInputNames = {
+  time: "time in minutes",
+  leftACTH: "left ACTH",
+  rightACTH: "right ACTH",
+  periphACTH: "peripheral ACTH",
+  leftPRL: "left prolactin",
+  rightPRL: "right prolactin",
+  periphPRL: "peripheral prolactin",
+};
 
 /*******************************************************************
   App Wrapper - Provides Context
@@ -1277,7 +1288,7 @@ function AppContent() {
                     identify the measured ACTH peak, not a surgical side.
                   </p>
                   <div className="overflow-x-auto print:overflow-visible">
-                    <div className="grid grid-cols-8 gap-2 font-medium text-xs min-w-[56rem] text-foreground print:min-w-0 print:grid-cols-7">
+                    <div className="grid grid-cols-8 gap-2 font-medium text-xs min-w-[56rem] text-foreground print:hidden">
                       <div>Time</div>
                       <div>Lt ACTH</div>
                       <div>Rt ACTH</div>
@@ -1290,78 +1301,33 @@ function AppContent() {
                     {ipssRows.map((r, i) => (
                       <div
                         key={i}
-                        className="grid grid-cols-8 gap-2 items-center min-w-[56rem] [&>input]:min-w-0 print:min-w-0 print:grid-cols-7"
+                        className="grid grid-cols-8 gap-2 items-center min-w-[56rem] print:break-inside-avoid print:min-w-0 print:grid-cols-3 print:items-start"
                       >
-                        <Input
-                          placeholder="+3"
-                          value={r.time}
-                          inputMode="decimal"
-                          className="text-sm"
-                          aria-label={`Post-CRH sample ${i + 1} time in minutes`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { time: e.target.value })
-                          }
-                        />
-                        <Input
-                          placeholder="pg/mL"
-                          value={r.leftACTH}
-                          inputMode="decimal"
-                          className="text-sm"
-                          aria-label={`Post-CRH sample ${i + 1} left ACTH`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { leftACTH: e.target.value })
-                          }
-                        />
-                        <Input
-                          placeholder="pg/mL"
-                          value={r.rightACTH}
-                          inputMode="decimal"
-                          className="text-sm"
-                          aria-label={`Post-CRH sample ${i + 1} right ACTH`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { rightACTH: e.target.value })
-                          }
-                        />
-                        <Input
-                          placeholder="pg/mL"
-                          value={r.periphACTH}
-                          inputMode="decimal"
-                          className="text-sm"
-                          aria-label={`Post-CRH sample ${i + 1} peripheral ACTH`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { periphACTH: e.target.value })
-                          }
-                        />
-                        <Input
-                          placeholder="ng/mL"
-                          value={r.leftPRL}
-                          inputMode="decimal"
-                          className="text-sm"
-                          aria-label={`Post-CRH sample ${i + 1} left prolactin`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { leftPRL: e.target.value })
-                          }
-                        />
-                        <Input
-                          placeholder="ng/mL"
-                          value={r.rightPRL}
-                          inputMode="decimal"
-                          className="text-sm"
-                          aria-label={`Post-CRH sample ${i + 1} right prolactin`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { rightPRL: e.target.value })
-                          }
-                        />
-                        <Input
-                          placeholder="ng/mL"
-                          value={r.periphPRL}
-                          inputMode="decimal"
-                          className="text-sm"
-                          aria-label={`Post-CRH sample ${i + 1} peripheral prolactin`}
-                          onChange={(e) =>
-                            updateIpssRow(i, { periphPRL: e.target.value })
-                          }
-                        />
+                        {def.dynamicRowFields.map(({ id, label, subLabel }) => (
+                          <div
+                            key={id}
+                            className={id === "time" ? "min-w-0 print:col-span-3" : "min-w-0"}
+                          >
+                            <Input
+                              placeholder={id === "time" ? "+3" : subLabel}
+                              value={r[id]}
+                              inputMode="decimal"
+                              aria-label={`Post-CRH sample ${i + 1} ${sampleInputNames[id]}`}
+                              {...singleMeasurementEvents((value) => updateIpssRow(i, { [id]: value }))}
+                              className="text-sm print:hidden"
+                            />
+                            <div className="hidden text-xs leading-tight print:block">
+                              <span className="block font-medium">
+                                {id === "time"
+                                  ? `Sample ${i + 1} · ${label}`
+                                  : `${label} (${subLabel})`}
+                              </span>
+                              <span data-print-value className="block break-all font-mono">
+                                {r[id]}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
                         <Button
                           variant="secondary"
                           size="sm"

@@ -20,6 +20,46 @@ test("decimal equality meets criteria without promoting truly subthreshold value
   assert.match(below["Catheterization Note"], /Sampling caution/);
 });
 
+test("near-threshold ACTH and basal PRL ratios stay on the same side as the exact decisions", () => {
+  // SVIN 2026, Important Lab Values. 49.9/25, 74.9/25 and 44.9/25
+  // are below 2, 3 and 1.8 respectively, even though two-decimal rounding hides it.
+  const below = calculate({
+    basalLeftACTH: "49.9", basalRightACTH: "25", basalPeriphACTH: "25",
+    basalLeftPRL: "44.9", basalRightPRL: "45", basalPeriphPRL: "25",
+    ipssRows: [{ time: "5", leftACTH: "74.9", rightACTH: "40", periphACTH: "25" }],
+  });
+  assert.match(below["ACTH sampling summary"], /Basal maximum 1\.996.*peak 2\.996.*No central gradient/);
+  assert.equal(below["Left IPS/Peripheral (Basal)"], "1.996");
+  assert.match(below["Maximum Basal Ratio"], /^1\.996 .*<2/);
+  assert.match(below["Peak IPS/Peripheral Ratio"], /^2\.996 .*<3/);
+  assert.match(below.Criteria, /1\.996.*2\.996/);
+  assert.match(below["Left IPS PRL Ratio"], /^1\.796 .*Sampling caution/);
+  assert.match(below["Right IPS PRL Ratio"], /^1\.80 .*Supports/);
+
+  const above = calculate({
+    basalLeftACTH: "25", basalRightACTH: "50.1", basalPeriphACTH: "25",
+    basalLeftPRL: "45", basalRightPRL: "45.1", basalPeriphPRL: "25",
+    ipssRows: [{ time: "5", leftACTH: "40", rightACTH: "75.1", periphACTH: "25" }],
+  });
+  assert.match(above["ACTH sampling summary"], /2\.004.*3\.004.*Central gradient criterion met/);
+  assert.equal(above["Right IPS/Peripheral (Basal)"], "2.004");
+  assert.match(above["Right IPS PRL Ratio"], /^1\.804 .*Supports/);
+});
+
+test("a rounded tie at a cutoff reports its exact direction even beyond Number precision", () => {
+  const value = calculate({
+    basalLeftACTH: "39.999999999999999", basalRightACTH: "20",
+    basalLeftPRL: "17.999999999999999", basalRightPRL: "18.000000000000001",
+    ipssRows: [{ time: "3", leftACTH: "59.999999999999999", rightACTH: "30", periphACTH: "20" }],
+  });
+  assert.match(value["ACTH sampling summary"], /Basal maximum <2.*peak <3.*No central gradient/);
+  assert.match(value["Left IPS PRL Ratio"], /^<1\.8 .*caution/);
+  assert.match(value["Right IPS PRL Ratio"], /^>1\.8 .*Supports/);
+  assert.match(value["Normalization sample"], /IPS\/P <3/);
+  assert.match(value["Basal PRL-normalized peak ACTH ratio"], /<3.*<1\.8/);
+  assert.doesNotMatch(value.Criteria, /<2.*<2|<3.*<3/);
+});
+
 test("mathematically equal decimal peaks across times stay tied", () => {
   const result = calculate({ipssRows:[
     {time:"3",leftACTH:"30.9",rightACTH:"10",periphACTH:"10.3"},
@@ -186,4 +226,33 @@ test("sampling patterns never automatically prescribe surgery or diagnose diseas
     assert.doesNotMatch(JSON.stringify(result), /surgery indicated|hemihypophysectomy|consider bilateral adrenalectomy/i);
     assert.match(JSON.stringify(result), /hypercortisolism|cortisol excess/i);
   }
+});
+
+test("rejects ambiguous or incomplete basal and repeated measurements", () => {
+  for (const raw of ["1,7", "17.", "1e-", "-", "1e-500"]) {
+    for (const key of Object.keys(baseline))
+      assert.deepEqual(Object.keys(calculate({ [key]: raw })), ["Error"]);
+    for (const key of Object.keys(stimulated))
+      assert.deepEqual(Object.keys(calculate({ ipssRows: [{ ...stimulated, [key]: raw }] })), ["Error"]);
+    assert.deepEqual(Object.keys(calculate({ basalTime: raw })), ["Error"]);
+  }
+  for (const basalTime of ["-3", "0", "", undefined])
+    assert.deepEqual(calculate({ basalTime }), calculate());
+});
+
+test("post-CRH samples cannot use the lower basal gradient criterion", () => {
+  const draw = { basalLeftACTH: "50", basalRightACTH: "25", basalPeriphACTH: "20" };
+  for (const basalTime of ["-3", "0", "0.0", ""]) {
+    assert.match(calculate({ ...draw, basalTime })["ACTH sampling summary"], /Central gradient criterion met/);
+  }
+  for (const basalTime of [5, "+5", "0.5", "2e-1"]) {
+    const result = calculate({ ...draw, basalTime });
+    assert.deepEqual(Object.keys(result), ["Error"]);
+    assert.match(result.Error, /post-CRH sample table/i);
+  }
+  const after = calculate({
+    ...draw, basalTime: "0", basalLeftACTH: "25",
+    ipssRows: [{ time: "5", leftACTH: "50", rightACTH: "25", periphACTH: "20" }],
+  });
+  assert.match(after["ACTH sampling summary"], /post-CRH peak 2\.50\. No central gradient/);
 });

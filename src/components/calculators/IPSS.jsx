@@ -5,6 +5,19 @@
  * No autonomous diagnosis, procedural prescription or tumor-side selection.
  */
 
+// Preserve the exact side of each cutoff on screen, in copy and in print.
+// Very close decimal inputs can round to the cutoff even before formatting.
+function formatRatio(value, places, cutoff, comparison) {
+  for (let digits = places; digits <= 6; digits++) {
+    const text = value.toFixed(digits);
+    if (Number(text) === 0) return value.toExponential(places);
+    if (cutoff === undefined || Math.sign(Number(text) - cutoff) === comparison) {
+      return text;
+    }
+  }
+  return comparison === 0 ? cutoff.toFixed(places) : `${comparison < 0 ? "<" : ">"}${cutoff}`;
+}
+
 export const IPSS = {
   id: "ipss",
   category: "Interventional",
@@ -29,48 +42,63 @@ export const IPSS = {
   // Dynamic rows pattern similar to MRElastography
   useDynamicRows: true,
 
+  // Preserve the complete edit. Native number controls may join digits across a comma.
   fields: [
     {
       id: "basalTime",
-      label: "Basal Sample Time (minutes before CRH)",
-      subLabel: "Typically -3 or -10 minutes. Most important baseline sample.",
-      type: "number",
+      label: "Basal Sample Time (minutes relative to CRH)",
+      subLabel: "Optional. Use a negative time before CRH (for example, -3) or 0 immediately before stimulation. Enter later samples in the post-CRH table.",
+      type: "text",
+      inputMode: "text",
+      singleMeasurement: true,
     },
     {
       id: "basalLeftACTH",
       label: "Basal Left IPS ACTH",
-      subLabel: "pg/mL",
-      type: "number",
+      subLabel: "pg/mL. Use a period for decimals.",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
     },
     {
       id: "basalRightACTH",
       label: "Basal Right IPS ACTH",
       subLabel: "pg/mL",
-      type: "number",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
     },
     {
       id: "basalPeriphACTH",
       label: "Basal Peripheral ACTH",
       subLabel: "pg/mL",
-      type: "number",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
     },
     {
       id: "basalLeftPRL",
       label: "Basal Left IPS Prolactin",
       subLabel: "ng/mL",
-      type: "number",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
     },
     {
       id: "basalRightPRL",
       label: "Basal Right IPS Prolactin",
       subLabel: "ng/mL",
-      type: "number",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
     },
     {
       id: "basalPeriphPRL",
       label: "Basal Peripheral Prolactin",
       subLabel: "ng/mL",
-      type: "number",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
     },
   ],
 
@@ -128,13 +156,27 @@ export const IPSS = {
       ipssRows, // Dynamic rows from App.jsx state
     } = v;
 
-    const positiveDecimal = (value) => {
-      if (typeof value !== "number" && typeof value !== "string") return NaN;
-      if (typeof value === "string" && !/^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())) return NaN;
+    const finiteDecimal = (value) => {
+      if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
+      if (typeof value !== "string" || !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())) return NaN;
       const number = Number(value);
-      return Number.isFinite(number) && number > 0 ? number : NaN;
+      return Number.isFinite(number) ? number : NaN;
+    };
+    const positiveDecimal = (value) => {
+      const number = finiteDecimal(value);
+      return number > 0 ? number : NaN;
     };
     const absent = (value) => value === undefined || value === null || (typeof value === "string" && value.trim() === "");
+    if (!absent(v.basalTime)) {
+      const time = finiteDecimal(v.basalTime);
+      const isUnderflow = time === 0 && /[1-9]/.test(String(v.basalTime).split(/[eE]/)[0]);
+      if (!Number.isFinite(time) || isUnderflow) {
+        return { Error: "Enter a complete basal sample time in minutes using a period for decimals, or leave it blank." };
+      }
+      if (time > 0) {
+        return { Error: "Enter samples after stimulation in the post-CRH sample table. Basal time must be negative or zero." };
+      }
+    }
     // Compare validated decimal inputs exactly: binary division can put an
     // exact 30.9/10.3 boundary just below 3, or hide a tie across sample times.
     const decimalFraction = (value) => {
@@ -158,7 +200,7 @@ export const IPSS = {
     if (!basal.every(Number.isFinite)) {
       return {
         Error:
-          "Enter all three basal ACTH concentrations as finite positive numbers in the displayed units. Prolactin is optional: enter all three finite positive values or leave the whole set blank.",
+          "Enter all three basal ACTH concentrations as finite positive numbers in the displayed units. Use a period for decimals. Prolactin is optional: enter all three finite positive values or leave the whole set blank.",
       };
     }
 
@@ -184,7 +226,7 @@ export const IPSS = {
         if (field.endsWith("PRL") && !hasPRL) continue;
         sample[field] = positiveDecimal(row[field]);
         if (!Number.isFinite(sample[field])) {
-          return { Error: `Post-stimulation row ${index + 1}: enter complete positive finite ACTH values and time; any supplied prolactin must also be positive and finite.` };
+          return { Error: `Post-stimulation row ${index + 1}: enter complete positive finite ACTH values and time; any supplied prolactin must also be positive and finite. Use a period for decimals.` };
         }
       }
       if (![sample.leftACTH / sample.periphACTH, sample.rightACTH / sample.periphACTH].every((ratio) => Number.isFinite(ratio) && ratio > 0)) {
@@ -195,40 +237,55 @@ export const IPSS = {
       samples.push(sample);
     }
 
-    // STEP 1: Assess Catheterization Success (using basal PRL ratios)
-    const leftPRLRatio = hasBasalPRL ? bLP / bPP : null;
-    const rightPRLRatio = hasBasalPRL ? bRP / bPP : null;
+    // Derive the reported value and decision from the same exact comparison.
+    const thresholdRatio = (value, exact, boundary) => {
+      const comparison = compareRatios(exact, boundary);
+      const cutoff = Number(boundary[0]) / Number(boundary[1]);
+      return {
+        value, exact, cutoff, met: comparison >= 0,
+        text: formatRatio(value, 2, cutoff, comparison),
+        detail: formatRatio(value, 4, cutoff, comparison),
+      };
+    };
+    const gradientLabel = ({ text, met, cutoff }) => {
+      if (text.startsWith("<")) return text;
+      return met ? `${text} (≥${cutoff} central gradient criterion met)` : `${text} (<${cutoff})`;
+    };
 
-    const leftCathSuccess = hasBasalPRL && compareRatios(exactRatio(basalLeftPRL, basalPeriphPRL), [18n, 10n]) >= 0;
-    const rightCathSuccess = hasBasalPRL && compareRatios(exactRatio(basalRightPRL, basalPeriphPRL), [18n, 10n]) >= 0;
-    const leftCathStatus =
-      leftCathSuccess ? "Supports adequate sampling" : "Sampling caution";
-    const rightCathStatus =
-      rightCathSuccess ? "Supports adequate sampling" : "Sampling caution";
+    // STEP 1: Assess basal PRL sampling adequacy.
+    const basalPRL = (value) => hasBasalPRL
+      ? thresholdRatio(Number(value) / bPP, exactRatio(value, basalPeriphPRL), [18n, 10n])
+      : null;
+    const leftPRL = basalPRL(basalLeftPRL);
+    const rightPRL = basalPRL(basalRightPRL);
+    const samplingLabel = (ratio) => ratio
+      ? `${ratio.text} — ${ratio.met ? "Supports adequate sampling" : "Sampling caution"}`
+      : "Not available: basal prolactin not supplied";
 
     const result = {
       "Clinical Context": "Interpret only in established ACTH-dependent hypercortisolism with active cortisol excess at sampling. IPSS does not establish hypercortisolism. False-positive and false-negative localization results occur; correlate with sampling adequacy, endocrine testing and imaging.",
       "Surgical Limitation": "IPSS right-left gradients alone are not sufficiently reliable to select a tumor side or surgical resection. This report does not prescribe treatment.",
       "═══ CATHETERIZATION SUCCESS ═══": "",
-      "Left IPS PRL Ratio": hasBasalPRL ? `${leftPRLRatio.toFixed(2)} — ${leftCathStatus}` : "Not available: basal prolactin not supplied",
-      "Right IPS PRL Ratio": hasBasalPRL ? `${rightPRLRatio.toFixed(2)} — ${rightCathStatus}` : "Not available: basal prolactin not supplied",
+      "Left IPS PRL Ratio": samplingLabel(leftPRL),
+      "Right IPS PRL Ratio": samplingLabel(rightPRL),
       "Catheterization Note":
-        !hasBasalPRL ? "Basal prolactin assessment not available; review venography and sampling adequacy separately." : leftCathSuccess && rightCathSuccess
+        !hasBasalPRL ? "Basal prolactin assessment not available; review venography and sampling adequacy separately." : leftPRL.met && rightPRL.met
           ? "Bilateral basal PRL ratios ≥1.8 support adequate pituitary venous sampling; this is not proof of catheter position."
           : "Sampling caution: at least one basal PRL ratio is <1.8. Review venography, sample handling and clinical context; low PRL alone does not establish catheter failure or erase the ACTH findings.",
     };
 
     // STEP 2: Calculate Basal ACTH Ratios
-    const leftBasalACTHRatio = bLA / bPA;
-    const rightBasalACTHRatio = bRA / bPA;
-    const maxBasalACTHRatio = Math.max(leftBasalACTHRatio, rightBasalACTHRatio);
-    const basalCriterionMet = compareRatios(exactRatio(basalLeftACTH, basalPeriphACTH), [2n, 1n]) >= 0 || compareRatios(exactRatio(basalRightACTH, basalPeriphACTH), [2n, 1n]) >= 0;
+    const basalACTH = (value) =>
+      thresholdRatio(Number(value) / bPA, exactRatio(value, basalPeriphACTH), [2n, 1n]);
+    const leftBasal = basalACTH(basalLeftACTH);
+    const rightBasal = basalACTH(basalRightACTH);
+    const maximum = compareRatios(leftBasal.exact, rightBasal.exact) >= 0 ? leftBasal : rightBasal;
+    const basalCriterionMet = maximum.met;
 
     result["═══ BASAL ACTH RATIOS ═══"] = "";
-    result["Left IPS/Peripheral (Basal)"] = leftBasalACTHRatio.toFixed(2);
-    result["Right IPS/Peripheral (Basal)"] = rightBasalACTHRatio.toFixed(2);
-    result["Maximum Basal Ratio"] =
-      `${maxBasalACTHRatio.toFixed(2)} ${basalCriterionMet ? "(≥2 central gradient criterion met)" : "(<2)"}`;
+    result["Left IPS/Peripheral (Basal)"] = leftBasal.text;
+    result["Right IPS/Peripheral (Basal)"] = rightBasal.text;
+    result["Maximum Basal Ratio"] = gradientLabel(maximum);
 
     // Identify the dominant unadjusted stimulated peak before any normalization.
     let maxPeakACTHRatio = 0;
@@ -248,12 +305,12 @@ export const IPSS = {
         }
       }
     }
-    const stimulatedCriterionMet = compareRatios(exactPeakACTHRatio, [3n, 1n]) >= 0;
+    const peak = thresholdRatio(maxPeakACTHRatio, exactPeakACTHRatio, [3n, 1n]);
+    const stimulatedCriterionMet = peak.met;
     if (peakSamples.length > 0) {
       result["═══ POST-CRH ACTH RATIOS ═══"] = "";
       result["Peak Time Point"] = [...new Set(peakSamples.map(({ row }) => `+${row.time} minutes`))].join("; ");
-      result["Peak IPS/Peripheral Ratio"] =
-        `${maxPeakACTHRatio.toFixed(2)} ${stimulatedCriterionMet ? "(≥3 central gradient criterion met)" : "(<3)"}`;
+      result["Peak IPS/Peripheral Ratio"] = gradientLabel(peak);
     }
 
     // STEP 4: Diagnostic Interpretation
@@ -279,8 +336,9 @@ export const IPSS = {
       result["Localization Pattern"] = samples.length > 0
         ? "No central ACTH gradient demonstrated under the displayed basal and stimulated criteria. An ectopic source is possible, but false-negative pituitary sampling must be considered."
         : "No central ACTH gradient demonstrated in the basal sample. No stimulated samples were entered; a basal-only result does not establish an ectopic source.";
+      const below = ({ text, cutoff }) => text.startsWith("<") ? text : `<${cutoff} (${text})`;
       result["Criteria"] =
-        `Basal ratio <2 (${maxBasalACTHRatio.toFixed(2)})${samples.length > 0 ? ` AND peak ratio <3 (${maxPeakACTHRatio.toFixed(2)})` : ""}`;
+        `Basal ratio ${below(maximum)}${samples.length > 0 ? ` AND peak ratio ${below(peak)}` : ""}`;
       result["Recommendation"] =
         "Review sampling adequacy, active cortisol excess, protocol and endocrine/imaging findings before further localization or treatment decisions.";
     }
@@ -288,11 +346,12 @@ export const IPSS = {
     // Method-specific descriptive arithmetic; no normalized diagnosis or tumor-side claim.
     if (peakSamples.length === 1) {
       const { row, side } = peakSamples[0];
-      result["Normalization sample"] = `${side} IPS at +${row.time} minutes; dominant unadjusted stimulated ACTH IPS/P ${maxPeakACTHRatio.toFixed(4)}`;
-      const basalDenominator = hasBasalPRL ? (side === "LEFT" ? bLP : bRP) / bPP : null;
+      const peakDetail = peak.detail;
+      result["Normalization sample"] = `${side} IPS at +${row.time} minutes; dominant unadjusted stimulated ACTH IPS/P ${peakDetail}`;
+      const basalProlactin = side === "LEFT" ? leftPRL : rightPRL;
       const concurrentDenominator = row.periphPRL === undefined ? null : (side === "LEFT" ? row.leftPRL : row.rightPRL) / row.periphPRL;
-      for (const [label, denominator, method] of [
-        ["Basal PRL-normalized peak ACTH ratio", basalDenominator, "ipsilateral basal PRL IPS/P; Sharma 2011"],
+      for (const [label, denominator, method, basalDetail] of [
+        ["Basal PRL-normalized peak ACTH ratio", basalProlactin?.value ?? null, "ipsilateral basal PRL IPS/P; Sharma 2011", basalProlactin?.detail],
         ["Concurrent PRL-normalized peak ACTH ratio", concurrentDenominator, "ipsilateral concurrent PRL IPS/P; SVIN 2026 Figure 5"],
       ]) {
         if (denominator === null) {
@@ -302,7 +361,11 @@ export const IPSS = {
           if (!Number.isFinite(denominator) || denominator <= 0 || !Number.isFinite(normalized) || normalized <= 0) {
             return { Error: "Normalized ratios cannot be represented reliably. Check concentrations and units." };
           }
-          result[label] = `${normalized.toFixed(4)} — ${maxPeakACTHRatio.toFixed(4)} divided by ${denominator.toFixed(4)} (${method})`;
+          const divisor = basalDetail ?? formatRatio(denominator, 4);
+          const calculation = /^[<>]/.test(peakDetail) || /^[<>]/.test(divisor)
+            ? `using ACTH IPS/P ${peakDetail} and PRL IPS/P ${divisor}`
+            : `${peakDetail} divided by ${divisor}`;
+          result[label] = `${formatRatio(normalized, 4)} — ${calculation} (${method})`;
         }
       }
       result["Normalization limitation"] = "These are distinct method-specific ratios, not interchangeable diagnostic cutoffs or bilateral tumor-lateralization scores. Interpret with the cited method, sampling context and specialist judgment.";
@@ -313,7 +376,7 @@ export const IPSS = {
     result._severity = "info";
 
     return {
-      "ACTH sampling summary": `Basal maximum ${maxBasalACTHRatio.toFixed(2)}; ${samples.length > 0 ? `post-CRH peak ${maxPeakACTHRatio.toFixed(2)}` : "no stimulated samples entered"}. ${isCushings ? "Central gradient criterion met" : "No central gradient demonstrated"}; interpret in clinical and sampling context.`,
+      "ACTH sampling summary": `Basal maximum ${maximum.text}; ${samples.length > 0 ? `post-CRH peak ${peak.text}` : "no stimulated samples entered"}. ${isCushings ? "Central gradient criterion met" : "No central gradient demonstrated"}; interpret in clinical and sampling context.`,
       ...result,
     };
   },

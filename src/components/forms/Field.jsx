@@ -1,5 +1,6 @@
 import React, { useState, useRef, useLayoutEffect } from "react";
 import { Input } from "@/components/ui/input";
+import { singleMeasurementEvents } from "@/lib/measurementTransfer";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select } from "@/components/ui/select";
@@ -242,15 +243,9 @@ function Field({ f, val, vals, on, onBatch }) {
       </div>
     );
   }
-  // A single-line input can discard separators before onChange. Leave a
-  // visible, invalid draft so a previous measurement cannot remain reportable.
-  function guardMeasurement(event) {
-    const data = event.clipboardData ?? event.dataTransfer;
-    if (/[\t\r\n\u0085\u2028\u2029]/.test(data?.getData("text/plain"))) {
-      event.preventDefault();
-      on(f.id, "↵");
-    }
-  }
+  const events = f.singleMeasurement
+    ? singleMeasurementEvents((value) => on(f.id, value))
+    : { onChange: (event) => on(f.id, event.target.value) };
 
   return (
     <div className={`space-y-1 ${f.type === "date" ? "md:col-span-2" : ""}`}>
@@ -264,15 +259,13 @@ function Field({ f, val, vals, on, onBatch }) {
         id={f.id}
         type={f.type}
         value={val ?? ""}
-        onChange={(e) => on(f.id, e.target.value)}
+        {...events}
         placeholder={f.subLabel}
         required={f.required}
         min={f.min}
         max={f.max}
         step={f.step}
         inputMode={f.inputMode}
-        onPaste={f.singleMeasurement ? guardMeasurement : undefined}
-        onDrop={f.singleMeasurement ? guardMeasurement : undefined}
       />
     </div>
   );

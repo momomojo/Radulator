@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
+import { navigateToCalculator, prepareReportClipboard } from "../../../helpers/calculator-test-helper.js";
 
 const results = page => page.getByRole("status", { name: "Calculator results" });
 const rows = page => page.locator('[aria-label="Post-CRH Sample Table"] .grid.items-center');
@@ -15,6 +15,48 @@ async function sample(page, values, index = 0) {
 async function calculate(page) {
   await page.getByRole("button", { name:"Calculate", exact:true }).click();
 }
+async function printedPdfTextItems(page) {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const report = await page.pdf({ format: "Letter" });
+  await test.info().attach("IPSS sample report", { body: report, contentType: "application/pdf" });
+  const data = new Uint8Array(report);
+  const pdf = await getDocument({ data, verbosity: 0 }).promise;
+  try {
+    const items = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      const sheet = await pdf.getPage(pageNumber);
+      const { items: textItems } = await sheet.getTextContent();
+      for (const item of textItems) {
+        if (!item.str.trim()) continue;
+        const [, , , , x, baseline] = item.transform;
+        // Chromium can emit an exponent as three touching glyph runs. Only
+        // rejoin adjacent runs on one baseline, never across a line or cell.
+        const last = items.at(-1);
+        if (last?.page === pageNumber && Math.abs(last.y - baseline) < 0.1) {
+          const gap = x - (last.x + last.width);
+          if (gap >= -0.5 && gap < item.height / 2) {
+            last.str += (gap > 1 ? " " : "") + item.str;
+            last.width = x + item.width - last.x;
+            continue;
+          }
+        }
+        items.push({
+          page: pageNumber,
+          str: item.str,
+          x,
+          y: baseline,
+          width: item.width,
+          height: item.height,
+          pageWidth: sheet.view[2],
+          pageHeight: sheet.view[3],
+        });
+      }
+    }
+    return items;
+  } finally {
+    await pdf.destroy();
+  }
+}
 test.describe("IPSS reviewed sampling workflow", () => {
   test.beforeEach(async ({page}) => {
     await navigateToCalculator(page, "Inferior Petrosal Sinus Sampling (IPSS)");
@@ -27,6 +69,27 @@ test.describe("IPSS reviewed sampling workflow", () => {
     await expect(results(page)).not.toContainText("Peak Time Point");
     await expect(results(page)).not.toContainText("95-97%");
     await expect(results(page)).not.toContainText("surgery indicated");
+  });
+  test("a typed comma cannot merge digits in basal or post-CRH measurements", async ({page}) => {
+    await basal(page);
+    await sample(page, ["3", "60", "30", "20"]);
+    await calculate(page);
+    await expect(results(page)).toContainText("5.00");
+    for (const [field, valid] of [
+      [page.locator("#basalLeftACTH"), "100"],
+      [rows(page).first().locator("input").nth(1), "60"],
+    ]) {
+      await field.fill("");
+      await field.pressSequentially("1,7");
+      await expect(field).toHaveValue("1,7");
+      await expect(results(page)).toHaveCount(0);
+      await calculate(page);
+      await expect(results(page)).toContainText("period");
+      await expect(page.getByRole("button", {name: /Copy results|Print Results/})).toHaveCount(0);
+      await field.fill(valid);
+      await calculate(page);
+      await expect(results(page)).toContainText("5.00");
+    }
   });
   test("sample-entry help explains units and optional PRL without surgical-side claims", async ({page}) => {
     const table = page.getByLabel("Post-CRH Sample Table", {exact:true});
@@ -48,13 +111,53 @@ test.describe("IPSS reviewed sampling workflow", () => {
     await page.setViewportSize({width:800,height:1000});
     await page.emulateMedia({media:"print"});
     const parent = await table.boundingBox();
+    const printedValues = table.locator("[data-print-value]");
     for (let i=0;i<7;i++) {
-      const input = await inputs.nth(i).boundingBox();
-      expect(input.x).toBeGreaterThanOrEqual(parent.x);
-      expect(input.x+input.width).toBeLessThanOrEqual(parent.x+parent.width+1);
+      const printedValue = await printedValues.nth(i).boundingBox();
+      expect(printedValue.x).toBeGreaterThanOrEqual(parent.x);
+      expect(printedValue.x+printedValue.width).toBeLessThanOrEqual(parent.x+parent.width+1);
     }
   });
-  test("separate normalization methods retain their measured denominators in actual copy", async ({page,context}) => {
+  test("long numeric strings remain complete and visible in print cells", async ({page}) => {
+    const values = ["5", "6.000000000e1", "59.999999999999999", "20", "36", "18", "10"];
+    await basal(page);
+    await sample(page, values);
+    await calculate(page);
+    await expect(results(page)).toContainText("ACTH");
+    await page.emulateMedia({media:"print"});
+    const printedValues = page.locator('[aria-label="Post-CRH Sample Table"] [data-print-value]');
+    await expect(printedValues).toHaveCount(values.length);
+    for (const [index, value] of values.entries()) {
+      await expect(printedValues.nth(index)).toBeVisible();
+      await expect(printedValues.nth(index)).toHaveText(value);
+    }
+    await expect(page.locator('[aria-label="Post-CRH Sample Table"] input').first()).toBeHidden();
+
+    const pdfItems = await printedPdfTextItems(page);
+    const [left, right] = values.slice(1, 3).map((value) => {
+      const matches = pdfItems.filter((item) => item.str.trim() === value);
+      expect(matches, `One intact measurement in the Letter PDF: ${value}`).toHaveLength(1);
+      const [item] = matches;
+      expect(item.pageWidth).toBeCloseTo(612, 0);
+      expect(item.pageHeight).toBeCloseTo(792, 0);
+      expect(item.width).toBeGreaterThan(0);
+      expect(item.x).toBeGreaterThanOrEqual(0);
+      expect(item.x + item.width).toBeLessThanOrEqual(item.pageWidth);
+      expect(item.y - item.height).toBeGreaterThanOrEqual(0);
+      expect(item.y + item.height).toBeLessThanOrEqual(item.pageHeight);
+      return item;
+    });
+    expect(left.page).toBe(right.page);
+    expect(Math.abs(left.y - right.y)).toBeLessThan(1);
+    expect(left.x + left.width).toBeLessThan(right.x);
+    for (const [side, value] of [["Left", left], ["Right", right]]) {
+      expect(pdfItems.some((item) =>
+        item.page === value.page && item.str.replace(/\s/g, "") === `${side}IPSACTH(pg/mL)` &&
+        Math.abs(item.x - value.x) < 1 && item.y > value.y,
+      ), `Printed column for ${side} ACTH`).toBe(true);
+    }
+  });
+  test("separate normalization methods retain their measured denominators in actual copy", async ({ page, browserName }) => {
     await basal(page);
     await sample(page, ["3","200","100","20","60","30","10"]);
     await calculate(page);
@@ -62,7 +165,7 @@ test.describe("IPSS reviewed sampling workflow", () => {
     await expect(results(page)).toContainText("1.6667");
     await expect(results(page)).toContainText("LEFT IPS at +3");
     await expect(results(page)).not.toContainText("Strong lateralization");
-    await context.grantPermissions(["clipboard-read","clipboard-write"]);
+    await prepareReportClipboard(page, browserName);
     await page.getByRole("button",{name:"Copy results",exact:true}).click();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     expect(copied).toContain("Basal PRL-normalized");
@@ -70,6 +173,26 @@ test.describe("IPSS reviewed sampling workflow", () => {
     expect(copied).toContain("3.3333");
     expect(copied).toContain("1.6667");
     expect(copied).toContain("does not prescribe treatment");
+  });
+  test("near-cutoff ratios agree with the interpretation on screen, in copy and in print", async ({page, browserName}) => {
+    await basal(page, {
+      basalLeftACTH:"49.9", basalRightACTH:"25", basalPeriphACTH:"25",
+      basalLeftPRL:"44.9", basalRightPRL:"45", basalPeriphPRL:"25",
+    });
+    await sample(page, ["5", "74.9", "40", "25"]);
+    await calculate(page);
+    const check = text => {
+      expect(text).toMatch(/Basal maximum 1\.996.*post-CRH peak 2\.996.*No central gradient/);
+      expect(text).toContain("1.796 — Sampling caution");
+      expect(text).toContain("1.80 — Supports adequate sampling");
+      expect(text).not.toMatch(/2\.00 \(<2\)|3\.00 \(<3\)/);
+    };
+    check(await results(page).innerText());
+    await prepareReportClipboard(page, browserName);
+    await page.getByRole("button", {name:"Copy results", exact:true}).click();
+    check(await page.evaluate(() => navigator.clipboard.readText()));
+    await page.emulateMedia({media:"print"});
+    check(await results(page).innerText());
   });
   test("absent prolactin preserves ACTH and reports unavailable normalization", async ({page}) => {
     await basal(page,{basalLeftPRL:"",basalRightPRL:"",basalPeriphPRL:""});
@@ -88,6 +211,23 @@ test.describe("IPSS reviewed sampling workflow", () => {
     await sample(page,["3","200","100","20","60","30","10"]);
     await calculate(page);
     await expect(results(page)).toContainText("1.6667");
+  });
+  test("a positive basal time withdraws the prior report and points to the stimulated table", async ({page}) => {
+    await basal(page, { basalTime: "-3", basalLeftACTH: "50", basalRightACTH: "25" });
+    await calculate(page);
+    await expect(results(page)).toContainText("Central gradient criterion met");
+    await page.locator("#basalTime").fill("+5");
+    await expect(results(page)).toHaveCount(0);
+    await calculate(page);
+    await expect(results(page)).toContainText(/post-CRH sample table/i);
+    await expect(page.getByRole("button", {name:"Copy results", exact:true})).toHaveCount(0);
+    await expect(page.getByRole("button", {name:"Print Results"})).toHaveCount(0);
+
+    await page.locator("#basalTime").fill("0");
+    await page.locator("#basalLeftACTH").fill("25");
+    await sample(page, ["5", "50", "25", "20"]);
+    await calculate(page);
+    await expect(results(page)).toContainText("post-CRH peak 2.50. No central gradient demonstrated");
   });
   test("invalid denominator clears the old result and copy action", async ({page}) => {
     await basal(page); await calculate(page);
