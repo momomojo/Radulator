@@ -84,7 +84,8 @@ test("LI-RADS prints tumor-in-vein status only while the switch is shown", async
 }) => {
   await navigateToCalculator(page, "LI-RADS v2018");
   await label(page, "high_risk_population").click();
-  await label(page, "study_adequate").click();
+  await label(page, "study_adequate-adequate").click();
+  await label(page, "observation_context-untreated_unproven").click();
   await label(page, "benign_status-definitely_benign").click();
   await checkPrint(page, browserName, { tumor_in_vein: false });
   await label(page, "tumor_in_vein").click();

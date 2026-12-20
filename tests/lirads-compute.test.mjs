@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import "../scripts/register-jsx-loader.mjs";
 import { LIRADS } from "../src/components/calculators/LIRADS.jsx";
+
+const fixture = JSON.parse(
+  readFileSync(new URL("./fixtures/lirads-test-data.json", import.meta.url), "utf8"),
+);
 
 // Regression vectors for the LI-RADS v2018 LR-M ordering fix. Source and
 // locators: docs/evidence/lirads-lrm-order.md (ACR CT/MRI LI-RADS v2018 Core,
@@ -52,6 +57,7 @@ const SIZE_APHE_ERROR =
 const indeterminate = {
   high_risk_population: true,
   study_adequate: true,
+  observation_context: "untreated_unproven",
   tumor_in_vein: false,
   benign_status: "indeterminate",
 };
@@ -111,6 +117,74 @@ function expectedTableCategory(size, aphe, { washout, capsule, growth }) {
   }
   return count >= 1 ? "LR-5" : "LR-4";
 }
+
+function categoryCode(result) {
+  return result["LI-RADS Category"]?.match(/^LR-(?:NC|TIV|M|[1-5])/)?.[0];
+}
+
+function sourceTableCategory(inputs) {
+  const size = Number(inputs.observation_size);
+  const table = expectedTableCategory(size, inputs.aphe, {
+    washout: inputs.washout === "present",
+    capsule: inputs.capsule === "present",
+    growth: inputs.threshold_growth === "present",
+  });
+  const hasMalignancy =
+    (inputs.ancillary_malignancy && inputs.ancillary_malignancy !== "none") ||
+    (inputs.ancillary_hcc && inputs.ancillary_hcc !== "none");
+  const hasBenignity = inputs.ancillary_benign && inputs.ancillary_benign !== "none";
+  if (hasMalignancy && hasBenignity) return table;
+  if (hasMalignancy && table === "LR-3") return "LR-4";
+  if (hasMalignancy && table === "LR-2") return "LR-3";
+  if (hasBenignity && table === "LR-5") return "LR-4";
+  if (hasBenignity && table === "LR-4") return "LR-3";
+  if (hasBenignity && table === "LR-3") return "LR-2";
+  return table;
+}
+
+test("the 36 LI-RADS examples replay against source-backed expected values", () => {
+  assert.equal(fixture.testCases.length, 36);
+  for (const entry of fixture.testCases) {
+    const result = LIRADS.compute(entry.inputs);
+    for (const [key, expected] of Object.entries(entry.expectedOutputs)) {
+      assert.equal(result[key], expected, `${entry.testName}: ${key}`);
+    }
+
+    if (entry.inputs.high_risk_population && entry.testName !== "LR-NC - Inadequate Study Quality") {
+      assert.equal(
+        entry.inputs.observation_context,
+        "untreated_unproven",
+        `${entry.testName}: diagnostic context is explicit`,
+      );
+    }
+
+    // Independent ACR Core diagnostic-table calculation for every complete
+    // indeterminate example; this guards the fixture from merely mirroring
+    // whatever the implementation currently returns.
+    if (
+      entry.inputs.benign_status === "indeterminate" &&
+      !entry.inputs.has_lrm_features &&
+      entry.inputs.observation_size &&
+      entry.inputs.aphe &&
+      entry.inputs.aphe !== "rim" &&
+      !entry.inputs.lrm_rim_aphe &&
+      !entry.inputs.lrm_peripheral_washout &&
+      !entry.inputs.lrm_delayed_central_enhancement &&
+      !entry.inputs.lrm_targetoid_restriction &&
+      !entry.inputs.lrm_targetoid_hbp &&
+      !entry.inputs.lrm_infiltrative &&
+      !entry.inputs.lrm_marked_restriction &&
+      !entry.inputs.lrm_necrosis &&
+      !entry.inputs.lrm_other
+    ) {
+      assert.equal(
+        categoryCode(result),
+        sourceTableCategory(entry.inputs),
+        `${entry.testName}: ACR diagnostic-table category`,
+      );
+    }
+  }
+});
 
 test("nontargetoid LR-M feature on an observation that meets LR-5 criteria stays LR-5", () => {
   for (const [id, label] of NONTARGETOID) {
@@ -194,6 +268,104 @@ test("targetoid LR-M feature is LR-M regardless of major features", () => {
   assert.equal(rim["LR-M Features Identified"], "Infiltrative appearance");
 });
 
+test("only recognized visible ancillary findings can modify the category", () => {
+  const nodule = { ...indeterminate, ...majors(18, "none"), benign_status: "distinctive_nodule" };
+  for (const [field, value] of [
+    ["ancillary_hcc", "unknown"],
+    ["ancillary_malignancy", null],
+    ["ancillary_benign", 0],
+    ["ancillary_hcc", "size_reduction"],
+  ]) {
+    const result = LIRADS.compute({ ...nodule, [field]: value });
+    assert.match(result.Error, /ancillary feature/i);
+    assert.equal(result["LI-RADS Category"], undefined);
+  }
+  for (const value of [undefined, "", "none"]) {
+    const result = LIRADS.compute({ ...nodule, ancillary_hcc: value });
+    assert.equal(result["LI-RADS Category"], "LR-2 (Probably Benign)");
+  }
+});
+
+test("distinctive nodule ancillary rules preserve the ACR size boundary", () => {
+  const shortcut = LIRADS.compute({ ...indeterminate, benign_status: "probably_benign" });
+  assert.match(shortcut.Definition, /already clinically assessed as LR-2/);
+  const distinctive = {
+    ...indeterminate,
+    benign_status: "distinctive_nodule",
+    observation_size: "15",
+    aphe: "none",
+    washout: "absent",
+    capsule: "absent",
+    threshold_growth: "absent",
+  };
+  assert.equal(LIRADS.compute(distinctive)["LI-RADS Category"], "LR-2 (Probably Benign)");
+  assert.match(
+    LIRADS.compute({ ...distinctive, washout: "present" }).Error,
+    /requires no major HCC features/,
+  );
+  assert.match(
+    LIRADS.compute({ ...distinctive, has_lrm_features: true, lrm_infiltrative: true }).Error,
+    /must have no LR-M features/,
+  );
+  const malignantOnly = LIRADS.compute({
+    ...distinctive,
+    ancillary_malignancy: "restricted_diffusion",
+  });
+  assert.equal(malignantOnly["LI-RADS Category"], CATEGORY_LABELS["LR-3"]);
+  assert.equal(malignantOnly["Base Category (before ancillary)"], "LR-2");
+
+  const conflicting = LIRADS.compute({
+    ...distinctive,
+    ancillary_malignancy: "none",
+    ancillary_hcc: "fat_in_mass",
+    ancillary_benign: "size_reduction",
+  });
+  assert.equal(conflicting["LI-RADS Category"], "LR-2 (Probably Benign)");
+  assert.equal(conflicting["Base Category (before ancillary)"], undefined);
+  assert.equal(
+    conflicting["Ancillary Adjustment"],
+    "Conflicting ancillary features present - no category adjustment applied",
+  );
+  assert.match(conflicting["Ancillary Features"], /Fat in mass/);
+  assert.match(conflicting["Ancillary Features"], /Size reduction/);
+
+  const large = LIRADS.compute({
+    ...indeterminate,
+    observation_size: "20",
+    aphe: "none",
+    washout: "absent",
+    capsule: "absent",
+    threshold_growth: "absent",
+    ancillary_malignancy: "restricted_diffusion",
+  });
+  assert.equal(large["LI-RADS Category"], CATEGORY_LABELS["LR-4"]);
+  assert.equal(large["Base Category (before ancillary)"], "LR-3");
+});
+
+test("portable LI-RADS results preserve context and conflicting selected findings", () => {
+  const result = LIRADS.compute({
+    ...indeterminate,
+    benign_status: "distinctive_nodule",
+    observation_size: "18",
+    aphe: "none",
+    washout: "absent",
+    capsule: "absent",
+    threshold_growth: "absent",
+    ancillary_hcc: "fat_in_mass",
+    ancillary_benign: "size_reduction",
+  });
+
+  assert.equal(result["LI-RADS Category"], "LR-2 (Probably Benign)");
+  assert.equal(result["Observation Context"], "Untreated observation without pathologic proof");
+  assert.match(result["Ancillary Features"], /Favoring HCC — Fat in mass/);
+  assert.match(result["Ancillary Features"], /Favoring benignity — Size reduction/);
+  assert.equal(
+    result["Ancillary Adjustment"],
+    "Conflicting ancillary features present - no category adjustment applied",
+  );
+  assert.match(result["Clinical Notes"], /size reduction/);
+});
+
 test("major features stay visible for nontargetoid features and hide for targetoid ones", () => {
   const lrmOn = { ...indeterminate, has_lrm_features: true };
   const nonrimMajors = [...MAJOR_FIELDS, ...NONRIM_FIELDS];
@@ -261,7 +433,12 @@ test("nontargetoid feature with incomplete major features asks for them", () => 
 });
 
 test("unselected benignity asks for the visible input instead of hidden fields", () => {
-  const base = { high_risk_population: true, study_adequate: true, tumor_in_vein: false };
+  const base = {
+    high_risk_population: true,
+    study_adequate: true,
+    observation_context: "untreated_unproven",
+    tumor_in_vein: false,
+  };
   for (const stale of [{}, LR5_CELLS[5][1], { has_lrm_features: true, lrm_rim_aphe: true }]) {
     assert.deepEqual(LIRADS.compute({ ...base, ...stale }), { Error: BENIGNITY_ERROR }, JSON.stringify(stale));
   }
@@ -332,7 +509,7 @@ test("compute output is invariant to every hidden field's value", () => {
   ];
   const valuesFor = (field) => {
     if (field.type === "checkbox") return [true, false];
-    if (field.type === "number") return ["5", "15", "25"];
+    if (field.id === "observation_size") return ["5", "15", "25", "1,7"];
     return [...field.opts.map((opt) => opt.value), ""];
   };
   let checked = 0;
@@ -357,6 +534,7 @@ test("step 1 order: LR-NC, LR-TIV, LR-1, LR-2, LR-M, then the diagnostic table",
   const everything = {
     high_risk_population: true,
     study_adequate: true,
+    observation_context: "untreated_unproven",
     tumor_in_vein: true,
     benign_status: "definitely_benign",
     has_lrm_features: true,
@@ -447,16 +625,16 @@ test("diagnostic table is unchanged when no LR-M feature is present", () => {
 });
 
 const TG_SUBLABEL =
-  "Mass size up ≥50% within ≤6 months vs a prior CT/MRI. A new ≥10 mm observation in ≤24 months, or ≥100% growth over >6 months, is subthreshold growth (ancillary feature), not threshold growth";
+  "Mass size increase ≥50% within ≤6 months on serial CT/MRI of an unequivocal mass, using the same phase, sequence, and plane where possible; do not use US/CEUS or apply it without a suitable prior. Subthreshold growth is unequivocal growth below threshold: <50% in ≤6 months, any unequivocal growth >6 months, or a new mass of any size at any interval (including ≥10 mm in ≤24 months). Once threshold growth is established, retain it as present on later exams even if the latest interval does not meet the threshold (ACR FAQ-092).";
 const TG_NOTE =
-  "Threshold growth (v2018): a mass grew ≥50% within ≤6 months vs a prior CT/MRI. A new ≥10 mm observation in ≤24 months or ≥100% growth over >6 months is subthreshold growth instead, an ancillary feature that upgrades at most to LR-4";
+  "Threshold growth (v2018): ≥50% size increase of a mass within ≤6 months on serial CT/MRI. Once established, retain it as present on later exams even if the latest interval does not meet the threshold (ACR FAQ-092). Unequivocal growth below threshold is subthreshold growth: <50% in ≤6 months, any unequivocal growth >6 months, or a new mass of any size at any interval (including ≥10 mm in ≤24 months). Subthreshold growth is ancillary and can upgrade at most to LR-4";
 const SUBTHRESHOLD_LABEL =
-  "Subthreshold growth (growth below threshold, e.g. new ≥10 mm observation in ≤24 months or ≥100% over >6 months)";
+  "Subthreshold growth (unequivocal on CT/MRI)";
 const BENIGN_AF = ["size_stability", "size_reduction", "parallels_blood_pool", "undistorted_vessels", "iron_in_mass", "marked_t2", "hbp_iso"];
 const ONE_STEP_DOWN = { "LR-5": "LR-4", "LR-4": "LR-3", "LR-3": "LR-2" };
 const LR2_LABEL = "LR-2 (Probably Benign)";
 
-test("threshold growth follows v2018: a new >=10 mm observation is subthreshold growth", () => {
+test("threshold and subthreshold growth preserve the ACR intervals and size rules", () => {
   const threshold = LIRADS.fields.find((field) => field.id === "threshold_growth");
   assert.equal(threshold.subLabel, TG_SUBLABEL);
   const option = LIRADS.fields
@@ -468,19 +646,27 @@ test("threshold growth follows v2018: a new >=10 mm observation is subthreshold 
   const visibleText = JSON.stringify(
     LIRADS.fields.map((field) => [field.label, field.subLabel, (field.opts ?? []).map((opt) => opt.label)]),
   );
-  assert.doesNotMatch(visibleText, /or new observation ≥\s?10\s?mm/i);
+  assert.doesNotMatch(visibleText, /new observation ≥\s?10\s?mm/i);
+  assert.match(visibleText, /new mass of any size at any interval/);
 
   // True threshold growth: 10-19 mm nonrim APHE + threshold growth is LR-5, with the v2018 note.
   const trueGrowth = LIRADS.compute({ ...indeterminate, ...majors(15, "nonrim", { growth: true }) });
   assert.equal(trueGrowth["LI-RADS Category"], CATEGORY_LABELS["LR-5"]);
   assert.ok(trueGrowth["Clinical Notes"].includes(TG_NOTE));
-  assert.doesNotMatch(trueGrowth["Clinical Notes"], /or new observation ≥10mm/);
+  const intervals = LIRADS.compute({
+    ...indeterminate,
+    ...majors(15, "nonrim", { growth: true }),
+    ancillary_malignancy: "subthreshold_growth",
+  });
+  assert.match(intervals["Clinical Notes"], /different comparisons/);
+  assert.equal(intervals["LI-RADS Category"], CATEGORY_LABELS["LR-5"]);
+  assert.doesNotMatch(trueGrowth["Clinical Notes"], /new observation ≥10mm/);
 
   // The same observation first seen as a new >=10 mm lesion: subthreshold growth, LR-4 at most.
   for (const [values, expected] of [
     [majors(15, "nonrim"), "LR-4"], // LR-3 -> LR-4
     [majors(10, "nonrim"), "LR-4"],
-    [majors(15, "none"), "LR-4"], // LR-3 -> LR-4
+    [majors(15, "none"), "LR-4"], // generic LR-3 -> LR-4
     [majors(25, "nonrim"), "LR-4"], // LR-4 stays LR-4, never LR-5
     [majors(15, "nonrim", { capsule: true }), "LR-4"],
     [majors(8, "nonrim", { washout: true }), "LR-4"],
@@ -489,6 +675,31 @@ test("threshold growth follows v2018: a new >=10 mm observation is subthreshold 
     const result = LIRADS.compute({ ...indeterminate, ...values, ancillary_malignancy: "subthreshold_growth" });
     assert.equal(result["LI-RADS Category"], CATEGORY_LABELS[expected], JSON.stringify(values));
   }
+
+  // A comparison-dependent ancillary feature cannot be asserted when the
+  // major-feature field says that no suitable prior CT/MRI exists.
+  const noPrior = majors(15, "nonrim");
+  for (const ancillary of [
+    { ancillary_malignancy: "subthreshold_growth" },
+    { ancillary_benign: "size_stability" },
+    { ancillary_benign: "size_reduction" },
+  ]) {
+    const result = LIRADS.compute({
+      ...indeterminate,
+      ...noPrior,
+      threshold_growth: "no_prior",
+      ...ancillary,
+    });
+    assert.match(result.Error, /require a suitable prior CT\/MRI comparison/);
+    assert.equal(result["LI-RADS Category"], undefined);
+  }
+
+  // A prior threshold-growth event remains present for later comparisons.
+  const historicalGrowth = LIRADS.compute({
+    ...indeterminate,
+    ...majors(15, "nonrim", { growth: true }),
+  });
+  assert.match(historicalGrowth["Clinical Notes"], /retain it as present on later exams/);
 });
 
 test("ancillary features favoring benignity downgrade exactly one category, including LR-3 to LR-2", () => {
@@ -520,8 +731,15 @@ test("ancillary features favoring benignity downgrade exactly one category, incl
             // Other side of the rule: both kinds present -> no adjustment at all.
             for (const conflict of [{ ancillary_malignancy: "corona" }, { ancillary_hcc: "mosaic" }]) {
               const result = LIRADS.compute({ ...values, ancillary_benign: "size_stability", ...conflict });
-              assert.equal(result["LI-RADS Category"], CATEGORY_LABELS[table], `${table} conflicting`);
-              assert.equal(result["Base Category (before ancillary)"], undefined);
+              assert.equal(
+                result["LI-RADS Category"],
+                CATEGORY_LABELS[table],
+                `${table} conflicting`,
+              );
+              assert.equal(
+                result["Base Category (before ancillary)"],
+                undefined,
+              );
             }
           }
         }
@@ -566,6 +784,71 @@ test("ACR reference points to the live LI-RADS page", () => {
   assert.ok(!urls.some((url) => url.includes("acr.org/Clinical-Resources/Reporting-and-Data-Systems/LI-RADS")));
 });
 
+test("applicability, study quality and observation context are explicit", () => {
+  assert.deepEqual(LIRADS.compute({}), {
+    Error: "Confirm whether the patient meets the LI-RADS at-risk population criteria before categorization.",
+  });
+  assert.deepEqual(LIRADS.compute({ high_risk_population: true }), {
+    Error: "Assess study adequacy explicitly. Choose the study type and whether technical limitations prevent categorization.",
+  });
+  const incomplete = { high_risk_population: true, study_adequate: "inadequate" };
+  assert.ok(shownIds(incomplete).has("observation_context"));
+  assert.match(LIRADS.compute(incomplete).Error, /Select the observation context/);
+  for (const observation_context of ["untreated_unproven", "path_proven_hepatocellular_benign"]) {
+    const result = LIRADS.compute({ ...incomplete, observation_context });
+    assert.match(result["LI-RADS Category"], /^LR-NC /);
+    assert.match(result.Recommendation, /alternative diagnostic imaging within 3 months/);
+    if (observation_context === "path_proven_hepatocellular_benign") {
+      assert.match(result["Pathology Reminder"], /pathology diagnosis/);
+      assert.match(result["Pathology Reminder"], /change since prior/);
+      assert.match(result["Pathology Reminder"], /discordant/);
+    }
+  }
+  for (const [observation_context, route] of [
+    ["treated", /LR-TR/],
+    ["path_proven_malignancy", /pathology diagnosis/],
+    ["path_proven_nonhepatocellular_benign", /pathology diagnosis/],
+  ]) {
+    for (const study_adequate of ["adequate", "inadequate", false]) {
+      const answer = LIRADS.compute({ ...indeterminate, observation_context, study_adequate });
+      assert.match(answer.Error, route);
+      assert.equal(answer["LI-RADS Category"], undefined);
+      assert.equal(answer.Recommendation, undefined);
+    }
+  }
+  const precursor = LIRADS.compute({
+    ...indeterminate,
+    observation_context: "path_proven_hepatocellular_benign",
+    ...majors(25, "nonrim", { washout: true }),
+  });
+  assert.equal(precursor["LI-RADS Category"], CATEGORY_LABELS["LR-5"]);
+  assert.match(precursor["Pathology Reminder"], /LI-RADS category together with the pathology diagnosis/);
+  assert.match(precursor["Pathology Reminder"], /pathology acquisition date/);
+  assert.match(precursor["Pathology Reminder"], /change since prior/);
+  assert.match(precursor["Pathology Reminder"], /discordant/);
+
+  const treated = LIRADS.compute({ ...indeterminate, observation_context: "treated" });
+  assert.match(treated.Error, /locoregional therapy/);
+  assert.match(treated.Error, /systemic-therapy-only/);
+  assert.match(treated.Error, /LR-TR Nonevaluable/);
+  assert.match(treated.Error, /noncontrast or single-phase/);
+  assert.match(treated.Error, /caution with combined/);
+});
+
+test("rim APHE hides stale size and LR-5 does not prescribe automatic treatment", () => {
+  const rim = { ...indeterminate, observation_size: "-1", aphe: "rim" };
+  assert.ok(!shownIds(rim).has("observation_size"));
+  assert.match(LIRADS.compute(rim)["LI-RADS Category"], /^LR-M /);
+
+  const lr5 = LIRADS.compute({
+    ...indeterminate,
+    ...majors(15, "nonrim", { washout: true }),
+  });
+  assert.equal(lr5.Recommendation, "Multidisciplinary discussion for consensus management");
+  assert.match(lr5["Clinical Notes"], /imaging category/);
+  assert.doesNotMatch(lr5["Clinical Notes"], /Treat as HCC without biopsy/);
+});
+
 test("reworded checkbox subLabels", () => {
   const subLabel = (id) => LIRADS.fields.find((field) => field.id === id).subLabel;
   assert.equal(
@@ -574,7 +857,7 @@ test("reworded checkbox subLabels", () => {
   );
   assert.equal(
     subLabel("study_adequate"),
-    "No image omission or degradation that prevents categorization (otherwise LR-NC)",
+    "For eligible observations, use LR-NC only if missing or degraded phases prevent assessment of major features and leave both low and high suspicion plausible. Unusual findings or missing ancillary features alone do not qualify.",
   );
   assert.equal(
     subLabel("tumor_in_vein"),
@@ -584,4 +867,262 @@ test("reworded checkbox subLabels", () => {
     subLabel("has_lrm_features"),
     "Targetoid mass, or a nontargetoid mass not meeting LR-5 criteria with infiltrative appearance, marked diffusion restriction, necrosis/severe ischemia, or another non-HCC feature",
   );
+  const size = subLabel("observation_size");
+  assert.match(size, /including the capsule if present/);
+  assert.match(size, /Avoid arterial phase and DWI if other images clearly show the margins/);
+});
+
+test("a single-phase study cannot retain a category from a multiphase study", () => {
+  const complete = { ...indeterminate, ...majors(15, "nonrim", { washout: true }) };
+  const result = LIRADS.compute({ ...complete, study_adequate: "not_eligible" });
+  assert.deepEqual(Object.keys(result), ["Error"]);
+  assert.match(result.Error, /single-phase or noncontrast study is not eligible/);
+  const degraded = LIRADS.compute({ ...complete, study_adequate: "inadequate" });
+  assert.equal(degraded["LI-RADS Category"], "LR-NC (Not Categorizable)");
+});
+
+// ACR CT/MRI v2018 Core, diagnostic table and uncertainty note on printed
+// p. 8, size and threshold growth definitions on printed p. 20.
+test("the diagnostic table requires a finite positive size, without numeric-prefix coercion", () => {
+  const complete = { ...indeterminate, ...majors(14, "nonrim", { washout: true }) };
+  for (const observation_size of ["", " ", 0, "0", "-1", "12mm", "1,7", "15.", "1\n7", "17\t", "0x10", true, [12], NaN, Infinity]) {
+    const result = LIRADS.compute({ ...complete, observation_size });
+    assert.ok(result.Error, String(observation_size));
+    assert.equal(result["LI-RADS Category"], undefined);
+  }
+  for (const [observation_size, category] of [
+    ["9.9", "LR-4"],
+    ["9.9999999999999999", "LR-4"],
+    [10, "LR-5"],
+    ["10.1", "LR-5"],
+  ]) {
+    const result = LIRADS.compute({ ...complete, observation_size });
+    assert.equal(result["LI-RADS Category"], CATEGORY_LABELS[category]);
+  }
+});
+
+test("a skipped diagnostic feature cannot masquerade as absent or produce LR-M", () => {
+  const complete = { ...indeterminate, ...majors(15, "nonrim", { washout: true }) };
+  for (const field of ["aphe", "washout", "capsule", "threshold_growth"]) {
+    for (const value of [undefined, "", "invalid"]) {
+      for (const branch of [{}, { has_lrm_features: true, lrm_necrosis: true }]) {
+        const result = LIRADS.compute({ ...complete, ...branch, [field]: value });
+        assert.ok(result.Error, field);
+        assert.equal(result["LI-RADS Category"], undefined);
+        assert.equal(result["Major Features"], undefined);
+      }
+    }
+  }
+});
+
+test("explicit uncertainty is scored as absent while the report preserves uncertainty", () => {
+  const uncertain = {
+    ...indeterminate, observation_size: "15", aphe: "uncertain",
+    washout: "uncertain", capsule: "uncertain", threshold_growth: "uncertain",
+  };
+  const result = LIRADS.compute(uncertain);
+  assert.equal(result["LI-RADS Category"], CATEGORY_LABELS["LR-3"]);
+  assert.equal(result["Major Features"].match(/Uncertain/g).length, 4);
+  assert.match(result["Additional Major Features Count"], /^0 of 3/);
+  const noPrior = LIRADS.compute({ ...uncertain, aphe: "nonrim", capsule: "present", threshold_growth: "no_prior" });
+  assert.equal(noPrior["LI-RADS Category"], CATEGORY_LABELS["LR-4"]);
+  assert.match(noPrior["Major Features"], /No adequate prior CT\/MRI/);
+  assert.doesNotMatch(noPrior["Major Features"], /Threshold Growth: Absent|Washout: Absent/);
+  assert.doesNotMatch(noPrior["Clinical Notes"] || "", /without washout or threshold growth/);
+  const nontargetoid = LIRADS.compute({ ...uncertain, has_lrm_features: true, lrm_necrosis: true });
+  assert.equal(nontargetoid["LI-RADS Category"], LRM);
+  assert.match(nontargetoid["Major Features"], /Uncertain/);
+});
+
+test("uncertain threshold growth does not impute growth or auto-upgrade", () => {
+  const thresholdField = LIRADS.fields.find((field) => field.id === "threshold_growth");
+  assert.match(thresholdField.helpText, /growth is definite but the threshold is uncertain/);
+  const base = { ...indeterminate, ...majors(15, "none"), threshold_growth: "uncertain" };
+  const uncertain = LIRADS.compute(base);
+  assert.equal(uncertain["LI-RADS Category"], CATEGORY_LABELS["LR-3"]);
+  assert.match(uncertain["Major Features"], /Threshold Growth: Uncertain \(counted as absent\)/);
+  assert.equal(uncertain["Ancillary Adjustment"], undefined);
+
+  const explicitSubthreshold = LIRADS.compute({
+    ...base,
+    ancillary_malignancy: "subthreshold_growth",
+  });
+  assert.equal(explicitSubthreshold["LI-RADS Category"], CATEGORY_LABELS["LR-4"]);
+  assert.equal(explicitSubthreshold["Base Category (before ancillary)"], "LR-3");
+  assert.match(explicitSubthreshold["Ancillary Features"], /Subthreshold growth/);
+});
+
+test("only the distinctive nodule pathway reports that basis, including after adjustment", () => {
+  const base = { ...indeterminate, ...majors(18, "none") };
+  const generic = LIRADS.compute(base);
+  assert.equal(generic["Distinctive Nodule Basis"], undefined);
+  assert.equal(generic["LI-RADS Category"], CATEGORY_LABELS["LR-3"]);
+  const status = LIRADS.fields.find((field) => field.id === "benign_status");
+  const choice = status.opts.find((opt) => opt.value === "distinctive_nodule");
+  assert.match(choice.label, /imaging appearance .*background nodules/i);
+  for (const ancillary_malignancy of ["none", "restricted_diffusion"]) {
+    const result = LIRADS.compute({ ...base, benign_status: "distinctive_nodule", ancillary_malignancy });
+    assert.match(result["Distinctive Nodule Basis"], /Distinctive solid nodule <20 mm.*imaging appearance .*background nodules.*LR-2/);
+    assert.equal(result["LI-RADS Category"], ancillary_malignancy === "none" ? "LR-2 (Probably Benign)" : CATEGORY_LABELS["LR-3"]);
+  }
+});
+
+test("capsule subtypes stay explicit and nonenhancing capsule can upgrade LR-3", () => {
+  const capsuleField = LIRADS.fields.find((field) => field.id === "capsule");
+  assert.match(capsuleField.subLabel, /nonenhancing ancillary capsule/);
+  assert.match(capsuleField.helpText, /mutually exclusive/);
+
+  const base = {
+    ...indeterminate,
+    observation_size: "15",
+    aphe: "none",
+    washout: "absent",
+    capsule: "absent",
+    threshold_growth: "absent",
+  };
+  const nonenhancing = LIRADS.compute({
+    ...base,
+    ancillary_hcc: "nonenhancing_capsule",
+  });
+  assert.equal(nonenhancing["LI-RADS Category"], CATEGORY_LABELS["LR-4"]);
+  assert.equal(nonenhancing["Base Category (before ancillary)"], "LR-3");
+  assert.match(nonenhancing["Ancillary Features"], /Favoring HCC — Nonenhancing capsule/);
+  assert.match(nonenhancing["Ancillary Adjustment"], /ancillary features favoring malignancy/);
+
+  // A reported enhancing capsule remains a major feature, while the conflicting
+  // ancillary selection is surfaced instead of being silently discarded.
+  const conflicting = LIRADS.compute({
+    ...base,
+    capsule: "present",
+    ancillary_hcc: "nonenhancing_capsule",
+  });
+  assert.equal(conflicting["LI-RADS Category"], CATEGORY_LABELS["LR-3"]);
+  assert.equal(conflicting["Ancillary Adjustment"], undefined);
+  assert.match(conflicting["Clinical Notes"], /mutually exclusive subtypes/);
+  assert.match(conflicting["Major Features"], /Enhancing Capsule: Present/);
+  assert.equal(conflicting["Ancillary Features"], "None counted (see Clinical Notes)");
+  const separate = LIRADS.compute({
+    ...base,
+    capsule: "present",
+    ancillary_hcc: "nonenhancing_capsule",
+    ancillary_malignancy: "restricted_diffusion",
+  });
+  assert.equal(separate["LI-RADS Category"], CATEGORY_LABELS["LR-4"]);
+  assert.equal(separate["Ancillary Features"], "Favoring malignancy — Restricted diffusion");
+
+  // If enhancement is uncertain, preserve the uncertainty and let the explicit
+  // nonenhancing ancillary feature carry the upgrade.
+  const uncertain = LIRADS.compute({
+    ...base,
+    capsule: "uncertain",
+    ancillary_hcc: "nonenhancing_capsule",
+  });
+  assert.equal(uncertain["LI-RADS Category"], CATEGORY_LABELS["LR-4"]);
+  assert.match(uncertain["Major Features"], /Enhancing Capsule: Uncertain/);
+  assert.match(uncertain["Ancillary Features"], /Favoring HCC — Nonenhancing capsule/);
+});
+
+test("nontargetoid LR-M preserves the separate-growth-comparison warning", () => {
+  const result = LIRADS.compute({
+    ...indeterminate,
+    has_lrm_features: true,
+    lrm_necrosis: true,
+    observation_size: "15",
+    aphe: "none",
+    washout: "absent",
+    capsule: "absent",
+    threshold_growth: "present",
+    ancillary_malignancy: "subthreshold_growth",
+  });
+  assert.equal(result["LI-RADS Category"], LRM);
+  assert.equal(result["Threshold Growth"], undefined);
+  assert.match(result["Major Features"], /Threshold Growth: Present/);
+  assert.match(result["Clinical Notes"], /different comparisons/);
+  assert.match(result["Clinical Notes"], /LR-M category is preserved/);
+});
+
+test("blood products and spontaneous shrinkage carry source-limited report reminders", () => {
+  const hcc = LIRADS.fields.find((field) => field.id === "ancillary_hcc");
+  const bloodOption = hcc.opts.find((option) => option.value === "blood_products");
+  assert.match(bloodOption.label, /Spontaneous/);
+  assert.match(hcc.label, /exclude biopsy, trauma, or intervention/);
+  assert.match(hcc.helpText, /spontaneous/);
+
+  const blood = LIRADS.compute({
+    ...indeterminate,
+    observation_size: "15",
+    aphe: "none",
+    washout: "absent",
+    capsule: "absent",
+    threshold_growth: "absent",
+    ancillary_hcc: "blood_products",
+  });
+  assert.match(blood["Clinical Notes"], /only when the hemorrhage is spontaneous/);
+  assert.match(blood["Clinical Notes"], /biopsy, trauma, or intervention/);
+
+  const benign = LIRADS.fields.find((field) => field.id === "ancillary_benign");
+  assert.match(benign.helpText, /unequivocal spontaneous shrinkage/);
+  const reduced = LIRADS.compute({
+    ...indeterminate,
+    observation_size: "15",
+    aphe: "none",
+    washout: "absent",
+    capsule: "absent",
+    threshold_growth: "absent",
+    ancillary_benign: "size_reduction",
+  });
+  assert.match(reduced["Clinical Notes"], /Step 4 final check/);
+  assert.match(reduced["Clinical Notes"], /resorption of blood products/);
+
+  // The static reminder does not make hidden stale answers readable on either
+  // early LR-M route.
+  const rim = { ...indeterminate, observation_size: "25", aphe: "rim" };
+  assert.deepEqual(
+    LIRADS.compute({ ...rim, ancillary_benign: "size_reduction" }),
+    LIRADS.compute(rim),
+  );
+  const targetoid = {
+    ...indeterminate,
+    has_lrm_features: true,
+    lrm_rim_aphe: true,
+  };
+  assert.deepEqual(
+    LIRADS.compute({ ...targetoid, ancillary_benign: "size_reduction" }),
+    LIRADS.compute(targetoid),
+  );
+});
+
+test("the same interval cannot upgrade LR-3 a second time", () => {
+  const entry = {
+    ...indeterminate,
+    ...majors(15, "none", { growth: true }),
+    ancillary_malignancy: "subthreshold_growth",
+  };
+  for (const answer of ["", "unconfirmed", "other"]) {
+    const result = LIRADS.compute({ ...entry, separate_comparisons: answer });
+    assert.equal(result["LI-RADS Category"], CATEGORY_LABELS["LR-3"]);
+    assert.match(result["Clinical Notes"], /Only threshold growth is counted/);
+    assert.match(result["Major Features"], /Threshold Growth: Present/);
+    assert.equal(result["Ancillary Features"], "None counted (see Clinical Notes)");
+    assert.doesNotMatch(result["Clinical Notes"], /LR-M/);
+  }
+  const distinct = LIRADS.compute({ ...entry, separate_comparisons: "confirmed" });
+  assert.equal(distinct["LI-RADS Category"], CATEGORY_LABELS["LR-4"]);
+  assert.match(distinct["Clinical Notes"], /confirmed on different comparisons/);
+  assert.match(distinct["Ancillary Features"], /Favoring malignancy — Subthreshold growth/);
+});
+
+test("excluding both duplicates preserves an independent benign feature and both warnings", () => {
+  const result = LIRADS.compute({
+    ...indeterminate,
+    ...majors(15, "none", { growth: true, capsule: true }),
+    ancillary_malignancy: "subthreshold_growth",
+    ancillary_hcc: "nonenhancing_capsule",
+    ancillary_benign: "undistorted_vessels",
+  });
+  assert.match(result["Major Features"], /Enhancing Capsule: Present.*Threshold Growth: Present/);
+  assert.match(result["Clinical Notes"], /Only the enhancing capsule was counted/);
+  assert.match(result["Clinical Notes"], /Only threshold growth is counted/);
+  assert.equal(result["Ancillary Features"], "Favoring benignity — Undistorted vessels");
+  assert.match(result["Ancillary Adjustment"], /Downgraded/);
 });

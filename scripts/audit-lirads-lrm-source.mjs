@@ -356,6 +356,28 @@ export const STATEMENTS = Object.freeze([
     ],
   }),
   Object.freeze({
+    id: "faq-distinctive-nodule-under-20mm",
+    pdf_page: 44,
+    printed_page: 41,
+    locator: "FAQs, Diagnosis: distinctive nodule <20 mm",
+    paraphrase:
+      "A distinctive nodule smaller than 20 mm without major or LR-M features is LR-2; malignant ancillary features without benign ancillary features move it to LR-3, while conflicting ancillary features do not adjust it.",
+    spans: [
+      {
+        from: "Can you explain how",
+        to: "usually is categorized LR-2.",
+        length: 185,
+        sha256: "2f86695b13507601a7dce863117688ef1d7aa1b95e41421747d0d62fed49dbc8",
+      },
+      {
+        from: "If the nodule has",
+        to: "should be upgraded to LR-3.",
+        length: 127,
+        sha256: "6dc572a8436b4c10cb0f8b9d9275be691b12671e74233646f91792e08b0bb87d",
+      },
+    ],
+  }),
+  Object.freeze({
     id: "management-lrm-tailored-workup",
     pdf_page: 17,
     printed_page: 14,
@@ -463,6 +485,7 @@ const MAJOR_FIELDS = Object.freeze([
 const INDETERMINATE = Object.freeze({
   high_risk_population: true,
   study_adequate: true,
+  observation_context: "untreated_unproven",
   tumor_in_vein: false,
   benign_status: "indeterminate",
 });
@@ -470,7 +493,8 @@ const INDETERMINATE = Object.freeze({
 export const RUNTIME_SUBLABELS = Object.freeze({
   high_risk_population:
     "Adults (≥18 y) with cirrhosis, chronic hepatitis B, or current/prior HCC; excludes cirrhosis from congenital hepatic fibrosis or vascular disorders (required)",
-  study_adequate: "No image omission or degradation that prevents categorization (otherwise LR-NC)",
+  study_adequate:
+    "For eligible observations, use LR-NC only if missing or degraded phases prevent assessment of major features and leave both low and high suspicion plausible. Unusual findings or missing ancillary features alone do not qualify.",
   tumor_in_vein:
     "Unequivocal enhancing soft tissue within a vein, with or without a visible parenchymal mass; if unsure, leave unchecked",
   has_lrm_features:
@@ -484,10 +508,11 @@ export const RUNTIME_TIV_DEFINITION =
   "Definite tumor in vein: unequivocal enhancing soft tissue in a vein, with or without a visible parenchymal mass";
 export const RUNTIME_THRESHOLD_GROWTH = Object.freeze({
   subLabel:
-    "Mass size up ≥50% within ≤6 months vs a prior CT/MRI. A new ≥10 mm observation in ≤24 months, or ≥100% growth over >6 months, is subthreshold growth (ancillary feature), not threshold growth",
-  note: "Threshold growth (v2018): a mass grew ≥50% within ≤6 months vs a prior CT/MRI. A new ≥10 mm observation in ≤24 months or ≥100% growth over >6 months is subthreshold growth instead, an ancillary feature that upgrades at most to LR-4",
-  subthresholdOption:
-    "Subthreshold growth (growth below threshold, e.g. new ≥10 mm observation in ≤24 months or ≥100% over >6 months)",
+    "Mass size increase ≥50% within ≤6 months on serial CT/MRI of an unequivocal mass, using the same phase, sequence, and plane where possible; do not use US/CEUS or apply it without a suitable prior. Subthreshold growth is unequivocal growth below threshold: <50% in ≤6 months, any unequivocal growth >6 months, or a new mass of any size at any interval (including ≥10 mm in ≤24 months). Once threshold growth is established, retain it as present on later exams even if the latest interval does not meet the threshold (ACR FAQ-092).",
+  note: "Threshold growth (v2018): ≥50% size increase of a mass within ≤6 months on serial CT/MRI. Once established, retain it as present on later exams even if the latest interval does not meet the threshold (ACR FAQ-092). Unequivocal growth below threshold is subthreshold growth: <50% in ≤6 months, any unequivocal growth >6 months, or a new mass of any size at any interval (including ≥10 mm in ≤24 months). Subthreshold growth is ancillary and can upgrade at most to LR-4",
+  subthresholdOption: "Subthreshold growth (unequivocal on CT/MRI)",
+  comparisonHelp:
+    "Subthreshold growth requires a suitable prior CT/MRI and unequivocal growth below threshold (<50% within 6 months, any growth after 6 months, or a new mass of any size at any interval). Do not count the same comparison as both threshold and subthreshold growth.",
 });
 const BENIGN_ANCILLARY_VALUES = Object.freeze([
   "size_stability",
@@ -534,6 +559,10 @@ export const CLAIM_BINDINGS = Object.freeze([
   Object.freeze({
     claim_id: "lr5-criteria-are-the-diagnostic-table",
     source_statement_ids: ["step1-diagnostic-table", "whats-new-lr5-criteria-are-table"],
+  }),
+  Object.freeze({
+    claim_id: "distinctive-solid-nodule-ancillary-boundary",
+    source_statement_ids: ["faq-distinctive-nodule-under-20mm", "step2-ancillary-features"],
   }),
   Object.freeze({
     claim_id: "lrm-decided-before-ancillary-features",
@@ -599,6 +628,11 @@ export const SOURCE_MUTATIONS = Object.freeze([
   Object.freeze({ statement_id: "ancillary-subthreshold-growth", find: "less than threshold", replace: "more than threshold" }),
   Object.freeze({ statement_id: "step2-ancillary-features", find: "downgrade by 1", replace: "downgrade by 2" }),
   Object.freeze({ statement_id: "lrm-criteria", find: "Not meeting LR", replace: "Meeting LR" }),
+  Object.freeze({
+    statement_id: "faq-distinctive-nodule-under-20mm",
+    find: "should be upgraded to LR-3",
+    replace: "should be upgraded to LR-4",
+  }),
   Object.freeze({ statement_id: "management-lrm-tailored-workup", find: "Often includes biopsy", replace: "Requires biopsy" }),
   Object.freeze({ statement_id: "management-lr2-surveillance", find: "≤ 6 months", replace: "≤ 3 months" }),
   Object.freeze({ statement_id: "reporting-avoid-compelling-biopsy", find: "compels biopsy", replace: "recommends biopsy" }),
@@ -1032,6 +1066,7 @@ export function verifyRuntime(calculator, table = EXPECTED_TABLE) {
   const everything = {
     high_risk_population: true,
     study_adequate: true,
+    observation_context: "untreated_unproven",
     tumor_in_vein: true,
     benign_status: "definitely_benign",
     has_lrm_features: true,
@@ -1096,6 +1131,46 @@ export function verifyRuntime(calculator, table = EXPECTED_TABLE) {
   }
   const rim = compute({ ...INDETERMINATE, has_lrm_features: true, lrm_necrosis: true, observation_size: "25", aphe: "rim" });
   assert.equal(rim["LI-RADS Category"], LRM_CATEGORY, "rim APHE is a targetoid appearance");
+  // A distinctive nodule is an explicit clinical selection, not an inference from
+  // size or an ancillary feature. The generic table vectors above stay unchanged.
+  const distinctive = {
+    ...INDETERMINATE,
+    benign_status: "distinctive_nodule",
+    ...majors("15", "none"),
+  };
+  const distinctiveBase = compute(distinctive);
+  assert.equal(distinctiveBase["LI-RADS Category"], LR2_LABEL, "distinctive <20 mm without AF is LR-2");
+  const distinctiveMajor = compute({ ...distinctive, washout: "present" });
+  assert.match(distinctiveMajor.Error ?? "", /requires no major HCC features/);
+  const distinctiveLrm = compute({ ...distinctive, has_lrm_features: true, lrm_infiltrative: true });
+  assert.match(distinctiveLrm.Error ?? "", /must have no LR-M features/);
+  const distinctiveMalignant = compute({ ...distinctive, ancillary_malignancy: "restricted_diffusion" });
+  assert.equal(distinctiveMalignant["LI-RADS Category"], TABLE_LABELS["LR-3"], "distinctive <20 mm + malignant AF is LR-3");
+  assert.equal(distinctiveMalignant["Base Category (before ancillary)"], "LR-2");
+  const distinctiveConflicting = compute({
+    ...distinctive,
+    ancillary_malignancy: "restricted_diffusion",
+    ancillary_benign: "size_reduction",
+  });
+  assert.equal(distinctiveConflicting["LI-RADS Category"], LR2_LABEL, "conflicting distinctive AF stays LR-2");
+  assert.equal(distinctiveConflicting["Base Category (before ancillary)"], undefined);
+  const genericLarge = compute({
+    ...INDETERMINATE,
+    ...majors("20", "none"),
+    ancillary_malignancy: "restricted_diffusion",
+  });
+  assert.equal(genericLarge["LI-RADS Category"], TABLE_LABELS["LR-4"], "generic >=20 mm + malignant AF is LR-4");
+  const distinctiveLarge = compute({ ...distinctive, observation_size: "20" });
+  assert.match(distinctiveLarge.Error ?? "", /smaller than 20 mm/);
+  bindings["distinctive-solid-nodule-ancillary-boundary"] = {
+    under_20mm_no_af: distinctiveBase["LI-RADS Category"],
+    under_20mm_malignant_af: distinctiveMalignant["LI-RADS Category"],
+    under_20mm_conflicting_af: distinctiveConflicting["LI-RADS Category"],
+    at_least_20mm_generic_malignant_af: genericLarge["LI-RADS Category"],
+    distinctive_at_least_20mm: distinctiveLarge.Error,
+    distinctive_major_feature_error: distinctiveMajor.Error,
+    distinctive_lrm_feature_error: distinctiveLrm.Error,
+  };
   bindings["lr5-criteria-are-the-diagnostic-table"] = { table_vectors: vectors.length, table: structuredClone(table) };
   bindings["targetoid-mass-is-lrm"] = {
     targetoid_fields: [...TARGETOID_FIELDS],
@@ -1165,7 +1240,12 @@ export function verifyRuntime(calculator, table = EXPECTED_TABLE) {
   bindings["sublabel-has-lrm-features"] = { field: "has_lrm_features", subLabel: RUNTIME_SUBLABELS.has_lrm_features };
 
   // The LR-TIV result repeats the field's definition: tumor in any vein, not only portal or hepatic.
-  const tiv = compute({ high_risk_population: true, study_adequate: true, tumor_in_vein: true });
+  const tiv = compute({
+    high_risk_population: true,
+    study_adequate: true,
+    observation_context: "untreated_unproven",
+    tumor_in_vein: true,
+  });
   assert.equal(tiv["LI-RADS Category"], "LR-TIV (Tumor in Vein)", "tumor in vein is LR-TIV");
   assert.equal(tiv.Definition, RUNTIME_TIV_DEFINITION, "LR-TIV result definition drifted");
   bindings["result-tumor-in-vein-definition"] = { category: tiv["LI-RADS Category"], definition: tiv.Definition };
@@ -1178,17 +1258,39 @@ export function verifyRuntime(calculator, table = EXPECTED_TABLE) {
   );
   const subthreshold = (field("ancillary_malignancy").opts ?? []).find((opt) => opt.value === "subthreshold_growth");
   assert.equal(subthreshold?.label, RUNTIME_THRESHOLD_GROWTH.subthresholdOption, "subthreshold growth option drifted");
+  assert.equal(
+    field("ancillary_malignancy").helpText,
+    RUNTIME_THRESHOLD_GROWTH.comparisonHelp,
+    "subthreshold growth comparison instructions drifted",
+  );
   const visibleText = JSON.stringify(
     calculator.fields.map((candidate) => [candidate.label, candidate.subLabel, (candidate.opts ?? []).map((opt) => opt.label)]),
   );
   assert.doesNotMatch(visibleText, /or new observation ≥\s?10\s?mm/i, "a new observation is still offered as threshold growth");
   let growthVectors = 0;
   for (const vector of vectors) {
-    const withSubthreshold = compute({
+    // Preserve every upgrade check. When threshold growth is already
+    // present, subthreshold growth requires a different CT/MRI comparison
+    // (ACR CT/MRI Manual, 16-174, FAQ 092). Test the same interval too.
+    const inputs = {
       ...INDETERMINATE,
       ...vector.values,
       ancillary_malignancy: "subthreshold_growth",
-    });
+    };
+    const both = vector.values.threshold_growth === "present";
+    const withSubthreshold = compute(
+      both ? { ...inputs, separate_comparisons: "confirmed" } : inputs,
+    );
+    if (both) {
+      for (const comparison of ["", "unconfirmed"]) {
+        const same = compute({ ...inputs, separate_comparisons: comparison });
+        assert.equal(
+          same["LI-RADS Category"],
+          TABLE_LABELS[vector.expected],
+          `subthreshold growth ${vector.id}: cannot reuse one comparison`,
+        );
+      }
+    }
     const expected = vector.expected === "LR-3" ? "LR-4" : vector.expected;
     assert.equal(
       withSubthreshold["LI-RADS Category"],
@@ -1218,6 +1320,7 @@ export function verifyRuntime(calculator, table = EXPECTED_TABLE) {
     field_subLabel: RUNTIME_THRESHOLD_GROWTH.subLabel,
     result_note: RUNTIME_THRESHOLD_GROWTH.note,
     subthreshold_option: RUNTIME_THRESHOLD_GROWTH.subthresholdOption,
+    comparison_help: RUNTIME_THRESHOLD_GROWTH.comparisonHelp,
     subthreshold_vectors: growthVectors,
     new_observation_10_19mm_nonrim_aphe: newObservationAsSubthreshold["LI-RADS Category"],
   };
@@ -1242,7 +1345,11 @@ export function verifyRuntime(calculator, table = EXPECTED_TABLE) {
       ancillary_benign: "size_stability",
       ancillary_malignancy: "corona",
     });
-    assert.equal(mixed["LI-RADS Category"], TABLE_LABELS[vector.expected], `benign downgrade ${vector.id}: mixed means no change`);
+    assert.equal(
+      mixed["LI-RADS Category"],
+      TABLE_LABELS[vector.expected],
+      `benign downgrade ${vector.id}: mixed means no change`,
+    );
   }
   const lr2 = compute({ ...INDETERMINATE, ...majors("15", "none"), ancillary_benign: "size_stability" });
   assert.equal(lr2["HCC Probability"], "~14%", "benign downgrade to LR-2: probably-benign figures");
@@ -1287,7 +1394,12 @@ export function verifyGuardrails(calculator) {
   for (const values of [{}, majors("25", "nonrim", { washout: true }), majors("25", "none")]) {
     assert.deepEqual(compute({ ...lrmOn, ...values }), { Error: RUNTIME_ERRORS.lrmWithoutFeature }, "LR-M box without a feature");
   }
-  const base = { high_risk_population: true, study_adequate: true, tumor_in_vein: false };
+  const base = {
+    high_risk_population: true,
+    study_adequate: true,
+    observation_context: "untreated_unproven",
+    tumor_in_vein: false,
+  };
   assert.deepEqual(
     compute({ ...base, ...majors("25", "nonrim", { washout: true }) }),
     { Error: RUNTIME_ERRORS.benignityUnselected },
@@ -1299,9 +1411,32 @@ export function verifyGuardrails(calculator) {
     "nontargetoid feature without major features",
   );
 
+  // Technical limitations do not make a treated or path-proven
+  // malignancy eligible for the diagnostic algorithm (Core, pp. 6–8).
+  const inadequate = { high_risk_population: true, study_adequate: "inadequate" };
+  assert.ok(shownIds(calculator, inadequate).has("observation_context"));
+  assert.match(compute(inadequate).Error ?? "", /observation context/);
+  const excluded = [
+    "treated",
+    "path_proven_malignancy",
+    "path_proven_nonhepatocellular_benign",
+  ].map((observation_context) => ({ ...inadequate, observation_context }));
+  for (const values of excluded) {
+    const response = compute(values);
+    assert.ok(response.Error);
+    assert.equal(response["LI-RADS Category"], undefined);
+    assert.equal(response.Recommendation, undefined);
+  }
+  const singlePhase = { high_risk_population: true, study_adequate: "not_eligible" };
+  assert.deepEqual(Object.keys(compute(singlePhase)), ["Error"]);
+  assert.ok(!shownIds(calculator, singlePhase).has("observation_context"));
   const scenarios = [
     {},
     { high_risk_population: true },
+    singlePhase,
+    inadequate,
+    ...excluded,
+    { ...base, study_adequate: "inadequate" },
     { ...base },
     { ...base, tumor_in_vein: true },
     { ...INDETERMINATE, benign_status: "definitely_benign" },
@@ -1317,7 +1452,7 @@ export function verifyGuardrails(calculator) {
   ];
   const valuesFor = (field) => {
     if (field.type === "checkbox") return [true, false];
-    if (field.type === "number") return ["5", "15", "25"];
+    if (field.id === "observation_size") return ["5", "15", "25", "1,7"];
     return [...(field.opts ?? []).map((opt) => opt.value), ""];
   };
   let hiddenMutations = 0;

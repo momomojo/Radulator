@@ -190,6 +190,16 @@ assert.deepEqual(
       ["395:35587bc5aec1467370a80a59e46c5b7262ba3526ea2de69958a3e2de249ae116"],
     ],
     [
+      "faq-distinctive-nodule-under-20mm",
+      "FAQs, Diagnosis: distinctive nodule <20 mm",
+      44,
+      41,
+      [
+        "185:2f86695b13507601a7dce863117688ef1d7aa1b95e41421747d0d62fed49dbc8",
+        "127:6dc572a8436b4c10cb0f8b9d9275be691b12671e74233646f91792e08b0bb87d",
+      ],
+    ],
+    [
       "management-lrm-tailored-workup",
       "LI-RADS-Based Management table, LR-M row",
       17,
@@ -250,6 +260,12 @@ assert.deepEqual(audit.source_mutations, [
   { statement_id: "ancillary-subthreshold-growth", find: "less than threshold", replace: "more than threshold", detected: true },
   { statement_id: "step2-ancillary-features", find: "downgrade by 1", replace: "downgrade by 2", detected: true },
   { statement_id: "lrm-criteria", find: "Not meeting LR", replace: "Meeting LR", detected: true },
+  {
+    statement_id: "faq-distinctive-nodule-under-20mm",
+    find: "should be upgraded to LR-3",
+    replace: "should be upgraded to LR-4",
+    detected: true,
+  },
   { statement_id: "management-lrm-tailored-workup", find: "Often includes biopsy", replace: "Requires biopsy", detected: true },
   { statement_id: "management-lr2-surveillance", find: "≤ 6 months", replace: "≤ 3 months", detected: true },
   { statement_id: "reporting-avoid-compelling-biopsy", find: "compels biopsy", replace: "recommends biopsy", detected: true },
@@ -272,6 +288,7 @@ assert.deepEqual(
       ["lrm-criteria", "whats-new-lr5-criteria-are-table", "step1-diagnostic-table", "faq-infiltrative-not-lr5-is-lrm"],
     ],
     ["lr5-criteria-are-the-diagnostic-table", ["step1-diagnostic-table", "whats-new-lr5-criteria-are-table"]],
+    ["distinctive-solid-nodule-ancillary-boundary", ["faq-distinctive-nodule-under-20mm", "step2-ancillary-features"]],
     ["lrm-decided-before-ancillary-features", ["step1-diagnostic-algorithm", "step2-ancillary-features"]],
     ["tiebreak-note-lrm-vs-lr5", ["step3-tiebreaking"]],
     ["sublabel-high-risk-population", ["getting-started-population"]],
@@ -307,6 +324,18 @@ assert.deepEqual(bindings.get("step1-order"), {
   runtime_order: ["LR-NC", "LR-TIV", "LR-1", "LR-2", "LR-M", "diagnostic-table"],
 });
 assert.equal(bindings.get("lr5-criteria-are-the-diagnostic-table").table_vectors, 104);
+assert.deepEqual(bindings.get("distinctive-solid-nodule-ancillary-boundary"), {
+  under_20mm_no_af: "LR-2 (Probably Benign)",
+  under_20mm_malignant_af: "LR-3 (Intermediate Probability)",
+  under_20mm_conflicting_af: "LR-2 (Probably Benign)",
+  at_least_20mm_generic_malignant_af: "LR-4 (Probably HCC)",
+  distinctive_at_least_20mm:
+    "The distinctive-nodule pathway requires a solid nodule smaller than 20 mm. Choose Indeterminate for a nodule ≥20 mm.",
+  distinctive_major_feature_error:
+    "The distinctive-nodule pathway requires no major HCC features. Choose Indeterminate to use the diagnostic table.",
+  distinctive_lrm_feature_error:
+    "A distinctive solid nodule must have no LR-M features. Choose Indeterminate to evaluate an observation with LR-M features.",
+});
 assert.deepEqual(bindings.get("nontargetoid-lrm-only-if-not-lr5"), {
   nontargetoid_fields: ["lrm_infiltrative", "lrm_marked_restriction", "lrm_necrosis", "lrm_other"],
   lr5_kept: 128,
@@ -322,11 +351,12 @@ assert.equal(bindings.get("tiebreak-note-lrm-vs-lr5").results_checked, 128);
 assert.equal(bindings.get("lrm-decided-before-ancillary-features").lr5_then_benign_downgrade, "LR-4 (Probably HCC)");
 assert.deepEqual(bindings.get("threshold-growth-v2018"), {
   field_subLabel:
-    "Mass size up ≥50% within ≤6 months vs a prior CT/MRI. A new ≥10 mm observation in ≤24 months, or ≥100% growth over >6 months, is subthreshold growth (ancillary feature), not threshold growth",
+    "Mass size increase ≥50% within ≤6 months on serial CT/MRI of an unequivocal mass, using the same phase, sequence, and plane where possible; do not use US/CEUS or apply it without a suitable prior. Subthreshold growth is unequivocal growth below threshold: <50% in ≤6 months, any unequivocal growth >6 months, or a new mass of any size at any interval (including ≥10 mm in ≤24 months). Once threshold growth is established, retain it as present on later exams even if the latest interval does not meet the threshold (ACR FAQ-092).",
   result_note:
-    "Threshold growth (v2018): a mass grew ≥50% within ≤6 months vs a prior CT/MRI. A new ≥10 mm observation in ≤24 months or ≥100% growth over >6 months is subthreshold growth instead, an ancillary feature that upgrades at most to LR-4",
-  subthreshold_option:
-    "Subthreshold growth (growth below threshold, e.g. new ≥10 mm observation in ≤24 months or ≥100% over >6 months)",
+    "Threshold growth (v2018): ≥50% size increase of a mass within ≤6 months on serial CT/MRI. Once established, retain it as present on later exams even if the latest interval does not meet the threshold (ACR FAQ-092). Unequivocal growth below threshold is subthreshold growth: <50% in ≤6 months, any unequivocal growth >6 months, or a new mass of any size at any interval (including ≥10 mm in ≤24 months). Subthreshold growth is ancillary and can upgrade at most to LR-4",
+  subthreshold_option: "Subthreshold growth (unequivocal on CT/MRI)",
+  comparison_help:
+    "Subthreshold growth requires a suitable prior CT/MRI and unequivocal growth below threshold (<50% within 6 months, any growth after 6 months, or a new mass of any size at any interval). Do not count the same comparison as both threshold and subthreshold growth.",
   subthreshold_vectors: 104,
   new_observation_10_19mm_nonrim_aphe: "LR-4 (Probably HCC)",
 });
@@ -351,8 +381,9 @@ assert.deepEqual(audit.app_guardrails, {
   provenance: "radulator-data-entry-guardrail",
   publication_derived: false,
   actionable_errors: ["lrmWithoutFeature", "benignityUnselected", "nontargetoidIncomplete"],
-  hidden_field_scenarios: 14,
-  hidden_field_mutations: 547,
+  hidden_field_scenarios: 20,
+  // Five inadequate-study scenarios cover missing, eligible and excluded contexts.
+  hidden_field_mutations: 1130, // Single-phase studies also ignore hidden diagnostic answers.
 });
 assert.deepEqual(audit.scope, {
   not_asserted: [
@@ -579,6 +610,15 @@ const runtimeMutants = [
     /threshold growth note missing/,
   ],
   [
+    "a threshold-growth interval is reused for the ancillary upgrade",
+    computeMutant((vals, result) =>
+      vals.threshold_growth === "present" && vals.ancillary_malignancy === "subthreshold_growth"
+        ? LIRADS.compute({ ...vals, separate_comparisons: "confirmed" })
+        : result,
+    ),
+    /cannot reuse one comparison/,
+  ],
+  [
     "a new >=10 mm observation (subthreshold growth) scored as threshold growth",
     computeMutant((vals, result) =>
       vals.ancillary_malignancy === "subthreshold_growth"
@@ -600,6 +640,13 @@ const runtimeMutants = [
         : field,
     ),
     /subthreshold growth option drifted/,
+  ],
+  [
+    "subthreshold-growth instructions omit the distinct comparison rule",
+    withFields((field) =>
+      field.id === "ancillary_malignancy" ? { ...field, helpText: "Subthreshold growth" } : field,
+    ),
+    /subthreshold growth comparison instructions drifted/,
   ],
   [
     "benign ancillary features stop at LR-3 (the old behavior)",
