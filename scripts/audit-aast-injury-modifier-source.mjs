@@ -240,6 +240,30 @@ export const KOZAR_STATEMENTS = Object.freeze([
     must_not_contain: ["Advance one grade for multiple"],
   }),
   Object.freeze({
+    id: "kozar2018-table3-kidney-grade-ii-laceration-no-extravasation",
+    pdf_page: 3,
+    printed_page: 1121,
+    locator: "Table 3, grade II row, Imaging Criteria (CT Findings), laceration item",
+    start: "table 3. kidney injury scale",
+    end: null,
+    paraphrase:
+      "On the 2018 kidney scale, a renal parenchymal laceration ≤1 cm deep is grade II only without urinary extravasation.",
+    spans: [{ from: "II 2 - Perirenal hematoma", to: "without urinary extravasation", length: 104, sha256: "df320b6985414fee0975f3a10887993c9739533fc079eaf707a3fc7828c1cba0" }],
+    must_contain: [["≤1cm", "<1cm"], ["withouturinaryextravasation", "withurinaryextravasation"]],
+  }),
+  Object.freeze({
+    id: "kozar2018-table3-kidney-grade-iii-laceration-no-extravasation",
+    pdf_page: 3,
+    printed_page: 1121,
+    locator: "Table 3, grade III row, Imaging Criteria (CT Findings), laceration item",
+    start: "table 3. kidney injury scale",
+    end: null,
+    paraphrase:
+      "On the 2018 kidney scale, a renal parenchymal laceration >1 cm deep is grade III only without collecting-system rupture or urinary extravasation.",
+    spans: [{ from: "III 3 - Renal parenchymal laceration", to: "urinary extravasation", length: 91, sha256: "19f1eb49c5d46e301d58de8779e4dc64fb2cfe2117b4d3f56437bb169f4e902c" }],
+    must_contain: [[">1cmdepth", "≤1cmdepth"], ["withoutcollectingsystemruptureorurinaryextravasation", "withcollectingsystemruptureorurinaryextravasation"]],
+  }),
+  Object.freeze({
     id: "kozar2018-table3-kidney-grade-iv-urinary-extravasation",
     pdf_page: 3,
     printed_page: 1121,
@@ -248,7 +272,7 @@ export const KOZAR_STATEMENTS = Object.freeze([
     end: "- renal pelvis laceration",
     paraphrase:
       "On the 2018 kidney scale, a laceration that reaches the collecting system with urinary extravasation is an imaging grade IV finding.",
-    spans: [{ from: "Parenchymal laceration extending into urinary", to: "with urinary extravasation", length: 81, sha256: "ba301142e155798c128d133ae86f5101f060db61ab5283901f84a1f752808d33" }],
+    spans: [{ from: "IV 4 - Parenchymal laceration", to: "with urinary extravasation", length: 84, sha256: "c5347b3ff289894a2791010b520113e3a301f16223b686dd6d8356f69d8a5b92" }],
     must_contain: [["urinaryextravasation", "activebleeding"]],
   }),
   Object.freeze({
@@ -460,7 +484,7 @@ export const BASE_VECTORS = Object.freeze({
   kidney2018: Object.freeze({
     1: { organ: "kidney", kidney_ois_version: "2018", kidney_2018_hematoma: "contusion" },
     2: { organ: "kidney", kidney_ois_version: "2018", kidney_2018_hematoma: "perirenal_gerota" },
-    3: { organ: "kidney", kidney_ois_version: "2018", kidney_2018_laceration: "gt1cm_no_cs" },
+    3: { organ: "kidney", kidney_ois_version: "2018", kidney_2018_laceration: "gt1cm_no_cs", kidney_2018_exclusions_confirmed: true },
     4: { organ: "kidney", kidney_ois_version: "2018", kidney_2018_laceration: "into_collecting" },
     5: { organ: "kidney", kidney_ois_version: "2018", kidney_2018_laceration: "shattered" },
   }),
@@ -540,6 +564,14 @@ export const CLAIM_BINDINGS = Object.freeze([
       "kozar2018-table3-kidney-grade-iv-urinary-extravasation",
       "kozar2018-table3-active-bleeding-delayed-phase",
       "kozar2018-delayed-excretory-phase",
+    ],
+  }),
+  Object.freeze({
+    claim_id: "kidney-2018-depth-leak-exclusions",
+    runtime: "kidney 2018: ≤1 cm and >1 cm/no-collecting-system lacerations require explicit confirmation of the Table 3 leak exclusions before assigning grades II/III",
+    source_statement_ids: [
+      "kozar2018-table3-kidney-grade-ii-laceration-no-extravasation",
+      "kozar2018-table3-kidney-grade-iii-laceration-no-extravasation",
     ],
   }),
   Object.freeze({
@@ -954,11 +986,14 @@ export function verifyRuntime(calculator) {
   const field = (id) => calculator.fields.find((candidate) => candidate.id === id);
   const multiple = field("multiple_injuries");
   const bilateral = field("kidney_2018_bilateral");
-  assert.ok(multiple && bilateral, "both modifier fields must exist");
+  const exclusions = field("kidney_2018_exclusions_confirmed");
+  assert.ok(multiple && bilateral && exclusions, "modifier and 2018 exclusion fields must exist");
   assert.equal(multiple.type, "checkbox", "multiple_injuries must be a checkbox");
   assert.equal(bilateral.type, "checkbox", "kidney_2018_bilateral must be a checkbox");
   assert.equal(typeof multiple.showIf, "function", "multiple_injuries must be conditional");
   assert.equal(typeof bilateral.showIf, "function", "kidney_2018_bilateral must be conditional");
+  assert.equal(exclusions.type, "checkbox", "kidney_2018_exclusions_confirmed must be a checkbox");
+  assert.equal(typeof exclusions.showIf, "function", "kidney_2018_exclusions_confirmed must be conditional");
 
   // Visibility: each box is shown only on the organ/version that owns its rule.
   const visibility = [
@@ -975,6 +1010,15 @@ export function verifyRuntime(calculator) {
   for (const [vals, showMultiple, showBilateral] of visibility) {
     assert.equal(Boolean(multiple.showIf(vals)), showMultiple, `multiple_injuries visibility for ${JSON.stringify(vals)}`);
     assert.equal(Boolean(bilateral.showIf(vals)), showBilateral, `kidney_2018_bilateral visibility for ${JSON.stringify(vals)}`);
+  }
+  for (const [vals, shown] of [
+    [{ organ: "kidney", kidney_ois_version: "2018", kidney_2018_laceration: "lte1cm" }, true],
+    [{ organ: "kidney", kidney_ois_version: "2018", kidney_2018_laceration: "gt1cm_no_cs" }, true],
+    [{ organ: "kidney", kidney_ois_version: "2018", kidney_2018_laceration: "into_collecting" }, false],
+    [{ organ: "kidney", kidney_ois_version: "2025", kidney_2018_laceration: "lte1cm" }, false],
+    [{ organ: "liver", kidney_ois_version: "2018", kidney_2018_laceration: "lte1cm" }, false],
+  ]) {
+    assert.equal(Boolean(exclusions.showIf(vals)), shown, `kidney_2018_exclusions_confirmed visibility for ${JSON.stringify(vals)}`);
   }
 
   // Grade matrix: every path x base grade x modifier x on/off.
@@ -1045,10 +1089,60 @@ export function verifyRuntime(calculator) {
     assert.ok(calculator.compute(fragmented).Error, path + " needs a bleeding assessment");
     assert.equal(gradeOf(calculator.compute({ ...fragmented, kidney_vascular: "none" }), path), 4);
     assert.equal(gradeOf(calculator.compute({ ...fragmented, kidney_vascular: "active_from_kidney" }), path), 5);
-    vectors += 7;
+    const psaOnly = calculator.compute({ ...fragmented, kidney_vascular: "psa_avf" });
+    assert.ok(psaOnly.Error, `${path}: PSA/AVF alone must not establish whole-kidney no-active-bleeding status`);
+    assert.equal(psaOnly["AAST Grade"], undefined, `${path}: PSA/AVF alone must not return a grade for multifragmentation`);
+    assert.match(psaOnly.Error, /bleeding/i);
+    assert.equal(gradeOf(calculator.compute({ ...fragmented, kidney_vascular: "psa_avf_no_bleed" }), `${path} PSA no-bleed`), 4);
+    // No multifragmentation or other independent grade V finding.
+    const psaWithBleed = calculator.compute({
+      organ: "kidney",
+      kidney_ois_version: input.kidney_ois_version,
+      kidney_vascular: "psa_avf",
+      kidney_infarction: "complete_with_bleed",
+    });
+    assert.equal(gradeOf(psaWithBleed, `${path} PSA with infarction bleeding`), 5);
+    assert.match(psaWithBleed["Key Findings"], /PSA\/AVF.*at that site/);
+    assert.match(psaWithBleed["Key Findings"], /infarction with active bleeding/);
+    assert.match(psaWithBleed["Intervention Consideration"], /urgent assessment/);
+    for (const [vascular, infarction] of [
+      ["none", "complete_with_bleed"],
+      ["psa_avf_no_bleed", "complete_with_bleed"],
+      ["active_from_kidney", "complete_no_bleed"],
+    ]) {
+      const conflict = calculator.compute({ ...fragmented, kidney_vascular: vascular, kidney_infarction: infarction });
+      assert.ok(conflict.Error, `${path}: ${vascular} + ${infarction} must remain a bleeding conflict`);
+      assert.equal(conflict["AAST Grade"], undefined, `${path}: bleeding conflict must not return a grade`);
+      assert.match(conflict.Error, /bleeding/i);
+    }
+    vectors += 13;
   }
   const earlier = BASE_VECTORS.kidney2018[1];
   assert.deepEqual(calculator.compute({ ...earlier, kidney_urinary_extrav: true }), calculator.compute({ ...earlier }));
+  vectors += 1;
+
+  // Kozar Table 3 makes the absence of urinary extravasation (and, for >1 cm,
+  // collecting-system rupture) part of the grade-II/III definition. Do not
+  // silently infer either exclusion from a depth selection.
+  for (const [laceration, expected] of [["lte1cm", 2], ["gt1cm_no_cs", 3]]) {
+    const base = { organ: "kidney", kidney_ois_version: "2018", kidney_2018_laceration: laceration };
+    const unconfirmed = calculator.compute(base);
+    assert.ok(unconfirmed.Error, `${laceration}: missing leak exclusions must fail closed`);
+    assert.match(unconfirmed.Error, /delayed images/i, `${laceration}: missing leak exclusions must direct delayed imaging`);
+    assert.equal(unconfirmed["AAST Grade"], undefined, `${laceration}: failed exclusion confirmation must not return a grade`);
+    const confirmed = calculator.compute({ ...base, kidney_2018_exclusions_confirmed: true });
+    assert.equal(gradeOf(confirmed, `${laceration} confirmed exclusions`), expected);
+    const leak = calculator.compute({ ...base, kidney_2018_urinary_extrav: true });
+    assert.ok(gradeOf(leak, `${laceration} urinary extravasation`) >= 4, `${laceration}: urinary extravasation must remain Grade IV or higher`);
+    vectors += 3;
+  }
+  const shatteredLeak = calculator.compute({
+    organ: "kidney",
+    kidney_ois_version: "2018",
+    kidney_2018_laceration: "shattered",
+    kidney_2018_urinary_extrav: true,
+  });
+  assert.equal(gradeOf(shatteredLeak, "2018 shattered with urinary extravasation"), 5);
   vectors += 1;
 
   // Pancreatic duct injuries: location decides grade III/IV; no location, no grade.
@@ -1122,6 +1216,11 @@ export function verifyRuntime(calculator) {
       },
       "liver-2018-grade-ii-laceration-length": { field: "liver_laceration", option: "1_3cm", label: RUNTIME_TEXT.liver_grade_ii_laceration_label, grade: 2 },
       "kidney-2018-urinary-extravasation-sublabel": { field: "kidney_2018_urinary_extrav", sublabel: RUNTIME_TEXT.kidney_2018_urinary_extrav_sublabel, grade: 4 },
+      "kidney-2018-depth-leak-exclusions": {
+        field: "kidney_2018_exclusions_confirmed",
+        lte1cm: { required: true, no_urinary_extravasation: true, grade: 2 },
+        gt1cm_no_cs: { required: true, no_urinary_extravasation: true, no_collecting_system_rupture: true, grade: 3 },
+      },
       "pancreas-2024-grade-v-sublabel": { field: "pancreas_destructive", sublabel: RUNTIME_TEXT.pancreas_destructive_sublabel, grade: 5 },
       "pancreas-2024-duct-location-required": { subgrades: [...DUCT_SUBGRADES], body_tail: 3, head: 4, destructive: 5, missing_location: RUNTIME_TEXT.duct_location_error },
       "pancreas-1990-multiple-injury-advance-kept": { path: "pancreas", modifier: "multiple_injuries", base_grades: [1, 2, 3, 4, 5], ceiling: 3, note_base_grades: [1, 2], note: RUNTIME_TEXT.pancreas_2024_note },

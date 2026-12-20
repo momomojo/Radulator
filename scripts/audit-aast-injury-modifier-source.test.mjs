@@ -297,7 +297,7 @@ function computeWithRule(predicate) {
 
 test("the real calculator satisfies every runtime binding", () => {
   const runtime = audit.verifyRuntime(AASTTraumaGrading);
-  assert.equal(runtime.vectors, 327);
+  assert.equal(runtime.vectors, 346);
   assert.deepEqual(Object.keys(runtime.bindings).sort(), audit.CLAIM_BINDINGS.map((binding) => binding.claim_id).sort());
   assert.equal(runtime.unchanged.publication_derived, false);
   assert.deepEqual(runtime.unchanged.paths, []);
@@ -395,6 +395,40 @@ test("mutation checks: runtime regressions are rejected", () => {
         const result = AASTTraumaGrading.compute(vals);
         if (vals.kidney_2018_urinary_extrav && vals.kidney_ois_version !== "2018") result["Kidney-Specific Note"] = "stale";
         return result;
+      },
+    }),
+    "2018 depth grades do not require explicit leak exclusions": mutant({
+      compute: (vals) =>
+        vals.organ === "kidney" && vals.kidney_ois_version === "2018" && ["lte1cm", "gt1cm_no_cs"].includes(vals.kidney_2018_laceration) &&
+        vals.kidney_2018_exclusions_confirmed !== true
+          ? AASTTraumaGrading.compute({ ...vals, kidney_2018_exclusions_confirmed: true })
+          : AASTTraumaGrading.compute(vals),
+    }),
+    "2018 urinary extravasation no longer independently raises grade IV or V": mutant({
+      compute: (vals) =>
+        vals.organ === "kidney" && vals.kidney_ois_version === "2018" && vals.kidney_2018_urinary_extrav === true
+          ? AASTTraumaGrading.compute({ ...vals, kidney_2018_urinary_extrav: false })
+          : AASTTraumaGrading.compute(vals),
+    }),
+    "2025 PSA incorrectly excludes active bleeding elsewhere": mutant({
+      compute: (vals) =>
+        vals.organ === "kidney" && vals.kidney_ois_version !== "2018" && vals.kidney_vascular === "psa_avf" && vals.kidney_infarction === "complete_with_bleed"
+          ? AASTTraumaGrading.compute({ ...vals, kidney_infarction: "complete_no_bleed" })
+          : AASTTraumaGrading.compute(vals),
+    }),
+    "2025 PSA alone is treated as an explicit whole-kidney no-bleed answer": mutant({
+      compute: (vals) =>
+        vals.organ === "kidney" && vals.kidney_ois_version !== "2018" && vals.kidney_laceration === "shattered" && vals.kidney_vascular === "psa_avf"
+          ? AASTTraumaGrading.compute({ ...vals, kidney_vascular: "psa_avf_no_bleed" })
+          : AASTTraumaGrading.compute(vals),
+    }),
+    "2025 explicit bleeding conflicts are silently graded": mutant({
+      compute: (vals) => {
+        const conflict =
+          vals.organ === "kidney" && vals.kidney_ois_version !== "2018" &&
+          ((["none", "psa_avf_no_bleed"].includes(vals.kidney_vascular) && vals.kidney_infarction === "complete_with_bleed") ||
+            (["active_from_kidney", "active_beyond_gerota", "main_vessel"].includes(vals.kidney_vascular) && vals.kidney_infarction === "complete_no_bleed"));
+        return conflict ? AASTTraumaGrading.compute({ ...vals, kidney_infarction: "none" }) : AASTTraumaGrading.compute(vals);
       },
     }),
     "multifragmentation silently assumes no active bleeding": mutant({
@@ -509,6 +543,8 @@ test("live exact-head audit and the compute regression tests pass", () => {
       "kozar2018-table2-liver-notes",
       "kozar2018-table2-liver-grade-ii-laceration-length",
       "kozar2018-table3-kidney-notes",
+      "kozar2018-table3-kidney-grade-ii-laceration-no-extravasation",
+      "kozar2018-table3-kidney-grade-iii-laceration-no-extravasation",
       "kozar2018-table3-kidney-grade-iv-urinary-extravasation",
       "kozar2018-table3-active-bleeding-delayed-phase",
       "kozar2018-delayed-excretory-phase",
@@ -543,6 +579,15 @@ test("live exact-head audit and the compute regression tests pass", () => {
     "b039c9dd44be2b078d880698ef176fdfb197aafaed3ab9a94784c1cdc204182a",
     "9890ed6ae41178c64c3064697c32e9b08671b5b90b7f507959a7cf8f9ef2ca67",
   ]);
+  assert.deepEqual(digests("kozar2018-table3-kidney-grade-ii-laceration-no-extravasation"), [
+    "df320b6985414fee0975f3a10887993c9739533fc079eaf707a3fc7828c1cba0",
+  ]);
+  assert.deepEqual(digests("kozar2018-table3-kidney-grade-iii-laceration-no-extravasation"), [
+    "19f1eb49c5d46e301d58de8779e4dc64fb2cfe2117b4d3f56437bb169f4e902c",
+  ]);
+  assert.deepEqual(digests("kozar2018-table3-kidney-grade-iv-urinary-extravasation"), [
+    "c5347b3ff289894a2791010b520113e3a301f16223b686dd6d8356f69d8a5b92",
+  ]);
   assert.deepEqual(digests("kozar2018-table2-liver-grade-ii-laceration-length"), [
     "7fadb0444b9ddd8503b61f3e45cdf342f7b6eeeedda4625ba46ac8826328f63e",
   ]);
@@ -566,7 +611,7 @@ test("live exact-head audit and the compute regression tests pass", () => {
   ]);
   assert.deepEqual(statements.get("kozar2018-table3-kidney-notes").absent_anchors, ["Advance one grade for multiple"]);
   // Source-side mutation checks run on the real spans at audit time.
-  assert.equal(result.source_mutation_checks.length, 23);
+  assert.equal(result.source_mutation_checks.length, 27);
   assert.deepEqual(
     result.source_mutation_checks.filter((c) => c.statement_id === "jeon2025-table1-renal-notes").map((c) => c.replaced),
     ["separately", "highest", "notupgraded"],
@@ -577,6 +622,18 @@ test("live exact-head audit and the compute regression tests pass", () => {
       .filter((check) => check.statement_id === "kozar2018-table2-liver-grade-ii-laceration-length")
       .map(({ replaced, with: replacement }) => [replaced, replacement]),
     [["≤10cm", "<10cm"]],
+  );
+  assert.deepEqual(
+    result.source_mutation_checks
+      .filter((check) => check.statement_id === "kozar2018-table3-kidney-grade-ii-laceration-no-extravasation")
+      .map(({ replaced, with: replacement }) => [replaced, replacement]),
+    [["≤1cm", "<1cm"], ["withouturinaryextravasation", "withurinaryextravasation"]],
+  );
+  assert.deepEqual(
+    result.source_mutation_checks
+      .filter((check) => check.statement_id === "kozar2018-table3-kidney-grade-iii-laceration-no-extravasation")
+      .map(({ replaced, with: replacement }) => [replaced, replacement]),
+    [[">1cmdepth", "≤1cmdepth"], ["withoutcollectingsystemruptureorurinaryextravasation", "withcollectingsystemruptureorurinaryextravasation"]],
   );
   for (const statement of result.source_statements) {
     assert.equal(typeof statement.paraphrase, "string", `${statement.id}: paraphrase`);
@@ -605,6 +662,10 @@ test("live exact-head audit and the compute regression tests pass", () => {
           "kozar2018-delayed-excretory-phase",
         ],
       ],
+      [
+        "kidney-2018-depth-leak-exclusions",
+        ["kozar2018-table3-kidney-grade-ii-laceration-no-extravasation", "kozar2018-table3-kidney-grade-iii-laceration-no-extravasation"],
+      ],
       ["pancreas-2024-grade-v-sublabel", ["notrica2025-abstract-grade-v"]],
       ["pancreas-2024-duct-location-required", ["notrica2025-abstract-duct-location"]],
       [
@@ -617,7 +678,7 @@ test("live exact-head audit and the compute regression tests pass", () => {
       ],
     ],
   );
-  assert.equal(result.runtime.vectors, 327);
+  assert.equal(result.runtime.vectors, 346);
   assert.equal(result.runtime.unchanged.publication_derived, false);
   assert.equal(result.runtime.aast_reference.linked, false);
   assert.deepEqual(result.scope.not_asserted, [

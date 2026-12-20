@@ -85,6 +85,7 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     {
       id: "organ",
       label: "Injured Organ",
+      clearOnChange: ["kidney_2018_exclusions_confirmed"],
       type: "radio",
       opts: [
         { value: "liver", label: "Liver" },
@@ -98,6 +99,7 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     {
       id: "kidney_ois_version",
       label: "Kidney OIS Version",
+      clearOnChange: ["kidney_2018_exclusions_confirmed"],
       subLabel:
         "Default 2025. Grade one kidney at a time using its highest injury. Reset before grading the other side. In 2018 only, bilateral injuries advance one grade up to Grade III.",
       type: "radio",
@@ -392,16 +394,20 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
       id: "kidney_vascular",
       label: "Kidney Vascular Injury",
       subLabel:
-        "For multifragmentation, document whether there is active vascular bleeding. Select None only when no vascular injury is present.",
+        "If there is active bleeding elsewhere in this kidney, select the applicable bleeding injury. A contained lesion alone does not establish the bleeding status of the entire kidney.",
       type: "radio",
       showIf: (vals) =>
         vals.organ === "kidney" && vals.kidney_ois_version !== "2018",
       opts: [
-        { value: "none", label: "None" },
+        { value: "none", label: "No vascular injury and no active renal bleeding" },
         {
           value: "psa_avf",
+          label: "Contained PSA or AVF (Grade III at this site)",
+        },
+        {
+          value: "psa_avf_no_bleed",
           label:
-            "Vascular injury without active bleeding (PSA, AVF) (Grade III)",
+            "Contained PSA or AVF, no active bleeding in this kidney (Grade III)",
         },
         {
           value: "active_from_kidney",
@@ -469,6 +475,7 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     {
       id: "kidney_2018_laceration",
       label: "Kidney Laceration",
+      clearOnChange: ["kidney_2018_exclusions_confirmed"],
       type: "radio",
       showIf: (vals) =>
         vals.organ === "kidney" && vals.kidney_ois_version === "2018",
@@ -503,11 +510,24 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     {
       id: "kidney_2018_urinary_extrav",
       label: "Urinary Extravasation on delayed excretory phase",
+      clearOnChange: ["kidney_2018_exclusions_confirmed"],
       type: "checkbox",
       subLabel:
         "Excreted contrast leaking outside the collecting system on delayed (excretory) phase → Grade IV",
       showIf: (vals) =>
         vals.organ === "kidney" && vals.kidney_ois_version === "2018",
+    },
+
+    {
+      id: "kidney_2018_exclusions_confirmed",
+      label:
+        "Delayed images confirm no urinary extravasation and, for depth >1 cm, no collecting system rupture",
+      type: "checkbox",
+      showIf: (vals) =>
+        vals.organ === "kidney" &&
+        vals.kidney_ois_version === "2018" &&
+        ["lte1cm", "gt1cm_no_cs"].includes(vals.kidney_2018_laceration) &&
+        !vals.kidney_2018_urinary_extrav,
     },
 
     {
@@ -696,6 +716,7 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
       kidney_2018_hematoma = "",
       kidney_2018_laceration = "",
       kidney_2018_urinary_extrav = false,
+      kidney_2018_exclusions_confirmed = false,
       kidney_2018_vascular = "",
       kidney_2018_infarction = "",
       kidney_2018_bilateral = false,
@@ -926,7 +947,10 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
         "active_from_kidney",
         "active_beyond_gerota",
       ].includes(kidney_vascular);
-      const noActiveBleeding = ["none", "psa_avf"].includes(kidney_vascular);
+      // A contained lesion excludes active bleeding only at that site.
+      const noActiveBleeding = ["none", "psa_avf_no_bleed"].includes(
+        kidney_vascular,
+      );
       const infarctWithBleeding = kidney_infarction === "complete_with_bleed";
       const infarctWithoutBleeding = kidney_infarction === "complete_no_bleed";
       const hasUpjDisruption =
@@ -971,9 +995,13 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
         } else {
           gradeFindings.push("Active bleeding extending beyond Gerota fascia");
         }
-      } else if (kidney_vascular === "psa_avf") {
+      } else if (["psa_avf", "psa_avf_no_bleed"].includes(kidney_vascular)) {
         grade = Math.max(grade, 3);
-        gradeFindings.push("Vascular injury without active bleeding (PSA/AVF)");
+        gradeFindings.push(
+          noActiveBleeding
+            ? "Contained PSA/AVF without active bleeding in this kidney"
+            : "Contained PSA/AVF without active bleeding at that site",
+        );
       }
 
       // INFARCTION
@@ -1126,20 +1154,28 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
             "Laceration into collecting system with urinary extravasation",
           );
         }
-      } else if (kidney_2018_laceration === "gt1cm_no_cs") {
-        grade = Math.max(grade, 3);
+      } else if (["lte1cm", "gt1cm_no_cs"].includes(kidney_2018_laceration)) {
+        const deep = kidney_2018_laceration === "gt1cm_no_cs";
+        const exclusions = deep
+          ? "collecting system rupture and urinary extravasation"
+          : "urinary extravasation";
         gradeFindings.push(
-          urinaryLeak
-            ? "Laceration >1 cm depth"
-            : "Laceration >1 cm depth. Check for collecting system rupture and urinary extravasation on delayed images before relying on depth alone.",
+          deep ? "Laceration >1 cm depth" : "Laceration ≤1 cm depth",
         );
-      } else if (kidney_2018_laceration === "lte1cm") {
-        grade = Math.max(grade, 2);
-        gradeFindings.push(
-          urinaryLeak
-            ? "Laceration ≤1 cm depth"
-            : "Laceration ≤1 cm depth. Check for urinary extravasation on delayed images before relying on depth alone.",
-        );
+        // Kozar, Table 3. An unchecked leak flag is not a negative study.
+        // Retain any independent IV/V injury and any observed leak.
+        if (!urinaryLeak && kidney_2018_exclusions_confirmed === true) {
+          grade = Math.max(grade, deep ? 3 : 2);
+          gradeFindings.push(`Delayed images exclude ${exclusions}`);
+        } else if (!urinaryLeak) {
+          const review = `Check for ${exclusions} on delayed images.`;
+          if (grade < 4) {
+            return {
+              Error: `${review} Report any leak or confirm the exclusions. If unresolved, defer grading and review with urology. If bleeding is suspected, seek urgent trauma assessment.`,
+            };
+          }
+          gradeFindings.push(review);
+        }
       }
 
       // HEMATOMA

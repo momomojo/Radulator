@@ -546,9 +546,13 @@ test.describe("AAST Trauma Grading Calculator", () => {
       await page.getByRole("button", { name: "Calculate", exact: true }).click();
 
       const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results.getByRole("alert")).toContainText("delayed images");
+      await expect(results).not.toContainText("AAST Grade");
+      const confirmation = page.locator('label[for="kidney_2018_exclusions_confirmed"]');
+      await expect(confirmation).toContainText("Delayed images confirm no urinary extravasation");
+      await confirmation.click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
       await expect(results).toContainText("Grade 2");
-      await expect(results).toContainText("Check for urinary extravasation on delayed images");
-      await expect(results).not.toContainText("without urinary extravasation");
     });
   });
 
@@ -663,6 +667,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
       await page
         .locator('label[for="kidney_2018_laceration-gt1cm_no_cs"]')
         .click();
+      await page.locator('label[for="kidney_2018_exclusions_confirmed"]').click();
       await bilateral(page).click();
       await page.click('button:has-text("Calculate")');
 
@@ -1085,13 +1090,30 @@ test.describe("AAST Trauma Grading Calculator", () => {
     test("should grade PSA/AVF without active bleeding as Grade III", async ({
       page,
     }) => {
-      await page.getByText("Vascular injury without active bleeding").click();
+      await page.locator('label[for="kidney_vascular-psa_avf"]').click();
 
       await page.click('button:has-text("Calculate")');
 
       const results = page.getByRole('status', { name: 'Calculator results' });
       await expect(results.locator("text=Grade 3").first()).toBeVisible();
       await expect(results.locator("text=PSA/AVF").first()).toBeVisible();
+    });
+
+    test("contained PSA/AVF does not answer multifragmentation bleeding, while explicit no-bleed does", async ({
+      page,
+    }) => {
+      await page.getByText("Multifragmented kidney").click();
+      await page.locator('label[for="kidney_vascular-psa_avf"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const pending = page.getByRole("status", { name: "Calculator results" });
+      await expect(pending.getByRole("alert")).toContainText("Check Kidney Vascular Injury");
+      await expect(pending).not.toContainText("AAST Grade");
+
+      await page.locator('label[for="kidney_vascular-psa_avf_no_bleed"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(pending).toContainText("Grade 4");
+      await expect(pending).toContainText("without active bleeding");
     });
 
     test("should grade active bleeding from kidney as Grade IV (key 2025 change)", async ({
@@ -1123,6 +1145,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
 
     test("should grade complete infarction with bleeding as Grade V", async ({
       page,
+      browserName,
     }) => {
       await page
         .getByText("Complete/near-complete infarction with active bleeding")
@@ -1132,6 +1155,32 @@ test.describe("AAST Trauma Grading Calculator", () => {
 
       const results = page.getByRole('status', { name: 'Calculator results' });
       await expect(results.locator("text=Grade 5").first()).toBeVisible();
+      await expect(results).toContainText("urgent assessment for hemorrhage control");
+      await checkReportExports(page, browserName, {
+        include: [/Grade 5/, /urgent assessment for hemorrhage control/],
+        exclude: [/Conflicting bleeding findings/],
+      });
+    });
+
+    test("conflicting 2025 bleeding selections fail closed", async ({ page }) => {
+      await page.getByText("Complete/near-complete infarction with active bleeding").click();
+      await page.locator('label[for="kidney_vascular-none"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results.getByRole("alert")).toContainText("Conflicting bleeding findings");
+      await expect(results).not.toContainText("AAST Grade");
+
+      await page.locator('label[for="kidney_vascular-psa_avf_no_bleed"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results.getByRole("alert")).toContainText("Conflicting bleeding findings");
+      await expect(results).not.toContainText("AAST Grade");
+
+      await page.getByText("Complete/near-complete infarction without active bleeding").click();
+      await page.locator('label[for="kidney_vascular-active_from_kidney"]').click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results.getByRole("alert")).toContainText("Conflicting bleeding findings");
+      await expect(results).not.toContainText("AAST Grade");
     });
 
     test("should grade multifragmented kidney with active bleeding as Grade V", async ({
@@ -1214,6 +1263,9 @@ test.describe("AAST Trauma Grading Calculator", () => {
       await expect(
         page.locator('label[for="kidney_2018_urinary_extrav"]'),
       ).toContainText("delayed excretory phase");
+      await expect(
+        page.locator('label[for="kidney_2018_exclusions_confirmed"]'),
+      ).toHaveCount(0);
     });
 
     test("should classify Grade I - contusion (2018)", async ({ page }) => {
@@ -1234,6 +1286,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
       await page
         .getByText("≤1 cm parenchymal depth (Grade II if no urinary extravasation)")
         .click();
+      await page.locator('label[for="kidney_2018_exclusions_confirmed"]').click();
 
       await page.click('button:has-text("Calculate")');
 
@@ -1249,6 +1302,7 @@ test.describe("AAST Trauma Grading Calculator", () => {
           ">1 cm depth (Grade III if no collecting system rupture or urinary extravasation)",
         )
         .click();
+      await page.locator('label[for="kidney_2018_exclusions_confirmed"]').click();
 
       await page.click('button:has-text("Calculate")');
 
@@ -1321,6 +1375,40 @@ test.describe("AAST Trauma Grading Calculator", () => {
 
       const results = page.getByRole('status', { name: 'Calculator results' });
       await expect(results.locator("text=Grade 5").first()).toBeVisible();
+    });
+
+    test("2018 delayed-image confirmation resets on laceration, leak, version, and organ changes", async ({
+      page,
+    }) => {
+      const confirmation = page.locator('label[for="kidney_2018_exclusions_confirmed"]');
+      const state = page.locator("#kidney_2018_exclusions_confirmed");
+      await page.locator('label[for="kidney_2018_laceration-lte1cm"]').click();
+      await expect(confirmation).toBeVisible();
+      await confirmation.click();
+      await expect(state).toHaveAttribute("aria-checked", "true");
+
+      await page.locator('label[for="kidney_2018_laceration-gt1cm_no_cs"]').click();
+      await expect(state).toHaveAttribute("aria-checked", "false");
+      await confirmation.click();
+      await page.locator('label[for="kidney_2018_urinary_extrav"]').click();
+      await expect(confirmation).toHaveCount(0);
+      await page.locator('label[for="kidney_2018_urinary_extrav"]').click();
+      await expect(confirmation).toBeVisible();
+      await expect(state).toHaveAttribute("aria-checked", "false");
+
+      await confirmation.click();
+      await page.locator('label[for="kidney_ois_version-2025"]').click();
+      await expect(confirmation).toHaveCount(0);
+      await page.locator('label[for="kidney_ois_version-2018"]').click();
+      await expect(confirmation).toBeVisible();
+      await expect(state).toHaveAttribute("aria-checked", "false");
+
+      await confirmation.click();
+      await page.locator('label[for="organ-liver"]').click();
+      await expect(confirmation).toHaveCount(0);
+      await page.locator('label[for="organ-kidney"]').click();
+      await expect(confirmation).toBeVisible();
+      await expect(state).toHaveAttribute("aria-checked", "false");
     });
   });
 

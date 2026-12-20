@@ -43,7 +43,12 @@ const BASE_VECTORS = {
   kidney2018: {
     1: { organ: "kidney", kidney_ois_version: "2018", kidney_2018_hematoma: "contusion" },
     2: { organ: "kidney", kidney_ois_version: "2018", kidney_2018_hematoma: "perirenal_gerota" },
-    3: { organ: "kidney", kidney_ois_version: "2018", kidney_2018_laceration: "gt1cm_no_cs" },
+    3: {
+      organ: "kidney",
+      kidney_ois_version: "2018",
+      kidney_2018_laceration: "gt1cm_no_cs",
+      kidney_2018_exclusions_confirmed: true,
+    },
     4: { organ: "kidney", kidney_ois_version: "2018", kidney_2018_laceration: "into_collecting" },
     5: { organ: "kidney", kidney_ois_version: "2018", kidney_2018_laceration: "shattered" },
   },
@@ -494,6 +499,7 @@ test("renal avulsion warning follows the active edition without inventing urinar
       organ: "kidney",
       kidney_ois_version: "2018",
       kidney_2018_laceration: "lte1cm",
+      kidney_2018_exclusions_confirmed: true,
       kidney_laceration: "upj_disruption",
     },
   ]) {
@@ -575,6 +581,65 @@ test("multifragmentation needs a bleeding assessment, and contradictory infarcti
   assert.doesNotMatch(result["Key Findings"], /without active bleeding/);
 });
 
+test("2025 bleeding evidence distinguishes contained PSA/AVF from a whole-kidney no-bleed assessment", () => {
+  const contained = compute({
+    organ: "kidney",
+    kidney_ois_version: "2025",
+    kidney_vascular: "psa_avf",
+  });
+  assert.equal(gradeOf(contained), 3);
+  assert.match(contained["Key Findings"], /contained PSA\/AVF without active bleeding at that site/i);
+
+  const multifragmentedContained = compute({
+    organ: "kidney",
+    kidney_ois_version: "2025",
+    kidney_laceration: "shattered",
+    kidney_vascular: "psa_avf",
+  });
+  assert.deepEqual(Object.keys(multifragmentedContained), ["Error"]);
+  assert.match(multifragmentedContained.Error, /check kidney vascular injury.*active bleeding/i);
+  assert.doesNotMatch(multifragmentedContained.Error, /AAST Grade/);
+
+  const multifragmentedNoBleed = compute({
+    organ: "kidney",
+    kidney_ois_version: "2025",
+    kidney_laceration: "shattered",
+    kidney_vascular: "psa_avf_no_bleed",
+  });
+  assert.equal(gradeOf(multifragmentedNoBleed), 4);
+  assert.match(multifragmentedNoBleed["Key Findings"], /without active bleeding/i);
+
+  const infarctionWithBleeding = compute({
+    organ: "kidney",
+    kidney_ois_version: "2025",
+    kidney_infarction: "complete_with_bleed",
+  });
+  assert.equal(gradeOf(infarctionWithBleeding), 5);
+  assert.match(infarctionWithBleeding["CRITICAL NOTE"], /urgent|immediate/i);
+
+  for (const kidney_vascular of ["none", "psa_avf_no_bleed"]) {
+    const result = compute({
+      organ: "kidney",
+      kidney_ois_version: "2025",
+      kidney_vascular,
+      kidney_infarction: "complete_with_bleed",
+    });
+    assert.deepEqual(Object.keys(result), ["Error"], kidney_vascular);
+    assert.match(result.Error, /conflicting bleeding findings/i, kidney_vascular);
+  }
+
+  for (const kidney_vascular of ["active_from_kidney", "active_beyond_gerota"]) {
+    const result = compute({
+      organ: "kidney",
+      kidney_ois_version: "2025",
+      kidney_vascular,
+      kidney_infarction: "complete_no_bleed",
+    });
+    assert.deepEqual(Object.keys(result), ["Error"], kidney_vascular);
+    assert.match(result.Error, /conflicting bleeding findings/i, kidney_vascular);
+  }
+});
+
 test("renal management follows stability and complications, independent of the grading revision", () => {
   for (const path of ["kidney2018", "kidney2025", "kidneyDefault"]) {
     for (const inputs of Object.values(BASE_VECTORS[path])) {
@@ -604,23 +669,67 @@ test("2018 explicit urinary leakage removes inferred no-leak wording", () => {
   }
 });
 
-test("2018 laceration depth without a checked leak does not assert absent leakage", () => {
+test("2018 laceration depth requires delayed-image exclusion confirmation", () => {
   for (const [kidney_2018_laceration, expectedGrade] of [
     ["lte1cm", 2],
     ["gt1cm_no_cs", 3],
   ]) {
-    const result = compute({
+    const unconfirmed = compute({
       organ: "kidney",
       kidney_ois_version: "2018",
       kidney_2018_laceration,
     });
-    assert.equal(gradeOf(result), expectedGrade, kidney_2018_laceration);
-    assert.match(result["Key Findings"], /check for .*urinary extravasation on delayed images/i, kidney_2018_laceration);
-    assert.doesNotMatch(
-      result["Key Findings"],
-      /without (?:urinary extravasation|collecting system rupture)/i,
+    assert.deepEqual(Object.keys(unconfirmed), ["Error"], kidney_2018_laceration);
+    assert.match(unconfirmed.Error, /delayed images/i, kidney_2018_laceration);
+    assert.doesNotMatch(unconfirmed.Error, /AAST Grade/, kidney_2018_laceration);
+
+    const confirmed = compute({
+      organ: "kidney",
+      kidney_ois_version: "2018",
       kidney_2018_laceration,
-    );
+      kidney_2018_exclusions_confirmed: true,
+    });
+    assert.equal(gradeOf(confirmed), expectedGrade, kidney_2018_laceration);
+    assert.match(confirmed["Key Findings"], /delayed images exclude/i, kidney_2018_laceration);
+  }
+});
+
+test("2018 urinary leakage is always Grade IV or higher and does not suppress independent IV/V findings", () => {
+  for (const kidney_2018_laceration of ["lte1cm", "gt1cm_no_cs"]) {
+    const result = compute({
+      organ: "kidney",
+      kidney_ois_version: "2018",
+      kidney_2018_laceration,
+      kidney_2018_urinary_extrav: true,
+    });
+    assert.equal(gradeOf(result), 4, kidney_2018_laceration);
+  }
+  for (const [inputs, expectedGrade] of [
+    [{ kidney_2018_laceration: "renal_pelvis_upj" }, 4],
+    [{ kidney_2018_laceration: "shattered" }, 5],
+    [{ kidney_2018_vascular: "main_vessel" }, 5],
+  ]) {
+    const result = compute({
+      organ: "kidney",
+      kidney_ois_version: "2018",
+      kidney_2018_urinary_extrav: true,
+      ...inputs,
+    });
+    assert.equal(gradeOf(result), expectedGrade, JSON.stringify(inputs));
+  }
+});
+
+test("2018 exclusion confirmation is the scoped checkbox and all invalidating fields clear it", () => {
+  const confirmation = field("kidney_2018_exclusions_confirmed");
+  assert.equal(confirmation.type, "checkbox");
+  assert.match(confirmation.label, /delayed images/i);
+  for (const fieldId of [
+    "organ",
+    "kidney_ois_version",
+    "kidney_2018_laceration",
+    "kidney_2018_urinary_extrav",
+  ]) {
+    assert.deepEqual(field(fieldId).clearOnChange, ["kidney_2018_exclusions_confirmed"], fieldId);
   }
 });
 
@@ -693,6 +802,7 @@ test("2025 retains multifragmentation, active bleeding and UPJ warning together"
     organ: "kidney",
     kidney_ois_version: "2018",
     kidney_2018_laceration: "lte1cm",
+    kidney_2018_exclusions_confirmed: true,
     kidney_upj_disruption: true,
   });
   assert.equal(gradeOf(stale), 2);
