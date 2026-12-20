@@ -1,21 +1,22 @@
 import { test, expect } from "@playwright/test";
 import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
+import { checkMeasurementTransfers } from "../../../helpers/measurement-transfer.js";
 
 /**
  * E2E Tests for Mehran CIN Risk Score Calculator
- * Predicts contrast-induced nephropathy and dialysis risk after PCI/angiography
+ * Predicts contrast-induced nephropathy and dialysis risk after PCI
  *
  * Scoring System:
  * - Hypotension (SBP <80 for >=1hr, requiring inotropes/IABP): +5 pts
- * - IABP use: +5 pts
+ * - Elective IABP use: +5 pts
  * - CHF (NYHA III-IV or pulmonary edema): +5 pts
  * - Age >75: +4 pts
  * - Anemia (Hct <39% men, <36% women): +3 pts
  * - Diabetes: +3 pts
  * - Serum creatinine >1.5 mg/dL: +4 pts
  * - eGFR <20: +6 pts
- * - eGFR 20-40: +4 pts
- * - eGFR 40-60: +2 pts
+ * - eGFR 20 to <40: +4 pts
+ * - eGFR 40 to <60: +2 pts
  * - Contrast volume: +1 pt per 100 mL
  *
  * Risk Categories:
@@ -45,7 +46,7 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
     }) => {
       // Target labels specifically (these are checkbox labels with Switch components)
       await expect(
-        page.locator("label").filter({ hasText: "Hypotension" }),
+        page.locator("label").filter({ hasText: /^Hypotension/ }),
       ).toBeVisible();
       await expect(
         page
@@ -59,11 +60,37 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
         page.locator("label").filter({ hasText: "Age >75 years" }),
       ).toBeVisible();
       await expect(
-        page.locator("label").filter({ hasText: /^Anemia$/ }),
+        page.locator("label").filter({ hasText: /^Anemia.*hematocrit/ }),
       ).toBeVisible();
       await expect(
         page.locator("label").filter({ hasText: "Diabetes mellitus" }),
       ).toBeVisible();
+    });
+
+    test("shows original cohort definitions and conditions at the point of selection", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      for (const name of [
+        /Hypotension.*below 80 mmHg.*at least 1 hour.*inotropes or IABP.*24 hours/,
+        /IABP.*elective.*hypotension.*heart failure/,
+        /Congestive heart failure.*NYHA III or IV.*pulmonary edema/,
+        /Anemia.*below 39%.*men.*below 36%.*women/,
+      ]) await expect(page.getByRole("switch", { name })).toBeVisible();
+      await expect(page.getByTestId("calculator-info")).toContainText("at 48 hours after PCI");
+      await page.locator("#egfr").fill("60");
+      await page.locator("#contrast_volume").fill("100");
+      await page.locator("#hypotension").click();
+      const report = page.getByRole("status", { name: "Calculator results" });
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      await calculate.press("Enter");
+      await expect(report).toContainText("6 points");
+      await expect(report).not.toContainText("Elective IABP: +5");
+      await page.locator("#iabp").click();
+      await expect(report).toHaveCount(0);
+      await calculate.click();
+      await expect(report).toContainText("11 points");
+      await expect(report).toContainText("Elective IABP: +5");
+      await expect(report).toContainText("acute myocardial infarction");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
 
     test("should have renal function input fields", async ({ page }) => {
@@ -152,7 +179,7 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
       ).toContainText("0.04%");
     });
 
-    test("should calculate low risk with mild renal impairment only (eGFR 40-60)", async ({
+    test("should calculate low risk with mild renal impairment only (eGFR 40 to <60)", async ({
       page,
     }) => {
       // eGFR 50 = +2 pts
@@ -277,7 +304,7 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
       ).toContainText("Moderate Risk");
     });
 
-    test("should calculate moderate risk with eGFR 20-40 (4 pts) + diabetes (3 pts) + 300mL contrast (3 pts)", async ({
+    test("should calculate moderate risk with eGFR 20 to <40 (4 pts) + diabetes (3 pts) + 300mL contrast (3 pts)", async ({
       page,
     }) => {
       // eGFR 30 (4) + Diabetes (3) + 300mL contrast (3) = 10 pts
@@ -366,7 +393,7 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
       ).toContainText("High Risk");
     });
 
-    test("should calculate high risk with IABP + anemia + eGFR 40-60 (10 pts) + 200mL contrast (2 pts)", async ({
+    test("should calculate high risk with IABP + anemia + eGFR 40 to <60 (10 pts) + 200mL contrast (2 pts)", async ({
       page,
     }) => {
       // IABP (5) + Anemia (3) + eGFR 45 (2) + 200mL (2) = 12 pts
@@ -462,7 +489,7 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
     test("should calculate very high risk with all risk factors", async ({
       page,
     }) => {
-      // Hypotension (5) + IABP (5) + CHF (5) + Age >75 (4) + Anemia (3) + Diabetes (3) + eGFR <20 (6) + Cr >1.5 (4) + 500mL (5) = 40 pts
+      // Hypotension (5) + IABP (5) + CHF (5) + Age >75 (4) + Anemia (3) + Diabetes (3) + eGFR <20 (6) + 500mL (5) = 36 pts. Supplied eGFR takes precedence.
       await page.locator('button[id="hypotension"]').click();
       await page.locator('button[id="iabp"]').click();
       await page.locator('button[id="chf"]').click();
@@ -477,6 +504,7 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
       await page.click("button:has-text('Calculate')");
 
       const results = page.getByRole('status', { name: 'Calculator results' });
+      await expect(results).toContainText("36 points");
       await expect(
         results.locator("> div:has-text('Risk Category:')"),
       ).toContainText("Very High Risk");
@@ -552,7 +580,7 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
       const results = page.getByRole('status', { name: 'Calculator results' });
       await expect(
         results.locator("> div:has-text('Score Breakdown:')"),
-      ).toContainText("eGFR 20-40: +4");
+      ).toContainText("eGFR 20 to <40: +4");
     });
 
     test("should show creatinine >1.5 in breakdown when eGFR not provided", async ({
@@ -580,10 +608,13 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
       await page.getByRole("button", { name: "Calculate", exact: true }).click();
       const results = page.getByRole("status", { name: "Calculator results" });
       await expect(results).toContainText("Individualize hydration");
+      await expect(results).toContainText("2004 PCI development cohort");
+      await expect(results).toContainText("hemodialysis during the index PCI admission");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await page.emulateMedia({ media: "print" });
       await expect(results).toBeVisible();
-      await expect(results).toContainText("historical cohort estimates");
+      await expect(results).toContainText("2004 PCI development cohort");
+      await expect(results).toContainText("hemodialysis during the index PCI admission");
       await expect(page.getByRole("button", { name: "Print Results", exact: true })).toBeHidden();
     });
 
@@ -596,7 +627,7 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
       await expect(results).toContainText("no eGFR calculated");
       await expect(results).not.toContainText("Estimated eGFR:");
       await expect(results).not.toContainText("Contrast Limits:");
-      await expect(results).toContainText("historical cohort estimates");
+      await expect(results).toContainText("2004 PCI development cohort");
     });
 
     test("severe-risk CHF result does not prescribe hydration or dialysis access", async ({ page }) => {
@@ -632,7 +663,7 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
       await expect(page.getByRole("status", { name: "Calculator results" })).not.toContainText("CIN Risk:");
       await page.locator("#contrast_volume").fill("100");
       await page.getByRole("button", { name: "Calculate", exact: true }).click();
-      await expect(page.getByRole("status", { name: "Calculator results" })).toContainText("1 points");
+      await expect(page.getByRole("status", { name: "Calculator results" })).toContainText("1 point");
     });
 
     test("invalid secondary renal field is not silently ignored", async ({ page }) => {
@@ -654,10 +685,60 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
       await page.getByRole("button", { name: "Copy results", exact: true }).click();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
       expect(copied).toContain("Individualize hydration");
-      expect(copied).toContain("historical cohort estimates");
+      expect(copied).toContain("2004 PCI development cohort");
+      expect(copied).toContain("hemodialysis during the index PCI admission");
       expect(copied).toContain("no eGFR calculated");
       expect(copied).not.toContain("Estimated eGFR:");
       expect(copied).not.toContain("Contrast Limits:");
+    });
+
+    test("preserves comma decimal text, withdraws stale reports, and recovers with periods", async ({ page }) => {
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await page.locator("#egfr").fill("60");
+      await page.locator("#contrast_volume").fill("100");
+      await calculate.click();
+      await expect(results).toContainText("1 point");
+
+      for (const [id, raw, valid] of [
+        ["creatinine", "1,7", "1.7"],
+        ["egfr", "60,5", "60.5"],
+        ["contrast_volume", "100,5", "100.5"],
+      ]) {
+        const input = page.locator(`#${id}`);
+        await input.fill("");
+        await input.pressSequentially(raw);
+        await expect(input).toHaveValue(raw);
+        await expect(results).toHaveCount(0);
+        await calculate.click();
+        await expect(results).toContainText(/period|decimal|comma/i);
+        await expect(results).not.toContainText("Mehran Score:");
+        await input.fill(valid);
+        await calculate.click();
+        await expect(results).toContainText("Mehran Score:");
+      }
+    });
+
+    test("holds an unfinished eGFR exponent instead of scoring the creatinine fallback", async ({ page }) => {
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await page.locator("#creatinine").fill("1");
+      await page.locator("#egfr").fill("60");
+      await page.locator("#contrast_volume").fill("100");
+      await calculate.click();
+      await expect(results).toContainText("1 point");
+
+      const egfr = page.locator("#egfr");
+      await egfr.fill("19e");
+      await expect(egfr).toHaveValue("19e");
+      await expect(results).toHaveCount(0);
+      await calculate.click();
+      await expect(results).toContainText(/complete|decimal|exponent/i);
+      await expect(results).not.toContainText("Mehran Score:");
+
+      await egfr.fill("19");
+      await calculate.click();
+      await expect(results).toContainText("eGFR <20: +6");
     });
   });
 
@@ -683,11 +764,11 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
 
       await page.click("button:has-text('Calculate')");
 
-      // eGFR 40 is in the 40-60 range = +2 pts
+      // eGFR 40 is in the 40 to <60 range = +2 pts
       const results = page.getByRole('status', { name: 'Calculator results' });
       await expect(
         results.locator("> div:has-text('Score Breakdown:')"),
-      ).toContainText("eGFR 40-60: +2");
+      ).toContainText("eGFR 40 to <60: +2");
     });
 
     test("should handle borderline eGFR values (exactly 20)", async ({
@@ -697,11 +778,11 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
 
       await page.click("button:has-text('Calculate')");
 
-      // eGFR 20 is in the 20-40 range = +4 pts
+      // eGFR 20 is in the 20 to <40 range = +4 pts
       const results = page.getByRole('status', { name: 'Calculator results' });
       await expect(
         results.locator("> div:has-text('Score Breakdown:')"),
-      ).toContainText("eGFR 20-40: +4");
+      ).toContainText("eGFR 20 to <40: +4");
     });
 
     test("should handle normal eGFR (>=60) with no renal function points", async ({
@@ -738,7 +819,7 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
 
     test("should have ACR Contrast Manual link", async ({ page }) => {
       const acrManual = page.locator(
-        'a[href="https://www.acr.org/Clinical-Resources/Contrast-Manual"]',
+        'a[href="https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Contrast-Manual"]',
       );
       await expect(acrManual).toBeVisible();
     });
@@ -749,5 +830,19 @@ test.describe("Mehran CIN Risk Score Calculator", () => {
       );
       await expect(preserveTrial).toBeVisible();
     });
+  });
+
+  test("rejects multiline paste and drop for every measurement field", async ({
+    page,
+  }) => {
+    await page.locator("#creatinine").fill("0.9");
+    await page.locator("#egfr").fill("90");
+    await page.locator("#contrast_volume").fill("100");
+    await page.getByRole("button", { name: "Calculate", exact: true }).click();
+    await checkMeasurementTransfers(
+      page,
+      ["creatinine", "egfr", "contrast_volume"],
+      "7.5%",
+    );
   });
 });
