@@ -1873,19 +1873,31 @@
       "id": "spleen-size",
       "name": "Spleen Size",
       "category": "Radiology",
-      "guidelineVersion": "Chow et al. 2016",
+      "guidelineVersion": "SplenoCalc · Chow 2016 ranges",
       "sourcePath": "src/components/calculators/SpleenSizeULN.jsx",
       "registry": {
         "status": "seed-unverified",
         "lastVerified": null,
         "reviewScope": "registry row only; no implementation_evidence block",
-        "justification": "Uses published height- and sex-adjusted spleen measurements rather than a guideline; table transcription remains queued for primary-source audit.",
+        "justification": "Chow et al. report the height ranges and percentile method. The numerical coefficients come from the author-associated SplenoCalc software. Their identity with the original 2016 coefficients is unconfirmed.",
         "sourceReferences": [
           {
             "authority": "Chow et al.",
             "title": "Spleen size reference data from healthy subjects",
             "role": "primary-publication",
             "url": "https://doi.org/10.1148/radiol.2015150887"
+          },
+          {
+            "authority": "SplenoCalc",
+            "title": "Ultrasound upper limits for spleen length and volume, 95th percentile",
+            "role": "official-authority",
+            "url": "https://splenocalc.de/upper-limit"
+          },
+          {
+            "authority": "FFBT",
+            "title": "SplenoCalc project, co-development and updates",
+            "role": "official-authority",
+            "url": "https://fbt-frankfurt.de/de/projects/splenocalc"
           }
         ],
         "implementationEvidence": null
