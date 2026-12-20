@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
+import { navigateToCalculator, prepareReportClipboard } from "../../../helpers/calculator-test-helper.js";
 import { checkMeasurementTransfers } from "../../../helpers/measurement-transfer.js";
 
 const { testCases } = JSON.parse(readFileSync("tests/fixtures/milan-criteria-test-data.json", "utf8"));
@@ -53,6 +53,47 @@ test.describe("Milan and UCSF HCC criteria", () => {
       }
     });
   }
+
+  test("0.9 cm HCC retains the historical and listing limits on screen, copy and print", async ({
+    page, browserName,
+  }) => {
+    await enter(page, {
+      tumorCount: "1", tumor1Size: "0.9",
+      macrovascularInvasion: "no", extrahepaticDisease: "no",
+    });
+    await calculate(page);
+
+    const checkReport = (text) => {
+      const report = text.replace(/\s+/g, " ");
+      expect(report).toContain("Largest Tumor Diameter: 0.9 cm");
+      expect(report).toContain("Milan Criteria: WITHIN CRITERIA");
+      expect(report).toContain("UCSF Criteria: WITHIN CRITERIA");
+      expect(report).toContain("Use pretreatment HCC measurements");
+      expect(report).toContain("historical criteria set upper limits");
+      expect(report).toContain("A subcentimeter tumor can meet these limits here");
+      expect(report).toContain("AASLD (2023) describes a minimum of 1 cm per lesion for Milan transplant selection");
+      expect(report).toContain("The transplant team determines candidacy and applies listing policies");
+      expect(report).not.toMatch(/eligible|approved for listing/i);
+    };
+
+    const report = results(page);
+    await expect(report).toBeVisible();
+    checkReport(await report.innerText());
+
+    const readClipboard = await prepareReportClipboard(page, browserName);
+    await page.getByRole("button", { name: "Copy results", exact: true }).click();
+    await expect.poll(readClipboard).toContain("0.9 cm");
+    checkReport(await readClipboard());
+
+    await page.evaluate(() => {
+      window.print = () => { window.__printRequested = true; };
+    });
+    await page.getByRole("button", { name: "Print Results" }).click();
+    await expect.poll(() => page.evaluate(() => window.__printRequested)).toBe(true);
+    await page.emulateMedia({ media: "print" });
+    await expect(report).toBeVisible();
+    checkReport(await report.innerText());
+  });
 
   test("shrinking and re-expanding the count cannot retain hidden tumor sizes", async ({ page }) => {
     await enter(page, three);
