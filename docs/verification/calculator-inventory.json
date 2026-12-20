@@ -20,7 +20,7 @@
     },
     "compute": {
       "fixtureFiles": 13,
-      "cases": 336
+      "cases": 341
     },
     "browser": {
       "allSpecFiles": 48,
@@ -508,7 +508,7 @@
       "registry": {
         "status": "verified",
         "lastVerified": "2026-08-26",
-        "reviewScope": "source-derived evidence (4 claim(s), 3 vector(s))",
+        "reviewScope": "source-derived evidence (5 claim(s), 7 vector(s))",
         "justification": "The open primary version 2019 publication directly specifies the eligibility boundary, quantitative CT feature definitions, inclusive 70 HU and 4 mm equality cases, and categories exercised by the bound regression vectors. The peer-reviewed CUA 2023 guideline separately supplies the displayed Bosniak IIF follow-up interval, duration, and evidence grades.",
         "sourceReferences": [
           {
@@ -528,15 +528,15 @@
           "calculatorPath": "src/components/calculators/RenalCystBosniak.jsx",
           "fixturePath": "tests/fixtures/compute/bosniak.json",
           "testCommand": "npm run test:hermes-guideline-registry",
-          "claimCount": 4,
-          "sourceAuditVectorCount": 3
+          "claimCount": 5,
+          "sourceAuditVectorCount": 7
         }
       },
       "compute": {
         "fixturePaths": [
           "tests/fixtures/compute/bosniak.json"
         ],
-        "caseCount": 35
+        "caseCount": 40
       },
       "browser": {
         "specPaths": [

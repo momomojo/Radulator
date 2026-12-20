@@ -55,6 +55,36 @@ const SOURCE_TEXT_VERIFICATION = Object.freeze({
       locator: "HTML section #sec17 (Bosniak IV)",
       required_text: "obtuse margins with the wall or septa",
     }),
+    Object.freeze({
+      claim_id: "bosniak-v2019-ct-enhancement",
+      section_id: "sec15",
+      locator: "HTML section #sec15 (Bosniak IIF, count)",
+      required_text: "\"many\" (four or more)",
+    }),
+    Object.freeze({
+      claim_id: "bosniak-v2019-ct-enhancement",
+      section_id: "sec15",
+      locator: "HTML section #sec15 (Bosniak IIF, enhancement)",
+      required_text: "iif cystic mass must enhance",
+    }),
+    Object.freeze({
+      claim_id: "bosniak-v2019-ct-enhancement",
+      section_id: "s4",
+      locator: "HTML section #s4 (visual comparison)",
+      required_text: "noncontrast and contrast material-enhanced images",
+    }),
+    Object.freeze({
+      claim_id: "bosniak-v2019-ct-enhancement",
+      section_id: "s4",
+      locator: "HTML section #s4 (measured enhancement)",
+      required_text: "or can be quantitatively confirmed",
+    }),
+    Object.freeze({
+      claim_id: "bosniak-v2019-ct-enhancement",
+      section_id: "tbl2",
+      locator: "HTML section #tbl2 (Table 2, dagger footnote)",
+      required_text: "might best be visualized at mri",
+    }),
   ]),
   cua: Object.freeze([
     Object.freeze({
@@ -102,6 +132,10 @@ const BOUND_VECTOR_IDS = Object.freeze([
   "exactly-70-hu-homogeneous-noncontrast-mass-category-ii",
   "exactly-4-mm-obtuse-margin-enhancing-nodule-category-iv",
   "minimally-thick-enhancing-wall-category-iif",
+  "many-thin-septa-with-four-enhancing-category-iif",
+  "mixed-many-thin-septa-fewer-than-four-enhancing-defer",
+  "uncertain-enhancing-count-with-thin-enhancing-wall-defer",
+  "noncontrast-only-with-recorded-nodule-enhancement-defer",
 ]);
 
 function sha256(bytes) {
@@ -514,6 +548,10 @@ function classificationFixtureHtml(nonce) {
         A focal enhancing convex protrusion 4 mm or larger is a nodule.
         Nodules have obtuse margins with the wall or septa.
       </section>
+      <section id="sec15">“many” (four or more). Septa of an IIF cystic mass must enhance.</section>
+      <section id="s4">Compare noncontrast and contrast material–enhanced images.
+        Enhancement is apparent or can be quantitatively confirmed.</section>
+      <section id="tbl2">† These features might best be visualized at MRI.</section>
     </article></main>`;
 }
 
@@ -697,6 +735,20 @@ async function runSelfTests() {
     [0, 0, 0, 0, 0],
     "fully consumed CUA challenge bodies do not require a second cleanup",
   );
+  for (const phrase of [
+    "four or more",
+    "must enhance",
+    "noncontrast and contrast",
+    "quantitatively confirmed",
+    "might best be visualized",
+  ]) {
+    const altered = fixtureOne.replace(phrase, "changed");
+    assert.throws(
+      () => validateClassification({ bytes: Buffer.from(altered), verifyDigest: false }),
+      /Silverman publication lacks HTML section/,
+      `The CT classification audit must reject a changed locator for ${phrase}`,
+    );
+  }
   const misplacedClassificationFixture = fixtureOne
     .replace('id="s5"', 'id="swapped-s5"')
     .replace('id="sec17"', 'id="s5"')
@@ -994,7 +1046,7 @@ if (process.argv.includes("--self-test")) {
     process.stdout.write(`${JSON.stringify(audit)}\n`);
   } else {
     console.log(
-      "Bosniak primary-source audit passed: 2 classification boundaries, CUA IIF management, and 3 executable vectors.",
+      `Bosniak primary-source audit passed: CT classification, CUA IIF management, and ${BOUND_VECTOR_IDS.length} executable vectors.`,
     );
   }
 }

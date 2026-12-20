@@ -79,6 +79,36 @@ const expectedSourceTextVerification = {
       locator: "HTML section #sec17 (Bosniak IV)",
       required_text: "obtuse margins with the wall or septa",
     },
+    {
+      claim_id: "bosniak-v2019-ct-enhancement",
+      section_id: "sec15",
+      locator: "HTML section #sec15 (Bosniak IIF, count)",
+      required_text: "\"many\" (four or more)",
+    },
+    {
+      claim_id: "bosniak-v2019-ct-enhancement",
+      section_id: "sec15",
+      locator: "HTML section #sec15 (Bosniak IIF, enhancement)",
+      required_text: "iif cystic mass must enhance",
+    },
+    {
+      claim_id: "bosniak-v2019-ct-enhancement",
+      section_id: "s4",
+      locator: "HTML section #s4 (visual comparison)",
+      required_text: "noncontrast and contrast material-enhanced images",
+    },
+    {
+      claim_id: "bosniak-v2019-ct-enhancement",
+      section_id: "s4",
+      locator: "HTML section #s4 (measured enhancement)",
+      required_text: "or can be quantitatively confirmed",
+    },
+    {
+      claim_id: "bosniak-v2019-ct-enhancement",
+      section_id: "tbl2",
+      locator: "HTML section #tbl2 (Table 2, dagger footnote)",
+      required_text: "might best be visualized at mri",
+    },
   ],
   cua: [
     {
@@ -156,6 +186,11 @@ assert.equal(registryAudit.authority, "Silverman et al., Radiology 2019 and CUA 
 const claimsById = new Map(
   bosniakRecord.implementation_evidence.claims.map((claim) => [claim.id, claim]),
 );
+const enhancement = claimsById.get("bosniak-v2019-ct-enhancement");
+for (const vector of enhancement.vector_ids) {
+  assert.ok(audit.bound_vector_ids.includes(vector), `Missing live enhancement vector ${vector}`);
+}
+assert.ok(audit.source_text_verification.silverman.some(({ claim_id }) => claim_id === enhancement.id));
 assert.equal(
   claimsById.get("bosniak-v2019-category-ii").source_locator,
   "Silverman HTML section #s5 (Recent Developments to Improve Characterization of Cystic Renal Masses): well-defined homogeneous masses of 70 HU or greater",
@@ -190,11 +225,15 @@ assert.deepEqual(audit.bound_vector_ids, [
   "exactly-70-hu-homogeneous-noncontrast-mass-category-ii",
   "exactly-4-mm-obtuse-margin-enhancing-nodule-category-iv",
   "minimally-thick-enhancing-wall-category-iif",
+  "many-thin-septa-with-four-enhancing-category-iif",
+  "mixed-many-thin-septa-fewer-than-four-enhancing-defer",
+  "uncertain-enhancing-count-with-thin-enhancing-wall-defer",
+  "noncontrast-only-with-recorded-nodule-enhancement-defer",
 ]);
 assert.equal(audit.runtime_vector_match, true);
 assert.equal(audit.fixture_vector_match, true);
 assert.equal(audit.source_bytes_committed, false);
 
 console.log(
-  "Bosniak primary-source audit verified classification boundaries and CUA IIF management against executable vectors.",
+  `Bosniak primary-source audit verified classification boundaries, CT enhancement, Table 2 MRI guidance and CUA IIF management against ${audit.bound_vector_ids.length} executable vectors.`,
 );

@@ -10,10 +10,12 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
+import { navigateToCalculator, checkReportExports } from "../../../helpers/calculator-test-helper.js";
 
 const resultPanel = (page) =>
   page.getByRole("status", { name: "Calculator results" });
+const incompleteInputMessage =
+  "Complete the eligibility, enhancing-tissue proportion, mass definition, wall, feature-specific enhancement, septa (including the enhancing-septa count when many thin septa are selected), calcification, density, and nodule fields before applying Bosniak v2019.";
 
 async function choose(page, name, value) {
   await page.locator(`input[name="${name}"][value="${value}"]`).click();
@@ -29,6 +31,7 @@ async function fillBaseBosniakV2019(page, overrides = {}) {
     septaCount: "none",
     septaThickness: null,
     septaEnhancement: null,
+    enhancingSeptaCount: null,
     nodule: "none",
     noduleEnhancement: null,
     calcifications: "absent",
@@ -46,6 +49,13 @@ async function fillBaseBosniakV2019(page, overrides = {}) {
   if (values.septaCount !== "none" && values.septaThickness) {
     await choose(page, "septaThickness", values.septaThickness);
     await choose(page, "septaEnhancement", values.septaEnhancement);
+    if (
+      values.septaCount === "many" &&
+      values.septaThickness === "thin" &&
+      values.septaEnhancement === "present"
+    ) {
+      await choose(page, "enhancingSeptaCount", values.enhancingSeptaCount);
+    }
   }
   await choose(page, "nodule", values.nodule);
   if (values.nodule !== "none") {
@@ -498,6 +508,7 @@ test.describe("Renal Cyst (Bosniak Classification) Calculator", () => {
       septaCount: "many",
       septaThickness: "thin",
       septaEnhancement: "present",
+      enhancingSeptaCount: "fourOrMore",
     });
 
     await page.getByRole("button", { name: "Calculate" }).click();
@@ -514,6 +525,214 @@ test.describe("Renal Cyst (Bosniak Classification) Calculator", () => {
       "The interval is based on expert opinion and the 5-year duration is a conditional recommendation with very low certainty",
     );
   });
+
+  test("retains septal enhancement in the text module on incomplete CT", async ({
+    page,
+  }) => {
+    await fillBaseBosniakV2019(page, {
+      septaCount: "many",
+      septaThickness: "thin",
+      septaEnhancement: "present",
+      enhancingSeptaCount: "uncertain",
+      density: "heterogeneousOrIncomplete",
+    });
+    await page.getByRole("button", { name: "Calculate" }).click();
+    const results = resultPanel(page);
+    await expect(results).toContainText("Bosniak Category: Not assigned");
+    await expect(results).toContainText("Recorded CT findings include septal enhancement.");
+    await expect(results).toContainText("renal mass protocol MRI");
+    await expect(results).not.toContainText("wall enhancement");
+  });
+
+  test("should defer mixed many-thin septa when fewer than four enhance", async ({
+    page,
+  }) => {
+    await fillBaseBosniakV2019(page, {
+      septaCount: "many",
+      septaThickness: "thin",
+      septaEnhancement: "present",
+      enhancingSeptaCount: "underFour",
+    });
+
+    await page.getByRole("button", { name: "Calculate" }).click();
+
+    const results = resultPanel(page);
+    await expect(results).toContainText("Bosniak Category: Not assigned");
+    await expect(results).toContainText(
+      "fewer than four thin septa are confirmed enhancing",
+    );
+    await expect(results).toContainText("Recorded positive findings");
+    await expect(results).toContainText("renal mass protocol MRI");
+    await expect(results).not.toContainText("Bosniak Category: IIF");
+  });
+
+  for (const [enhancingSeptaCount, countMessage] of [
+    ["underFour", "fewer than four thin septa are confirmed enhancing"],
+    ["uncertain", "the number of enhancing thin septa is uncertain"],
+  ]) {
+    test(`should preserve thin wall and septal enhancement when the enhancing count is ${enhancingSeptaCount}`, async ({
+      page,
+      browserName,
+    }) => {
+      await fillBaseBosniakV2019(page, {
+        wallEnhancement: "present",
+        septaCount: "many",
+        septaThickness: "thin",
+        septaEnhancement: "present",
+        enhancingSeptaCount,
+      });
+
+      await page.getByRole("button", { name: "Calculate" }).click();
+      await checkReportExports(page, browserName, {
+        include: [
+          /Bosniak Category: Not assigned/,
+          new RegExp(`at least one thin septum, but ${countMessage}\\. Additional findings include wall enhancement\\.`),
+          new RegExp(`Septal enhancement is present, but ${countMessage}\\.`),
+          /Recorded CT findings include wall enhancement\./,
+          /Consider renal mass protocol MRI for heterogeneous or incompletely characterized findings/,
+        ],
+        exclude: [/Bosniak Category: IIF/],
+      });
+    });
+  }
+
+  test("should defer a noncontrast-only selection that retains recorded enhancement", async ({
+    page,
+    browserName,
+  }) => {
+    await fillBaseBosniakV2019(page, {
+      nodule: "obtuse4",
+      noduleEnhancement: "present",
+      density: "noncontrastMinus9To20",
+    });
+
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await checkReportExports(page, browserName, {
+      include: [
+        /Bosniak Category: Not assigned/,
+        /noncontrast CT only/,
+        /protrusion\/nodule enhancement/,
+        /reconcile the acquisition phases/,
+      ],
+      exclude: [/Bosniak Category: IV/],
+    });
+  });
+
+  test("should clear dependent nodule enhancement after changing protrusion morphology", async ({
+    page,
+  }) => {
+    await fillBaseBosniakV2019(page, {
+      nodule: "acuteAny",
+      noduleEnhancement: "present",
+    });
+
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(resultPanel(page)).toContainText("Bosniak Category: IV");
+
+    await choose(page, "nodule", "obtuse4");
+    await expect(
+      page.locator('input[name="noduleEnhancement"]:checked'),
+    ).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Calculate" }).click();
+    const results = resultPanel(page);
+    await expect(results).toContainText(incompleteInputMessage);
+    await expect(results).not.toContainText("Bosniak Category:");
+
+    await choose(page, "noduleEnhancement", "present");
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(resultPanel(page)).toContainText("Bosniak Category: IV");
+  });
+
+  test("should clear dependent hyperattenuating size after switching density away and back", async ({
+    page,
+  }) => {
+    await fillBaseBosniakV2019(page, {
+      density: "hyperattenuating70",
+      hyperattenuatingSize: "atMost3",
+    });
+
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(resultPanel(page)).toContainText("Bosniak Category: II");
+
+    await choose(page, "density", "portalVenous21to30");
+    await choose(page, "density", "hyperattenuating70");
+    await expect(
+      page.locator('input[name="hyperattenuatingSize"]:checked'),
+    ).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Calculate" }).click();
+    const incompleteResults = resultPanel(page);
+    await expect(incompleteResults).toContainText(incompleteInputMessage);
+    await expect(incompleteResults).not.toContainText("Bosniak Category:");
+
+    await choose(page, "hyperattenuatingSize", "atMost3");
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(resultPanel(page)).toContainText("Bosniak Category: II");
+  });
+
+  test("should clear the enhancing-septa count after changing septal morphology", async ({
+    page,
+  }) => {
+    await fillBaseBosniakV2019(page, {
+      septaCount: "many",
+      septaThickness: "thin",
+      septaEnhancement: "present",
+      enhancingSeptaCount: "fourOrMore",
+    });
+
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(resultPanel(page)).toContainText("Bosniak Category: IIF");
+
+    await choose(page, "septaCount", "none");
+    await choose(page, "septaCount", "many");
+    await choose(page, "septaThickness", "thin");
+    await choose(page, "septaEnhancement", "present");
+    await expect(
+      page.locator('input[name="enhancingSeptaCount"]:checked'),
+    ).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Calculate" }).click();
+    const incompleteResults = resultPanel(page);
+    await expect(incompleteResults).toContainText(incompleteInputMessage);
+    await expect(incompleteResults).not.toContainText("Bosniak Category:");
+
+    await choose(page, "enhancingSeptaCount", "fourOrMore");
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await expect(resultPanel(page)).toContainText("Bosniak Category: IIF");
+  });
+
+  for (const [wall, expectedCategory] of [
+    ["minimallyThick", "IIF"],
+    ["thick", "III"],
+    ["irregular", "III"],
+  ]) {
+    test(`should preserve ${expectedCategory} from an independently enhancing ${wall} wall with mixed thin septa`, async ({
+      page,
+    }) => {
+      await fillBaseBosniakV2019(page, {
+        wall,
+        wallEnhancement: "present",
+        septaCount: "many",
+        septaThickness: "thin",
+        septaEnhancement: "present",
+        enhancingSeptaCount: "underFour",
+      });
+
+      await page.getByRole("button", { name: "Calculate" }).click();
+
+      const results = resultPanel(page);
+      await expect(results).toContainText(
+        `Bosniak Category: ${expectedCategory}`,
+      );
+      await expect(results).toContainText("wall");
+      if (expectedCategory === "IIF") {
+        await expect(results).toContainText("6-12 months");
+      } else {
+        await expect(results).toContainText("Consider urology consultation");
+      }
+    });
+  }
 
   test("should classify a minimally thick enhancing wall as Bosniak IIF", async ({
     page,
