@@ -110,10 +110,12 @@ fails(
 fails(
   () => audit.bindRuntime(withCompute((vals) => {
     const out = nirads.compute(vals);
-    return out["Estimated Recurrence Risk"] === "~17%" ? { ...out, "Estimated Recurrence Risk": "~18%" } : out;
+    return vals.modality !== "cect"
+      ? out
+      : { ...out, "Overall Assessment": "NI-RADS 3 - High Suspicion", "Estimated Recurrence Risk": "~59%" };
   }), result.facts),
-  /equal the rounded Krieger rate/,
-  "2018 risk output that no longer matches the source",
+  /pooled category|patient-level risk|must not synthesize/,
+  "2018 output that invents a pooled category or patient-level risk",
 );
 
 // 5b. 2018 CT/PET-CT path must stay CT/PET-CT only (Bunch 2025).

@@ -2457,17 +2457,17 @@
     {
       "calculator_id": "nirads",
       "title": "NI-RADS",
-      "implemented_version": "ACR NI-RADS 2018",
+      "implemented_version": "ACR NI-RADS 2018 / MRI v2025",
       "basis_type": "classification-system",
       "verification_status": "seed-unverified",
       "last_verified": null,
-      "justification": "Implements the 2018 NI-RADS classification; current ACR version and management recommendations remain queued for authoritative review.",
+      "justification": "Separate 2018 CT/PET-CT and MRI v2025 pathways. Comprehensive verification of management recommendations remains outstanding.",
       "sources": [
         {
           "authority": "American College of Radiology",
           "title": "Neck Imaging Reporting and Data System (NI-RADS)",
           "role": "official-authority",
-          "url": "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/NI-RADS"
+          "url": "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/NI-RADS"
         }
       ]
     },

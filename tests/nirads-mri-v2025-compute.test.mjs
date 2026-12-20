@@ -32,7 +32,8 @@ const vectors = [
   ["p1-diffuse-linear", { ...primary, pattern_ids: ["p1_diffuse_linear_mucosa"] }, { status: "classified", category: "1", management_key: "primary.1" }],
   ["p2a-focal-reduced-diffusion", { ...primary, pattern_ids: ["p2a_focal_reduced_diffusion"] }, { status: "classified", category: "2a", management_key: "primary.2a", delta_2018: "DWI-only descriptor has no source-literal CT/PET-CT equivalent; do not auto-assign a 2018 category" }],
   ["p2b-deep-intermediate-t2", { ...primary, pattern_ids: ["p2b_intermediate_t2_enhancement"] }, { status: "classified", category: "2b", management_key: "primary.2b" }],
-  ["p2b-perineural-baseline", { ...primary, pattern_ids: ["p2b_baseline_thin_smooth_perineural"] }, { status: "classified", category: "2b", management_key: "primary.2b" }],
+  ["p2b-perineural-baseline", { ...primary, pattern_ids: ["p2b_baseline_thin_smooth_perineural"], post_radiation: "yes" }, { status: "classified", category: "2b", management_key: "primary.2b" }],
+  ["p2b-progressive-perineural-without-nodularity", { ...primary, pattern_ids: ["p2b_progressive_perineural_non_nodular"], post_radiation: "yes" }, { status: "classified", category: "2b", management_key: "primary.2b" }],
   ["p3-discrete-matching-mass", { ...primary, pattern_ids: ["p3_discrete_matching_mass"], original_features_match: "yes" }, { status: "classified", category: "3", management_key: "primary.3" }],
   ["p3-persistent-growing-mismatch", { ...primary, pattern_ids: ["p3_persistent_growing_mismatch_mass"], original_features_match: "no" }, { status: "classified", category: "3", management_key: "primary.3" }],
   ["p4-definitive-progression", { ...primary, pattern_ids: ["p4_definitive_recurrence"] }, { status: "classified", category: "4", management_key: "primary.4" }],
@@ -58,9 +59,175 @@ const vectors = [
   ["invalid-n1-rule-on-new-node", { ...neck, pattern_ids: ["n1_residual_hypo_no_fdg"], node_temporal_status: "new_or_enlarging" }, { status: "error", error: "residual_node_pattern_requires_residual_status" }],
 ];
 
-assert.equal(vectors.length, 30, "the complete independently reviewed vector set is present");
+assert.equal(vectors.length, 31, "the complete independently reviewed vector set is present");
 for (const [id, inputs, expected] of vectors) {
   assert.deepEqual(classifyNiradsMri2025(inputs), expected, id);
+}
+
+const comparisonDependentPatterns = [
+  "p1_baseline_resolved",
+  "p1_baseline_decreased_perineural",
+  "p1_followup_stable_or_decreased",
+  "p2b_mismatch_original",
+  "p2b_baseline_thin_smooth_perineural",
+  "p3_discrete_matching_mass",
+  "p3_persistent_growing_mismatch_mass",
+  "p3_progressive_perineural",
+  "p3_perineural_structural_progression",
+  "p2b_baseline_partial_resolution",
+  "p2b_baseline_perineural_unchanged",
+  "p2b_progressive_perineural_non_nodular",
+];
+for (const pattern_id of comparisonDependentPatterns) {
+  assert.deepEqual(
+    classifyNiradsMri2025({
+      ...primary,
+      prior_status: "unavailable_not_pending",
+      pattern_ids: [pattern_id],
+      post_radiation: "yes",
+    }),
+    {
+      status: "error",
+      error: "comparison_dependent_pattern_requires_available_prior",
+    },
+    `${pattern_id} requires an available comparison`,
+  );
+}
+assert.deepEqual(
+  classifyNiradsMri2025({
+    ...primary,
+    pattern_ids: ["p2b_progressive_perineural_non_nodular"],
+    post_radiation: "no",
+  }),
+  { status: "error", error: "post_radiation_required" },
+  "increased nonnodular perineural enhancement requires post-radiation confirmation",
+);
+for (const pattern_id of [
+  "p2b_baseline_thin_smooth_perineural",
+  "p2b_progressive_perineural_non_nodular",
+]) {
+  assert.deepEqual(
+    classifyNiradsMri2025({ ...primary, pattern_ids: [pattern_id], post_radiation: "no" }),
+    { status: "error", error: "post_radiation_required" },
+    `${pattern_id} honors a negative radiation history`,
+  );
+  assert.deepEqual(
+    classifyNiradsMri2025({ ...primary, pattern_ids: [pattern_id], post_radiation: "unknown" }),
+    { status: "error", error: "post_radiation_required" },
+    `${pattern_id} rejects an unknown radiation history`,
+  );
+}
+
+const unavailableNeck = {
+  ...neck,
+  prior_status: "unavailable_not_pending",
+  node_temporal_status: "residual",
+};
+assert.deepEqual(
+  classifyNiradsMri2025({
+    ...unavailableNeck,
+    pattern_ids: ["n2_residual_heterogeneous"],
+  }),
+  { status: "error", error: "neck_temporal_basis_required" },
+  "residual neck category requires a comparison or documented temporal basis",
+);
+assert.deepEqual(
+  classifyNiradsMri2025({
+    ...unavailableNeck,
+    node_temporal_basis: "documented",
+    pattern_ids: ["n2_residual_heterogeneous"],
+  }),
+  { status: "classified", category: "2", management_key: "neck.2" },
+  "documented residual neck status remains classifiable without image access",
+);
+assert.deepEqual(
+  classifyNiradsMri2025({
+    ...unavailableNeck,
+    node_temporal_status: "new_or_enlarging",
+    pattern_ids: ["n3_new_enlarging_necrosis_cystic"],
+  }),
+  { status: "error", error: "neck_temporal_basis_required" },
+  "new necrosis cannot establish interval change without a prior or documented temporal basis",
+);
+
+assert.deepEqual(
+  classifyNiradsMri2025({
+    ...unavailableNeck,
+    node_temporal_status: "new_or_enlarging",
+    node_temporal_basis: "documented",
+    pattern_ids: ["n3_new_enlarging_necrosis_cystic"],
+  }),
+  { status: "classified", category: "3", management_key: "neck.3" },
+  "documented new necrosis keeps the biopsy pathway",
+);
+
+for (const node_temporal_basis of [undefined, "documented"]) {
+  assert.deepEqual(
+    classifyNiradsMri2025({
+      ...neck,
+      prior_status: "unavailable_not_pending",
+      node_temporal_status: "not_applicable",
+      node_temporal_basis,
+      original_tumor_fdg_avid: "yes",
+      pattern_ids: ["n2_pet_mri_discordance"],
+    }),
+    { status: "classified", category: "2", management_key: "neck.2" },
+    "PET/MRI discordance is not unlocked by stale hidden temporal documentation",
+  );
+}
+
+assert.deepEqual(
+  classifyNiradsMri2025({
+    ...primary,
+    pattern_ids: ["p0_known_pending_prior"],
+  }),
+  { status: "error", error: "category_0_requires_new_baseline" },
+  "a stale category-0 pattern cannot bypass the known-pending new-baseline guard",
+);
+
+const independentlyScopedSites = {
+  ...primary,
+  assessment_site: "neck",
+  primary_assessable: "yes",
+  primary_prior_status: "available",
+  primary_pattern_id: "p3_discrete_matching_mass",
+  original_features_match: "yes",
+  neck_assessable: "no",
+  neck_technical_reason: "outside_fov",
+};
+assert.equal(
+  classifyNiradsMri2025(independentlyScopedSites).assessment_code,
+  "N-x",
+  "neck technical unassessability is site-scoped",
+);
+assert.deepEqual(
+  classifyNiradsMri2025({
+    ...independentlyScopedSites,
+    assessment_site: "primary",
+    pattern_ids: ["p3_discrete_matching_mass"],
+  }),
+  { status: "classified", category: "3", management_key: "primary.3" },
+  "returning to the primary site does not reuse neck assessability",
+);
+
+for (const [id, pattern_id] of [
+  ["category-0-does-not-retain-perineural-note", "p2b_baseline_thin_smooth_perineural"],
+  ["category-0-does-not-retain-biopsy-note", "p3_progressive_perineural"],
+]) {
+  const result = NIRADS.compute({
+    nirads_version: "mri_2025",
+    during_treatment: "no",
+    assessment_site: "primary",
+    primary_tumor_status: "known",
+    assessable: "yes",
+    prior_status: "known_pending",
+    timepoint: "new_baseline",
+    primary_pattern_id: pattern_id,
+    post_radiation: "yes",
+  });
+  assert.equal(result["Primary Site NI-RADS"], "0 - Incomplete", id);
+  assert.equal(result["MRI Follow-up Note"], undefined, id);
+  assert.equal(result["Biopsy Note"], undefined, id);
 }
 
 const expectedPatternCategories = {
@@ -80,10 +247,12 @@ const expectedPatternCategories = {
   p2b_baseline_partial_resolution: "2b",
   p2b_baseline_perineural_unchanged: "2b",
   p2b_baseline_thin_smooth_perineural: "2b",
+  p2b_progressive_perineural_non_nodular: "2b",
   p3_discrete_matching_mass: "3",
   p3_persistent_growing_mismatch_mass: "3",
   p3_intense_focal_fdg: "3",
   p3_progressive_perineural: "3",
+  p3_perineural_structural_progression: "3",
   p4_definitive_recurrence: "4",
   n0_known_pending_prior: "0",
   n1_no_abnormal_nodes: "1",
@@ -124,18 +293,19 @@ assert.equal(
 );
 
 const preserved2018Cases = [
-  ["incomplete", { modality: "cect", prior_available: "no_pending" }, { "Primary Site NI-RADS": "0 - Incomplete", "Neck NI-RADS": "0 - Incomplete", Management: "Obtain prior imaging for comparison, then reassign category", Note: "Prior imaging unavailable but will be procured. Reassign after review.", _severity: "info" }],
-  ["category1", { modality: "cect", prior_available: "yes", primary_ct_finding: "expected", neck_ct_finding: "no_abnormal" }, { "Primary Site NI-RADS": "1 - No Evidence of Recurrence", "Primary Site Management": "Routine surveillance (typically 6 months)", "Neck NI-RADS": "1 - No Evidence of Recurrence", "Neck Management": "Routine surveillance (typically 6 months)", "Overall Assessment": "NI-RADS 1 - No Evidence of Recurrence", "Estimated Recurrence Risk": "~4%", _severity: "success" }],
-  ["category2a", { modality: "cect", prior_available: "yes", primary_ct_finding: "focal_mucosal", neck_ct_finding: "no_abnormal" }, { "Primary Site NI-RADS": "2a - Low Suspicion (Superficial)", "Primary Site Management": "Direct visual inspection (laryngoscopy/endoscopy)", "Neck NI-RADS": "1 - No Evidence of Recurrence", "Neck Management": "Routine surveillance (typically 6 months)", "Overall Assessment": "NI-RADS 2 - Low Suspicion (Deep)", "Estimated Recurrence Risk": "~17%", "Clinical Notes": "Primary site and neck categories differ - both reported separately", _severity: "warning" }],
-  ["category2b", { modality: "cect", prior_available: "yes", primary_ct_finding: "deep_soft_tissue", neck_ct_finding: "residual_new_enlarging" }, { "Primary Site NI-RADS": "2b - Low Suspicion (Deep)", "Primary Site Management": "Short-term follow-up imaging (3 months) with CECT or PET/CT", "Neck NI-RADS": "2 - Low Suspicion (Deep)", "Neck Management": "Short-term follow-up imaging (3 months) or PET/CT if not performed", "Overall Assessment": "NI-RADS 2 - Low Suspicion (Deep)", "Estimated Recurrence Risk": "~17%", _severity: "warning" }],
-  ["pet-discordance", { modality: "pet_ct", prior_available: "yes", primary_ct_finding: "deep_soft_tissue", primary_pet_finding: "none", neck_ct_finding: "residual_new_enlarging", neck_pet_finding: "none" }, { "Primary Site NI-RADS": "1 - No Evidence of Recurrence", "Primary Site Management": "Routine surveillance (typically 6 months)", "Neck NI-RADS": "1 - No Evidence of Recurrence", "Neck Management": "Routine surveillance (typically 6 months)", "Overall Assessment": "NI-RADS 1 - No Evidence of Recurrence", "Estimated Recurrence Risk": "~4%", "Clinical Notes": "PET findings incorporated using concordance rules", _severity: "success" }],
-  ["category3", { modality: "cect", prior_available: "yes", primary_ct_finding: "discrete_mass", primary_bone: "yes", neck_ct_finding: "new_necrosis" }, { "Primary Site NI-RADS": "3 - High Suspicion", "Primary Site Management": "Biopsy recommended", "Neck NI-RADS": "3 - High Suspicion", "Neck Management": "Biopsy or FNA of suspicious node", "Overall Assessment": "NI-RADS 3 - High Suspicion", "Estimated Recurrence Risk": "~59%", _severity: "danger" }],
-  ["category4-unavailable-prior", { modality: "cect", prior_available: "no_unavailable", primary_ct_finding: "definite_recurrence", neck_ct_finding: "definite_recurrence" }, { "Primary Site NI-RADS": "4 - Known Recurrence", "Primary Site Management": "Treatment planning", "Neck NI-RADS": "4 - Known Recurrence", "Neck Management": "Treatment planning", "Overall Assessment": "NI-RADS 4 - Known Recurrence", "Estimated Recurrence Risk": "100%", "Clinical Notes": "Categories assigned without prior comparison (prior unavailable)", _severity: "danger" }],
+  ["incomplete", { modality: "cect", prior_available: "no_pending", legacy_timepoint: "new_baseline" }, { "Primary Site NI-RADS": "0 - Incomplete", "Neck NI-RADS": "0 - Incomplete", Management: "Obtain prior imaging for comparison, then reassign category", Note: "Prior imaging unavailable but will be procured. Reassign after review.", _severity: "info" }],
+  ["category1", { modality: "cect", prior_available: "yes", primary_ct_finding: "expected", neck_ct_finding: "no_abnormal" }, { "Primary Site NI-RADS": "1 - No Evidence of Recurrence", "Primary Site Management": "Routine surveillance", "Neck NI-RADS": "1 - No Evidence of Recurrence", "Neck Management": "Routine surveillance", _severity: "success" }],
+  ["category2a", { modality: "cect", prior_available: "yes", primary_ct_finding: "focal_mucosal", neck_ct_finding: "no_abnormal" }, { "Primary Site NI-RADS": "2a - Low Suspicion (Superficial)", "Primary Site Management": "Direct visual inspection (laryngoscopy/endoscopy)", "Neck NI-RADS": "1 - No Evidence of Recurrence", "Neck Management": "Routine surveillance", "Clinical Notes": "Primary site and neck categories differ - both reported separately", _severity: "warning" }],
+  ["category2b", { modality: "cect", prior_available: "yes", primary_ct_finding: "deep_soft_tissue", neck_ct_finding: "residual_new_enlarging" }, { "Primary Site NI-RADS": "2b - Low Suspicion (Deep)", "Primary Site Management": "Short-interval follow-up imaging (3 months) or PET after CT alone", "Neck NI-RADS": "2 - Low Suspicion", "Neck Management": "Short-interval follow-up imaging (3 months) or PET after CT alone", _severity: "warning" }],
+  ["pet-discordance", { modality: "pet_ct", prior_available: "yes", primary_ct_finding: "discrete_mass", primary_bone: "no", primary_pet_finding: "none", neck_ct_finding: "residual_new_enlarging", neck_pet_finding: "none", legacy_original_tumor_fdg_avid: "yes" }, { "Primary Site NI-RADS": "2b - Low Suspicion (Deep)", "Primary Site Management": "Short-interval follow-up imaging (3 months)", "Neck NI-RADS": "2 - Low Suspicion", "Neck Management": "Short-interval follow-up imaging (3 months)", "Clinical Notes": "PET findings incorporated using concordance rules", _severity: "warning" }],
+  ["category3", { modality: "cect", prior_available: "yes", primary_ct_finding: "discrete_mass", primary_bone: "yes", neck_ct_finding: "new_necrosis" }, { "Primary Site NI-RADS": "3 - High Suspicion", "Primary Site Management": "Image-guided or clinical biopsy if clinically indicated", "Neck NI-RADS": "3 - High Suspicion", "Neck Management": "Image-guided or clinical biopsy if clinically indicated", _severity: "danger" }],
+  ["category4-unavailable-prior", { modality: "cect", prior_available: "no_unavailable", primary_ct_finding: "definite_recurrence", neck_ct_finding: "definite_recurrence" }, { "Primary Site NI-RADS": "4 - Known Recurrence", "Primary Site Management": "Clinical management or treatment of disease, with or without biopsy", "Neck NI-RADS": "4 - Known Recurrence", "Neck Management": "Clinical management or treatment of disease, with or without biopsy", "Clinical Notes": "Categories assigned without prior comparison (prior unavailable)", _severity: "danger" }],
   ["missing-primary", { modality: "cect", prior_available: "yes", neck_ct_finding: "no_abnormal" }, { Error: "Please select primary site findings." }],
   ["missing-neck", { modality: "cect", prior_available: "yes", primary_ct_finding: "expected" }, { Error: "Please select neck lymph node findings." }],
 ];
 
-for (const [id, inputs, expected] of preserved2018Cases) {
+for (const [id, findings, expected] of preserved2018Cases) {
+  const inputs = { ...findings, during_treatment: "no" };
   assert.deepEqual(NIRADS.compute(inputs), expected, `${id} implicit legacy dispatch`);
   assert.deepEqual(
     NIRADS.compute({ ...inputs, nirads_version: "ct_pet_2018" }),
@@ -249,3 +419,21 @@ assert.equal(newNodeNormalResult["Neck NI-RADS"], undefined, "no neck category f
 console.log(
   `NI-RADS tests OK: ${vectors.length} reviewed MRI vectors, ${Object.keys(expectedPatternCategories).length} source patterns, ${preserved2018Cases.length} legacy regressions`,
 );
+
+// ACR MRI v2025 assessment table, primary row 3, and November algorithm.
+// Increasing foraminal effacement can accompany smooth post-RT enhancement.
+const structural = "p3_perineural_structural_progression";
+const isolated = "p2b_progressive_perineural_non_nodular";
+assert.deepEqual(
+  classifyNiradsMri2025({ ...primary, post_radiation: "yes", pattern_ids: [isolated, structural] }),
+  { status: "error", error: "conflicting_patterns" },
+  "an entry describing both isolated enhancement and structural progression needs reconciliation",
+);
+const effacement = NIRADS.compute({
+  ...primary, nirads_version: "mri_2025", primary_assessable: "yes",
+  primary_prior_status: "available", post_radiation: "yes", primary_pattern_id: structural,
+});
+assert.match(effacement["Primary Site NI-RADS"], /^3 /);
+assert.match(effacement.Management, /biopsy if clinically indicated/i);
+assert.match(effacement["Biopsy Note"], /multidisciplinary discussion/);
+assert.equal(effacement["MRI Follow-up Note"], undefined);
