@@ -157,8 +157,7 @@ test("every shared region and age agrees with the CTDIvol × length converter at
       "head",
       "neck",
       "chest",
-      "abdomen",
-      "pelvis",
+      "abdomen_pelvis",
       "trunk",
     ]) {
       const ct_phantom =
@@ -173,12 +172,9 @@ test("every shared region and age agrees with the CTDIvol × length converter at
         body_region,
         ct_phantom,
       });
-      const region = ["abdomen", "pelvis"].includes(body_region)
-        ? "abdomen_pelvis"
-        : body_region;
       const result = calculate({
         dlp: 100,
-        body_region: region,
+        body_region,
         age_group,
         ct_phantom,
       });

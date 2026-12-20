@@ -34,6 +34,14 @@ function entryComplete(raw) {
 
 const decimalInput = { type: "text", inputMode: "decimal", singleMeasurement: true };
 
+// Table 3 covers a combined abdomen and pelvis scan. Keep the two existing
+// single-region values distinct so saved selections cannot acquire that factor.
+const ctRegions = [
+  ...regions.filter(({ value }) => value !== "head_neck"),
+  { value: "abdomen", label: "Abdomen alone (DLP only)", dlpOnly: true },
+  { value: "pelvis", label: "Pelvis alone (DLP only)", dlpOnly: true },
+];
+
 export const RadiationDoseConverter = {
   id: "radiation-dose-converter",
   category: "Radiology",
@@ -59,7 +67,7 @@ Key relationships:
 
 Absorbed dose, organ-equivalent dose and effective dose are distinct quantities. H = wR × organ-mean absorbed dose for one radiation type; effective dose additionally needs tissue weighting. Optional H/wR arithmetic requires explicit organ-equivalent input confirmation. It is not an effective-dose or patient-risk conversion.
 
-CT section: CTDIvol × length estimates DLP. Historical AAPM96 Table3 factors depend on reference age, region and CTDI phantom basis. Unknown or mismatched phantom basis returns DLP without an effective-dose estimate. No individualized dose, normal/abnormal assessment or age interpolation is provided.
+CT section: CTDIvol × length estimates DLP. Historical AAPM96 Table3 factors depend on reference age, region and CTDI phantom basis. Select abdomen and pelvis only for combined coverage. An isolated abdomen or pelvis scan, or an unknown or mismatched phantom basis, returns DLP without an effective-dose estimate. No individualized dose, normal/abnormal assessment or age interpolation is provided.
 
 Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 (2023). Activity conversion does not assess an administered activity or prescribe a radiopharmaceutical.`,
     link: {
@@ -197,15 +205,8 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
       id: "body_region",
       label: "Body Region",
       type: "select",
-      subLabel: "For k-factor selection",
-      opts: [
-        { value: "head", label: "Head" },
-        { value: "neck", label: "Neck" },
-        { value: "chest", label: "Chest" },
-        { value: "abdomen", label: "Abdomen (published abdomen/pelvis factor)" },
-        { value: "pelvis", label: "Pelvis (published abdomen/pelvis factor)" },
-        { value: "trunk", label: "Trunk" },
-      ],
+      subLabel: "Use the combined abdomen and pelvis factor only if both regions were scanned",
+      opts: ctRegions.map(({ value, label }) => ({ value, label })),
       showIf: (vals) => vals.include_ct_dose === true,
     },
 
@@ -303,21 +304,19 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
         return { Error: "Converted values cannot be represented reliably. Check the value and units." };
       }
     }
+    let ctRegion;
     let ctReference;
     if (include_ct_dose) {
-      // The converter's separate abdomen and pelvis options both use the combined row.
-      const regionId = ["abdomen", "pelvis"].includes(body_region) ? "abdomen_pelvis" : body_region;
-      const region = regions.find((row) => row.value === regionId);
+      ctRegion = ctRegions.find((row) => row.value === body_region);
       const ageIndex = ages.findIndex((age) => age.converterValue === patient_age);
       const dose = finiteDecimal(ctdi_vol);
       const length = finiteDecimal(scan_length);
       if (!(dose > 0) || !(length > 0) ||
-          !["head", "neck", "chest", "abdomen", "pelvis", "trunk"].includes(body_region) ||
-          !region || ageIndex < 0 ||
+          !ctRegion || ageIndex < 0 ||
           !["16", "32", "unknown"].includes(ct_phantom)) {
         return { Error: "Enter finite positive CTDIvol and scan length. Use a period for decimals. Select age, region and scanner CTDI phantom basis." };
       }
-      ctReference = ctFactors(region, ageIndex);
+      if (!ctRegion.dlpOnly) ctReference = ctFactors(ctRegion, ageIndex);
       if (!Number.isFinite(dose * length) || dose * length === 0) {
         return { Error: "DLP cannot be represented reliably. Check CTDIvol and scan length." };
       }
@@ -387,10 +386,11 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
       }
     }
 
-    if (ctReference) {
+    if (ctRegion) {
       const dlp = finiteDecimal(ctdi_vol) * finiteDecimal(scan_length);
-      const { factor: kFactor, requiredPhantom } = ctReference;
-      result["CT Dose Calculation"] = "AAPM Report 96 (2008), Table 3 reference estimate";
+      result["CT Dose Calculation"] = ctReference && ct_phantom === ctReference.requiredPhantom
+        ? "AAPM Report 96 (2008), Table 3 reference estimate"
+        : "DLP only";
       const sourceDose = formatExactDecimal([ctdi_vol]);
       const sourceLength = formatExactDecimal([scan_length]);
       const displayDlp = formatExactDecimal([ctdi_vol, scan_length]);
@@ -401,10 +401,13 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
       result["Input - Scan Length"] = `${sourceLength} cm`;
       result["DLP (Dose Length Product)"] = `${displayDlp} mGy·cm`;
       const phantom = ct_phantom === "unknown" ? "unknown" : `${ct_phantom} cm`;
-      result["CT reference scope"] = `${body_region}; ${patient_age}; scanner phantom ${phantom}. Abdomen/pelvis share the published combined-region factor. DLP here is CTDIvol × length, not a replacement for scanner-reported series DLP.`;
-      if (ct_phantom !== requiredPhantom) {
-        result["CT estimate limitation"] = `Effective-dose estimate withheld: this age/region table requires the ${requiredPhantom} cm CTDI phantom basis. Confirm the scanner basis; no phantom conversion is assumed.`;
+      result["CT reference scope"] = `${ctRegion.label}; ${patient_age}; scanner phantom ${phantom}. DLP here is CTDIvol × length, not a replacement for scanner-reported series DLP.`;
+      if (!ctReference) {
+        result["CT estimate limitation"] = "Effective-dose estimate withheld. AAPM Report 96 Table 3 gives a coefficient for a combined abdomen and pelvis scan only. For isolated coverage, ask medical physics for a protocol-specific estimate.";
+      } else if (ct_phantom !== ctReference.requiredPhantom) {
+        result["CT estimate limitation"] = `Effective-dose estimate withheld: this age/region table requires the ${ctReference.requiredPhantom} cm CTDI phantom basis. Confirm the scanner basis; no phantom conversion is assumed.`;
       } else {
+        const { factor: kFactor, requiredPhantom } = ctReference;
         const effectiveDose = dlp * kFactor;
         const displayedDose = formatDecimalProduct([ctdi_vol, scan_length, kFactor]);
         if (!Number.isFinite(effectiveDose) || effectiveDose === 0 || !displayedDose) {
@@ -415,7 +418,9 @@ Unit factors: NIST SP811. Radiation weighting: ICRP103 as reproduced in IAEA115 
         // AAPM Report 96 §3.8, printed p. 12. Round only the final estimate.
         result["Estimated Effective Dose"] = `${displayedDose} mSv`;
       }
-      result["Important Limitations"] = "Historical AAPM96 population/reference estimate, not individualized organ dose, patient risk, or a judgment of exposure appropriateness. Age and region factors are not universal multipliers; no interpolation or protocol optimization is performed.";
+      result["Important Limitations"] = result["Estimated Effective Dose"]
+        ? "Historical AAPM96 population/reference estimate, not individualized organ dose, patient risk, or a judgment of exposure appropriateness. Age and region factors are not universal multipliers; no interpolation or protocol optimization is performed."
+        : "DLP is a scanner output index. It does not establish individual organ dose or patient risk.";
     }
 
 

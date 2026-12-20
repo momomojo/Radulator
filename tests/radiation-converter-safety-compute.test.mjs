@@ -70,8 +70,8 @@ test('AAPM96 region-age cells replace the universal age multiplier', () => {
   // DLP100, independently transcribed Table3 products in mSv, not runtime factors.
   const expected = {
     head: [1.1, .67, .4, .32, .21], neck: [1.7, 1.2, 1.1, .79, .59],
-    chest: [3.9, 2.6, 1.8, 1.3, 1.4], abdomen: [4.9, 3, 2, 1.5, 1.5],
-    pelvis: [4.9, 3, 2, 1.5, 1.5], trunk: [4.4, 2.8, 1.9, 1.4, 1.5],
+    chest: [3.9, 2.6, 1.8, 1.3, 1.4],
+    abdomen_pelvis: [4.9, 3, 2, 1.5, 1.5], trunk: [4.4, 2.8, 1.9, 1.4, 1.5],
   };
   for (const [body_region, doses] of Object.entries(expected)) {
     for (const [index, patient_age] of ['0yr', '1yr', '5yr', '10yr', 'adult'].entries()) {
@@ -81,6 +81,22 @@ test('AAPM96 region-age cells replace the universal age multiplier', () => {
       assert.match(JSON.stringify(result), /AAPM.*96/i);
       assert.equal(result['Age Adjustment'], undefined);
       assert.equal(result['Assessment'], undefined, 'a population estimate is not a patient-specific normal/abnormal assessment');
+    }
+  }
+});
+
+test('AAPM 96 Table 3 has no separate abdomen or pelvis coefficient at any reference age', () => {
+  for (const body_region of ['abdomen', 'pelvis']) {
+    for (const patient_age of ['0yr', '1yr', '5yr', '10yr', 'adult']) {
+      for (const ct_phantom of ['16', '32', 'unknown']) {
+        const result = compute({ ...ct, body_region, patient_age, ct_phantom });
+        assert.equal(result['DLP (Dose Length Product)'], '100.0 mGy·cm');
+        assert.match(result['CT reference scope'], new RegExp(body_region + ' alone', 'i'));
+        assert.match(result['CT estimate limitation'], /combined abdomen and pelvis/i);
+        for (const key of ['k-factor', 'CT Formula', 'Estimated Effective Dose']) {
+          assert.ok(!Object.hasOwn(result, key));
+        }
+      }
     }
   }
 });
