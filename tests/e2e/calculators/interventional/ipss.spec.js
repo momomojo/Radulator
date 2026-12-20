@@ -15,6 +15,48 @@ async function sample(page, values, index = 0) {
 async function calculate(page) {
   await page.getByRole("button", { name:"Calculate", exact:true }).click();
 }
+async function printedPdfTextItems(page) {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const report = await page.pdf({ format: "Letter" });
+  await test.info().attach("IPSS sample report", { body: report, contentType: "application/pdf" });
+  const data = new Uint8Array(report);
+  const pdf = await getDocument({ data, verbosity: 0 }).promise;
+  try {
+    const items = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      const sheet = await pdf.getPage(pageNumber);
+      const { items: textItems } = await sheet.getTextContent();
+      for (const item of textItems) {
+        if (!item.str.trim()) continue;
+        const [, , , , x, baseline] = item.transform;
+        // Chromium can emit an exponent as three touching glyph runs. Only
+        // rejoin adjacent runs on one baseline, never across a line or cell.
+        const last = items.at(-1);
+        if (last?.page === pageNumber && Math.abs(last.y - baseline) < 0.1) {
+          const gap = x - (last.x + last.width);
+          if (gap >= -0.5 && gap < item.height / 2) {
+            last.str += (gap > 1 ? " " : "") + item.str;
+            last.width = x + item.width - last.x;
+            continue;
+          }
+        }
+        items.push({
+          page: pageNumber,
+          str: item.str,
+          x,
+          y: baseline,
+          width: item.width,
+          height: item.height,
+          pageWidth: sheet.view[2],
+          pageHeight: sheet.view[3],
+        });
+      }
+    }
+    return items;
+  } finally {
+    await pdf.destroy();
+  }
+}
 test.describe("IPSS reviewed sampling workflow", () => {
   test.beforeEach(async ({page}) => {
     await navigateToCalculator(page, "Inferior Petrosal Sinus Sampling (IPSS)");
@@ -78,7 +120,10 @@ test.describe("IPSS reviewed sampling workflow", () => {
   });
   test("long numeric strings remain complete and visible in print cells", async ({page}) => {
     const values = ["5", "6.000000000e1", "59.999999999999999", "20", "36", "18", "10"];
+    await basal(page);
     await sample(page, values);
+    await calculate(page);
+    await expect(results(page)).toContainText("ACTH");
     await page.emulateMedia({media:"print"});
     const printedValues = page.locator('[aria-label="Post-CRH Sample Table"] [data-print-value]');
     await expect(printedValues).toHaveCount(values.length);
@@ -87,6 +132,30 @@ test.describe("IPSS reviewed sampling workflow", () => {
       await expect(printedValues.nth(index)).toHaveText(value);
     }
     await expect(page.locator('[aria-label="Post-CRH Sample Table"] input').first()).toBeHidden();
+
+    const pdfItems = await printedPdfTextItems(page);
+    const [left, right] = values.slice(1, 3).map((value) => {
+      const matches = pdfItems.filter((item) => item.str.trim() === value);
+      expect(matches, `One intact measurement in the Letter PDF: ${value}`).toHaveLength(1);
+      const [item] = matches;
+      expect(item.pageWidth).toBeCloseTo(612, 0);
+      expect(item.pageHeight).toBeCloseTo(792, 0);
+      expect(item.width).toBeGreaterThan(0);
+      expect(item.x).toBeGreaterThanOrEqual(0);
+      expect(item.x + item.width).toBeLessThanOrEqual(item.pageWidth);
+      expect(item.y - item.height).toBeGreaterThanOrEqual(0);
+      expect(item.y + item.height).toBeLessThanOrEqual(item.pageHeight);
+      return item;
+    });
+    expect(left.page).toBe(right.page);
+    expect(Math.abs(left.y - right.y)).toBeLessThan(1);
+    expect(left.x + left.width).toBeLessThan(right.x);
+    for (const [side, value] of [["Left", left], ["Right", right]]) {
+      expect(pdfItems.some((item) =>
+        item.page === value.page && item.str.replace(/\s/g, "") === `${side}IPSACTH(pg/mL)` &&
+        Math.abs(item.x - value.x) < 1 && item.y > value.y,
+      ), `Printed column for ${side} ACTH`).toBe(true);
+    }
   });
   test("separate normalization methods retain their measured denominators in actual copy", async ({ page, browserName }) => {
     await basal(page);

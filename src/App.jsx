@@ -141,20 +141,15 @@ const categories = calcDefs.reduce((acc, calc) => {
 
 const allTags = [...new Set(calcDefs.flatMap((calc) => calc.tags || []))].sort();
 
-// Print text that can wrap so a narrow sample column cannot hide an exponent.
-function PostCrhInput({ value, ...props }) {
-  return (
-    <div className="min-w-0">
-      <Input {...props} value={value} className="text-sm print:hidden" />
-      <span
-        data-print-value
-        className="hidden break-all text-xs leading-tight print:block"
-      >
-        {value}
-      </span>
-    </div>
-  );
-}
+const sampleInputNames = {
+  time: "time in minutes",
+  leftACTH: "left ACTH",
+  rightACTH: "right ACTH",
+  periphACTH: "peripheral ACTH",
+  leftPRL: "left prolactin",
+  rightPRL: "right prolactin",
+  periphPRL: "peripheral prolactin",
+};
 
 /*******************************************************************
   App Wrapper - Provides Context
@@ -1293,7 +1288,7 @@ function AppContent() {
                     identify the measured ACTH peak, not a surgical side.
                   </p>
                   <div className="overflow-x-auto print:overflow-visible">
-                    <div className="grid grid-cols-8 gap-2 font-medium text-xs min-w-[56rem] text-foreground print:min-w-0 print:grid-cols-7">
+                    <div className="grid grid-cols-8 gap-2 font-medium text-xs min-w-[56rem] text-foreground print:hidden">
                       <div>Time</div>
                       <div>Lt ACTH</div>
                       <div>Rt ACTH</div>
@@ -1306,57 +1301,33 @@ function AppContent() {
                     {ipssRows.map((r, i) => (
                       <div
                         key={i}
-                        className="grid grid-cols-8 gap-2 items-center min-w-[56rem] print:break-inside-avoid print:min-w-0 print:grid-cols-7"
+                        className="grid grid-cols-8 gap-2 items-center min-w-[56rem] print:break-inside-avoid print:min-w-0 print:grid-cols-3 print:items-start"
                       >
-                        <PostCrhInput
-                          placeholder="+3"
-                          value={r.time}
-                          inputMode="decimal"
-                          aria-label={`Post-CRH sample ${i + 1} time in minutes`}
-                          {...singleMeasurementEvents((time) => updateIpssRow(i, { time }))}
-                        />
-                        <PostCrhInput
-                          placeholder="pg/mL"
-                          value={r.leftACTH}
-                          inputMode="decimal"
-                          aria-label={`Post-CRH sample ${i + 1} left ACTH`}
-                          {...singleMeasurementEvents((leftACTH) => updateIpssRow(i, { leftACTH }))}
-                        />
-                        <PostCrhInput
-                          placeholder="pg/mL"
-                          value={r.rightACTH}
-                          inputMode="decimal"
-                          aria-label={`Post-CRH sample ${i + 1} right ACTH`}
-                          {...singleMeasurementEvents((rightACTH) => updateIpssRow(i, { rightACTH }))}
-                        />
-                        <PostCrhInput
-                          placeholder="pg/mL"
-                          value={r.periphACTH}
-                          inputMode="decimal"
-                          aria-label={`Post-CRH sample ${i + 1} peripheral ACTH`}
-                          {...singleMeasurementEvents((periphACTH) => updateIpssRow(i, { periphACTH }))}
-                        />
-                        <PostCrhInput
-                          placeholder="ng/mL"
-                          value={r.leftPRL}
-                          inputMode="decimal"
-                          aria-label={`Post-CRH sample ${i + 1} left prolactin`}
-                          {...singleMeasurementEvents((leftPRL) => updateIpssRow(i, { leftPRL }))}
-                        />
-                        <PostCrhInput
-                          placeholder="ng/mL"
-                          value={r.rightPRL}
-                          inputMode="decimal"
-                          aria-label={`Post-CRH sample ${i + 1} right prolactin`}
-                          {...singleMeasurementEvents((rightPRL) => updateIpssRow(i, { rightPRL }))}
-                        />
-                        <PostCrhInput
-                          placeholder="ng/mL"
-                          value={r.periphPRL}
-                          inputMode="decimal"
-                          aria-label={`Post-CRH sample ${i + 1} peripheral prolactin`}
-                          {...singleMeasurementEvents((periphPRL) => updateIpssRow(i, { periphPRL }))}
-                        />
+                        {def.dynamicRowFields.map(({ id, label, subLabel }) => (
+                          <div
+                            key={id}
+                            className={id === "time" ? "min-w-0 print:col-span-3" : "min-w-0"}
+                          >
+                            <Input
+                              placeholder={id === "time" ? "+3" : subLabel}
+                              value={r[id]}
+                              inputMode="decimal"
+                              aria-label={`Post-CRH sample ${i + 1} ${sampleInputNames[id]}`}
+                              {...singleMeasurementEvents((value) => updateIpssRow(i, { [id]: value }))}
+                              className="text-sm print:hidden"
+                            />
+                            <div className="hidden text-xs leading-tight print:block">
+                              <span className="block font-medium">
+                                {id === "time"
+                                  ? `Sample ${i + 1} · ${label}`
+                                  : `${label} (${subLabel})`}
+                              </span>
+                              <span data-print-value className="block break-all font-mono">
+                                {r[id]}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
                         <Button
                           variant="secondary"
                           size="sm"
