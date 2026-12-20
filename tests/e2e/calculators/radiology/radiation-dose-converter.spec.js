@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
+import { navigateToCalculator, prepareReportClipboard } from "../../../helpers/calculator-test-helper.js";
 
 // Source contract: docs/verification/calculators/radiation-dose-converter.md.
 // All expected conversions/CT cases are independent literals.
@@ -223,7 +223,7 @@ test("switching radiation types or revoking confirmation clears the neutron ener
 });
 
 for (const [age, region, phantom, expected] of [
-  ["0yr", "head", "16", "1.1 mSv"], ["5yr", "abdomen", "16", "2 mSv"],
+  ["0yr", "head", "16", "1.1 mSv"], ["5yr", "abdomen_pelvis", "16", "2.0 mSv"],
   ["10yr", "chest", "16", "1.3 mSv"], ["adult", "chest", "32", "1.4 mSv"],
 ]) {
   test(`CT reference ${age}/${region}/${phantom} uses source-specific factor`, async ({ page }) => {
@@ -235,6 +235,37 @@ for (const [age, region, phantom, expected] of [
     await expect(report(page)).not.toContainText(/Age Adjustment|Typical Range|Equivalent Chest X-rays/);
   });
 }
+test("changing combined coverage to either isolated region keeps only DLP in the CT report", async ({ page, browserName }) => {
+  await prepareReportClipboard(page, browserName);
+  await ctInputs(page, "5yr", "abdomen_pelvis", "16");
+  await calculate(page);
+  await expect(report(page)).toContainText("2.0 mSv");
+  for (const region of ["abdomen", "pelvis"]) {
+    await page.locator("#body_region").selectOption(region);
+    await expect(report(page)).not.toBeVisible();
+    await calculate(page);
+    await expect(report(page)).toContainText("100.0 mGy·cm");
+    await expect(report(page)).toContainText(/estimate withheld/i);
+    await page.getByRole("button", { name: "Copy results", exact: true }).click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toContain("100.0 mGy·cm");
+    expect(copied).toMatch(new RegExp(region + " alone", "i"));
+    expect(copied).toMatch(/combined abdomen and pelvis/i);
+    expect(copied).not.toMatch(/Estimated Effective Dose|k-factor|CT Formula|2\.0 mSv/i);
+  }
+  await page.locator("#body_region").selectOption("abdomen_pelvis");
+  await calculate(page);
+  await expect(report(page)).toContainText("2.0 mSv");
+});
+
+test("reports CT effective dose to two significant digits for a 466 mGy·cm exposure", async ({ page }) => {
+  await ctInputs(page, "adult", "chest", "32");
+  await page.locator("#ctdi_vol").fill("46.6");
+  await calculate(page);
+  await expect(report(page).getByText("6.5 mSv", { exact: true })).toBeVisible();
+  await expect(report(page)).toContainText("466.0 mGy·cm");
+});
+
 test("phantom uncertainty withholds E, preserves DLP and recovers without stale estimate", async ({ page }) => {
   await ctInputs(page, "0yr");
   await calculate(page);
@@ -263,8 +294,8 @@ test("mixed selected operations fail atomically and recover", async ({ page }) =
   await expect(report(page).getByText("0.005 Sv", { exact: true })).toBeVisible();
   await expect(report(page).getByText("0.21 mSv", { exact: true })).toBeVisible();
 });
-test("copy contains calculated values and clinical limitations; print media retains the report", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+test("copy contains calculated values and clinical limitations; print media retains the report", async ({ page, browserName }) => {
+  await prepareReportClipboard(page, browserName);
   await ctInputs(page, "0yr");
   await calculate(page);
   await page.getByRole("button", { name: "Copy results", exact: true }).click();

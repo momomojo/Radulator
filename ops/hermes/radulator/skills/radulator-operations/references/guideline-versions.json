@@ -944,17 +944,23 @@
     {
       "calculator_id": "dlp-dose",
       "title": "DLP to Effective Dose",
-      "implemented_version": "ICRP Publication 103 (2007) context",
+      "implemented_version": "AAPM Report 96 (2008), Table 3",
       "basis_type": "measurement-reference",
       "verification_status": "seed-unverified",
       "last_verified": null,
-      "justification": "Bounded risk-output and input-integrity correction planned in docs/verification/calculators/dlp-dose.md. ICRP147 informs interpretation limits; this is not individual cancer-risk prediction. Conversion-factor provenance, phantom applicability, reference ranges and full clinical acceptance remain unresolved. Keep seed-unverified until those scopes and release proof are reviewed.",
+      "justification": "Historical reference conversion restricted to the listed age, region and CTDI phantom combinations. ICRP 147 informs comparison and individual-risk limits. Independent signoff and live verification remain separate.",
       "sources": [
         {
-          "authority": "International Commission on Radiological Protection",
-          "title": "The 2007 Recommendations of the International Commission on Radiological Protection",
+          "authority": "AAPM",
+          "title": "Report 96 (2008), Table 3 and Eq. 12, printed p. 13",
           "role": "official-authority",
-          "url": "https://doi.org/10.1016/j.icrp.2007.10.003"
+          "url": "https://www.aapm.org/pubs/reports/RPT_96.pdf"
+        },
+        {
+          "authority": "International Commission on Radiological Protection",
+          "title": "ICRP Publication 147. Use of dose quantities in radiological protection",
+          "role": "official-authority",
+          "url": "https://www.icrp.org/publication.asp?id=ICRP+Publication+147"
         }
       ]
     },

@@ -1,772 +1,185 @@
 import { test, expect } from "@playwright/test";
-import {
-  navigateToCalculator,
-  fillInput,
-  selectOption,
-  verifyThemeConsistency,
-  clearAllInputs,
-} from "../../../helpers/calculator-test-helper.js";
+import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
+import { checkMeasurementTransfers } from "../../../helpers/measurement-transfer.js";
 
-/**
- * E2E Tests for DLP to Effective Dose Calculator
- *
- * This calculator converts CT Dose Length Product (DLP) to estimated
- * effective dose using region-specific k-factors based on ICRP guidelines.
- *
- * Formula: Effective Dose (mSv) = DLP (mGy·cm) × k-factor (mSv/mGy·cm)
- *
- * K-factors vary by:
- * - Anatomical region (head, chest, abdomen, etc.)
- * - Patient age group (adult, child 10y, 5y, 1y, newborn)
- */
+const results = (page) =>
+  page.getByRole("status", { name: "Calculator results" });
+const defaultExam = {
+  dlp: "500",
+  body_region: "chest",
+  age_group: "adult",
+  ct_phantom: "32",
+};
+async function calculate(page, inputs) {
+  for (const [field, value] of Object.entries(inputs)) {
+    if (field === "dlp") await page.locator("#dlp").fill(value);
+    else await page.locator("#" + field).selectOption(value);
+  }
+  await page.getByRole("button", { name: "Calculate", exact: true }).click();
+  return results(page);
+}
+test.beforeEach(async ({ page }) => {
+  await navigateToCalculator(page, "DLP to Effective Dose");
+});
 
-test.describe("DLP to Effective Dose Calculator", () => {
-  test.beforeEach(async ({ page }) => {
-    await navigateToCalculator(page, "DLP to Effective Dose");
-  });
+test("specifies units, phantom basis, missing exams and the exact source table", async ({
+  page,
+}) => {
+  await expect(
+    page.getByRole("textbox", { name: /Dose Length Product.*mGy·cm/ }),
+  ).toBeVisible();
+  const info = page.getByTestId("calculator-info");
+  for (const text of [
+    "DLP (mGy·cm) × k",
+    "historical",
+    "16 cm",
+    "32 cm",
+    "spine or extremity",
+  ])
+    await expect(info).toContainText(text);
+  await expect(
+    page.locator(
+      'a[href="https://www.aapm.org/pubs/reports/RPT_96.pdf#page=19"]',
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /ICRP Publication 147/ }),
+  ).toBeVisible();
+});
 
-  test("should display calculator with correct title and description", async ({
-    page,
-  }) => {
-    // Verify title
-    await expect(page.getByTestId('calculator-title').first()).toContainText("DLP to Effective Dose");
-
-    // Verify description
-    await expect(page.getByTestId("calculator-description")).toContainText(
-      "Convert CT Dose Length Product to estimated effective radiation dose",
+// Table 3, ordered from newborn to adult, per 1,000 mGy·cm.
+const ages = ["newborn", "child_1", "child_5", "child_10", "adult"];
+for (const [body_region, adultBasis, doses] of [
+  ["head_neck", "16", [13, 8.5, 5.7, 4.2, 3.1]],
+  ["head", "16", [11, 6.7, 4, 3.2, 2.1]],
+  ["neck", "16", [17, 12, 11, 7.9, 5.9]],
+  ["chest", "32", [39, 26, 18, 13, 14]],
+  ["abdomen_pelvis", "32", [49, 30, 20, 15, 15]],
+  ["trunk", "32", [44, 28, 19, 14, 15]],
+]) {
+  for (const [index, age_group] of ages.entries()) {
+    test(
+      body_region + " at " + age_group + " with the matching phantom",
+      async ({ page }) => {
+        const ct_phantom = age_group === "adult" ? adultBasis : "16";
+        const result = await calculate(page, {
+          dlp: "1000",
+          body_region,
+          age_group,
+          ct_phantom,
+        });
+        await expect(result).toContainText(
+          "Effective Dose: " + doses[index].toPrecision(2) + " mSv",
+        );
+        await expect(result).toContainText(
+          "CTDI Phantom: " + ct_phantom + " cm",
+        );
+        await expect(result).toContainText(
+          "does not determine an individual's cancer probability",
+        );
+        await expect(result).not.toContainText(
+          /Dose Alert|Typical DLP Range|risk.*%|negligible|X-rays equivalent|background radiation/i,
+        );
+      },
     );
+  }
+}
 
-    // Verify info box is present with relevant information
-    const infoBox = page.getByTestId("calculator-info");
-    await expect(infoBox).toBeVisible();
-    await expect(infoBox).toContainText("Dose Length Product");
-    await expect(infoBox).toContainText("Effective Dose");
-    await expect(infoBox).toContainText("k-factor");
-  });
-
-  test("should have all required input fields", async ({ page }) => {
-    // Verify DLP input field
+for (const [name, edits, error] of [
+  ["empty input", { dlp: "" }, "valid DLP"],
+  ["zero input", { dlp: "0" }, "valid DLP"],
+  ["negative input", { dlp: "-1" }, "valid DLP"],
+  ["unlisted region", { body_region: "other" }, "listed anatomical region"],
+  ["unlisted age", { age_group: "other" }, "listed reference age"],
+  ["unknown phantom", { ct_phantom: "unknown" }, "32 cm CTDI phantom"],
+  ["adult body with 16 cm", { ct_phantom: "16" }, "32 cm CTDI phantom"],
+  ["adult head with 32 cm", { body_region: "head" }, "16 cm CTDI phantom"],
+  ["child with 32 cm", { age_group: "child_1" }, "16 cm CTDI phantom"],
+]) {
+  test("invalidates report actions for " + name, async ({ page }) => {
+    const result = await calculate(page, defaultExam);
+    await expect(result).toContainText("7.0 mSv");
+    await calculate(page, edits);
+    await expect(result).toContainText(error);
+    await expect(result).not.toContainText(/7\.0 mSv|K-Factor Used/);
     await expect(
-      page.locator('label:has-text("Dose Length Product (DLP)")'),
-    ).toBeVisible();
-
-    // Verify Anatomical Region select
-    await expect(
-      page.locator('label:has-text("Anatomical Region")'),
-    ).toBeVisible();
-
-    // Verify Patient Age Group select
-    await expect(
-      page.locator('label:has-text("Patient Age Group")'),
-    ).toBeVisible();
-
-    // Verify Calculate button is present
-    await expect(page.getByRole('button', { name: 'Calculate' })).toBeVisible();
+      page.getByRole("button", {
+        name: /Copy results|Copy Report Snippet|Print Results/,
+      }),
+    ).toHaveCount(0);
+    await calculate(page, defaultExam);
+    await expect(result).toContainText("7.0 mSv");
   });
+}
 
-  // ============================================
-  // ADULT HEAD CT TESTS
-  // ============================================
-  test("Adult Head CT: Typical DLP value (900 mGy·cm)", async ({ page }) => {
-    // Adult head k-factor = 0.0021
-    // Expected: 900 × 0.0021 = 1.89 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "900");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("1.89 mSv");
-    await expect(results).toContainText("0.0021");
-    await expect(results).toContainText("Head");
-    await expect(results).toContainText("Adult");
-    await expect(results).toContainText("chest X-rays equivalent");
+for (const field of ["body_region", "age_group", "ct_phantom"]) {
+  test("requires explicit " + field, async ({ page }) => {
+    const inputs = { ...defaultExam };
+    delete inputs[field];
+    const result = await calculate(page, inputs);
+    await expect(result).toContainText(/Select a listed|Estimate withheld/);
+    await expect(result).not.toContainText("Effective Dose:");
   });
-
-  test("Adult Head CT: Low DLP value (500 mGy·cm)", async ({ page }) => {
-    // Expected: 500 × 0.0021 = 1.05 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "500");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("1.05 mSv");
-  });
-
-  test("Adult Head CT: High DLP value (1500 mGy·cm)", async ({ page }) => {
-    // Expected: 1500 × 0.0021 = 3.15 mSv
-    // Should trigger dose alert (typical range 850-1050)
-    await fillInput(page, "Dose Length Product (DLP)", "1500");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("3.15 mSv");
-    await expect(results).toContainText("Dose Alert");
-  });
-
-  // ============================================
-  // ADULT CHEST CT TESTS
-  // ============================================
-  test("Adult Chest CT: Typical DLP value (400 mGy·cm)", async ({ page }) => {
-    // Adult chest k-factor = 0.014
-    // Expected: 400 × 0.014 = 5.60 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "400");
-    await selectOption(page, "Anatomical Region", "chest");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("5.60 mSv");
-    await expect(results).toContainText("0.014");
-    await expect(results).toContainText("Chest");
-    await expect(results).toContainText("Adult");
-  });
-
-  test("Adult Chest CT: Low-dose screening (200 mGy·cm)", async ({ page }) => {
-    // Expected: 200 × 0.014 = 2.80 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "200");
-    await selectOption(page, "Anatomical Region", "chest");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("2.80 mSv");
-  });
-
-  // ============================================
-  // ADULT ABDOMEN-PELVIS CT TESTS
-  // ============================================
-  test("Adult Abdomen-Pelvis CT: Typical DLP value (750 mGy·cm)", async ({
-    page,
-  }) => {
-    // Adult abdomen_pelvis k-factor = 0.015
-    // Expected: 750 × 0.015 = 11.25 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "750");
-    await selectOption(page, "Anatomical Region", "abdomen_pelvis");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("11.25 mSv");
-    await expect(results).toContainText("0.015");
-    await expect(results).toContainText("Abdomen + Pelvis");
-  });
-
-  test("Adult Abdomen-Pelvis CT: High DLP with dose alert (1800 mGy·cm)", async ({
-    page,
-  }) => {
-    // Expected: 1800 × 0.015 = 27.00 mSv
-    // Should trigger dose alert (typical range 500-1000)
-    await fillInput(page, "Dose Length Product (DLP)", "1800");
-    await selectOption(page, "Anatomical Region", "abdomen_pelvis");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("27.00 mSv");
-    await expect(results).toContainText("Dose Alert");
-  });
-
-  // ============================================
-  // PEDIATRIC CALCULATIONS - DIFFERENT AGE GROUPS
-  // ============================================
-  test("Pediatric Head CT: 10-year-old (500 mGy·cm)", async ({ page }) => {
-    // Child_10 head k-factor = 0.0027
-    // Expected: 500 × 0.0027 = 1.35 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "500");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "child_10");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("1.35 mSv");
-    await expect(results).toContainText("0.0027");
-    await expect(results).toContainText("10-year-old");
-    await expect(results).toContainText("Pediatric Note");
-    await expect(results).toContainText("Pediatric Consideration");
-  });
-
-  test("Pediatric Head CT: 5-year-old (400 mGy·cm)", async ({ page }) => {
-    // Child_5 head k-factor = 0.0035
-    // Expected: 400 × 0.0035 = 1.40 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "400");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "child_5");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("1.40 mSv");
-    await expect(results).toContainText("0.0035");
-    await expect(results).toContainText("5-year-old");
-  });
-
-  test("Pediatric Head CT: 1-year-old (300 mGy·cm)", async ({ page }) => {
-    // Child_1 head k-factor = 0.0054
-    // Expected: 300 × 0.0054 = 1.62 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "300");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "child_1");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("1.62 mSv");
-    await expect(results).toContainText("0.0054");
-    await expect(results).toContainText("1-year-old");
-  });
-
-  test("Pediatric Head CT: Newborn (200 mGy·cm)", async ({ page }) => {
-    // Newborn head k-factor = 0.011
-    // Expected: 200 × 0.011 = 2.20 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "200");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "newborn");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("2.20 mSv");
-    await expect(results).toContainText("0.011");
-    await expect(results).toContainText("Newborn");
-  });
-
-  test("Pediatric Chest CT: 5-year-old (150 mGy·cm)", async ({ page }) => {
-    // Child_5 chest k-factor = 0.023
-    // Expected: 150 × 0.023 = 3.45 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "150");
-    await selectOption(page, "Anatomical Region", "chest");
-    await selectOption(page, "Patient Age Group", "child_5");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("3.45 mSv");
-    await expect(results).toContainText("0.023");
-    await expect(results).toContainText("Chest");
-    await expect(results).toContainText("5-year-old");
-    await expect(results).toContainText("Image Gently");
-  });
-
-  test("Pediatric Abdomen CT: 1-year-old (100 mGy·cm)", async ({ page }) => {
-    // Child_1 abdomen k-factor = 0.041
-    // Expected: 100 × 0.041 = 4.10 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "100");
-    await selectOption(page, "Anatomical Region", "abdomen");
-    await selectOption(page, "Patient Age Group", "child_1");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("4.10 mSv");
-    await expect(results).toContainText("0.041");
-    await expect(results).toContainText("1-year-old");
-  });
-
-  // ============================================
-  // DIFFERENT ANATOMICAL REGIONS
-  // ============================================
-  test("Adult Neck CT (300 mGy·cm)", async ({ page }) => {
-    // Adult neck k-factor = 0.0059
-    // Expected: 300 × 0.0059 = 1.77 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "300");
-    await selectOption(page, "Anatomical Region", "neck");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("1.77 mSv");
-    await expect(results).toContainText("0.0059");
-    await expect(results).toContainText("Neck");
-  });
-
-  test("Adult Pelvis CT (450 mGy·cm)", async ({ page }) => {
-    // Adult pelvis k-factor = 0.015
-    // Expected: 450 × 0.015 = 6.75 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "450");
-    await selectOption(page, "Anatomical Region", "pelvis");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("6.75 mSv");
-    await expect(results).toContainText("Pelvis");
-  });
-
-  test("Adult CAP CT (Chest + Abdomen + Pelvis, 1000 mGy·cm)", async ({
-    page,
-  }) => {
-    // Adult chest_abdomen_pelvis k-factor = 0.015
-    // Expected: 1000 × 0.015 = 15.00 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "1000");
-    await selectOption(page, "Anatomical Region", "chest_abdomen_pelvis");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("15.00 mSv");
-    await expect(results).toContainText("Chest + Abdomen + Pelvis");
-  });
-
-  test("Adult Cervical Spine CT (300 mGy·cm)", async ({ page }) => {
-    // Adult spine_cervical k-factor = 0.0059
-    // Expected: 300 × 0.0059 = 1.77 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "300");
-    await selectOption(page, "Anatomical Region", "spine_cervical");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("1.77 mSv");
-    await expect(results).toContainText("Cervical Spine");
-  });
-
-  test("Adult Thoracic Spine CT (350 mGy·cm)", async ({ page }) => {
-    // Adult spine_thoracic k-factor = 0.014
-    // Expected: 350 × 0.014 = 4.90 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "350");
-    await selectOption(page, "Anatomical Region", "spine_thoracic");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("4.90 mSv");
-    await expect(results).toContainText("Thoracic Spine");
-  });
-
-  test("Adult Lumbar Spine CT (400 mGy·cm)", async ({ page }) => {
-    // Adult spine_lumbar k-factor = 0.015
-    // Expected: 400 × 0.015 = 6.00 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "400");
-    await selectOption(page, "Anatomical Region", "spine_lumbar");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("6.00 mSv");
-    await expect(results).toContainText("Lumbar Spine");
-  });
-
-  test("Adult Extremity CT (100 mGy·cm)", async ({ page }) => {
-    // Adult extremity k-factor = 0.0008
-    // Expected: 100 × 0.0008 = 0.08 mSv
-    await fillInput(page, "Dose Length Product (DLP)", "100");
-    await selectOption(page, "Anatomical Region", "extremity");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("0.08 mSv");
-    await expect(results).toContainText("Extremity");
-    await expect(results).toContainText("does not determine an individual's cancer probability");
-    await expect(results).not.toContainText("0.040%");
-  });
-
-  // ============================================
-  // DOSE CONTEXT AND RISK ASSESSMENT
-  // ============================================
-  test("Should display dose context (chest X-ray equivalents)", async ({
-    page,
-  }) => {
-    // 10 mSv / 0.1 mSv per chest X-ray = 100 chest X-rays
-    await fillInput(page, "Dose Length Product (DLP)", "667");
-    await selectOption(page, "Anatomical Region", "abdomen_pelvis");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    // 667 × 0.015 = 10.005 mSv ≈ 100 chest X-rays
-    await expect(results).toContainText("~100 chest X-rays equivalent");
-  });
-
-  test("Should display background radiation equivalent (days)", async ({
-    page,
-  }) => {
-    // For doses < 3 mSv, should show days
-    await fillInput(page, "Dose Length Product (DLP)", "100");
-    await selectOption(page, "Anatomical Region", "chest");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    // 100 × 0.014 = 1.4 mSv → (1.4/3)*365 ≈ 170 days
-    await expect(results).toContainText("days background radiation");
-  });
-
-  test("Should display background radiation equivalent (years)", async ({
-    page,
-  }) => {
-    // For doses >= 3 mSv, should show years
-    await fillInput(page, "Dose Length Product (DLP)", "1000");
-    await selectOption(page, "Anatomical Region", "abdomen_pelvis");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    // 1000 × 0.015 = 15 mSv → 15/3 = 5.0 years
-    await expect(results).toContainText("years background radiation");
-  });
-
-  test("Explains effective-dose limits without inventing lifetime cancer probability", async ({ page }) => {
-    await fillInput(page, "Dose Length Product (DLP)", "750");
-    await selectOption(page, "Anatomical Region", "abdomen_pelvis");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).not.toContainText(
-      "Estimated Additional Lifetime Cancer Risk",
-    );
-    await expect(results).toContainText("does not determine an individual's cancer probability");
-    await expect(results).toContainText("organ doses");
-  });
-
-  test("Requires an explicit age and recovers after correction without stale results", async ({ page }) => {
-    await fillInput(page, "Dose Length Product (DLP)", "500");
-    await selectOption(page, "Anatomical Region", "chest");
-    await page.getByRole("button", { name: "Calculate", exact: true }).click();
-    await expect(page.getByRole("status", { name: "Calculator results" }).getByRole("alert")).toContainText("select a valid patient age group");
-    await selectOption(page, "Patient Age Group", "adult");
-    await page.getByRole("button", { name: "Calculate", exact: true }).click();
-    const results = page.getByRole("status", { name: "Calculator results" });
-    await expect(results).toContainText("7.00 mSv");
-    await fillInput(page, "Dose Length Product (DLP)", "-1");
-    await expect(results).not.toBeVisible();
-    await page.getByRole("button", { name: "Calculate", exact: true }).click();
-    await expect(results.getByRole("alert")).toContainText("valid DLP value");
-    await fillInput(page, "Dose Length Product (DLP)", "400");
-    await page.getByRole("button", { name: "Calculate", exact: true }).click();
-    await expect(results).toContainText("5.60 mSv");
-  });
-
-  // ============================================
-  // VALIDATION AND ERROR HANDLING
-  // ============================================
-  test("Should show error for missing DLP value", async ({ page }) => {
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("valid DLP value");
-  });
-
-  test("Should show error for zero DLP value", async ({ page }) => {
-    await fillInput(page, "Dose Length Product (DLP)", "0");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("valid DLP value");
-  });
-
-  test("Should show error for negative DLP value", async ({ page }) => {
-    await fillInput(page, "Dose Length Product (DLP)", "-100");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("valid DLP value");
-  });
-
-  test("Should show error for missing anatomical region", async ({ page }) => {
-    await fillInput(page, "Dose Length Product (DLP)", "500");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("anatomical region");
-  });
-
-  test("Should withhold dose when no age group is selected", async ({
-    page,
-  }) => {
-    await fillInput(page, "Dose Length Product (DLP)", "500");
-    await selectOption(page, "Anatomical Region", "head");
-    // Missing age must not silently choose adult coefficients.
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("select a valid patient age group");
-    await expect(results).not.toContainText("1.05 mSv");
-  });
-
-  // ============================================
-  // EDGE CASES
-  // ============================================
-  test("Edge Case: Very small DLP value (1 mGy·cm)", async ({ page }) => {
-    await fillInput(page, "Dose Length Product (DLP)", "1");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    await expect(results).toContainText("0.00 mSv");
-  });
-
-  test("Edge Case: Very large DLP value (5000 mGy·cm)", async ({ page }) => {
-    await fillInput(page, "Dose Length Product (DLP)", "5000");
-    await selectOption(page, "Anatomical Region", "abdomen_pelvis");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    // 5000 × 0.015 = 75.00 mSv
-    await expect(results).toContainText("75.00 mSv");
-    await expect(results).toContainText("Dose Alert");
-  });
-
-  test("Edge Case: Decimal DLP value (123.45 mGy·cm)", async ({ page }) => {
-    await fillInput(page, "Dose Length Product (DLP)", "123.45");
-    await selectOption(page, "Anatomical Region", "chest");
-    await selectOption(page, "Patient Age Group", "adult");
-
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    // 123.45 × 0.014 = 1.7283 mSv → 1.73 mSv
-    await expect(results).toContainText("1.73 mSv");
-  });
-
-  // ============================================
-  // REFERENCE LINKS
-  // ============================================
-  test("should verify all reference citations are accessible", async ({
-    page,
-  }) => {
-    // Scroll to references section
-    await page.locator('h3:has-text("References")').scrollIntoViewIfNeeded();
-
-    // References are collapsed by default (showing the first 3) - expand to see all
-    const showMore = page.locator('button:has-text("more reference")');
-    if (await showMore.count()) {
-      await showMore.click();
-    }
-
-    // Verify references are present
-    const refs = page.locator('section.references-section a[target="_blank"]');
-    const refCount = await refs.count();
-    expect(refCount).toBeGreaterThanOrEqual(4);
-
-    // Verify key references are present
-    await expect(
-      page.locator('a:has-text("ICRP Publication 103")'),
-    ).toBeVisible();
-    await expect(page.locator('a:has-text("AAPM Report")')).toBeVisible();
-
-    // Verify links have correct attributes
-    const links = await refs.all();
-    for (const link of links) {
-      expect(await link.getAttribute("target")).toBe("_blank");
-      expect(await link.getAttribute("rel")).toBe("noopener noreferrer");
-    }
-  });
-
-  // ============================================
-  // UI/UX TESTS
-  // ============================================
-  test("should maintain theme consistency", async ({ page }) => {
-    await verifyThemeConsistency(page);
-
-    // Verify calculator card is present
-    const card = page.locator(".border.rounded-lg").first();
-    await expect(card).toBeVisible();
-
-    // Verify input fields have proper styling
-    const dlpInput = page.locator('input[type="number"]');
-    await expect(dlpInput).toBeVisible();
-
-    // Verify select dropdowns are present
-    const selects = page.locator("select");
-    const selectCount = await selects.count();
-    expect(selectCount).toBe(2);
-  });
-
-  test("should be responsive on mobile devices", async ({ page }) => {
-    // Set mobile viewport
-    await page.setViewportSize({ width: 375, height: 667 });
-
-    // On mobile the sidebar collapses behind a hamburger menu button
-    const menuButton = page.getByRole("button", {
-      name: "Open navigation menu",
-    });
-    await expect(menuButton).toBeVisible();
-
-    // Verify calculator is still usable on mobile
-    const dlpInput = page.locator('input[type="number"]');
-    await expect(dlpInput).toBeVisible();
-
-    const calculateBtn = page.getByRole('button', { name: 'Calculate' });
-    await expect(calculateBtn).toBeVisible();
-
-    // Reset to desktop
-    await page.setViewportSize({ width: 1280, height: 720 });
-  });
-
-  test("should handle rapid successive calculations", async ({ page }) => {
-    // First calculation
-    await fillInput(page, "Dose Length Product (DLP)", "500");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    // Immediately change values and recalculate
-    await fillInput(page, "Dose Length Product (DLP)", "1000");
-    await selectOption(page, "Anatomical Region", "chest");
-    await page.getByRole('button', { name: 'Calculate' }).click();
-
-    // Verify results updated correctly
-    const results = page.getByRole('status', { name: 'Calculator results' });
-    // 1000 × 0.014 = 14.00 mSv
-    await expect(results).toContainText("14.00 mSv");
-  });
-
-  test("should handle clearing inputs", async ({ page }) => {
-    // Fill values
-    await fillInput(page, "Dose Length Product (DLP)", "500");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-
-    // Calculate
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    // Clear inputs
-    await clearAllInputs(page);
-
-    // Verify DLP input is cleared
-    const dlpInput = page.locator('input[type="number"]');
-    expect(await dlpInput.inputValue()).toBe("");
-  });
-
-  // ============================================
-  // PERFORMANCE
-  // ============================================
-  test("Performance: Calculation speed", async ({ page }) => {
-    await fillInput(page, "Dose Length Product (DLP)", "500");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-
-    const startTime = Date.now();
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-    const endTime = Date.now();
-
-    const calculationTime = endTime - startTime;
-    expect(calculationTime).toBeLessThan(500);
-  });
-
-  test("should not have console errors during calculation", async ({
-    page,
-  }) => {
-    const consoleErrors = [];
-    page.on("console", (msg) => {
-      if (msg.type() === "error") {
-        consoleErrors.push(msg.text());
-      }
-    });
-
-    await fillInput(page, "Dose Length Product (DLP)", "500");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    expect(consoleErrors).toHaveLength(0);
-  });
-
-  // ============================================
-  // VISUAL REGRESSION
-  // ============================================
-  test("Visual Regression: Calculator appearance", async ({ page }) => {
-    // Take screenshot of initial state
-    await page.screenshot({
-      path: "test-results/screenshots/dlp-dose-initial.png",
-      fullPage: true,
-    });
-
-    // Fill in typical values
-    await fillInput(page, "Dose Length Product (DLP)", "500");
-    await selectOption(page, "Anatomical Region", "head");
-    await selectOption(page, "Patient Age Group", "adult");
-
-    // Take screenshot with values
-    await page.screenshot({
-      path: "test-results/screenshots/dlp-dose-filled.png",
-      fullPage: true,
-    });
-
-    // Calculate and screenshot results
-await page.getByRole('button', { name: 'Calculate' }).click();
-    await page.getByRole('status', { name: 'Calculator results' }).waitFor({ state: 'visible' });
-
-    await page.screenshot({
-      path: "test-results/screenshots/dlp-dose-results.png",
-      fullPage: true,
-    });
-  });
+}
+
+test("keyboard entry, small positive values, successive exams and mobile reset", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 820 });
+  await page.locator("#dlp").focus();
+  for (const field of ["body_region", "age_group", "ct_phantom"]) {
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#" + field)).toBeFocused();
+  }
+  for (const [dlp, dose] of [
+    ["0.1", "0.0014"],
+    ["123.45", "1.7"],
+    ["466", "6.5"],
+    ["5000", "70"],
+  ]) {
+    const result = await calculate(page, { ...defaultExam, dlp });
+    await expect(result).toContainText(dose + " mSv");
+  }
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(results(page)).toBeHidden();
+  await expect(page.locator("#ct_phantom")).toHaveValue("");
+});
+
+test("decimal drafts remain visible, reject comma input, clear stale output and recover", async ({
+  page,
+}) => {
+  const input = page.locator("#dlp");
+  const result = results(page);
+  await calculate(page, defaultExam);
+  await expect(result).toContainText("7.0 mSv");
+
+  await input.fill("");
+  await input.pressSequentially("1,7");
+  await expect(input).toHaveValue("1,7");
+  await expect(
+    page.getByRole("button", { name: "Calculate", exact: true }),
+  ).toBeDisabled();
+  await expect(page.locator("#dlp-dose-calculate-requirements")).toContainText(
+    "Use a period for decimals",
+  );
+  await expect(result).not.toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Copy results|Copy Report Snippet|Print Results/ }),
+  ).toHaveCount(0);
+
+  await input.fill("1.");
+  await expect(
+    page.getByRole("button", { name: "Calculate", exact: true }),
+  ).toBeDisabled();
+  await input.fill("1.7");
+  await calculate(page, { body_region: "chest", age_group: "adult", ct_phantom: "32" });
+  await expect(result).toContainText("0.024 mSv");
+});
+
+test("blocks multiline DLP transfers and recovers", async ({ page }) => {
+  await calculate(page, defaultExam);
+  await checkMeasurementTransfers(page, ["dlp"], "Effective Dose: 7.0 mSv");
 });
