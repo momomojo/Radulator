@@ -2414,9 +2414,45 @@ export async function verifyPublisherArtifacts({
   return artifacts;
 }
 
-// The reviewed 113 cases cover the standard tables. Check limited exams
-// separately against the incomplete-scan section of the same verified PDF.
-export function verifyIncompleteCoverage(page, compute) {
+const ACR_NODULE_PDF = "https://gravitas.acr.org/ACPortal/TopicNarrativePdf?topicId=113";
+
+async function loadAcrCoverage() {
+  const { body } = await fetchParsedResource(ACR_NODULE_PDF, {
+    label: "ACR incidental pulmonary nodule, Variant 4 and Appendix 3",
+    parseAs: "bytes",
+    expectedContentType: "application/pdf",
+    validateFinalUrl: (url) => assert.equal(url.href, ACR_NODULE_PDF),
+  });
+  assert.equal(body.subarray(0, 5).toString(), "%PDF-", "ACR PDF signature");
+  return extractPdfPageTexts(body, [2, 26, 27], {
+    artifactId: "acr",
+    expectedPageCount: 27,
+    // The ACR font emits a warning on stdout. Preserve machine-readable JSON.
+    getDocumentImpl: (options) => getPdfDocument({ ...options, verbosity: 0 }),
+  });
+}
+
+// The ACR server regenerates the PDF with a new timestamp per request.
+// Pin the entire extracted rating table and the appendix across its page break.
+export function verifyAcrCoverage(pages) {
+  const variant = pages.get("acr:pdf-page:2").split(" Panel Members ")[0];
+  const text = pages.get("acr:pdf-page:26") + " " + pages.get("acr:pdf-page:27");
+  const appendix = text.slice(text.indexOf("Appendix 3. Incidentally"), text.indexOf(" a University of Wisconsin"));
+  const variantSha = sha256(Buffer.from(variant));
+  const appendixSha = sha256(Buffer.from(appendix));
+  assert.equal(variantSha, "5974e7dacb8ac0018612259ae736975cb8baf5aca50e03e107c3bef35189f142", "ACR Variant 4 p. 2 changed");
+  assert.equal(appendixSha, "5f0649d3471b5793558f7f68aa7f4b88132f3ee2feb965f1658be264d07ed624", "ACR Appendix 3 pp. 26–27 changed");
+  assert.match(variant, /^Variant: 4 .*on incomplete thoracic CT.*CT chest without IV contrast Usually Appropriate /);
+  assert.match(appendix, /Optional follow-up CT at 12 months.*<6 mm No\* increase cancer risk to the 1% to 5% range, including suspicious morphology, upper lobe location, or both/);
+  assert.match(appendix, /6-8 mm Follow-up complete chest CT at 3 to 12 months.*clinical risk/);
+  assert.match(appendix, />8 mm or very suspicious Follow-up complete chest CT as early as possible$/);
+  return { url: ACR_NODULE_PDF, variant_4_sha256: variantSha, appendix_3_sha256: appendixSha };
+}
+
+// The reviewed 113 cases cover the standard tables. Keep limited exams
+// separate so the historical vectors and their evidence remain unchanged.
+export function verifyIncompleteCoverage(guideline, acrPages, compute) {
+  const page = guideline.get("guideline-vor-pdf:pdf-page:13");
   const start = page.indexOf("Incidentally Detected Lung Nodules on Incomplete Thoracic CT Scans");
   const end = page.indexOf("Partial Thoracic CT Scans for Nodule Follow-up", start);
   assert.ok(start >= 0 && end > start, "Missing Fleischner p. 240 section boundaries");
@@ -2426,25 +2462,35 @@ export function verifyIncompleteCoverage(page, compute) {
     "d6c17d58a4abf7349cc8b9a9689251256c269727a01b19b24b7e981f3158f4a6",
     "Fleischner p. 240 incomplete-exam guidance changed",
   );
+  const acr = verifyAcrCoverage(acrPages);
+  assert.match(guideline.get("guideline-vor-pdf:pdf-page:3"),
+    /B: Subsolid Nodules.*Multiple CT at 3-6 months\. If stable, consider CT at 2 and 4 years\./);
+  assert.match(guideline.get("guideline-vor-pdf:pdf-page:10"),
+    /Recommendation 5: multiple subsolid.*smaller than 6 mm.*infectious causes.*persistent.*at 3-6 months.*approximately 2 and 4 years.*clinical setting/);
   const early = /^Proceed with complete chest CT without IV contrast.*as early as possible/;
   const interval = /^Complete chest CT without IV contrast.*\(3–12 months\)/;
   const cases = [
-    [5, "no", /^For most nodules <6 mm, no further investigation.*optional at 12 months/],
+    [5, "no", /<6 mm.*suspicious morphology.*upper-lobe location.*1% to 5%.*chest CT without IV contrast.*optional at 12 months/i],
     [6, "no", interval],
     [8, "no", interval],
     [9, "no", early],
     [16, "no", early],
     [5, "yes", early],
   ];
+  const small = {
+    guideline_applicability: "eligible",
+    nodule_characterization: "indeterminate_thin_section",
+    thoracic_exam_coverage: "incomplete_nodule_visible",
+    incomplete_exam_concern: "no",
+    nodule_type: "solid",
+    nodule_count: "single",
+    size_mode: "measured",
+    nodule_size: "5",
+  };
   for (const [size, concern, expected] of cases) {
     const result = compute({
-      guideline_applicability: "eligible",
-      nodule_characterization: "indeterminate_thin_section",
-      thoracic_exam_coverage: "incomplete_nodule_visible",
+      ...small,
       incomplete_exam_concern: concern,
-      nodule_type: "solid",
-      nodule_count: "single",
-      size_mode: "measured",
       nodule_size: String(size),
       ...(size === 9 ? { nodule_long_axis: "10", nodule_short_axis: "8" } : {}),
       ...(size === 16 ? { nodule_long_axis: "18", nodule_short_axis: "14" } : {}),
@@ -2457,7 +2503,39 @@ export function verifyIncompleteCoverage(page, compute) {
       assert.match(result["Decision Boundary"], /clinical risk.*prior study may suffice/);
     }
   }
-  return { page: 13, section_sha256: sectionSha256, cases: cases.length };
+  // Recommendation 5 governs surveillance. The limited-view rule on
+  // p. 240 alone cannot exclude follow-up of multiple subsolid nodules.
+  const multiple = {
+    ...small,
+    nodule_count: "multiple",
+    multiple_size_threshold: "all_lt6",
+    nodule_type: "ground_glass",
+    subsolid_temporal_state: "baseline_or_no_comparison",
+  };
+  const baseline = compute(multiple);
+  const stable = compute({ ...multiple, subsolid_temporal_state: "persistent_stable" });
+  for (const result of [baseline, stable]) {
+    assert.match(result.Recommendation, /consider.*2 and 4 years/i);
+    assert.doesNotMatch(result.Recommendation, /no further investigation/i);
+    assert.ok(!Object.hasOwn(result, "Follow-up Interval"));
+  }
+  assert.match(baseline.Recommendation, /3–6 months.*persist/i);
+  assert.doesNotMatch(stable.Recommendation, /CT at 3–6 months/i);
+  assert.match(compute({ ...multiple, incomplete_exam_concern: "yes" }).Recommendation, early);
+
+  // Application safeguard. Neither document treats uncertain scan extent as
+  // proof of an incomplete examination, even with a retained 5 mm answer.
+  for (const [coverage, state] of [
+    ["incomplete_or_uncertain", "Thoracic coverage uncertain"],
+    ["nodule_inadequately_visualized", "Thoracic coverage inadequate"],
+  ]) {
+    const result = compute({ ...small, thoracic_exam_coverage: coverage });
+    assert.equal(result["Fleischner Applicability"], state);
+    assert.match(result["Next Step"], /reconstructions.*prior.*if .*chest CT without IV contrast/i);
+    assert.ok(!Object.hasOwn(result, "Follow-up Interval"));
+    assert.ok(!Object.hasOwn(result, "Recommendation"));
+  }
+  return { page: 13, section_sha256: sectionSha256, acr, solid: cases.length, subsolid: 3, coverage: 2 };
 }
 
 export async function runAudit() {
@@ -2655,7 +2733,8 @@ export async function runAudit() {
     },
   );
   const incompleteCoverage = verifyIncompleteCoverage(
-    guidelineLocatorTexts.get("guideline-vor-pdf:pdf-page:13"),
+    guidelineLocatorTexts,
+    await loadAcrCoverage(),
     Fleischner.compute,
   );
   const locatorTexts = new Map([

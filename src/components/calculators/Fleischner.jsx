@@ -79,12 +79,14 @@ const CHARACTERIZATION_RESULTS = {
 
 const THORACIC_COVERAGE_RESULTS = {
   incomplete_or_uncertain: {
-    "Fleischner Applicability": "Thoracic coverage incomplete or uncertain",
-    Reason:
-      "The nodule or the extent of thoracic coverage cannot be fully assessed on the available examination.",
-    "Next Step":
-      "Obtain a complete chest CT with contiguous thin sections to fully characterize the nodule and assess for additional nodules before assigning a Fleischner schedule.",
-    _severity: "warning",
+    "Fleischner Applicability": "Thoracic coverage uncertain",
+    "Decision Boundary":
+      "Uncertain coverage alone does not require another CT. Confirm the scan extent even if the nodule is fully visible.",
+  },
+  nodule_inadequately_visualized: {
+    "Fleischner Applicability": "Thoracic coverage inadequate",
+    "Decision Boundary":
+      "The nodule is inadequately visualized. Resolve its characterization before choosing a follow-up interval.",
   },
 };
 
@@ -296,7 +298,17 @@ const EARLY_CHEST_CT =
 const PARTIAL_CT_SOURCE =
   "Fleischner Society 2017, incomplete thoracic CT section and ACR Appropriateness Criteria, Variant 4 and Appendix 3";
 
-function incompleteThoracicOutcome(size, { cohortAtLeast6, concern, features, context }) {
+function incompleteThoracicOutcome(
+  size,
+  {
+    cohortAtLeast6,
+    concern,
+    features,
+    context,
+    multipleSubsolidAllLt6,
+    subsolidTemporalState,
+  },
+) {
   if (size > 8 || concern === "yes" || features.length) {
     const findings = [];
     if (size > 8) findings.push("The selected nodule is >8 mm.");
@@ -330,6 +342,17 @@ function incompleteThoracicOutcome(size, { cohortAtLeast6, concern, features, co
       recommendation:
         "Review the images and any prior CT promptly to determine the need and timing for complete chest CT without IV contrast. Reassess for very suspicious features before choosing follow-up.",
       decisionBoundary: context.join(" "),
+    };
+  }
+
+  if (multipleSubsolidAllLt6) {
+    return {
+      recommendation: subsolidTemporalState === "persistent_stable"
+        ? "For persistent stable multiple subsolid nodules <6 mm, consider CT at approximately 2 and 4 years to confirm stability."
+        : "Consider complete chest CT without IV contrast at 3–6 months to assess persistence or resolution. If persistent and stable, consider CT at approximately 2 and 4 years.",
+      decisionBoundary:
+        "Consider infectious causes. Decide on immediate chest completion separately from surveillance by reviewing the current and prior images for other concerning findings.",
+      scope: "Multiple subsolid nodules all <6 mm. Conditional surveillance follows Fleischner Recommendation 5.",
     };
   }
 
@@ -487,7 +510,12 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         {
           value: "incomplete_or_uncertain",
           label:
-            "The nodule is incompletely visualized or the extent of chest coverage is unknown",
+            "Chest coverage unknown, even if the entire nodule is visible",
+        },
+        {
+          value: "nodule_inadequately_visualized",
+          label:
+            "Nodule incompletely visualized on the available images",
         },
       ],
     },
@@ -870,18 +898,23 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         "complete_thoracic",
         "incomplete_nodule_visible",
         "incomplete_or_uncertain",
+        "nodule_inadequately_visualized",
       ].includes(thoracicExamCoverage)
     ) {
       return { Error: "Please specify the thoracic examination coverage." };
     }
-    if (thoracicExamCoverage === "incomplete_or_uncertain") {
-      const result = lookupOwn(
-        THORACIC_COVERAGE_RESULTS,
-        thoracicExamCoverage,
-      );
-      return result
-        ? noTableResult(result)
-        : { Error: "Please select a valid thoracic examination coverage state." };
+    const unresolvedCoverage = lookupOwn(
+      THORACIC_COVERAGE_RESULTS,
+      thoracicExamCoverage,
+    );
+    if (unresolvedCoverage) {
+      return noTableResult({
+        ...unresolvedCoverage,
+        "Next Step":
+          "Review the current images, reconstructions and prior imaging to confirm scan extent and nodule visibility. If the nodule remains inadequately characterized, consider complete chest CT without IV contrast using contiguous thin sections.",
+        "Source Framework": PARTIAL_CT_SOURCE,
+        _severity: "warning",
+      });
     }
 
     const incompleteExamConcern = vals.incomplete_exam_concern ?? "";
@@ -1220,6 +1253,10 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
     if (thoracicExamCoverage === "incomplete_nodule_visible") {
       const cohortAtLeast6 =
         noduleCount === "multiple" && multipleSizeThreshold === "any_ge6";
+      const multipleSubsolidAllLt6 =
+        noduleCount === "multiple" &&
+        ["ground_glass", "part_solid"].includes(noduleType) &&
+        multipleSizeThreshold === "all_lt6";
       const features = [];
       const context = [];
       const evolvingComponent = subsolidTemporalState === "new_or_growing_solid_component";
@@ -1240,6 +1277,8 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
         concern: incompleteExamConcern,
         features,
         context,
+        multipleSubsolidAllLt6,
+        subsolidTemporalState,
       });
       const typeLabel =
         noduleType === "solid"
@@ -1271,6 +1310,9 @@ For multiple nodules, separately state whether any nodule is ≥6 mm and charact
           multipleSizeThreshold === "any_ge6"
             ? "At least one nodule is ≥6 mm"
             : "Every nodule is <6 mm";
+      }
+      if (incompleteOutcome.scope) {
+        incompleteResult["Guideline Scope"] = incompleteOutcome.scope;
       }
       return {
         ...incompleteResult,

@@ -302,15 +302,15 @@ test("most small nodules on incomplete thoracic CT do not receive a standard tab
   assert.equal(Object.hasOwn(result, "Follow-up Interval"), false);
 });
 
-test("unknown or incompletely visible thoracic coverage fails closed before a size pathway", () => {
+test("inadequate visualization fails closed before a size pathway", () => {
   const result = Fleischner.compute({
     ...eligibleIndeterminate,
-    thoracic_exam_coverage: "incomplete_or_uncertain",
+    thoracic_exam_coverage: "nodule_inadequately_visualized",
   });
 
   assert.equal(
     result["Fleischner Applicability"],
-    "Thoracic coverage incomplete or uncertain",
+    "Thoracic coverage inadequate",
   );
   assert.match(result["Next Step"], /complete chest CT/i);
   assert.equal(result["Guideline Scope"], "No Fleischner table schedule was generated.");
@@ -375,6 +375,7 @@ test("the rendered coverage question is required and names incomplete exam examp
       "complete_thoracic",
       "incomplete_nodule_visible",
       "incomplete_or_uncertain",
+      "nodule_inadequately_visualized",
     ],
   );
   assert.match(field.subLabel, /abdominal/);
@@ -488,4 +489,98 @@ test("limited exams do not solicit unused full-chest table decisions", () => {
     assert.equal(field.showIf(limited), false);
     assert.equal(field.showIf({ ...limited, thoracic_exam_coverage: "complete_thoracic" }), true);
   }
+});
+
+function multipleSmallSubsolidIncomplete(temporalState, overrides = {}) {
+  return {
+    ...eligibleIndeterminate,
+    thoracic_exam_coverage: "incomplete_nodule_visible",
+    incomplete_exam_concern: "no",
+    nodule_count: "multiple",
+    multiple_size_threshold: "all_lt6",
+    size_mode: "measured",
+    nodule_size: "5",
+    nodule_type: "ground_glass",
+    subsolid_temporal_state: temporalState,
+    ...overrides,
+  };
+}
+
+test("baseline multiple subsolid nodules all <6 mm retain Recommendation 5 surveillance on a limited exam", () => {
+  const result = Fleischner.compute(
+    multipleSmallSubsolidIncomplete("baseline_or_no_comparison"),
+  );
+
+  assert.equal(result["Multiple-Nodule Threshold"], "Every nodule is <6 mm");
+  assert.match(result.Recommendation, /3[–-]6 months/i);
+  assert.match(result.Recommendation, /persistence|resolution/i);
+  assert.match(result.Recommendation, /2 and 4 years/i);
+  assert.doesNotMatch(result.Recommendation, /no further investigation/i);
+  assert.match(result["Decision Boundary"], /infectious causes/i);
+  assert.match(result["Decision Boundary"], /(?:completion.*separate|separate.*completion)/i);
+  assert.doesNotMatch(result["Decision Boundary"], /no further investigation/i);
+  assert.equal(Object.hasOwn(result, "Follow-up Interval"), false);
+});
+
+test("persistent multiple subsolid nodules all <6 mm keep the 2- and 4-year horizon separate from completion", () => {
+  const result = Fleischner.compute(
+    multipleSmallSubsolidIncomplete("persistent_stable"),
+  );
+
+  assert.equal(result["Multiple-Nodule Threshold"], "Every nodule is <6 mm");
+  assert.match(result.Recommendation, /2 and 4 years/i);
+  assert.match(result.Recommendation, /persistent|stable/i);
+  assert.doesNotMatch(result.Recommendation, /no further investigation/i);
+  assert.match(result["Decision Boundary"], /infectious causes/i);
+  assert.match(result["Decision Boundary"], /(?:completion.*separate|separate.*completion)/i);
+  assert.equal(Object.hasOwn(result, "Follow-up Interval"), false);
+});
+
+test("a concerning finding takes priority over routine multiple-subsolid surveillance", () => {
+  for (const nodule_type of ["ground_glass", "part_solid"]) {
+    const finding = multipleSmallSubsolidIncomplete("baseline_or_no_comparison", { nodule_type });
+    assert.match(Fleischner.compute(finding).Recommendation, /3–6 months/);
+    const urgent = Fleischner.compute({ ...finding, incomplete_exam_concern: "yes" });
+    assert.match(urgent.Recommendation, /as early as possible/i);
+    assert.doesNotMatch(urgent.Recommendation, /3–6 months|2 and 4 years/);
+    assert.doesNotMatch(urgent["Guideline Scope"], /surveillance/i);
+  }
+});
+
+test("limited-exam size and red-flag boundaries preserve nonurgent, completion, and urgent routes", () => {
+  const ordinarySmall = Fleischner.compute(solidIncomplete(5));
+  assert.match(ordinarySmall.Recommendation, /no further investigation/i);
+  assert.doesNotMatch(ordinarySmall.Recommendation, /as early as possible/i);
+
+  for (const size of [6, 8]) {
+    const intermediate = Fleischner.compute(solidIncomplete(size));
+    assert.match(intermediate.Recommendation, /3[–-]12 months/i);
+    assert.doesNotMatch(intermediate.Recommendation, /as early as possible/i);
+  }
+
+  const large = Fleischner.compute(solidIncomplete(9));
+  assert.match(large.Recommendation, /as early as possible/i);
+  assert.doesNotMatch(large.Recommendation, /3[–-]12 months/i);
+
+  const flaggedSmall = Fleischner.compute(
+    solidIncomplete(5, { incomplete_exam_concern: "yes" }),
+  );
+  assert.match(flaggedSmall.Recommendation, /as early as possible/i);
+  assert.doesNotMatch(flaggedSmall.Recommendation, /no further investigation/i);
+});
+
+test("unknown scan extent with a fully visualized nodule asks for coverage confirmation before any CT decision", () => {
+  const result = Fleischner.compute({
+    ...solidIncomplete(5),
+    thoracic_exam_coverage: "incomplete_or_uncertain",
+  });
+
+  assert.equal(
+    result["Fleischner Applicability"],
+    "Thoracic coverage uncertain",
+  );
+  assert.match(result["Next Step"], /review.*reconstructions.*prior imaging.*confirm scan extent.*If .*consider complete chest CT/i);
+  assert.match(result["Decision Boundary"], /uncertain coverage alone does not require another CT/i);
+  assert.equal(Object.hasOwn(result, "Follow-up Interval"), false);
+  assert.equal(result["Guideline Scope"], "No Fleischner table schedule was generated.");
 });

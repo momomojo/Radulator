@@ -102,6 +102,7 @@ async function fillSolid(
 async function fillSubsolid(
   page,
   {
+    coverage = "complete",
     type = "Pure ground-glass nodule",
     count = "Single nodule",
     size,
@@ -115,7 +116,8 @@ async function fillSubsolid(
     shortAxis,
   },
 ) {
-  await selectEligible(page);
+  if (coverage === "incomplete") await selectIncomplete(page);
+  else await selectEligible(page);
   await selectRadio(page, "Selected Nodule Type", type);
   await selectRadio(page, "Number of Nodules", count);
   if (count === "Multiple nodules") {
@@ -603,25 +605,24 @@ test.describe("Fleischner 2017 source-locked calculator", () => {
     await expect(page.getByRole("button", { name: "Copy results" })).toHaveCount(0);
   });
 
-  test("hides downstream controls when thoracic coverage is incomplete or uncertain", async ({
-    page,
-  }) => {
-    await selectRadio(page, "Fleischner 2017 Applicability", eligibleLabel);
-    await selectRadio(
-      page,
-      "Thin-Section Nodule Characterization",
-      indeterminateLabel,
-    );
-    await selectRadio(
-      page,
-      "Thoracic Examination Coverage",
-      "The nodule is incompletely visualized or the extent of chest coverage is unknown",
-    );
-
-    await expect(page.getByRole("radiogroup", { name: "Selected Nodule Type" })).toHaveCount(0);
-    await expect(page.getByRole("radiogroup", { name: "Number of Nodules" })).toHaveCount(0);
-    await expect(page.getByRole("radiogroup", { name: "Selected Nodule Size Category" })).toHaveCount(0);
-  });
+  for (const [coverage, reason] of [
+    ["Chest coverage unknown, even if the entire nodule is visible", /uncertain coverage alone does not require another CT/i],
+    ["Nodule incompletely visualized on the available images", /nodule is inadequately visualized/i],
+  ]) {
+    test(`reviews existing images first when coverage changes to ${coverage}`, async ({ page }) => {
+      await fillSolid(page, { size: "5", risk: "Low risk (<5%)" });
+      await calculate(page);
+      await selectRadio(page, "Thoracic Examination Coverage", coverage);
+      await expect(page.getByRole("status", { name: "Calculator results" })).toHaveCount(0);
+      for (const name of ["Selected Nodule Type", "Number of Nodules", "Selected Nodule Size Category"]) {
+        await expect(page.getByRole("radiogroup", { name })).toHaveCount(0);
+      }
+      const results = await calculate(page);
+      await expect(results).toContainText(reason);
+      await expect(results).toContainText(/reconstructions and prior imaging.*If .*consider complete chest CT without IV contrast/i);
+      await expect(results).not.toContainText(/Follow-up Interval:|No routine follow-up/i);
+    });
+  }
 
   test("routes uncertain characterization without a table schedule", async ({
     page,
@@ -750,6 +751,45 @@ test.describe("Fleischner 2017 source-locked calculator", () => {
     await expect(results).toContainText(
       "CT at 3–6 months to determine persistence or resolution",
     );
+  });
+
+  test("keeps baseline multiple subsolid nodules under 6 mm on Recommendation 5 surveillance across report exports", async ({
+    page,
+    browserName,
+  }) => {
+    await fillSubsolid(page, {
+      coverage: "incomplete",
+      count: "Multiple nodules",
+      size: "5",
+      threshold: "Every nodule is <6 mm",
+      temporal: "Baseline examination or no adequate prior comparison",
+    });
+    await calculate(page);
+    await checkReportExports(page, browserName, {
+      include: [
+        /3–6 months.*assess persistence or resolution/i,
+        /2 and 4 years/i,
+      ],
+      exclude: [/no further investigation/i, /Follow-up Interval:/],
+    });
+  });
+
+  test("keeps persistent multiple subsolid nodules under 6 mm on the later surveillance horizon across report exports", async ({
+    page,
+    browserName,
+  }) => {
+    await fillSubsolid(page, {
+      coverage: "incomplete",
+      count: "Multiple nodules",
+      size: "5",
+      threshold: "Every nodule is <6 mm",
+      temporal: "Persistent and stable after the recommended initial follow-up",
+    });
+    await calculate(page);
+    await checkReportExports(page, browserName, {
+      include: [/persistent stable multiple subsolid nodules <6 mm/i, /2 and 4 years/i],
+      exclude: [/no further investigation/i, /Follow-up Interval:/],
+    });
   });
 
   test("uses the any-at-least-6 multiple-subsolid pathway even when the selected nodule is 5 mm", async ({
