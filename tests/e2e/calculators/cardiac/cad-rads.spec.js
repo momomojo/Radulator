@@ -7,9 +7,9 @@ import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js
  *
  * CAD-RADS Categories:
  * - CAD-RADS 0: 0% (No stenosis, no plaque)
- * - CAD-RADS 1: 1-24% (Minimal stenosis)
+ * - CAD-RADS 1: 1-24% or plaque with positive remodeling and no stenosis
  * - CAD-RADS 2: 25-49% (Mild stenosis)
- * - CAD-RADS 3: 50-69% (Moderate stenosis)
+ * - CAD-RADS 3: 50-69% (except left main >=50%)
  * - CAD-RADS 4A: 70-99% (Severe stenosis)
  * - CAD-RADS 4B: Left main >=50% or 3-vessel >=70%
  * - CAD-RADS 5: Total occlusion (100%)
@@ -18,18 +18,20 @@ import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js
  * Modifiers:
  * - /P1-P4: Plaque burden
  * - /HRP: High-risk plaque features
- * - /I: Ischemia testing recommended
+ * - /N: Non-evaluable segment with >=50% stenosis elsewhere
+ * - /I+, /I-, /I±: CT ischemia test result
  * - /S: Stent present
  * - /G: Bypass graft present
  *
  * Field IDs:
  * - study_quality: radio (diagnostic, limited, non_diagnostic)
- * - max_stenosis: radio (0, 1-24, 25-49, 50-69, 70-99, 100)
+ * - max_stenosis: radio (0, plaque_only, 1-24, 25-49, 50-69, 70-99, 100)
  * - severe_location: radio (non_lm, lm_mild, lm_significant)
  * - three_vessel: radio (no, yes)
  * - plaque_burden: radio (none, P1, P2, P3, P4)
- * - hrp_features: radio (none, present)
- * - ischemia_testing: radio (no, yes)
+ * - hrp_features: radio (none, two_or_more)
+ * - ischemia_result: interpreted clinical findings, including discordance
+ * - physiology_target: clinician-confirmed target for an I modifier
  * - prior_intervention: radio (none, stent, cabg, both)
  * - stent_status: radio (patent, stenosis, occluded, non_eval)
  * - graft_status: radio (patent, stenosis, occluded, non_eval)
@@ -111,10 +113,10 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
       await expect(
         resultsSection.getByText("Category: CAD-RADS 0"),
       ).toBeVisible();
-      await expect(resultsSection.getByText("No CAD")).toBeVisible();
-      await expect(resultsSection.getByText("No further workup")).toBeVisible();
+      await expect(resultsSection.getByText("No plaque or stenosis in graded segments")).toBeVisible();
+      await expect(resultsSection.getByText("No further cardiac investigation")).toBeVisible();
       await expect(
-        resultsSection.getByText("Excellent prognosis"),
+        resultsSection.getByText("Consider non-atherosclerotic causes"),
       ).toBeVisible();
     });
   });
@@ -138,12 +140,12 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
         resultsSection.getByText("Category: CAD-RADS 1"),
       ).toBeVisible();
       await expect(
-        resultsSection.getByText("Minimal Non-Obstructive CAD (1-24%)"),
+        resultsSection.getByText("Minimal Non-Obstructive CAD (1-24% or plaque without stenosis)"),
       ).toBeVisible();
       await expect(
-        resultsSection.getByText("preventive measures"),
+        resultsSection.getByText("risk factor modification"),
       ).toBeVisible();
-      await expect(resultsSection.getByText("Statin therapy")).toBeVisible();
+      await expect(resultsSection.getByText("preventive pharmacotherapy")).toBeVisible();
     });
   });
 
@@ -171,7 +173,7 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
         resultsSection.getByText("Mild Non-Obstructive CAD (25-49%)"),
       ).toBeVisible();
       await expect(
-        resultsSection.getByText("Preventive therapy"),
+        resultsSection.getByText("preventive pharmacotherapy"),
       ).toBeVisible();
     });
   });
@@ -189,7 +191,7 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
         .click();
       await page.locator('input[name="plaque_burden"][value="none"]').click();
       await page.locator('input[name="hrp_features"][value="none"]').click();
-      await page.locator('input[name="ischemia_testing"][value="no"]').click();
+      await page.locator('input[name="ischemia_result"][value="none"]').click();
       await page
         .locator('input[name="prior_intervention"][value="none"]')
         .click();
@@ -216,13 +218,13 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
         .click();
       await page.locator('input[name="max_stenosis"][value="50-69"]').click();
 
-      // The label is "Ischemia Testing Recommended (/I Modifier)"
+      // The label is "CT Ischemia Result"
       await expect(
-        page.getByText("Ischemia Testing Recommended (/I Modifier)"),
+        page.getByText("CT Ischemia Result"),
       ).toBeVisible();
     });
 
-    test("should add /I modifier when ischemia testing recommended", async ({
+    test("should add /I+ only for a positive CT ischemia result", async ({
       page,
     }) => {
       await page
@@ -234,7 +236,8 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
         .click();
       await page.locator('input[name="plaque_burden"][value="none"]').click();
       await page.locator('input[name="hrp_features"][value="none"]').click();
-      await page.locator('input[name="ischemia_testing"][value="yes"]').click();
+      await page.locator('input[name="ischemia_result"][value="ffr_concordant"]').click();
+      await page.locator('input[name="physiology_target"][value="standard"]').click();
       await page
         .locator('input[name="prior_intervention"][value="none"]')
         .click();
@@ -242,9 +245,9 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       const resultsSection = page.getByRole('status', { name: 'Calculator results' });
-      await expect(resultsSection.getByText("CAD-RADS 3/I")).toBeVisible();
+      await expect(resultsSection.getByText("CAD-RADS 3/I+")).toBeVisible();
       await expect(
-        resultsSection.getByText("Ischemia testing recommended"),
+        resultsSection.getByText("CT evidence of ischemia"),
       ).toBeVisible();
     });
   });
@@ -320,7 +323,7 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
         resultsSection.getByText("Category: CAD-RADS 4B"),
       ).toBeVisible();
       await expect(resultsSection.getByText("Left Main")).toBeVisible();
-      await expect(resultsSection.getByText("Heart team")).toBeVisible();
+      await expect(resultsSection.getByText("Invasive coronary angiography is recommended")).toBeVisible();
     });
 
     test("should calculate CAD-RADS 4B for 3-vessel severe disease", async ({
@@ -384,7 +387,7 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
       await expect(
         resultsSection.getByText("Total Occlusion (100%)"),
       ).toBeVisible();
-      await expect(resultsSection.getByText("CTO PCI")).toBeVisible();
+      await expect(resultsSection.getByText("viability testing")).toBeVisible();
     });
   });
 
@@ -396,14 +399,16 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
         .locator('input[name="study_quality"][value="non_diagnostic"]')
         .click();
 
+      await page.locator('input[name="prior_intervention"][value="none"]').click();
+
       await page.click('button:has-text("Calculate")');
 
       const resultsSection = page.getByRole('status', { name: 'Calculator results' });
       // The compute function returns "CAD-RADS Category" not "Category" for non-diagnostic
       await expect(resultsSection.getByText("CAD-RADS N -")).toBeVisible();
-      await expect(resultsSection.getByText("Repeat CTA")).toBeVisible();
+      await expect(resultsSection.getByText("Obstructive CAD cannot be excluded")).toBeVisible();
       await expect(
-        resultsSection.getByText("technical limitations"),
+        resultsSection.getByText("No coronary segments were evaluable"),
       ).toBeVisible();
     });
   });
@@ -525,8 +530,8 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
         .locator('input[name="severe_location"][value="non_lm"]')
         .click();
       await page.locator('input[name="plaque_burden"][value="none"]').click();
-      await page.locator('input[name="hrp_features"][value="present"]').click();
-      await page.locator('input[name="ischemia_testing"][value="no"]').click();
+      await page.locator('input[name="hrp_features"][value="two_or_more"]').click();
+      await page.locator('input[name="ischemia_result"][value="none"]').click();
       await page
         .locator('input[name="prior_intervention"][value="none"]')
         .click();
@@ -539,7 +544,7 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
         resultsSection.getByText("High-risk plaque features present"),
       ).toBeVisible();
       await expect(
-        resultsSection.getByText("acute coronary syndrome risk"),
+        resultsSection.getByText("cardiovascular event risk"),
       ).toBeVisible();
     });
 
@@ -552,8 +557,8 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
         .locator('input[name="severe_location"][value="non_lm"]')
         .click();
       await page.locator('input[name="plaque_burden"][value="P2"]').click();
-      await page.locator('input[name="hrp_features"][value="present"]').click();
-      await page.locator('input[name="ischemia_testing"][value="no"]').click();
+      await page.locator('input[name="hrp_features"][value="two_or_more"]').click();
+      await page.locator('input[name="ischemia_result"][value="none"]').click();
       await page
         .locator('input[name="prior_intervention"][value="none"]')
         .click();
@@ -696,7 +701,7 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
 
       const resultsSection = page.getByRole('status', { name: 'Calculator results' });
       await expect(
-        resultsSection.getByText("Category: CAD-RADS 2"),
+        resultsSection.getByText("Category: CAD-RADS N"),
       ).toBeVisible();
       await expect(
         resultsSection.getByText("Some coronary segments were non-evaluable"),
@@ -705,7 +710,7 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
   });
 
   test.describe("Combined Modifier Tests", () => {
-    test("should handle all modifiers together: P2/HRP/I/S", async ({
+    test("should handle all modifiers together: P2/HRP/I+/S", async ({
       page,
     }) => {
       await page
@@ -716,8 +721,9 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
         .locator('input[name="severe_location"][value="non_lm"]')
         .click();
       await page.locator('input[name="plaque_burden"][value="P2"]').click();
-      await page.locator('input[name="hrp_features"][value="present"]').click();
-      await page.locator('input[name="ischemia_testing"][value="yes"]').click();
+      await page.locator('input[name="hrp_features"][value="two_or_more"]').click();
+      await page.locator('input[name="ischemia_result"][value="ffr_concordant"]').click();
+      await page.locator('input[name="physiology_target"][value="standard"]').click();
       await page
         .locator('input[name="prior_intervention"][value="stent"]')
         .click();
@@ -727,12 +733,134 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
 
       const resultsSection = page.getByRole('status', { name: 'Calculator results' });
       await expect(
-        resultsSection.getByText("CAD-RADS 3/P2/HRP/I/S"),
+        resultsSection.getByText("CAD-RADS 3/P2/HRP/I+/S"),
       ).toBeVisible();
     });
   });
 
+  test.describe("CAD-RADS 2.0 Table 4 and section 3.3", () => {
+    test("50–69% left main disease stays 4B even with a separate non-evaluable segment", async ({ page }) => {
+      const select = (field, value) => page.locator('input[name="' + field + '"][value="' + value + '"]').check();
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await select("study_quality", "diagnostic");
+      await select("max_stenosis", "50-69");
+      await select("prior_intervention", "none");
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("Please select the left main stenosis");
+      await select("severe_location", "lm_significant");
+      await select("plaque_burden", "P2");
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("CAD-RADS 4B/P2");
+      await expect(results).toContainText("Invasive coronary angiography is recommended");
+      await select("study_quality", "limited");
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("CAD-RADS 4B/P2/N");
+      await select("max_stenosis", "0");
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("Category: CAD-RADS N");
+      await expect(results).toContainText("CAD-RADS N/P2");
+      await select("plaque_burden", "none");
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("Total SIS not assessed");
+      await expect(results).not.toContainText("/P2");
+      await expect(results).not.toContainText("No further");
+    });
+
+    test("a non-evaluable stent replaces mild grading until intervention is deselected", async ({ page }) => {
+      const select = (field, value) => page.locator('input[name="' + field + '"][value="' + value + '"]').check();
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await select("study_quality", "diagnostic");
+      await select("max_stenosis", "25-49");
+      await select("prior_intervention", "stent");
+      await select("stent_status", "non_eval");
+      await select("plaque_burden", "P2");
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("CAD-RADS N/P2/S");
+      await select("prior_intervention", "none");
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("CAD-RADS 2/P2");
+      await expect(results).not.toContainText("Stent(s)");
+    });
+
+    test("stenosis edits retain applicable study modifiers and reset no-plaque answers", async ({
+      page,
+    }) => {
+      const select = (field, value) =>
+        page.locator('input[name="' + field + '"][value="' + value + '"]').check();
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await select("study_quality", "diagnostic");
+      await select("max_stenosis", "25-49");
+      await select("plaque_burden", "P3");
+      await select("hrp_features", "two_or_more");
+      await select("ischemia_result", "ffr_concordant");
+      await select("physiology_target", "proximal");
+      await select("prior_intervention", "none");
+
+      await select("max_stenosis", "50-69");
+      await select("severe_location", "non_lm");
+      await expect(page.locator('input[name="plaque_burden"][value="P3"]')).toBeChecked();
+      await expect(page.locator('input[name="hrp_features"][value="two_or_more"]')).toBeChecked();
+      await expect(page.locator('input[name="ischemia_result"][value="ffr_concordant"]')).toBeChecked();
+      await expect(page.locator('input[name="physiology_target"]:checked')).toHaveCount(0);
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("select the ct physiology target");
+      await select("physiology_target", "standard");
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("CAD-RADS 3/P3/HRP/I+");
+
+      await select("max_stenosis", "0");
+      await expect(page.getByText("Plaque Burden (P Modifier)")).not.toBeVisible();
+      await expect(page.getByText("High-Risk Plaque Features (HRP Modifier)")).not.toBeVisible();
+      await expect(page.getByText("CT Ischemia Result")).toBeVisible();
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("manual review");
+      await select("ischemia_result", "none");
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("CAD-RADS 0");
+      await expect(results).not.toContainText("HRP");
+      await expect(results).not.toContainText("I+");
+    });
+
+    test("left-main edits retain a reported three-vessel SIS conflict", async ({ page }) => {
+      const select = (field, value) =>
+        page.locator('input[name="' + field + '"][value="' + value + '"]').check();
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await select("study_quality", "diagnostic");
+      await select("max_stenosis", "70-99");
+      await select("severe_location", "non_lm");
+      await select("three_vessel", "yes");
+      await select("plaque_burden", "P1");
+      await select("hrp_features", "none");
+      await select("prior_intervention", "none");
+
+      await select("severe_location", "lm_significant");
+      await expect(page.locator('input[name="three_vessel"][value="yes"]')).toBeVisible();
+      await expect(page.locator('input[name="three_vessel"][value="yes"]')).toBeChecked();
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("at least three segments");
+      await expect(page.getByRole("button", { name: "Copy results", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Print Results", exact: true })).toHaveCount(0);
+    });
+  });
+
   test.describe("Input Validation", () => {
+    test("three-vessel disease requires a compatible segment count or no SIS", async ({ page }) => {
+      const select = (field, value) => page.locator('input[name="' + field + '"][value="' + value + '"]').check();
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await select("study_quality", "diagnostic");
+      await select("max_stenosis", "70-99");
+      await select("severe_location", "non_lm");
+      await select("three_vessel", "yes");
+      await select("prior_intervention", "none");
+      await select("plaque_burden", "P1");
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("at least three segments");
+      await expect(results).not.toContainText("CAD-RADS 4B/P1");
+      await select("plaque_burden", "P2");
+      await page.click('button:has-text("Calculate")');
+      await expect(results).toContainText("CAD-RADS 4B/P2");
+    });
+
     test("should show error when stenosis not selected", async ({ page }) => {
       await page
         .locator('input[name="study_quality"][value="diagnostic"]')
@@ -756,25 +884,18 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
       await expect(page.getByText("Cury RC").first()).toBeVisible();
     });
 
-    test("should have correct number of reference links", async ({ page }) => {
-      // Only the first 3 references render by default; expand to show all 5
-      // (4 DOI links + 1 ACR link)
-      const expandBtn = page.locator(
-        '.references-section button:has-text("more reference")',
+    test("should link the CAD-RADS 2.0 consensus tables", async ({ page }) => {
+      await expect(page.getByRole("link", { name: /consensus tables and figures/ })).toHaveAttribute(
+        "href",
+        "https://www.journalofcardiovascularct.com/article/S1934592522002404/pdf",
       );
-      if (await expandBtn.isVisible()) {
-        await expandBtn.click();
-      }
-
-      const refLinks = page.locator('a[href^="https://doi.org"]');
-      await expect(refLinks).toHaveCount(4);
     });
 
     test("should have valid DOI link for CAD-RADS 2.0 publication", async ({
       page,
     }) => {
       const cadrads2Link = page.locator(
-        'a[href="https://doi.org/10.1016/j.jcmg.2022.01.008"]',
+        'a[href="https://doi.org/10.1016/j.jcmg.2022.07.002"]',
       );
       await expect(cadrads2Link).toBeVisible();
       await expect(cadrads2Link).toContainText("JACC Cardiovasc Imaging. 2022");
@@ -794,7 +915,7 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
   });
 
   test.describe("Clinical Notes Validation", () => {
-    test("should show excellent prognosis note for CAD-RADS 0-1", async ({
+    test("should limit management to stable chest pain", async ({
       page,
     }) => {
       await page
@@ -812,12 +933,12 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
       const resultsSection = page.getByRole('status', { name: 'Calculator results' });
       await expect(
         resultsSection.getByText(
-          "Excellent prognosis with very low annual event rate",
+          "Stable chest pain only",
         ),
       ).toBeVisible();
     });
 
-    test("should show antiplatelet note for CAD-RADS 4-5", async ({ page }) => {
+    test("should show prevention guidance without default antiplatelet advice", async ({ page }) => {
       await page
         .locator('input[name="study_quality"][value="diagnostic"]')
         .click();
@@ -831,9 +952,78 @@ test.describe("CAD-RADS 2.0 Calculator", () => {
       await page.click('button:has-text("Calculate")');
 
       const resultsSection = page.getByRole('status', { name: 'Calculator results' });
-      await expect(
-        resultsSection.getByText("antiplatelet therapy"),
-      ).toBeVisible();
+      await expect(resultsSection).toContainText("aggressive risk factor modification");
+      await expect(resultsSection).not.toContainText("antiplatelet therapy");
     });
+  });
+});
+
+test.describe("Total SIS and CT physiology", () => {
+  const select = (page, field, value) =>
+    page.locator(`input[name="${field}"][value="${value}"]`).check();
+  const calculate = async (page, expected, held = false) => {
+    await page.getByRole("button", { name: "Calculate", exact: true }).click();
+    const result = page.getByRole("status", { name: "Calculator results" });
+    await expect(result).toContainText(expected);
+    if (held) {
+      await expect(result).not.toContainText("CAD-RADS Classification");
+      await expect(page.getByRole("button", { name: /Copy results|Print Results/ })).toHaveCount(0);
+    }
+    return result;
+  };
+
+  test.beforeEach(async ({ page }) => {
+    await navigateToCalculator(page, "CAD-RADS 2.0");
+  });
+
+  test("limited CTA can retain total plaque despite zero graded stenosis and patent CABG", async ({ page }) => {
+    await select(page, "study_quality", "limited");
+    await select(page, "max_stenosis", "0");
+    await select(page, "prior_intervention", "cabg");
+    await select(page, "graft_status", "patent");
+    await select(page, "plaque_burden", "P2");
+    await calculate(page, "CAD-RADS N/P2/G");
+    await select(page, "study_quality", "diagnostic");
+    await calculate(page, "P2 with no disease in graded segments", true);
+    await select(page, "study_quality", "limited");
+    await select(page, "plaque_burden", "none");
+    const limited = await calculate(page, "CAD-RADS N/G");
+    await expect(limited).toContainText("not assessed or unreliable");
+    await select(page, "plaque_burden", "absent");
+    await calculate(page, "No plaque identified");
+    await select(page, "prior_intervention", "none");
+    const native = await calculate(page, "CAD-RADS N");
+    await expect(native).not.toContainText("Graft(s)");
+  });
+
+  test("concordance, discordance and non-diagnostic physiology remain distinct", async ({ page }) => {
+    await select(page, "study_quality", "diagnostic");
+    await select(page, "max_stenosis", "50-69");
+    await select(page, "severe_location", "non_lm");
+    await select(page, "prior_intervention", "none");
+    for (const [finding, code] of [
+      ["ffr_concordant", "I+"],
+      ["ctp_concordant", "I+"],
+      ["false_positive", "I-"],
+      ["indeterminate", "I±"],
+    ]) {
+      await select(page, "ischemia_result", finding);
+      await expect(page.locator('input[name="physiology_target"]:checked')).toHaveCount(0);
+      await select(page, "physiology_target", "standard");
+      await calculate(page, "CAD-RADS 3/" + code);
+    }
+    await select(page, "ischemia_result", "nondiagnostic");
+    const result = await calculate(page, "CAD-RADS 3/N");
+    await expect(result).not.toContainText("Non-evaluable coronary");
+    await expect(result).not.toContainText("/I");
+    await select(page, "ischemia_result", "none");
+    const noStudy = await calculate(page, "CAD-RADS 3");
+    await expect(noStudy).not.toContainText("3/N");
+    await select(page, "max_stenosis", "1-24");
+    await select(page, "ischemia_result", "ffr_concordant");
+    await calculate(page, "manual review", true);
+    await select(page, "ischemia_result", "nondiagnostic");
+    await select(page, "max_stenosis", "0");
+    await calculate(page, "Non-diagnostic CT physiology", true);
   });
 });
