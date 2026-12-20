@@ -2406,12 +2406,18 @@
     {
       "calculator_id": "mr-elastography",
       "title": "Liver MR Elastography",
-      "implemented_version": "MRE consensus (Manduca 2020)",
+      "implemented_version": "Liver MRE (LI-RADS QI/SAR 2024)",
       "basis_type": "consensus-statement",
       "verification_status": "seed-unverified",
       "last_verified": null,
-      "justification": "Implements area-weighted liver MRE measurements with consensus context; hardware and interpretation references remain queued for audit.",
+      "justification": "Area-weighted liver MRE with LI-RADS Quantitative Imaging Working Group and SAR threshold guidance for standard 60 Hz studies. Other frequencies receive arithmetic only.",
       "sources": [
+        {
+          "authority": "Cunha et al.",
+          "title": "Interpretation, Reporting, and Clinical Applications of Liver MR Elastography",
+          "role": "primary-publication",
+          "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10982829/"
+        },
         {
           "authority": "Manduca et al.",
           "title": "MR elastography: principles, guidelines, and terminology",

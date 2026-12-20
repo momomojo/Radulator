@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { navigateToCalculator } from '../../../helpers/calculator-test-helper.js';
+import { navigateToCalculator, checkReportExports } from '../../../helpers/calculator-test-helper.js';
 
 function calculatorTitle(page) {
   return page.getByTestId('calculator-title');
@@ -58,14 +58,8 @@ async function expectResult(page, label, expected) {
  * Formula: Σ(Mi·Ai) / ΣAi
  * where Mi = stiffness in kPa, Ai = ROI area in cm²
  *
- * Interpretation (typical 60 Hz GRE ranges):
- * - <2.5 kPa: Within normal limits
- * - 2.5-3.0 kPa: Borderline
- * - 3.0-3.6 kPa: ≥F2 fibrosis likely
- * - 3.6-4.0 kPa: ≥F3 advanced fibrosis likely
- * - ≥4.0 kPa: Cirrhosis (F4) likely
- *
- * Reference: Manduca et al., 2020
+ * Standard 60 Hz threshold guidance from Cunha et al. 2024, Figure 3.
+ * Other driver frequencies provide arithmetic only.
  */
 
 test.describe('MR Elastography Calculator', () => {
@@ -102,6 +96,11 @@ test.describe('MR Elastography Calculator', () => {
       // Fields should be accessible on mobile
       const frequencySelect = page.getByLabel('Driver frequency (Hz)');
       await expect(frequencySelect).toBeVisible();
+      const area = page.getByLabel('ROI 1 area in cm²');
+      await area.fill('123.45');
+      expect(await area.evaluate(input => input.clientWidth)).toBeGreaterThan(80);
+      await expect(area).toHaveValue('123.45');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     });
 
     test('should display info section with proper styling', async ({ page }) => {
@@ -109,12 +108,12 @@ test.describe('MR Elastography Calculator', () => {
       const infoSection = calculatorInfo(page);
       await expect(infoSection).toBeVisible();
       await expect(infoSection).toContainText(
-        'Goal: Compute the area-weighted mean',
+        'Compute the area-weighted mean',
       );
 
       // Check for reference link
       const refLink = page.getByRole('button', {
-        name: /Open Consensus guidance.*Manduca/i,
+        name: /Open LI-RADS QI.*Cunha/i,
       });
       await expect(refLink).toBeVisible();
     });
@@ -129,7 +128,7 @@ test.describe('MR Elastography Calculator', () => {
       await expect(
         table.getByText('Stiffness (kPa)', { exact: true }),
       ).toBeVisible();
-      await expect(table.getByText('ROI Area', { exact: true })).toBeVisible();
+      await expect(table.getByText('ROI Area (cm²)', { exact: true })).toBeVisible();
 
       // Check for Add ROI button
       const addButton = addRoiButton(page);
@@ -176,6 +175,30 @@ test.describe('MR Elastography Calculator', () => {
       await expect(roi1Area).toHaveValue('50.0');
     });
 
+    test('preserves decimal commas and withdraws results when a field contains two measurements', async ({ page }) => {
+      const roi1Kpa = page.locator('#roi1_kpa');
+      const roi1Area = page.locator('#roi1_area');
+      await page.locator('#frequency').selectOption('60');
+
+      // Insert the separator between digits without replacing either one.
+      await roi1Kpa.fill('35');
+      await roi1Kpa.press('Home');
+      await roi1Kpa.press('ArrowRight');
+      await page.keyboard.insertText(',');
+      await expect(roi1Kpa).toHaveValue('3,5');
+      await roi1Area.fill('10');
+      await page.locator('#roi_csv').fill('4;20');
+      await calculateControl(page).click();
+      await expectResult(page, 'Area-weighted Mean (kPa)', '3.83');
+
+      // Editing one field with a second pair must invalidate the previous mean.
+      await roi1Kpa.selectText();
+      await page.keyboard.insertText('3,5\n4,20');
+      await expect(roi1Kpa).toHaveValue('3,5 4,20');
+      await expect(calculateControl(page)).toBeDisabled();
+      await expect(resultsSection(page)).toHaveCount(0);
+    });
+
     test('should handle multiple individual ROI fields', async ({ page }) => {
       // Enter values in multiple ROI fields
       await page.fill('input[id="roi1_kpa"]', '2.8');
@@ -195,7 +218,7 @@ test.describe('MR Elastography Calculator', () => {
   test.describe('Input Methods - CSV Paste', () => {
 
     test('should accept CSV input', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       const csvData = '2.8, 50\n3.2, 45\n3.6, 40';
 
       await csvInput.fill(csvData);
@@ -203,7 +226,7 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('should handle various CSV formats', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
 
       // Test semicolon separated
       await csvInput.fill('2.8;50.0\n3.2;45.0');
@@ -216,11 +239,73 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('should handle European decimal notation', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
 
-      // European format with comma as decimal separator
-      await csvInput.fill('2,8;50,0\n3,2;45,0');
-      await expect(csvInput).toHaveValue('2,8;50,0\n3,2;45,0');
+      await page.locator('#frequency').selectOption('60');
+      await csvInput.fill('3,0;30,0\n5,0;10,0');
+      await calculateControl(page).click();
+      await expectResult(page, 'Area-weighted Mean (kPa)', '3.50');
+      await expectResult(page, 'Interpretation', '≥F2');
+    });
+
+    test('a decimal comma alone cannot supply a missing area or leave a prior report', async ({ page }) => {
+      const csv = page.getByLabel('Paste ROI CSV');
+      const copy = page.getByRole('button', { name: 'Copy results' });
+      const print = page.getByRole('button', { name: 'Print Results' });
+      await page.locator('#frequency').selectOption('60');
+      for (const paste of ['5,9', '5,9\n4,9']) {
+        await csv.fill('5;9\n4;9');
+        await calculateControl(page).click();
+        await expectResult(page, 'Area-weighted Mean (kPa)', '4.50');
+        await expectResult(page, 'Total Area (cm²)', '18.00');
+        await expect(copy).toBeVisible();
+        await expect(print).toBeVisible();
+
+        await csv.fill(paste);
+        await expect(calculateControl(page)).toBeDisabled();
+        await expect(calculateControl(page)).toHaveAccessibleDescription(/CSV line 1.*decimal comma.*semicolon/i);
+        await expect(resultsSection(page)).toHaveCount(0);
+        await expect(copy).toHaveCount(0);
+        await expect(print).toHaveCount(0);
+      }
+    });
+
+    test('withdraws the prior result and copy action for mixed-format paste until corrected', async ({ page }) => {
+      const csvInput = page.getByLabel('Paste ROI CSV');
+
+      await page.locator('#frequency').selectOption('60');
+      await csvInput.fill('4.9,20\n5.9,9');
+      await calculateControl(page).click();
+      await expectResult(page, 'Area-weighted Mean (kPa)', '5.21');
+      await expect(page.getByRole('button', { name: 'Copy results' })).toBeVisible();
+
+      await csvInput.fill('4,9;20\n5,9');
+      await expect(calculateControl(page)).toBeDisabled();
+      await expect(calculateControl(page)).toHaveAccessibleDescription(/CSV line 2.*different delimiter|one format/i);
+      await expect(resultsSection(page)).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Copy results' })).toHaveCount(0);
+
+      await csvInput.fill('4,9;20\n5,9;9');
+      await expect(calculateControl(page)).toBeEnabled();
+      await calculateControl(page).click();
+      await expectResult(page, 'Area-weighted Mean (kPa)', '5.21');
+      await expect(page.getByRole('button', { name: 'Copy results' })).toBeVisible();
+    });
+
+    test('requires an explicit leading zero for decimal commas in semicolon CSV', async ({ page }) => {
+      const csvInput = page.getByLabel('Paste ROI CSV');
+
+      await expect(calculatorInfo(page)).toContainText(/leading zero.*decimal comma.*0,10/i);
+      await csvInput.fill('5;,10');
+      await expect(csvInput).toHaveValue('5;,10');
+      await expect(calculateControl(page)).toBeDisabled();
+      await expect(calculateControl(page)).toHaveAccessibleDescription(/explicit leading zero/i);
+      await expect(resultsSection(page)).toHaveCount(0);
+
+      await csvInput.fill('5;0,10');
+      await expect(calculateControl(page)).toBeEnabled();
+      await calculateControl(page).click();
+      await expectResult(page, 'Area-weighted Mean (kPa)', '5.00');
     });
   });
 
@@ -312,7 +397,7 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('should enable Calculate when valid CSV entered', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       await csvInput.fill('2.8, 50.0');
 
       const calculateButton = calculateControl(page);
@@ -333,76 +418,26 @@ test.describe('MR Elastography Calculator', () => {
 
   test.describe('MRE Calculations - Single ROI', () => {
 
-    test('Normal liver (F0) - Single ROI', async ({ page }) => {
-      // Test case: 2.0 kPa, 50 cm² → Mean = 2.0 kPa (normal)
-      await page.fill('input[id="roi1_kpa"]', '2.0');
-      await page.fill('input[id="roi1_area"]', '50.0');
-
-      await calculateControl(page).click();
-
-
-      // Check results
-      await expectResult(page, 'Total Area (cm²)', '50.00');
-      await expectResult(page, 'Area-weighted Mean (kPa)', '2.00');
-      await expectResult(
-        page,
-        'Interpretation',
-        /Within normal limits|no significant fibrosis/i,
-      );
-    });
-
-    test('Borderline (F0-F1) - Single ROI', async ({ page }) => {
-      // Test case: 2.7 kPa, 45 cm² → Mean = 2.7 kPa (borderline)
-      await page.fill('input[id="roi1_kpa"]', '2.7');
-      await page.fill('input[id="roi1_area"]', '45.0');
-
-      await calculateControl(page).click();
-
-
-      await expectResult(page, 'Area-weighted Mean (kPa)', '2.70');
-      await expectResult(page, 'Interpretation', /Borderline.*mild elevation/i);
-    });
-
-    test('F2 Fibrosis - Single ROI', async ({ page }) => {
-      // Test case: 3.3 kPa, 50 cm² → Mean = 3.3 kPa (≥F2)
-      await page.fill('input[id="roi1_kpa"]', '3.3');
-      await page.fill('input[id="roi1_area"]', '50.0');
-
-      await calculateControl(page).click();
-
-
-      await expectResult(page, 'Area-weighted Mean (kPa)', '3.30');
-      await expectResult(page, 'Interpretation', /≥F2 fibrosis likely/i);
-    });
-
-    test('F3 Advanced Fibrosis - Single ROI', async ({ page }) => {
-      // Test case: 3.8 kPa, 48 cm² → Mean = 3.8 kPa (≥F3)
-      await page.fill('input[id="roi1_kpa"]', '3.8');
-      await page.fill('input[id="roi1_area"]', '48.0');
-
-      await calculateControl(page).click();
-
-
-      await expectResult(page, 'Area-weighted Mean (kPa)', '3.80');
-      await expectResult(page, 'Interpretation', /Advanced fibrosis.*≥F3.*likely/i);
-    });
-
-    test('F4 Cirrhosis - Single ROI', async ({ page }) => {
-      // Test case: 5.2 kPa, 42 cm² → Mean = 5.2 kPa (F4)
-      await page.fill('input[id="roi1_kpa"]', '5.2');
-      await page.fill('input[id="roi1_area"]', '42.0');
-
-      await calculateControl(page).click();
-
-
-      await expectResult(page, 'Area-weighted Mean (kPa)', '5.20');
-      await expectResult(page, 'Interpretation', /Cirrhosis.*F4.*likely/i);
-    });
+    for (const [value, expected] of [
+      ['2.0', 'Below'], ['2.7', 'Below'], ['3.0', '≥F1'], ['3.3', '≥F1'],
+      ['3.5', '≥F2'], ['3.8', '≥F2'], ['4.0', '≥F3'], ['5.0', 'F4'], ['5.2', 'F4'],
+    ]) {
+      test(`60 Hz threshold at ${value} kPa`, async ({ page }) => {
+        await page.locator('#frequency').selectOption('60');
+        await page.locator('#roi1_kpa').fill(value);
+        await page.locator('#roi1_area').fill('50.0');
+        await calculateControl(page).click();
+        await expectResult(page, 'Total Area (cm²)', '50.00');
+        await expectResult(page, 'Area-weighted Mean (kPa)', Number(value).toFixed(2));
+        await expectResult(page, 'Interpretation', expected);
+        await expectResult(page, 'Notes', /LI-RADS QI.*SAR 2024/);
+      });
+    }
   });
 
   test.describe('MRE Calculations - Multiple ROIs', () => {
 
-    test('Area-weighted mean with 3 ROIs (normal range)', async ({ page }) => {
+    test('Area-weighted mean with 3 ROIs below 3 kPa', async ({ page }) => {
       // Test case:
       // ROI 1: 2.5 kPa, 50 cm²
       // ROI 2: 2.3 kPa, 45 cm²
@@ -424,7 +459,8 @@ test.describe('MR Elastography Calculator', () => {
       await expectResult(page, 'ROIs Used', '3 valid ROIs');
     });
 
-    test('Area-weighted mean with 4 ROIs (F2 range)', async ({ page }) => {
+    test('Area-weighted mean with 4 ROIs (≥F1 threshold)', async ({ page }) => {
+      await page.locator('#frequency').selectOption('60');
       // Test case:
       // ROI 1: 3.2 kPa, 55 cm²
       // ROI 2: 3.4 kPa, 48 cm²
@@ -447,11 +483,11 @@ test.describe('MR Elastography Calculator', () => {
       await expectResult(page, 'Total Area (cm²)', '205.00');
       await expectResult(page, 'Area-weighted Mean (kPa)', '3.29');
       await expectResult(page, 'ROIs Used', '4 valid ROIs');
-      await expectResult(page, 'Interpretation', /≥F2 fibrosis likely/i);
+      await expectResult(page, 'Interpretation', '≥F1');
     });
 
     test('Area-weighted averaging via CSV input', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       const csvData = '2.8, 50\n3.2, 45\n3.6, 40';
       // Expected: (2.8*50 + 3.2*45 + 3.6*40) / 135 = 428 / 135 = 3.17 kPa
 
@@ -465,6 +501,7 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('Area-weighted averaging via dynamic rows', async ({ page }) => {
+      await page.locator('#frequency').selectOption('60');
       // Add rows and fill values
       const addButton = addRoiButton(page);
       await addButton.click(); // Add 2nd row
@@ -492,54 +529,59 @@ test.describe('MR Elastography Calculator', () => {
 
       await expectResult(page, 'Total Area (cm²)', '150.00');
       await expectResult(page, 'Area-weighted Mean (kPa)', '4.19');
-      await expectResult(page, 'Interpretation', /Cirrhosis.*F4.*likely/i);
+      await expectResult(page, 'Interpretation', '≥F3');
     });
   });
 
-  test.describe('Frequency-Adjusted Interpretation', () => {
+  test.describe('Driver frequency and incomplete rows', () => {
+    for (const hz of ['', '40', '50', '90']) {
+      test(`mean only with frequency ${hz || 'omitted'}`, async ({ page }) => {
+        if (hz) await page.locator('#frequency').selectOption(hz);
+        await page.locator('#roi_csv').fill('4;50');
+        await calculateControl(page).click();
+        await expectResult(page, 'Frequency', hz ? hz + ' Hz' : 'Not selected');
+        await expectResult(page, 'Area-weighted Mean (kPa)', '4.00');
+        await expectResult(page, 'Interpretation', /no fibrosis threshold/i);
+        await expect(resultsSection(page)).not.toContainText(/F[0-4]|cirrhosis/i);
+      });
+    }
 
-    test('40 Hz frequency adjustment', async ({ page }) => {
-      const frequencySelect = page.getByLabel('Driver frequency (Hz)');
-      await frequencySelect.selectOption('40');
-
-      // Enter ROI at 60 Hz F2 threshold
-      await page.fill('input[id="roi1_kpa"]', '3.0');
-      await page.fill('input[id="roi1_area"]', '50.0');
-
+    test('custom frequency must be complete and cannot persist across choices', async ({ page }) => {
+      const frequency = page.locator('#frequency');
+      const custom = page.locator('#frequency_other');
+      await frequency.selectOption('Other');
+      await page.locator('#roi_csv').fill('4;20');
+      await expect(calculateControl(page)).toBeDisabled();
+      await custom.fill('75');
       await calculateControl(page).click();
-
-
-      await expectResult(page, 'Frequency', '40 Hz');
-      // Should adjust interpretation for 40 Hz
-    });
-
-    test('90 Hz frequency adjustment', async ({ page }) => {
-      const frequencySelect = page.getByLabel('Driver frequency (Hz)');
-      await frequencySelect.selectOption('90');
-
-      await page.fill('input[id="roi1_kpa"]', '3.0');
-      await page.fill('input[id="roi1_area"]', '50.0');
-
-      await calculateControl(page).click();
-
-
-      await expectResult(page, 'Frequency', '90 Hz');
-    });
-
-    test('Custom frequency input', async ({ page }) => {
-      const frequencySelect = page.getByLabel('Driver frequency (Hz)');
-      await frequencySelect.selectOption('Other');
-
-      const customFreq = page.locator('input[id="frequency_other"]');
-      await customFreq.fill('75');
-
-      await page.fill('input[id="roi1_kpa"]', '3.5');
-      await page.fill('input[id="roi1_area"]', '50.0');
-
-      await calculateControl(page).click();
-
-
       await expectResult(page, 'Frequency', '75 Hz');
+      await expectResult(page, 'Interpretation', /no fibrosis threshold/i);
+      await frequency.selectOption('60');
+      await expect(custom).toHaveCount(0);
+      await expect(resultsSection(page)).toHaveCount(0);
+      await calculateControl(page).click();
+      await expectResult(page, 'Interpretation', '≥F3');
+      await frequency.selectOption('Other');
+      await expect(custom).toHaveValue('');
+      await expect(calculateControl(page)).toBeDisabled();
+    });
+
+    test('an incomplete dynamic row invalidates a valid CSV and recovers after correction', async ({ page }) => {
+      await page.locator('#frequency').selectOption('60');
+      await page.locator('#roi_csv').fill('3;30');
+      await calculateControl(page).click();
+      await expectResult(page, 'Interpretation', '≥F1');
+      const stiffness = page.getByLabel('ROI 1 stiffness in kPa');
+      await stiffness.fill('5mg');
+      await expect(stiffness).toHaveAttribute('aria-invalid', 'true');
+      await stiffness.fill('5');
+      await expect(resultsSection(page)).toHaveCount(0);
+      await expect(calculateControl(page)).toBeDisabled();
+      await expect(calculateControl(page)).toHaveAccessibleDescription(/Dynamic ROI 1/);
+      await page.getByLabel('ROI 1 area in cm²').fill('10');
+      await calculateControl(page).click();
+      await expectResult(page, 'Area-weighted Mean (kPa)', '3.50');
+      await expectResult(page, 'Interpretation', '≥F2');
     });
   });
 
@@ -574,7 +616,7 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('should handle very high stiffness values', async ({ page }) => {
-      // Severe cirrhosis: 10 kPa
+      await page.locator('#frequency').selectOption('60');
       await page.fill('input[id="roi1_kpa"]', '10.0');
       await page.fill('input[id="roi1_area"]', '50.0');
 
@@ -582,20 +624,20 @@ test.describe('MR Elastography Calculator', () => {
 
 
       await expectResult(page, 'Area-weighted Mean (kPa)', '10.00');
-      await expectResult(page, 'Interpretation', /Cirrhosis.*F4.*likely/i);
+      await expectResult(page, 'Interpretation', 'F4');
     });
 
-    test('should filter out invalid rows in CSV', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+    test('malformed CSV prevents partial calculation and gives the line number', async ({ page }) => {
+      const csvInput = page.getByLabel('Paste ROI CSV');
       // Mix of valid and invalid rows
       const csvData = '2.8, 50\ninvalid, text\n3.2, 45\n, \n3.6, 40';
 
-      await csvInput.fill(csvData);
-      await calculateControl(page).click();
-
-
-      // Should only count 3 valid ROIs
-      await expectResult(page, 'ROIs Used', '3 valid ROIs');
+      for (const pasted of [csvData, '3.0,20\n2,8,50,0', '3.0,20\n4,', '3.0,20\n3,,30']) {
+        await csvInput.fill(pasted);
+        await expect(calculateControl(page)).toBeDisabled();
+        await expect(calculateControl(page)).toHaveAccessibleDescription(/CSV line 2/);
+        await expect(resultsSection(page)).toHaveCount(0);
+      }
     });
 
     test('should handle decimal precision correctly', async ({ page }) => {
@@ -619,7 +661,7 @@ test.describe('MR Elastography Calculator', () => {
       await page.fill('input[id="roi1_area"]', '50.0');
 
       // Add CSV
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       await csvInput.fill('3.2, 45');
 
       // Add dynamic row
@@ -637,14 +679,14 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('should prioritize valid inputs from all sources', async ({ page }) => {
-      // Mix valid and invalid from different sources
+      // Skip a fully blank row when mixing sources
       await page.fill('input[id="roi1_kpa"]', ''); // Empty
       await page.fill('input[id="roi1_area"]', '');
 
       await page.fill('input[id="roi2_kpa"]', '3.0'); // Valid
       await page.fill('input[id="roi2_area"]', '50.0');
 
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       await csvInput.fill('3.5, 45'); // Valid
 
       await calculateControl(page).click();
@@ -681,25 +723,20 @@ test.describe('MR Elastography Calculator', () => {
       );
     });
 
-    test('should provide guidance for each fibrosis stage', async ({ page }) => {
-      // Test normal
-      await page.fill('input[id="roi1_kpa"]', '2.0');
-      await page.fill('input[id="roi1_area"]', '50.0');
+    test('a value rounding up to a threshold keeps the lower interpretation', async ({ page, browserName }) => {
+      await page.locator('#frequency').selectOption('60');
+      await page.locator('#roi_csv').fill('3.999,50');
       await calculateControl(page).click();
-
-      await expectResult(page, 'Interpretation', /no significant fibrosis/i);
-
-      // Clear and test F2
-      await page.fill('input[id="roi1_kpa"]', '3.3');
-      await calculateControl(page).click();
-
-      await expectResult(page, 'Interpretation', /≥F2 fibrosis likely/i);
-
-      // Clear and test F4
-      await page.fill('input[id="roi1_kpa"]', '5.0');
-      await calculateControl(page).click();
-
-      await expectResult(page, 'Interpretation', /Cirrhosis.*likely/i);
+      await expectResult(page, 'Area-weighted Mean (kPa)', '4.00');
+      await expectResult(page, 'Interpretation', '≥F2');
+      await expectResult(page, 'Precision', /below the displayed cutoff/);
+      await checkReportExports(page, browserName, {
+        include: [
+          /4\.00/, /≥F2/, /below the displayed cutoff of 4\.00 kPa/,
+          /representative sampling/, /obstructive cholestasis/,
+        ],
+        exclude: [/≥F3/],
+      });
     });
   });
 
@@ -709,7 +746,7 @@ test.describe('MR Elastography Calculator', () => {
       // Scroll to bottom to see references
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
 
-      // Check for Manduca et al. 2020 (primary reference)
+      // Check for technical MRE reference
       await expect(
         page.getByRole('link', { name: /Manduca.*2020/i }),
       ).toBeVisible();
@@ -719,8 +756,9 @@ test.describe('MR Elastography Calculator', () => {
         page.getByRole('link', { name: /Mariappan.*2010/i }),
       ).toBeVisible();
 
-      // Check for Resoundant reference
-      await expect(page.getByRole('link', { name: /Resoundant/i })).toBeVisible();
+      await expect(page.getByRole('link', { name: /Cunha.*2024/i })).toHaveAttribute(
+        'href', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC10982829/',
+      );
     });
 
     test('should have working reference links', async ({ page }) => {
@@ -819,7 +857,7 @@ test.describe('MR Elastography Calculator', () => {
       // Total area: 30+35+40+25+20 = 150
       // Mean: 435 / 150 = 2.90 kPa
 
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       await csvInput.fill('2.0, 30\n2.5, 35\n3.0, 40\n3.5, 25\n4.0, 20');
 
       await calculateControl(page).click();
@@ -864,7 +902,7 @@ test.describe('MR Elastography Calculator', () => {
       await expect(
         table.getByText('Stiffness (kPa)', { exact: true }),
       ).toBeVisible();
-      await expect(table.getByText('ROI Area', { exact: true })).toBeVisible();
+      await expect(table.getByText('ROI Area (cm²)', { exact: true })).toBeVisible();
     });
 
     test('should maintain table layout with multiple rows', async ({ page }) => {
