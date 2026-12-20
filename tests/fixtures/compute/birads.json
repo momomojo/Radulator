@@ -179,7 +179,9 @@
         "noError": true,
         "fields": [
           { "key": "BI-RADS Category", "equals": "3 - Probably Benign" },
-          { "key": "Management", "includes": "6-month" }
+          { "key": "Category 3 Scope", "includes": "complete diagnostic workup" },
+          { "key": "Category 3 Scope", "includes": "Mammography, p. 137" },
+          { "key": "Management", "equals": "Conditional reference only after a complete diagnostic workup confirms Category 3 — Short-interval (6-month) follow-up or continued surveillance mammography" }
         ]
       }
     },
@@ -305,6 +307,36 @@
       }
     },
     {
+      "id": "developing-asymmetry-category-3-diagnostic-requires-reassessment",
+      "inputs": {
+        "modality": "mammography", "study_context": "diagnostic", "additional_needed": "no",
+        "finding_type": "asymmetry", "asymmetry_type": "developing", "suspicion_level": "probably_benign"
+      },
+      "expect": {
+        "noError": false,
+        "fields": [
+          { "key": "Error", "includes": "requires radiologist reassessment" },
+          { "key": "Error", "includes": "Mammography, p. 137" },
+          { "key": "Error", "includes": "does not choose a replacement category" }
+        ]
+      }
+    },
+    {
+      "id": "developing-asymmetry-category-3-screening-requires-reassessment",
+      "inputs": {
+        "modality": "mammography", "study_context": "screening", "additional_needed": "no",
+        "finding_type": "asymmetry", "asymmetry_type": "developing", "suspicion_level": "probably_benign"
+      },
+      "expect": {
+        "noError": false,
+        "fields": [
+          { "key": "Error", "includes": "requires radiologist reassessment" },
+          { "key": "Error", "includes": "six-month surveillance recommendation" },
+          { "key": "Error", "includes": "new or more conspicuous focal asymmetry" }
+        ]
+      }
+    },
+    {
       "id": "associated-features",
       "inputs": {
         "modality": "mri", "study_context": "diagnostic", "additional_needed": "no",
@@ -373,6 +405,20 @@
         "fields": [
           { "key": "BI-RADS Category", "equals": "3 - Probably Benign" },
           { "key": "Finding Description", "equals": "Mass: oval, circumscribed" }
+        ]
+      }
+    },
+    {
+      "id": "ultrasound-hidden-mammography-margin-fails-closed",
+      "inputs": {
+        "modality": "ultrasound", "study_context": "diagnostic", "additional_needed": "no",
+        "finding_type": "mass", "mass_shape": "oval", "mass_margin": "obscured",
+        "suspicion_level": "probably_benign"
+      },
+      "expect": {
+        "noError": false,
+        "fields": [
+          { "key": "Error", "includes": "not available for this modality" }
         ]
       }
     },

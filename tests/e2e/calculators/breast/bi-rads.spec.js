@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { navigateToCalculator } from "../../../helpers/calculator-test-helper.js";
+import { navigateToCalculator, prepareReportClipboard } from "../../../helpers/calculator-test-helper.js";
 
 /**
  * E2E Tests for ACR BI-RADS Calculator
@@ -325,9 +325,11 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
       ).toBeVisible();
     });
 
-    test("should not infer discordance from descriptors selected with Category 3", async ({
+    test("should surface Category 3 applicability for an irregular spiculated mass without reassigning it", async ({
       page,
+      browserName,
     }) => {
+      await prepareReportClipboard(page, browserName);
       await page.getByLabel("Mammography").click();
       await page.getByLabel("Diagnostic examination").click();
       await page.getByLabel("No - assessment complete").click();
@@ -345,8 +347,61 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
         name: "Calculator results",
       });
       await expect(resultsSection).toContainText("3 - Probably Benign");
+      await expect(resultsSection).toContainText("Category 3 Applicability");
+      await expect(resultsSection).toContainText("circumscribed noncalcified solid mass");
+      await expect(resultsSection).toContainText("Reassess other patterns");
+      await expect(resultsSection).toContainText("six-month surveillance");
+      await expect(resultsSection).toContainText("Management:");
       await expect(resultsSection).not.toContainText("Decision Check");
       await expect(resultsSection).not.toContainText("discordant");
+
+      await page.getByRole("button", { name: "Copy results", exact: true }).click();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      expect(copied).toContain("Category 3 Applicability:");
+      expect(copied.indexOf("Category 3 Applicability:")).toBeLessThan(
+        copied.indexOf("Management:"),
+      );
+
+      await page.evaluate(() => {
+        window.__radulatorPrintCalls = 0;
+        window.print = () => {
+          window.__radulatorPrintCalls += 1;
+        };
+      });
+      await page.getByRole("button", { name: "Print Results" }).click();
+      await expect
+        .poll(() => page.evaluate(() => window.__radulatorPrintCalls))
+        .toBe(1);
+      await page.emulateMedia({ media: "print" });
+      await expect(resultsSection).toContainText("Category 3 Applicability");
+      await expect(resultsSection).toContainText("Reassess other patterns");
+      const printedText = await resultsSection.innerText();
+      expect(printedText.indexOf("Category 3 Applicability:")).toBeLessThan(
+        printedText.indexOf("Management:"),
+      );
+      await page.emulateMedia({ media: "screen" });
+    });
+
+    test("should surface Category 3 applicability for fine linear segmental calcifications", async ({
+      page,
+    }) => {
+      await page.getByLabel("Mammography").click();
+      await page.getByLabel("Diagnostic examination").click();
+      await page.getByLabel("No - assessment complete").click();
+      await page.getByLabel("Calcifications (without mass)").click();
+      await page.getByLabel("Fine linear or fine-linear branching").click();
+      await page.getByLabel("Segmental").click();
+      await page.getByLabel("Probably benign (Category 3)").click();
+
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("3 - Probably Benign");
+      await expect(results).toContainText("Category 3 Applicability");
+      await expect(results).toContainText("a single group of punctate calcifications");
+      await expect(results).toContainText("fine_linear, segmental distribution");
+      await expect(results).toContainText("Reassess other patterns");
+      await expect(results).toContainText("Short-interval (6-month) follow-up");
     });
 
     test("should ignore hidden calcification descriptors after switching to a mass", async ({
@@ -644,6 +699,12 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
             /definitive local therapy \(usually surgery\) when clinically appropriate/,
           ),
       ).toBeVisible();
+      await expect(page.getByRole("status", { name: "Calculator results" })).toContainText(
+        "before complete surgical excision",
+      );
+      await expect(page.getByRole("status", { name: "Calculator results" })).toContainText(
+        "no additional abnormality requires evaluation",
+      );
     });
 
     test("should calculate Category 6 on ultrasound for known malignancy", async ({
@@ -696,6 +757,44 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
       ).toBeVisible();
     });
 
+    test("restoring a finding type requires fresh descriptors and assessment", async ({ page }) => {
+      const finding = page.getByLabel("Asymmetry", { exact: true });
+      const focal = page.getByLabel("Focal asymmetry");
+      const category3 = page.getByLabel("Probably benign (Category 3)");
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const result = page.getByRole("status", { name: "Calculator results" });
+      await page.getByLabel("Mammography").click();
+      await page.getByLabel("Diagnostic examination").click();
+      await page.getByLabel("No - assessment complete").click();
+      await finding.click();
+      await focal.click();
+      await page.getByLabel("Mass", { exact: true }).click();
+      await page.getByLabel("Oval").click();
+      await page.locator("#suspicion_level-high_suspicion").check();
+      await finding.click();
+
+      await expect(focal).not.toBeChecked();
+      await expect(page.locator("#suspicion_level-high_suspicion")).not.toBeChecked();
+      await category3.click();
+      await calculate.click();
+      await expect(result).toContainText("Select the asymmetry type");
+      await expect(result).not.toContainText("Short-interval");
+
+      await focal.click();
+      await category3.click();
+      await calculate.click();
+      await expect(result).toContainText("3 - Probably Benign");
+      await expect(result).toContainText("Avoid Category 3 for new or enlarging findings");
+      await expect(result).toContainText("more conspicuous focal asymmetry is suspicious");
+      await expect(result).toContainText("Short-interval (6-month) follow-up");
+      const text = await result.innerText();
+      expect(text.indexOf("more conspicuous")).toBeLessThan(text.indexOf("Short-interval"));
+
+      await page.getByLabel("Mass", { exact: true }).click();
+      await expect(page.getByLabel("Oval")).not.toBeChecked();
+      await expect(category3).not.toBeChecked();
+    });
+
     test("should preserve developing asymmetry in the structured finding summary", async ({ page }) => {
       await page.getByLabel("Mammography").click();
       await page.getByLabel("Diagnostic examination").click();
@@ -709,6 +808,68 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
       await expect(
         page.locator("text=Asymmetry: developing"),
       ).toBeVisible();
+    });
+
+    test("should clear a prior Category 3 and block explicit Category 3 reselection for developing asymmetry", async ({ page }) => {
+      await page.getByLabel("Mammography").click();
+      await page.getByLabel("Diagnostic examination").click();
+      await page.getByLabel("No - assessment complete").click();
+      await page.getByLabel("Mass", { exact: true }).click();
+      await page.getByLabel("Oval").click();
+      await page.getByLabel("Circumscribed").click();
+      await page.getByLabel("Equal density").click();
+      await page.getByLabel("Probably benign (Category 3)").click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(page.getByRole("status", { name: "Calculator results" })).toContainText(
+        "3 - Probably Benign",
+      );
+
+      await page.getByLabel("Asymmetry", { exact: true }).click();
+      await page.getByLabel("Developing asymmetry (new or increased)").click();
+      await expect(page.getByText("reassess prior examinations and complete diagnostic evaluation")).toBeVisible();
+      const category3 = page.getByLabel("Probably benign (Category 3)");
+      await expect(category3).not.toBeChecked();
+      await category3.click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("requires radiologist reassessment");
+      await expect(results).toContainText("Mammography, p. 137");
+      await expect(results).toContainText("does not choose a replacement category");
+      await expect(results).not.toContainText("Malignancy Likelihood");
+      await expect(results).not.toContainText("6-month");
+    });
+
+    test("should block Category 3 for developing asymmetry in screening as well", async ({ page }) => {
+      await page.getByLabel("Mammography").click();
+      await page.getByLabel("Screening examination").click();
+      await page.getByLabel("No - assessment complete").click();
+      await page.getByLabel("Asymmetry", { exact: true }).click();
+      await page.getByLabel("Probably benign (Category 3)").click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(page.getByRole("status", { name: "Calculator results" })).toContainText(
+        "Select the asymmetry type",
+      );
+      await page.getByLabel("Developing asymmetry (new or increased)").click();
+      await page.getByLabel("Probably benign (Category 3)").click();
+
+      await expect(page.locator("#screening_category_3_scope")).toHaveCount(0);
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("requires radiologist reassessment");
+      await expect(results).toContainText("new or more conspicuous focal asymmetry");
+      await expect(results).not.toContainText("Short-interval (6-month)");
+
+      // A former asymmetry must not suppress the screening warning for an active mass.
+      await page.getByLabel("Mass", { exact: true }).click();
+      await page.getByLabel("Oval").click();
+      await page.getByLabel("Circumscribed").click();
+      await page.getByLabel("Equal density").click();
+      await page.getByLabel("Probably benign (Category 3)").click();
+      await expect(page.locator("#screening_category_3_scope")).toBeVisible();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText("complete diagnostic workup");
     });
   });
 
@@ -779,6 +940,63 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
       await expect(page.getByText("Finding Type")).not.toBeVisible();
     });
 
+    test("should hide stale descriptors and keep Category 0/6 exports current", async ({ page, browserName }) => {
+      await prepareReportClipboard(page, browserName);
+      await page.getByLabel("Mammography").click();
+      await page.getByLabel("Diagnostic examination").click();
+      await page.getByLabel("No - assessment complete").click();
+      await page.getByLabel("Mass", { exact: true }).click();
+      await page.getByLabel("Irregular").click();
+      await page.getByLabel("Spiculated").click();
+      await page.getByLabel("High density").click();
+      await page.getByLabel("High suspicion (Category 4C; 50% to <95%)").click();
+
+      await page.getByLabel("Yes - need additional imaging evaluation").click();
+      await expect(page.getByRole("radiogroup", { name: "Mass Shape" })).not.toBeVisible();
+      await expect(page.getByRole("radiogroup", { name: "Mass Margin" })).not.toBeVisible();
+      await expect(page.getByRole("radiogroup", { name: "Mass Density" })).not.toBeVisible();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("0 - Incomplete");
+      await page.getByRole("button", { name: "Copy results", exact: true }).click();
+      const category0Copy = await page.evaluate(() => navigator.clipboard.readText());
+      expect(category0Copy).toContain("Recall for additional imaging");
+      expect(category0Copy).not.toContain("Mass");
+      expect(category0Copy).not.toContain("spiculated");
+
+      await page.evaluate(() => {
+        window.__radulatorPrintCalls = 0;
+        window.print = () => { window.__radulatorPrintCalls += 1; };
+      });
+      await page.getByRole("button", { name: "Print Results" }).click();
+      await expect.poll(() => page.evaluate(() => window.__radulatorPrintCalls)).toBe(1);
+      await page.emulateMedia({ media: "print" });
+      await expect(page.getByRole("radiogroup", { name: "Mass Shape" })).toBeHidden();
+      await expect(results).toContainText("0 - Incomplete");
+      await page.emulateMedia({ media: "screen" });
+
+      await page.getByLabel("Known biopsy-proven malignancy").click();
+      await expect(page.getByText("Additional Imaging/Assessment Needed")).not.toBeVisible();
+      await expect(page.getByText("Finding Type")).not.toBeVisible();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText("6 - Known Biopsy-Proven Malignancy");
+      await page.getByRole("button", { name: "Copy results", exact: true }).click();
+      const category6Copy = await page.evaluate(() => navigator.clipboard.readText());
+      expect(category6Copy).toContain("Known Biopsy-Proven Malignancy");
+      expect(category6Copy).not.toContain("Recall for additional imaging");
+      expect(category6Copy).not.toContain("spiculated");
+
+      await page.evaluate(() => {
+        window.__radulatorPrintCalls = 0;
+        window.print = () => { window.__radulatorPrintCalls += 1; };
+      });
+      await page.getByRole("button", { name: "Print Results" }).click();
+      await expect.poll(() => page.evaluate(() => window.__radulatorPrintCalls)).toBe(1);
+      await page.emulateMedia({ media: "print" });
+      await expect(page.getByRole("radiogroup", { name: "Mass Margin" })).toBeHidden();
+      await expect(results).toContainText("6 - Known Biopsy-Proven Malignancy");
+    });
+
     test("should show mass density only for mammography", async ({ page }) => {
       // For mammography - density should show
       await page.getByLabel("Mammography").click();
@@ -833,6 +1051,35 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
       await expect(
         page.getByLabel("Suspicious (Category 4; >2% to <95%)"),
       ).toBeVisible();
+    });
+
+    test("should caution on ultrasound Category 3 descriptors while preserving the microcyst exception", async ({
+      page,
+    }) => {
+      await page.getByLabel("Ultrasound").click();
+      await page.getByLabel("Diagnostic examination").click();
+      await page.getByLabel("No - assessment complete").click();
+      await page.getByLabel("Mass", { exact: true }).click();
+      await page.getByLabel("Irregular").click();
+      await page.getByLabel("Spiculated").click();
+      await page.getByLabel("Probably benign (Category 3)").click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("Category 3 Applicability");
+      await expect(results).toContainText("excluded suspicious features");
+      await expect(results).toContainText("Reassess any suspicious features");
+      await expect(results).toContainText("3 - Probably Benign");
+      await expect(results).toContainText("Short-interval (6-month) follow-up");
+
+      await page.getByLabel("Oval").click();
+      await page.getByLabel("Microlobulated").click();
+      await page.getByLabel("Probably benign (Category 3)").click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText("microlobulated masses composed entirely of clustered microcysts");
+      await expect(results).toContainText("Exam: diagnostic ultrasound");
+      await expect(results).toContainText("does not capture microcyst composition");
+      await expect(results).toContainText("3 - Probably Benign");
     });
 
     test("should expose unsplit Category 4 and MRI-specific margins for MRI", async ({
@@ -965,6 +1212,71 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
       await expect(results).not.toContainText("high density");
     });
 
+    test("should require reassessment when returning from ultrasound to mammography", async ({
+      page,
+    }) => {
+      await page.getByLabel("Mammography").click();
+      await page.getByLabel("Diagnostic examination").click();
+      await page.getByLabel("No - assessment complete").click();
+      await page.getByLabel("Calcifications (without mass)").click();
+      await page.getByLabel("Fine linear or fine-linear branching").click();
+      await page.getByLabel("Segmental").click();
+      await page
+        .getByLabel("High suspicion (Category 4C; 50% to <95%)")
+        .click();
+      await page.click('button:has-text("Calculate")');
+      await expect(page.locator("text=4C - High Suspicion for Malignancy")).toBeVisible();
+
+      await page.getByLabel("Ultrasound").click();
+      await page.getByLabel("Probably benign (Category 3)").click();
+      await page.click('button:has-text("Calculate")');
+      await expect(page.locator("text=3 - Probably Benign")).toBeVisible();
+      await expect(
+        page.getByRole("status", { name: "Calculator results" }),
+      ).not.toContainText("fine_linear");
+
+      await page.getByLabel("Mammography").click();
+      await page.click('button:has-text("Calculate")');
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("whether additional imaging is needed");
+      await expect(page.getByLabel("No - assessment complete")).not.toBeChecked();
+      await page.getByLabel("No - assessment complete").click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText(
+        "Please select the radiologist-assigned assessment",
+      );
+      await expect(page.getByLabel("Fine linear or fine-linear branching")).not.toBeChecked();
+      await expect(page.getByLabel("Segmental")).not.toBeChecked();
+    });
+
+    test("should clear a hidden mammography margin after switching to ultrasound", async ({
+      page,
+    }) => {
+      await page.getByLabel("Mammography").click();
+      await page.getByLabel("Diagnostic examination").click();
+      await page.getByLabel("No - assessment complete").click();
+      await page.getByLabel("Mass", { exact: true }).click();
+      await page.getByLabel("Oval").click();
+      await page.getByLabel("Obscured").click();
+      await page.getByLabel("Equal density").click();
+      await page.getByLabel("Probably benign (Category 3)").click();
+      await page.click('button:has-text("Calculate")');
+      await expect(page.locator("text=Mass: oval, obscured")).toBeVisible();
+
+      await page.getByLabel("Ultrasound").click();
+      await expect(page.getByLabel("Obscured")).toHaveCount(0);
+      await expect(page.getByLabel("Indistinct")).toBeVisible();
+      await expect(page.getByLabel("Microlobulated")).toBeVisible();
+      await expect(page.getByLabel("Circumscribed")).not.toBeChecked();
+      await page.getByLabel("Probably benign (Category 3)").click();
+      await page.click('button:has-text("Calculate")');
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("Mass: oval, margin not specified");
+      await expect(results).not.toContainText("obscured");
+    });
+
     test("should display mass finding description accurately", async ({
       page,
     }) => {
@@ -1014,13 +1326,15 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
       await expect(
         page.getByRole("heading", { name: "References" }),
       ).toBeVisible();
-      await expect(page.getByText("D'Orsi CJ").first()).toBeVisible();
+      await expect(page.getByRole("link", { name: /BI-RADS v2025 Mammography Summary/ })).toBeVisible();
       await expect(
         page.getByText("ACR BI-RADS Atlas Fifth Edition Quick Reference"),
       ).toBeVisible();
     });
 
     test("should have valid reference links", async ({ page }) => {
+      await page.getByRole("button", { name: /Show \d+ more references/ }).click();
+      await expect(page.getByText("D'Orsi CJ").first()).toBeVisible();
       // ACR BI-RADS Atlas link
       const acrLink = page.locator(
         'a[href="https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/BI-RADS"]',
@@ -1032,6 +1346,12 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
         'a[href="https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/BI-RADS/BIRADS-Poster.pdf"]',
       );
       await expect(quickReferenceLink).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: /Mammography reporting, p. 137/ }),
+      ).toHaveAttribute(
+        "href",
+        "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/BI-RADS/Mammography-Reporting.pdf#page=17",
+      );
     });
 
     test("should expose the official modality assessment summaries", async ({ page }) => {
@@ -1047,30 +1367,119 @@ test.describe("Legacy 2013 BI-RADS Assessment Calculator", () => {
       await expect(
         page.getByRole("link", { name: /BI-RADS v2025 MRI Summary/ }),
       ).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: /ACRIN 6666 Trial/ }),
+      ).toHaveAttribute("href", "https://doi.org/10.1148/radiol.13122829");
     });
   });
 
   test.describe("Modality-Specific Workflows", () => {
-    test("should complete full mammography workflow", async ({ page }) => {
+    test("binds Category 3 and its printable guidance to the current exam", async ({ page, browserName }) => {
+      await prepareReportClipboard(page, browserName);
+      const screening = page.getByLabel("Screening examination");
+      const diagnostic = page.getByLabel("Diagnostic examination");
+      const complete = page.getByLabel("No - assessment complete");
+      const assigned = page.getByLabel("Probably benign (Category 3)");
+      const calculate = page.getByRole("button", { name: "Calculate", exact: true });
+      const result = page.getByRole("status", { name: "Calculator results" });
+      const copy = page.getByRole("button", { name: "Copy results", exact: true });
+      const print = page.getByRole("button", { name: "Print Results" });
+      const scope = page.locator("#screening_category_3_scope");
+      const conditional = "Conditional reference only after a complete diagnostic workup confirms Category 3";
+      const interval = "Short-interval (6-month) follow-up or continued surveillance mammography";
+
+      async function verifyReport(context, management) {
+        await calculate.click();
+        const exam = `Exam: ${context} mammography`;
+        await expect(result).toContainText("3 - Probably Benign");
+        await expect(result).toContainText(exam);
+        await expect(result).toContainText(management);
+        await expect(result).not.toContainText("Decision Check");
+        await copy.click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copied).toContain(exam);
+        expect(copied).toContain(`Management: ${management}`);
+        await page.evaluate(() => {
+          window.__radulatorPrintCalls = 0;
+          window.print = () => { window.__radulatorPrintCalls += 1; };
+        });
+        await print.click();
+        await expect.poll(() => page.evaluate(() => window.__radulatorPrintCalls)).toBe(1);
+        await page.emulateMedia({ media: "print" });
+        await expect(result).toBeVisible();
+        await expect(result).toContainText(exam);
+        await expect(result).toContainText(management);
+        await page.emulateMedia({ media: "screen" });
+      }
+
       await page.getByLabel("Mammography").click();
-      await page.getByLabel("Screening examination").click();
-      await page.getByLabel("No - assessment complete").click();
+      await screening.click();
+      await complete.click();
       await page.getByLabel("Mass", { exact: true }).click();
       await page.getByLabel("Round").click();
       await page.getByLabel("Circumscribed").click();
       await page.getByLabel("Equal density").click();
-      await page
-        .getByLabel("Probably benign (Category 3)")
-        .click();
+      await assigned.click();
+      await expect(scope).toContainText("complete diagnostic workup");
+      await verifyReport("screening", `${conditional} — ${interval}`);
+      await expect(result).toContainText("Screening mammography alone");
+      await expect(result).toContainText("Mammography, p. 137");
 
-      await page.click('button:has-text("Calculate")');
+      await diagnostic.click();
+      await expect(scope).toHaveCount(0);
+      await expect(assigned).not.toBeChecked();
+      await expect(complete).not.toBeChecked();
+      await expect(page.getByLabel("Equal density")).toBeChecked();
+      await expect(result).toHaveCount(0);
+      await calculate.click();
+      await expect(result).toContainText("whether additional imaging is needed");
+      await expect(copy).toHaveCount(0);
+      await expect(print).toHaveCount(0);
+      await complete.click();
+      await calculate.click();
+      await expect(result).toContainText("radiologist-assigned assessment");
+      await expect(result).not.toContainText("6-month");
+      await expect(copy).toHaveCount(0);
+      await expect(print).toHaveCount(0);
+      await assigned.click();
+      await verifyReport("diagnostic", interval);
+      await expect(result).not.toContainText("Category 3 Scope");
 
-      const resultsSection = page.getByRole("status", {
-        name: "Calculator results",
-      });
-      await expect(resultsSection).toContainText("3 - Probably Benign");
-      await expect(resultsSection).not.toContainText("screening mammography");
-      await expect(resultsSection).not.toContainText("diagnostic workup");
+      await screening.click();
+      await expect(assigned).not.toBeChecked();
+      await expect(complete).not.toBeChecked();
+      await expect(result).toHaveCount(0);
+      await page.getByLabel("Yes - need additional imaging evaluation").click();
+      await expect(scope).toHaveCount(0);
+      await calculate.click();
+      await expect(result).toContainText("0 - Incomplete");
+      await expect(result).not.toContainText("6-month");
+    });
+
+    test("preserves tissue diagnosis for rare screening Category 4/5 assessments with context", async ({
+      page,
+    }) => {
+      await page.getByLabel("Mammography").click();
+      await page.getByLabel("Screening examination").click();
+      await page.getByLabel("No - assessment complete").click();
+      await page.getByLabel("Mass", { exact: true }).click();
+      await page.getByLabel("Irregular").click();
+      await page.getByLabel("Spiculated").click();
+      await page.getByLabel("High density").click();
+      await page.getByLabel("High suspicion (Category 4C; 50% to <95%)").click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+
+      const results = page.getByRole("status", { name: "Calculator results" });
+      await expect(results).toContainText("4C - High Suspicion for Malignancy");
+      await expect(results).toContainText("Category 4 or 5 directly at mammographic screening");
+      await expect(results).toContainText("with rare exceptions");
+      await expect(results).toContainText("Tissue diagnosis");
+
+      await page.getByLabel("Highly suggestive (Category 5; ≥95%)").click();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results).toContainText("5 - Highly Suggestive of Malignancy");
+      await expect(results).toContainText("Screening Assessment Context");
+      await expect(results).toContainText("Tissue diagnosis");
     });
 
     test("should complete full ultrasound workflow", async ({ page }) => {
