@@ -1,297 +1,92 @@
 # Hip Dysplasia Indices Calculator
 
-## Overview
+## Purpose
 
-The Hip Dysplasia Indices Calculator is a clinical tool designed to evaluate hip development in children using radiographic measurements. It provides age and gender-specific normal values for acetabular and femoral angles, and calculates migration indices to assess hip stability and detect dysplasia or dislocation.
+This calculator records radiographic measurements used in pediatric hip assessment. It calculates the Reimers migration percentage for each measured hip, records acetabular and neck-shaft angles, and provides age- and sex-specific acetabular index reference values when the measurement method matches the reference cohort.
 
-## Clinical Purpose
+The outputs are descriptive measurements. They do not diagnose developmental dysplasia of the hip, grade displacement, or select treatment.
 
-This calculator assists clinicians in:
-- Assessing hip joint development in children from newborn to school age
-- Calculating migration indices to quantify hip joint displacement
-- Comparing measured values against age and gender-specific normal ranges
-- Early detection of developmental dysplasia of the hip (DDH)
-- Monitoring hip stability in children with cerebral palsy or other neuromuscular conditions
-- Determining appropriate intervention timing
+## Migration percentage
 
-## Measurements
+Use a supine AP pelvis radiograph with standardized positioning. Keep the pelvis level, pelvic obliquity neutral, lordosis flattened, and femurs in neutral adduction and abduction. Correct anterior and posterior pelvic tilt and confirm that the triradiate cartilages are visible for the usual Hilgenreiner line. After the triradiate cartilages close, AACPDM describes a line through the most inferior points of the acetabular teardrops as the most useful horizontal reference.
 
-### 1. Acetabular Index (AC-Angle / Tönnis Angle)
+Draw Hilgenreiner's line and draw Perkin's line perpendicular to it at the lateral acetabular edge. Draw lines parallel to Perkin's line along the medial and lateral sides of the ossified femoral head.
 
-The acetabular index represents the slope of the acetabular roof and is crucial for detecting hip dysplasia.
+The calculator labels the uncovered lateral width `a` and the remaining width to the medial edge of the ossified head `b`. The full ossified width is `a + b`. In AACPDM notation, `a` corresponds to the uncovered width A and `a + b` corresponds to the full ossified width B.
 
-**Normal Values by Age and Gender:**
-
-| Age Range | Female | Male |
-|-----------|--------|------|
-| 0-3 months (newborn) | 27 ± 5° | 25 ± 5° |
-| 4-6 months (infant) | 25 ± 4° | 23 ± 4° |
-| 7-12 months (1 year) | 23 ± 3° | 21 ± 3° |
-| 13-24 months (2 years) | 22 ± 3° | 20 ± 3° |
-| 25-60 months (preschool) | 18-22° | 18-22° |
-| 61+ months (school age) | 15-20° | 15-20° |
-
-**Clinical Interpretation:**
-- **0-10°**: Normal acetabular roof
-- **>10°**: Indicates hip dysplasia (steeper acetabular roof)
-
-### 2. Centrum-Collum-Diaphysis Angle (CCD-Angle)
-
-The CCD angle measures the angle between the femoral neck and shaft, indicating femoral development.
-
-**Normal Values by Age:**
-
-| Age Range | Normal Range |
-|-----------|--------------|
-| 0-3 months | 140-150° (newborn) |
-| 4-6 months | 135-145° (infant) |
-| 7-12 months | 130-140° (1 year) |
-| 13-24 months | 125-135° (2 years) |
-| 25-60 months | 125-135° (child) |
-| 61+ months | 125-135° (adult range) |
-
-**Clinical Significance:**
-- Values decrease with age as the femur develops
-- Coxa valga (increased angle) may indicate developmental abnormalities
-- Coxa vara (decreased angle) may suggest other pathologies
-
-### 3. Migration Index (Reimers Index)
-
-The migration index quantifies the percentage of the femoral head that lies lateral to Perkins' line (acetabular edge).
-
-**Formula:**
-```
-Migration Index (%) = [a / (a + b)] × 100
+```text
+Migration percentage = 100 × a / (a + b)
 ```
 
-Where:
-- **a** = Lateral distance from femoral head to acetabular line
-- **b** = Medial distance from acetabular line to center of femoral head
+The widths are measured across the ossified head. They are not distances from the femoral head center. Use the same units for both widths. Enter both widths for a measured side and enter zero when a measured width is zero. The calculator rejects a partial pair, negative value, or zero total width. It reports the percentage to one decimal place.
 
-**Interpretation for Children Under 3 Years:**
+The AACPDM migration percentage is intended for hip surveillance in children with cerebral palsy or suspected cerebral palsy. A migration percentage threshold from that surveillance pathway does not establish a developmental dysplasia diagnosis in another setting. Do not calculate migration when ossification or radiographic positioning prevents a reliable measurement.
 
-| Migration Index | Interpretation |
-|-----------------|----------------|
-| 0% | Normal (perfectly centered) |
-| 0-10% | Mild concern |
-| 10-33% | At risk |
-| 33-60% | Subluxation |
-| 60-90% | Severe subluxation |
-| ≥90% | Dislocation |
+### Gothic arch
 
-**Interpretation for Children 3 Years and Older:**
+A Gothic arch at the lateral acetabular margin can cause migration to be underestimated. Use the midpoint of the arch when placing Perkin's line, as described by AACPDM.
 
-| Migration Index | Interpretation |
-|-----------------|----------------|
-| <22% | Normal |
-| 22-32% | Borderline/At risk |
-| 33-59% | Subluxation |
-| 60-89% | Severe subluxation |
-| ≥90% | Dislocation |
+## Acetabular index
 
-## How to Use
+The calculator records the measured acetabular index for the right or left hip without assigning a fixed diagnostic threshold. Measure the angle between Hilgenreiner's line and the acetabular roof using the selected lateral landmark. Select the lateral landmark used for the measurement before requesting a reference comparison.
 
-### Required Inputs
+Novais et al. and Tönnis placed the horizontal Hilgenreiner line at the lower lateral edge of the ilium on the triradiate cartilage. Novais et al. used the lateral margin of the weight-bearing sourcil. Tönnis used the lateral bony margin. Garcia et al. reproduce these methods and their reference values in Table 3. Use the same landmark and technique on serial radiographs when assessing change.
 
-1. **Date of Birth**: Used to calculate age in months and determine appropriate normal values
-2. **Gender**: Female or male (affects normal AC-angle values in young children)
+The calculator displays a Novais reference comparison only when all of the following are present
 
-### Optional Measurements
+- Age at imaging in months between 1.8 and 167.64 inclusive
+- Reference sex
+- Weight-bearing sourcil selected as the lateral landmark
 
-3. **AC-Angle (Right/Left)**: Acetabular index measurements for each hip
-4. **CCD-Angle (Right/Left)**: Centrum-collum-diaphysis angle measurements
-5. **Migration Index Measurements (Right/Left)**:
-   - **a**: Lateral distance (mm or cm)
-   - **b**: Medial distance (mm or cm)
+The comparison uses the completed-month band that contains the entered age and reports the cohort mean plus or minus the standard deviation. The values are reference data, not normal limits or diagnostic cutoffs. An age outside the Novais study range receives no extrapolated comparison. Selecting the bony margin points to the Tönnis columns in Garcia Table 3 where available. Selecting an uncertain landmark produces no automated reference comparison.
 
-### Steps
+### Novais reference values reproduced in Garcia Table 3
 
-1. Enter the child's date of birth
-2. Select gender (female or male)
-3. Enter available measurements:
-   - AC-angles if measured
-   - CCD-angles if measured
-   - Migration index values (a and b) for right and/or left hip
-4. Click "Calculate"
+The [Novais study](https://pubmed.ncbi.nlm.nih.gov/27261963/#abstract) reports ages 0.15–13.97 years. The calculator limits comparison to 1.80–167.64 months inclusive, even though the first and last table rows span wider intervals.
 
-### Results
+In [Garcia Table 3](https://link.springer.com/article/10.1007/s12178-022-09761-8/tables/3), read the age in years and the first four mean ± SD columns under Novais, in the same order as below. Compare with the upper-left Table 1 on [page 9 of the Children’s Health Ireland audit](https://media.childrenshealthireland.ie/documents/Independent_External_Medical_Audit_for_Childrens_Health_Ireland.pdf#page=9). In that reproduction skip both hip-count columns. The bony-margin Tönnis columns in Garcia use a different technique. [Maddock et al., Methods and Figure 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC6442514/#F1) show the baseline through the inferior iliac margins at the triradiate cartilages and the two different endpoints on the measured side (AI-S at the lateral sourcil and AI-L at the lateral bony edge). Their Discussion identifies the applicable reference populations.
 
-The calculator provides:
-- Age and gender-specific normal values for AC-angle and CCD-angle
-- Calculated migration index percentage for each hip (if measurements provided)
-- Clinical interpretation of migration index values
+Multiply each endpoint in years by 12. Thus 0–0.5, 0.5–1 and 1–2 years give the first three rows, then yearly intervals continue through 13–14. Neither source table specifies which row owns an exact shared endpoint. Radulator uses the later row at each boundary, including exactly 6 and 12 months.
 
-## Clinical Examples
+| Age at imaging in months | Female right | Female left | Male right | Male left |
+| --- | --- | --- | --- | --- |
+| 0 to under 6 | 24.04 ± 3.7° | 25.64 ± 4.0° | 24.14 ± 1.8° | 23.43 ± 3.0° |
+| 6 to under 12 | 24.60 ± 4.2° | 25.67 ± 3.9° | 23.41 ± 3.7° | 23.91 ± 4.0° |
+| 12 to under 24 | 23.84 ± 3.4° | 25.46 ± 4.0° | 22.95 ± 3.9° | 23.00 ± 4.0° |
+| 24 to under 36 | 21.48 ± 3.8° | 21.81 ± 3.6° | 19.82 ± 4.0° | 19.87 ± 4.1° |
+| 36 to under 48 | 19.58 ± 4.0° | 19.42 ± 3.6° | 17.23 ± 4.0° | 18.09 ± 4.3° |
+| 48 to under 60 | 19.07 ± 4.1° | 18.52 ± 3.8° | 16.92 ± 2.7° | 16.27 ± 3.4° |
+| 60 to under 72 | 16.80 ± 5.1° | 17.86 ± 4.7° | 14.88 ± 3.5° | 15.08 ± 4.1° |
+| 72 to under 84 | 16.64 ± 3.8° | 16.96 ± 4.6° | 15.30 ± 4.4° | 15.53 ± 4.0° |
+| 84 to under 96 | 14.45 ± 3.0° | 15.94 ± 4.0° | 13.79 ± 2.8° | 14.24 ± 3.2° |
+| 96 to under 108 | 15.00 ± 5.1° | 14.83 ± 4.1° | 13.00 ± 3.6° | 12.71 ± 4.2° |
+| 108 to under 120 | 14.03 ± 3.9° | 13.97 ± 3.3° | 13.07 ± 4.0° | 12.74 ± 4.2° |
+| 120 to under 132 | 14.29 ± 4.5° | 15.52 ± 4.1° | 12.14 ± 4.1° | 12.33 ± 3.7° |
+| 132 to under 144 | 10.36 ± 3.2° | 10.56 ± 4.4° | 10.51 ± 3.3° | 11.77 ± 3.6° |
+| 144 to under 156 | 11.36 ± 3.9° | 10.00 ± 3.6° | 12.16 ± 3.9° | 11.34 ± 3.2° |
+| 156 to under 168 | 9.43 ± 4.1° | 9.32 ± 3.6° | 10.78 ± 2.0° | 10.47 ± 3.8° |
 
-### Example 1: Normal Newborn Female
-**Input:**
-- DOB: 1 month ago
-- Gender: Female
-- Right hip: a=0 mm, b=50 mm
-- Left hip: a=0 mm, b=50 mm
+Novais et al. studied 2,304 hips from 1,152 patients with no documented DDH or other orthopedic hip pathology. Their reference curves describe age-related acetabular development and can support serial assessment when the measurement method is consistent.
 
-**Output:**
-- Normal AC-Angle: 27 ± 5°
-- Normal CCD-Angle: 140-150° (newborn)
-- Migration Index (Right): 0.0% - Normal
-- Migration Index (Left): 0.0% - Normal
+## Neck-shaft angle
 
-### Example 2: 4-Year-Old with Unilateral Subluxation
-**Input:**
-- DOB: 4 years ago
-- Gender: Male
-- Right hip: a=15 mm, b=85 mm
-- Left hip: a=45 mm, b=55 mm
+The calculator records the right or left centrum-collum-diaphysis angle in degrees when entered. It assigns no age-based range or interpretation to this value.
 
-**Output:**
-- Normal AC-Angle: 18-22° (preschool)
-- Normal CCD-Angle: 125-135° (child)
-- Migration Index (Right): 15.0% - Normal
-- Migration Index (Left): 45.0% - Subluxation
+## Inputs and results
 
-### Example 3: Infant with Bilateral At-Risk Hips
-**Input:**
-- DOB: 5 months ago
-- Gender: Female
-- Right hip: a=12 mm, b=88 mm
-- Left hip: a=15 mm, b=85 mm
+Migration is optional for each side, but both widths are required for any side that is entered. Age at imaging is optional for migration. Reference sex, lateral landmark, and age at imaging are needed for a Novais comparison. Acetabular and neck-shaft angles are optional recorded measurements.
 
-**Output:**
-- Normal AC-Angle: 25 ± 4°
-- Normal CCD-Angle: 135-145° (infant)
-- Migration Index (Right): 12.0% - At risk
-- Migration Index (Left): 15.0% - At risk
-
-## Clinical Significance
-
-### Migration Index Thresholds
-
-The different thresholds for children under vs. over 3 years reflect developmental considerations:
-
-- **Under 3 years**: Any lateral migration is concerning as the hip should be well-centered during critical development
-- **3+ years**: Up to 22% migration may be acceptable in normally developing hips
-
-### Bilateral vs. Unilateral Assessment
-
-- **Bilateral involvement**: Often seen in developmental dysplasia
-- **Unilateral involvement**: May suggest neuromuscular pathology (e.g., cerebral palsy)
-- **Asymmetry**: Significant difference between sides warrants further investigation
-
-### Progressive Monitoring
-
-Serial measurements allow tracking of:
-- Response to treatment (bracing, surgery)
-- Natural progression of dysplasia
-- Risk of future subluxation or dislocation
-
-## Measurement Technique
-
-### Radiographic Requirements
-
-- **Anteroposterior (AP) pelvis radiograph**
-- **Patient positioning**:
-  - Supine with legs extended
-  - Pelvis level (no rotation)
-  - Neutral hip rotation (toes pointing up)
-- **Image quality**: Clear visualization of acetabular roof and femoral head
-
-### Measurement Landmarks
-
-**For Migration Index:**
-1. Identify Perkins' line (vertical line from lateral edge of acetabulum)
-2. Locate center of femoral head (using template or visual estimation)
-3. Measure:
-   - **a**: Horizontal distance from center of femoral head to Perkins' line (lateral portion)
-   - **b**: Horizontal distance from Perkins' line to center of femoral head (medial portion)
-
-**For AC-Angle:**
-1. Draw Hilgenreiner's line (horizontal line through triradiate cartilages)
-2. Draw line along acetabular roof
-3. Measure angle between these two lines
-
-**For CCD-Angle:**
-1. Draw line through femoral shaft axis
-2. Draw line through femoral neck axis
-3. Measure angle between these lines
-
-## Limitations
-
-1. **Age Range**: Normal values are most well-established for children 0-15 years
-2. **Measurement Variability**: Inter-observer variability exists; consistent technique is crucial
-3. **Radiographic Quality**: Poor positioning can significantly affect measurements
-4. **2D Limitations**: Standard radiographs may not capture complex 3D hip anatomy
-5. **Isolated Values**: Should be interpreted in clinical context with physical examination
-
-## Clinical Decision Making
-
-### Migration Index < 22% (Normal in 3+ years)
-- Routine monitoring if asymptomatic
-- Consider underlying neuromuscular condition if progressive
-
-### Migration Index 22-32% (Borderline/At Risk)
-- Close follow-up with serial radiographs
-- Consider conservative management (abduction bracing)
-- Physical therapy assessment
-
-### Migration Index 33-59% (Subluxation)
-- Orthopedic consultation recommended
-- May require surgical intervention (femoral or pelvic osteotomy)
-- Risk of progression to dislocation
-
-### Migration Index 60-89% (Severe Subluxation)
-- Urgent orthopedic referral
-- High likelihood of surgical intervention needed
-- Functional limitations likely present
-
-### Migration Index ≥ 90% (Dislocation)
-- Immediate orthopedic consultation
-- Surgical management typically required
-- Poor prognosis without intervention
+Review the radiograph, positioning, landmark choice, clinical examination, and prior studies together. Measurement variation and inconsistent technique can affect serial comparisons.
 
 ## References
 
-### Primary Literature
+- Reimers J. The stability of the hip in children. A radiological study of the results of muscle surgery in cerebral palsy. *Acta Orthopaedica Scandinavica Supplementum*. 1980;184:1–100. [PubMed](https://pubmed.ncbi.nlm.nih.gov/6930145/)
+- American Academy for Cerebral Palsy and Developmental Medicine. [Hip Surveillance in Cerebral Palsy](https://www.aacpdm.org/publications/care-pathways/hip-surveillance-in-cerebral-palsy), radiography and reporting sections
+- Novais EN, Pan Z, Autruong PT, Meyers ML, Chang FM. Normal percentile reference curves and correlation of acetabular index and acetabular depth ratio in children. *Journal of Pediatric Orthopaedics*. 2018;38:163–169. [PubMed](https://pubmed.ncbi.nlm.nih.gov/27261963/)
+- Garcia S, Demetri L, Starcevich A, Gatto A, Swarup I. Developmental dysplasia of the hip. Controversies in management. *Current Reviews in Musculoskeletal Medicine*. 2022;15:272–282. [Table 3](https://link.springer.com/article/10.1007/s12178-022-09761-8/tables/3). [Measurement methods on printed p. 275](https://escholarship.org/content/qt24d8195p/qt24d8195p_noSplash_161e564d47ba59c33ead3972fe3b89c2.pdf#page=4)
+- Maddock CL, et al. Reliability of the sourcil method of acetabular index measurement in developmental dysplasia of the hip. *Journal of Children’s Orthopaedics*. 2019. [Figure 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC6442514/#F1) and [Discussion](https://pmc.ncbi.nlm.nih.gov/articles/PMC6442514/#Sec4).
+- Children’s Health Ireland. Independent External Medical Audit, sections 2.7.1–2.7.4. [Table 1, p. 9](https://media.childrenshealthireland.ie/documents/Independent_External_Medical_Audit_for_Childrens_Health_Ireland.pdf#page=9).
 
-1. **Tönnis D.** (1976). Normal values of the hip joint for the evaluation of X-rays in children and adults. *Clinical Orthopaedics and Related Research*, 119:39-47.
-   - [PubMed: 954321](https://pubmed.ncbi.nlm.nih.gov/954321/)
-   - Established age and gender-specific normal values for acetabular index
+### Checking the transcription
 
-2. **Tönnis D.** (1984). Die Angeborene Hüftdysplasie Und Hüftluxation Im Kindes- Und Erwachsenenalter. *Springer-Verlag Berlin Heidelberg*.
-   - [DOI: 10.1007/978-3-662-06621-8](https://doi.org/10.1007/978-3-662-06621-8)
-   - Comprehensive textbook on congenital hip dysplasia and dislocation
-
-3. **Reimers J.** (1980). The stability of the hip in children. A radiological study of the results of muscle surgery in cerebral palsy. *Acta Orthopaedica Scandinavica Supplementum*, 184:1-100.
-   - [PubMed: 6930145](https://pubmed.ncbi.nlm.nih.gov/6930145/)
-   - Developed and validated the migration index (Reimers index)
-
-### Additional Resources
-
-- American Academy of Orthopaedic Surgeons (AAOS) Guidelines on DDH
-- Pediatric Orthopaedic Society of North America (POSNA) recommendations
-- International Hip Dysplasia Institute resources
-
-## Version History
-
-- **v2.0** (2024): Integrated into Radulator calculator suite
-  - Added age/gender-specific reference values
-  - Implemented dual interpretation ranges (under/over 3 years)
-  - Enhanced with reference diagram
-  - Comprehensive input validation
-
-## Related Calculators
-
-Within Radulator:
-- **Renal Cyst Bosniak**: Age-specific classification system
-- **Spleen Size ULN**: Gender and height-adjusted normal values
-
-External:
-- Sharp angle measurement (complementary hip dysplasia assessment)
-- Center-edge angle of Wiberg (acetabular coverage)
-
-## Support and Feedback
-
-For questions, corrections, or feature requests regarding this calculator, please use the Feedback Form in the application or contact the development team.
-
----
-
-**Disclaimer**: This calculator is intended for educational and clinical reference purposes. All clinical decisions should be made by qualified healthcare professionals considering the complete clinical picture. The calculator does not replace clinical judgment or comprehensive patient evaluation.
+The compute test checks the rows above against a SHA-256 digest derived from the publisher’s Table 3, then checks both sides and sexes at the first, interior and last tested ages of each row. To reproduce the digest, use each row’s two month endpoints as integers followed by the four values in table order, formatted as `24.04 ± 3.7°` (two decimals for the mean and one for the SD). Serialize the 15 arrays as one compact UTF-8 JSON array without a trailing newline. This offline test catches changes to the transcription or its use. It cannot detect a publisher update.
