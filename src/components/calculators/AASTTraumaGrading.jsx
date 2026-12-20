@@ -15,8 +15,8 @@
  *   injuries in one kidney take the highest grade (Kozar 2018, Table 3 notes).
  * - Pancreas 2024: the 1990 AAST pancreas scale's multiple-injury advance (max III)
  *   is kept; whether the 2024 revision keeps it is not verified.
- * - Kidney 2025 (and no version chosen): the calculator's earlier multiple-injury
- *   advance (max III) is unchanged; the 2025 revision's notes are not verified.
+ * - Kidney 2025 (also the default): use the highest injury in each kidney
+ *   separately. No advance for multiple or bilateral injuries (Jeon, Table 1).
  * Hidden or stale checkbox values never change the grade on a path that does not
  * use them.
  *
@@ -67,7 +67,7 @@ GRADE-ADVANCE MODIFIERS (AAST OIS table notes):
 • Liver and spleen: multiple grade I–II injuries advance one grade, up to Grade III
 • Kidney (2018 scale): bilateral renal injuries advance one grade, up to Grade III
 • Pancreas: the 1990 scale's multiple-injury advance is kept, up to Grade III, until the 2024 revision's notes are verified
-• Kidney 2025 path: the earlier multiple-injury advance (up to Grade III) is unchanged until the 2025 revision's notes are verified
+• Kidney (2025 scale, default): grade each kidney separately by its highest injury without an increase for multiple injuries.
 
 MANAGEMENT PRINCIPLES (WSES Guidelines):
 • Hemodynamic stability is the PRIMARY determinant of management
@@ -85,6 +85,7 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     {
       id: "organ",
       label: "Injured Organ",
+      clearOnChange: ["kidney_2018_exclusions_confirmed"],
       type: "radio",
       opts: [
         { value: "liver", label: "Liver" },
@@ -98,7 +99,9 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     {
       id: "kidney_ois_version",
       label: "Kidney OIS Version",
-      subLabel: "2025 revision improves prediction of bleeding interventions",
+      clearOnChange: ["kidney_2018_exclusions_confirmed"],
+      subLabel:
+        "Default 2025. Grade one kidney at a time using its highest injury. Reset before grading the other side. In 2018 only, bilateral injuries advance one grade up to Grade III.",
       type: "radio",
       showIf: (vals) => vals.organ === "kidney",
       opts: [
@@ -302,12 +305,14 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     {
       id: "kidney_hematoma",
       label: "Kidney Hematoma/Contusion",
+      subLabel:
+        "Measure HRD perpendicular to the renal border on axial CT, using the thickest part of the renal hematoma within the kidney’s upper and lower limits. Exclude thin extensions and bleeding from other organs.",
       type: "radio",
       showIf: (vals) =>
         vals.organ === "kidney" && vals.kidney_ois_version !== "2018",
       opts: [
         { value: "none", label: "None" },
-        { value: "contusion", label: "Contusion without laceration (Grade I)" },
+        { value: "contusion", label: "Contusion (Grade I if isolated)" },
         {
           value: "subcapsular_lt3_5",
           label:
@@ -333,6 +338,8 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     {
       id: "kidney_laceration",
       label: "Kidney Laceration",
+      subLabel:
+        "Use the longest length on one axial image. Multifragmentation requires at least three injured parenchymal segments separated by blood or fluid.",
       type: "radio",
       showIf: (vals) =>
         vals.organ === "kidney" && vals.kidney_ois_version !== "2018",
@@ -341,17 +348,16 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
         {
           value: "lt2_5cm",
           label:
-            "Laceration <2.5 cm, no collecting system involvement (Grade II)",
+            "Laceration <2.5 cm (Grade II if isolated, without collecting system injury or leak)",
         },
         {
           value: "gte2_5cm_no_cs",
           label:
-            "Laceration ≥2.5 cm, no collecting system involvement (Grade III)",
+            "Laceration ≥2.5 cm (Grade III if isolated)",
         },
         {
           value: "into_collecting",
-          label:
-            "Collecting system laceration / urinary extravasation (Grade III)",
+          label: "Laceration extending into collecting system (Grade III)",
         },
         {
           value: "upj_disruption",
@@ -365,8 +371,19 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     },
 
     {
+      id: "kidney_upj_disruption",
+      label:
+        "Complete or near-complete UPJ disruption also present",
+      subLabel:
+        "Confirm complete or near-complete UPJ disruption when it coexists with the selected 2025 kidney injury; this preserves the separate avulsion warning without replacing the highest injury.",
+      type: "checkbox",
+      showIf: (vals) =>
+        vals.organ === "kidney" && vals.kidney_ois_version !== "2018",
+    },
+
+    {
       id: "kidney_urinary_extrav",
-      label: "Urinary Extravasation",
+      label: "Urinary Extravasation on delayed excretory phase",
       type: "checkbox",
       subLabel: "Contrast extravasation on delayed excretory phase",
       showIf: (vals) =>
@@ -376,15 +393,21 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     {
       id: "kidney_vascular",
       label: "Kidney Vascular Injury",
+      subLabel:
+        "If there is active bleeding elsewhere in this kidney, select the applicable bleeding injury. A contained lesion alone does not establish the bleeding status of the entire kidney.",
       type: "radio",
       showIf: (vals) =>
         vals.organ === "kidney" && vals.kidney_ois_version !== "2018",
       opts: [
-        { value: "none", label: "None" },
+        { value: "none", label: "No vascular injury and no active renal bleeding" },
         {
           value: "psa_avf",
+          label: "Contained PSA or AVF (Grade III at this site)",
+        },
+        {
+          value: "psa_avf_no_bleed",
           label:
-            "Vascular injury without active bleeding (PSA, AVF) (Grade III)",
+            "Contained PSA or AVF, no active bleeding in this kidney (Grade III)",
         },
         {
           value: "active_from_kidney",
@@ -397,7 +420,7 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
         {
           value: "main_vessel",
           label:
-            "Main renal artery or vein laceration with active bleeding (Grade V)",
+            "Main renal artery or vein laceration or transection with active bleeding (Grade V)",
         },
       ],
     },
@@ -452,6 +475,7 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     {
       id: "kidney_2018_laceration",
       label: "Kidney Laceration",
+      clearOnChange: ["kidney_2018_exclusions_confirmed"],
       type: "radio",
       showIf: (vals) =>
         vals.organ === "kidney" && vals.kidney_ois_version === "2018",
@@ -460,12 +484,12 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
         {
           value: "lte1cm",
           label:
-            "≤1 cm parenchymal depth without urinary extravasation (Grade II)",
+            "≤1 cm parenchymal depth (Grade II if no urinary extravasation)",
         },
         {
           value: "gt1cm_no_cs",
           label:
-            ">1 cm depth without collecting system rupture or urinary extravasation (Grade III)",
+            ">1 cm depth (Grade III if no collecting system rupture or urinary extravasation)",
         },
         {
           value: "into_collecting",
@@ -485,12 +509,25 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
 
     {
       id: "kidney_2018_urinary_extrav",
-      label: "Urinary Extravasation",
+      label: "Urinary Extravasation on delayed excretory phase",
+      clearOnChange: ["kidney_2018_exclusions_confirmed"],
       type: "checkbox",
       subLabel:
         "Excreted contrast leaking outside the collecting system on delayed (excretory) phase → Grade IV",
       showIf: (vals) =>
         vals.organ === "kidney" && vals.kidney_ois_version === "2018",
+    },
+
+    {
+      id: "kidney_2018_exclusions_confirmed",
+      label:
+        "Delayed images confirm no urinary extravasation and, for depth >1 cm, no collecting system rupture",
+      type: "checkbox",
+      showIf: (vals) =>
+        vals.organ === "kidney" &&
+        vals.kidney_ois_version === "2018" &&
+        ["lte1cm", "gt1cm_no_cs"].includes(vals.kidney_2018_laceration) &&
+        !vals.kidney_2018_urinary_extrav,
     },
 
     {
@@ -641,12 +678,8 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     },
 
     // ============================================
-    // MULTIPLE-INJURY MODIFIER: liver and spleen (2018 table notes); the
-    // pancreas, where the 1990 AAST pancreas scale's advance is kept until the
-    // 2024 revision's table notes can be verified; and the 2025 kidney path (also
-    // used with no version), where the calculator's earlier advance is unchanged
-    // until the 2025 revision's notes can be verified. Not offered on the 2018
-    // kidney path: its table's modifier is bilateral injury.
+    // Multiple injuries increase the grade only for liver, spleen and
+    // the retained historical pancreas rule. Neither kidney revision uses it.
     // ============================================
     {
       id: "multiple_injuries",
@@ -657,8 +690,7 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
       showIf: (vals) =>
         vals.organ === "liver" ||
         vals.organ === "spleen" ||
-        vals.organ === "pancreas" ||
-        (vals.organ === "kidney" && vals.kidney_ois_version !== "2018"),
+        vals.organ === "pancreas",
     },
   ],
 
@@ -677,12 +709,14 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
       kidney_hematoma = "",
       kidney_laceration = "",
       kidney_urinary_extrav = false,
+      kidney_upj_disruption = false,
       kidney_vascular = "",
       kidney_infarction = "",
       // 2018 kidney fields
       kidney_2018_hematoma = "",
       kidney_2018_laceration = "",
       kidney_2018_urinary_extrav = false,
+      kidney_2018_exclusions_confirmed = false,
       kidney_2018_vascular = "",
       kidney_2018_infarction = "",
       kidney_2018_bilateral = false,
@@ -698,6 +732,38 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
       return {
         Error: "Please select the injured organ to calculate the AAST grade.",
       };
+    }
+
+    const urinaryLeak =
+      kidney_ois_version === "2018"
+        ? kidney_2018_urinary_extrav
+        : kidney_urinary_extrav;
+    const confirmed2025Upj =
+      organ === "kidney" &&
+      kidney_ois_version !== "2018" &&
+      kidney_upj_disruption === true;
+    const renalAvulsion =
+      organ === "kidney" &&
+      (kidney_ois_version === "2018"
+        ? kidney_2018_laceration === "renal_pelvis_upj"
+        : kidney_laceration === "upj_disruption" || confirmed2025Upj);
+    const renalAvulsionEdition = kidney_ois_version === "2018" ? "2018" : "2025";
+    const renalAvulsionWarning = renalAvulsion
+      ? `Suspected renal pelvis or proximal ureteral avulsion (${renalAvulsionEdition} kidney OIS) warrants prompt intervention. Involve urology and trauma surgery. Choose endoscopic or open management according to the clinical scenario.`
+      : "";
+    const withRenalAvulsionWarning = (message) =>
+      renalAvulsion ? `${message} ${renalAvulsionWarning}` : message;
+    if (organ === "kidney") {
+      if (!["", "2018", "2025"].includes(kidney_ois_version)) {
+        return { Error: "Select the 2018 or 2025 kidney OIS revision." };
+      }
+      if (typeof urinaryLeak !== "boolean") {
+        return {
+          Error: withRenalAvulsionWarning(
+            "Check urinary extravasation for the selected kidney revision.",
+          ),
+        };
+      }
     }
 
     let grade = 0;
@@ -874,11 +940,50 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     // Active bleeding is the primary Grade III↔IV differentiator
     // ============================================
     else if (organ === "kidney" && kidney_ois_version !== "2018") {
+      // Jeon, Table 1. Bleeding distinguishes grades IV and V in a
+      // multifragmented kidney or complete/near-complete infarction.
+      const activeBleeding = [
+        "main_vessel",
+        "active_from_kidney",
+        "active_beyond_gerota",
+      ].includes(kidney_vascular);
+      // A contained lesion excludes active bleeding only at that site.
+      const noActiveBleeding = ["none", "psa_avf_no_bleed"].includes(
+        kidney_vascular,
+      );
+      const infarctWithBleeding = kidney_infarction === "complete_with_bleed";
+      const infarctWithoutBleeding = kidney_infarction === "complete_no_bleed";
+      const hasUpjDisruption =
+        kidney_laceration === "upj_disruption" || confirmed2025Upj;
+      if (
+        (activeBleeding && infarctWithoutBleeding) ||
+        (noActiveBleeding && infarctWithBleeding)
+      ) {
+        return {
+          Error: withRenalAvulsionWarning(
+            "Conflicting bleeding findings. Escalate possible active bleeding to the trauma team immediately and reconcile the vascular and infarction entries.",
+          ),
+        };
+      }
+      if (
+        kidney_laceration === "shattered" &&
+        !activeBleeding &&
+        !noActiveBleeding &&
+        !infarctWithBleeding &&
+        !infarctWithoutBleeding
+      ) {
+        return {
+          Error: withRenalAvulsionWarning(
+            "Check Kidney Vascular Injury for active bleeding. Multifragmentation is grade IV without active bleeding and grade V with it. Seek urgent trauma assessment.",
+          ),
+        };
+      }
+
       // VASCULAR
       if (kidney_vascular === "main_vessel") {
         grade = Math.max(grade, 5);
         gradeFindings.push(
-          "Main renal artery/vein laceration with active bleeding",
+          "Main renal artery/vein laceration or transection with active bleeding",
         );
       } else if (
         kidney_vascular === "active_from_kidney" ||
@@ -890,9 +995,13 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
         } else {
           gradeFindings.push("Active bleeding extending beyond Gerota fascia");
         }
-      } else if (kidney_vascular === "psa_avf") {
+      } else if (["psa_avf", "psa_avf_no_bleed"].includes(kidney_vascular)) {
         grade = Math.max(grade, 3);
-        gradeFindings.push("Vascular injury without active bleeding (PSA/AVF)");
+        gradeFindings.push(
+          noActiveBleeding
+            ? "Contained PSA/AVF without active bleeding in this kidney"
+            : "Contained PSA/AVF without active bleeding at that site",
+        );
       }
 
       // INFARCTION
@@ -913,11 +1022,7 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
 
       // LACERATION
       if (kidney_laceration === "shattered") {
-        if (
-          kidney_vascular === "main_vessel" ||
-          kidney_vascular === "active_from_kidney" ||
-          kidney_vascular === "active_beyond_gerota"
-        ) {
+        if (activeBleeding || infarctWithBleeding) {
           grade = Math.max(grade, 5);
           gradeFindings.push("Multifragmented kidney with active bleeding");
         } else {
@@ -933,17 +1038,22 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
       ) {
         grade = Math.max(grade, 3);
         if (kidney_laceration === "into_collecting") {
-          gradeFindings.push(
-            "Collecting system laceration / urinary extravasation",
-          );
+          gradeFindings.push("Laceration extending into collecting system");
         } else {
           gradeFindings.push("Laceration ≥2.5 cm");
         }
       } else if (kidney_laceration === "lt2_5cm") {
         grade = Math.max(grade, 2);
-        gradeFindings.push(
-          "Laceration <2.5 cm, no collecting system involvement",
-        );
+        gradeFindings.push("Laceration <2.5 cm");
+      }
+
+      // The additional confirmation field allows UPJ disruption to coexist with
+      // multifragmentation. Keep both findings: the 2025 table grades the kidney
+      // by its highest injury (Grade V for multifragmentation with active bleeding)
+      // while the UPJ finding retains its separate avulsion warning.
+      if (hasUpjDisruption && kidney_laceration !== "upj_disruption") {
+        grade = Math.max(grade, 4);
+        gradeFindings.push("Complete or near-complete UPJ disruption");
       }
 
       // HEMATOMA
@@ -962,26 +1072,24 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
       ) {
         grade = Math.max(grade, 1);
         if (kidney_hematoma === "contusion") {
-          gradeFindings.push("Contusion without laceration");
+          gradeFindings.push("Parenchymal contusion");
         } else {
           gradeFindings.push("Subcapsular hematoma <3.5 cm");
         }
       }
 
       // URINARY EXTRAVASATION (Grade III in 2025)
-      if (kidney_urinary_extrav) {
-        if (grade < 4) {
-          grade = Math.max(grade, 3);
-        }
+      if (urinaryLeak) {
+        grade = Math.max(grade, 3);
         gradeFindings.push("Urinary extravasation present");
       }
 
       const kidneyGrades = {
         1: "Minor - Contusion or subcapsular hematoma <3.5 cm",
         2: "Moderate - Small laceration <2.5 cm or limited perinephric hematoma",
-        3: "Serious - Larger laceration, vascular injury without bleeding, or partial infarction",
-        4: "Severe - Active bleeding, pararenal extension, multifragmented, or UPJ disruption",
-        5: "Critical - Main vessel injury or multifragmented kidney with active bleeding",
+        3: "Serious - Laceration ≥2.5 cm, HRD ≥3.5 cm without active bleeding, collecting system injury, urinary extravasation, contained vascular injury or partial infarction",
+        4: "Severe - Renal bleeding, pararenal extension, complete or near-complete infarction without bleeding, multifragmentation without bleeding or complete or near-complete UPJ disruption",
+        5: "Critical - Active bleeding with main vessel laceration or transection, complete or near-complete infarction, or multifragmentation",
       };
       gradeDescriptions = kidneyGrades;
     }
@@ -1046,16 +1154,28 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
             "Laceration into collecting system with urinary extravasation",
           );
         }
-      } else if (kidney_2018_laceration === "gt1cm_no_cs") {
-        grade = Math.max(grade, 3);
+      } else if (["lte1cm", "gt1cm_no_cs"].includes(kidney_2018_laceration)) {
+        const deep = kidney_2018_laceration === "gt1cm_no_cs";
+        const exclusions = deep
+          ? "collecting system rupture and urinary extravasation"
+          : "urinary extravasation";
         gradeFindings.push(
-          "Laceration >1 cm depth without collecting system rupture",
+          deep ? "Laceration >1 cm depth" : "Laceration ≤1 cm depth",
         );
-      } else if (kidney_2018_laceration === "lte1cm") {
-        grade = Math.max(grade, 2);
-        gradeFindings.push(
-          "Laceration ≤1 cm depth without urinary extravasation",
-        );
+        // Kozar, Table 3. An unchecked leak flag is not a negative study.
+        // Retain any independent IV/V injury and any observed leak.
+        if (!urinaryLeak && kidney_2018_exclusions_confirmed === true) {
+          grade = Math.max(grade, deep ? 3 : 2);
+          gradeFindings.push(`Delayed images exclude ${exclusions}`);
+        } else if (!urinaryLeak) {
+          const review = `Check for ${exclusions} on delayed images.`;
+          if (grade < 4) {
+            return {
+              Error: `${review} Report any leak or confirm the exclusions. If unresolved, defer grading and review with urology. If bleeding is suspected, seek urgent trauma assessment.`,
+            };
+          }
+          gradeFindings.push(review);
+        }
       }
 
       // HEMATOMA
@@ -1068,15 +1188,15 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
       }
 
       // URINARY EXTRAVASATION (Grade IV in 2018)
-      if (kidney_2018_urinary_extrav) {
+      if (urinaryLeak) {
         grade = Math.max(grade, 4);
         gradeFindings.push("Urinary extravasation present");
       }
 
       const kidneyGrades = {
         1: "Minor - Subcapsular hematoma and/or contusion",
-        2: "Moderate - Perirenal hematoma or small laceration ≤1 cm",
-        3: "Serious - Laceration >1 cm or contained vascular injury",
+        2: "Moderate - Perirenal hematoma, laceration ≤1 cm or bilateral adjustment from grade I",
+        3: "Serious - Laceration >1 cm, contained vascular injury or bilateral adjustment from grade II",
         4: "Severe - Collecting system involvement, segmental vessel injury, or urinary extravasation",
         5: "Critical - Main vessel injury, shattered kidney, or devascularized with bleeding",
       };
@@ -1170,28 +1290,24 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
       gradeDescriptions = pancreasGrades;
     }
 
-    // Grade-advance modifiers (Kozar 2018 table notes; for the pancreas, the 1990
-    // AAST pancreas scale's note, kept until the 2024 revision's notes can be
-    // verified; on the 2025 kidney path, the calculator's earlier advance,
-    // unchanged until the 2025 revision's notes can be verified). Each applies only
-    // to its own organ and version, and only to a base grade of I or II (ceiling
-    // Grade III). The UI keeps hidden checkbox values, so the organ
-    // and version are checked here as well: a stale value never changes a grade.
+    // Check the active path even when another organ's checkbox remains set.
+    // The 2025 kidney grade already represents the highest selected injury.
     const baseGrade = grade;
+    const bilateralRenalInjuries =
+      organ === "kidney" &&
+      kidney_ois_version === "2018" &&
+      kidney_2018_bilateral === true;
     let gradeAdvance = null;
     if (baseGrade > 0 && baseGrade < 3) {
       if (
-        (organ === "liver" ||
-          organ === "spleen" ||
-          organ === "pancreas" ||
-          (organ === "kidney" && kidney_ois_version !== "2018")) &&
+        (organ === "liver" || organ === "spleen" || organ === "pancreas") &&
         multiple_injuries === true
       ) {
         gradeAdvance = "multiple";
       } else if (
         organ === "kidney" &&
         kidney_ois_version === "2018" &&
-        kidney_2018_bilateral === true
+        bilateralRenalInjuries
       ) {
         gradeAdvance = "bilateral";
       }
@@ -1202,6 +1318,10 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     } else if (gradeAdvance === "bilateral") {
       grade += 1;
       gradeFindings.push("Bilateral renal injuries (+1 grade)");
+    } else if (bilateralRenalInjuries) {
+      gradeFindings.push(
+        "Bilateral renal injuries (no grade adjustment above Grade III)",
+      );
     }
     // Describe the final grade; the adjustment line names the base grade.
     gradeDescription = gradeDescriptions[grade] || "";
@@ -1315,52 +1435,18 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
           break;
       }
     } else if (organ === "kidney") {
+      // AUA Urotrauma Guideline, renal trauma statements 3–8. The guidance
+      // predates the 2025 grading update. Do not transfer old grade triggers.
       imagingRecommendation =
-        "Dual-phase CT (arterial + nephrographic). ADD delayed excretory phase (10-15 min) to evaluate collecting system integrity and urinary extravasation — this is essential for Grade III+ injuries and should not be omitted.";
-
-      switch (grade) {
-        case 1:
-        case 2:
-          management =
-            "Non-operative management (NOM) - Observation with clinical and urinalysis monitoring";
-          interventionConsideration =
-            "Intervention rarely needed; bed rest until gross hematuria resolves";
-          followUp =
-            "Follow-up ultrasound at 2-4 weeks; blood pressure monitoring long-term";
-          imagingPitfalls =
-            "Subcapsular hematomas may be subtle on nephrographic phase — compare with unenhanced images. Small cortical contusions can be missed on single-phase CT. Note that absence of hematuria does not exclude renal injury.";
-          break;
-        case 3:
-          management =
-            "Non-operative management with close monitoring; angioembolization for vascular injuries";
-          interventionConsideration =
-            "Angioembolization for PSA/AVF; urinary extravasation resolves spontaneously in 80-90% of cases";
-          followUp =
-            "Follow-up CT with delayed phase at 48h for urinary extravasation; urology consultation";
-          imagingPitfalls =
-            "Urinary extravasation requires delayed excretory phase — may be completely missed on arterial/nephrographic CT alone. Segmental infarction may appear as a subtle cortical defect; look for cortical rim sign. PSA/AVF may be small and difficult to distinguish from active bleeding.";
-          break;
-        case 4:
-          management =
-            "Non-operative management possible in stable patients; higher likelihood of intervention";
-          interventionConsideration =
-            "Angioembolization for active bleeding; ureteral stent or nephrostomy for persistent urinoma; exploration for UPJ disruption";
-          followUp =
-            "Close ICU observation; repeat imaging at 48-72h; long-term renal function monitoring";
-          imagingPitfalls =
-            "UPJ disruption: look for contrast in perinephric space with absent opacification of proximal ureter on delayed images. Active bleeding may be intermittent — repeat imaging if clinical concern despite negative initial CT. Pararenal hematoma extension suggests violation of Gerota fascia.";
-          break;
-        case 5:
-          management =
-            "High-risk injury; operative exploration often required; consider nephrectomy vs. reconstruction";
-          interventionConsideration =
-            "Nephrectomy for uncontrollable hemorrhage or complete devascularization; renal reconstruction if feasible";
-          followUp =
-            "Long-term renal function monitoring; blood pressure surveillance; contralateral kidney evaluation";
-          imagingPitfalls =
-            "Main renal artery occlusion may show absent nephrogram with cortical rim sign (capsular collaterals). Multifragmented kidney with active bleeding is a surgical emergency. Verify contralateral kidney function before considering nephrectomy.";
-          break;
-      }
+        "When stable for imaging, assess suspected renal injury with IV contrast CT of the abdomen and pelvis including immediate images and a delayed excretory phase.";
+      management =
+        "Base care on hemodynamic stability, associated injuries and bleeding. Stable patients generally start with noninvasive management and close monitoring.";
+      interventionConsideration =
+        "Involve trauma surgery and urology. Active bleeding warrants urgent assessment for hemorrhage control. Treatment depends on response to resuscitation and available resources.";
+      followUp =
+        "For deep renal lacerations, plan follow-up CT after 48 hours. Promptly reassess for complications such as fever, worsening flank pain, ongoing blood loss or abdominal distension and obtain CT when stable. AUA guidance predates the 2025 scale.";
+      imagingPitfalls =
+        "Hematuria can be absent. Review delayed images for urinary leakage and distinguish it from vascular contrast extravasation.";
     } else if (organ === "pancreas") {
       imagingRecommendation =
         "Dual-phase CT (arterial + portal venous) for initial assessment. MRCP or secretin-enhanced MRCP recommended when CT is indeterminate for ductal injury. Repeat CT at 12-24h if clinical suspicion persists despite normal initial scan.";
@@ -1449,10 +1535,18 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     }
 
     result["CRITICAL NOTE"] =
-      "HEMODYNAMIC STABILITY IS PARAMOUNT. Unstable patients require OPERATIVE MANAGEMENT regardless of anatomic grade. All management decisions should be made in consultation with trauma surgery.";
+      organ === "kidney"
+        ? "Hemodynamic instability with absent or transient response to resuscitation requires immediate intervention by the trauma team. Surgery or, in selected situations, angioembolization may be required."
+        : "HEMODYNAMIC STABILITY IS PARAMOUNT. Unstable patients require OPERATIVE MANAGEMENT regardless of anatomic grade. All management decisions should be made in consultation with trauma surgery.";
 
     result._severity =
-      grade <= 2 ? "success" : grade === 3 ? "warning" : "danger";
+      grade <= 2
+        ? organ === "kidney"
+          ? "info"
+          : "success"
+        : grade === 3
+          ? "warning"
+          : "danger";
 
     if (organ === "liver" && grade >= 4) {
       result["Liver-Specific Note"] =
@@ -1461,9 +1555,22 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
       result["Spleen-Specific Note"] =
         "Post-splenectomy patients require immunizations and have lifelong increased infection risk. Splenic preservation should be attempted when feasible.";
     } else if (organ === "kidney") {
-      if (kidney_urinary_extrav || kidney_2018_urinary_extrav) {
+      if (oisVersion === "2025") {
+        result["Renal Grading"] =
+          "Grade each kidney separately by its highest injury. Multiple or bilateral injuries do not increase the 2025 grade. This estimate covers only the imaging findings entered.";
+      }
+      if (renalAvulsion) {
+        result["Renal Avulsion Warning"] = renalAvulsionWarning;
+      }
+      if (
+        urinaryLeak ||
+        (oisVersion === "2018" && kidney_2018_laceration === "into_collecting")
+      ) {
         result["Kidney-Specific Note"] =
-          "Urinary extravasation resolves spontaneously in 80-90% of cases. Intervention indicated for enlarging urinoma, fever, persistent ileus, or suspected UPJ disruption.";
+          "Review urinary leakage with urology. Suspected renal pelvis or proximal ureteral avulsion needs prompt intervention. Urinary drainage is indicated for complications such as an enlarging urinoma or infection.";
+      } else if (oisVersion === "2025" && kidney_laceration === "into_collecting") {
+        result["Kidney-Specific Note"] =
+          "Review delayed images for urinary leakage. Suspected renal pelvis or proximal ureteral avulsion warrants prompt intervention.";
       }
     } else if (organ === "pancreas") {
       if (pancreas_duct && pancreas_duct !== "none") {
@@ -1487,6 +1594,14 @@ MANAGEMENT PRINCIPLES (WSES Guidelines):
     {
       t: "Keihani S, Tominaga GT, Matta R, et al. Kidney organ injury scaling: 2025 update. J Trauma Acute Care Surg. 2025;98(3):448-451.",
       u: "https://pubmed.ncbi.nlm.nih.gov/39836096/",
+    },
+    {
+      t: "Jeon CH. Interventional Radiology in the Management of Urologic Trauma. Korean J Interv Radiol. 2025;30:9–18. Table 1 reproduces the 2025 renal imaging criteria and notes.",
+      u: "https://kjironline.org/upload/pdf/kjir-2025-00052.pdf#page=3",
+    },
+    {
+      t: "American Urological Association. Urotrauma Guideline, amended 2020. Renal trauma statements 3–8.",
+      u: "https://www.auanet.org/Documents/education/clinical-guidance/Urotrauma.pdf#page=9",
     },
     {
       t: "Notrica DM, Tominaga GT, Gross JA, et al. American Association for the Surgery of Trauma pancreatic organ injury scale: 2024 revision. J Trauma Acute Care Surg. 2025;98(3):442-447.",
