@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
 import { test, expect } from "@playwright/test";
 import {
   fillInput,
@@ -34,21 +37,26 @@ test.describe("ResultDisplay severity regression coverage", () => {
   test("uses fallback pattern scanning for a non-error result without _severity", async ({
     page,
   }) => {
-    await navigateToCalculator(page, "Hip Dysplasia");
-
-    const fortyEightMonthsAgo = new Date();
-    fortyEightMonthsAgo.setMonth(fortyEightMonthsAgo.getMonth() - 48);
-    await page
-      .locator('input[type="date"]')
-      .fill(fortyEightMonthsAgo.toISOString().split("T")[0]);
-    await page.locator('input[type="radio"][value="female"]').click();
-    await page.fill('input[id="mi_right_a"]', "10");
-    await page.fill('input[id="mi_right_b"]', "90");
-    await page.getByRole("button", { name: "Calculate" }).click();
-
+    // Test fallback independently of any calculator's clinical classifications.
+    const vite = await createServer({
+      configFile: false,
+      server: { middlewareMode: true, hmr: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+    });
+    try {
+      const { default: ResultDisplay } = await vite.ssrLoadModule(
+        "/src/components/display/ResultDisplay.jsx",
+      );
+      const results = { Measurement: "10", Interpretation: "Normal" };
+      await page.setContent(
+        renderToStaticMarkup(createElement(ResultDisplay, { results })),
+      );
+    } finally {
+      await vite.close();
+    }
     const primaryResult = primaryResultCard(page);
-    await expect(primaryResult).toContainText("Normal AC-Angle");
-    await expect(resultRegion(page)).toContainText("10.0% - Normal");
+    await expect(primaryResult).toContainText("Measurement: 10");
+    await expect(resultRegion(page)).toContainText("Interpretation: Normal");
     await expect(primaryResult).toHaveClass(/--result-success-bg/);
     await expect(primaryResult).toHaveClass(/--result-success-border/);
   });
