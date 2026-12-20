@@ -7,7 +7,7 @@ This document lists the focused QA scenarios for the `meld-na` calculator after 
 - Current model: MELD 3.0 for candidates currently at least 12 years old.
 - Registered-before-18 path: `+7.33` constant for all sexes, including candidates who registered before age 12 and later aged into MELD.
 - Adult path: registered at age 18 or older, female term `+1.33` when applicable plus `+6` constant.
-- Legacy model: MELD-Na (OPTN 2016) remains available for comparison and education.
+- The legacy MELD-Na model (OPTN 2016) is available for comparison and education. Both models require a current age of at least 12. Use PELD for younger candidates.
 
 Clinical signoff source: kanban parent gate `t_10a996a5`, comment `868`, owner-authenticated at `2026-07-07T04:05:53Z`.
 
@@ -115,7 +115,7 @@ Expected:
 Expected:
 
 - MELD 3.0 Score: 25
-- Clinical Notes: "Creatinine set to 3.0 mg/dL for MELD 3.0 (dialysis twice, or 24 hours of CVVHD, within a week prior to the serum creatinine test)"
+- Clinical Notes: "Creatinine set to 3.0 mg/dL for MELD 3.0 (dialysis criterion met)"
 
 ### Test Case 6: Registered-Before-18 Path
 
@@ -185,8 +185,19 @@ Inputs: current age 11 and age at registration 8 with otherwise valid MELD 3.0 l
 Expected error:
 
 ```text
-MELD applies only when the candidate is currently at least 12 years old; use PELD/PELD Cr for younger candidates.
+MELD applies only when the candidate is currently at least 12 years old. Use PELD for younger candidates.
 ```
+
+The same error must remain after selecting the temporary legacy MELD-Na option
+with current age 11. At the published boundary, current age 12 must calculate
+successfully in both models. This guards the model-switch path that previously
+hid the age field and allowed legacy scoring for an under-12 candidate.
+
+### Strict Numeric Caller Inputs
+
+Direct callers must provide complete decimal values. For each of creatinine, bilirubin, INR, and sodium, values such as
+`1,50`, `1 mg/dL`, `1.2x`, `true`, arrays, and objects must return an error.
+Valid numbers and complete decimal strings remain accepted.
 
 ### Registration Age Exceeds Current Age
 
@@ -253,11 +264,12 @@ they do not change the existing runtime boundaries.
 
 The temporary legacy option must preserve existing MELD-Na behavior.
 
-### Legacy Low Risk
+### Legacy baseline score
 
 | Parameter | Value |
 |---|---:|
 | Creatinine | 0.8 mg/dL |
+| Current age | 45 |
 | Total bilirubin | 0.9 mg/dL |
 | INR | 1.0 |
 | Sodium | 140 mEq/L |
@@ -267,8 +279,7 @@ Expected:
 
 - MELD Score: 6
 - MELD-Na Score: 6
-- 3-Month Mortality: 1.9%
-- Risk Category: Low risk
+- Prognosis Context identifies the original MELD cohort and gives no individual mortality rate or risk category.
 
 ### Legacy Sodium Correction Applied
 
@@ -313,8 +324,17 @@ Expected:
 
 Expected:
 
-- Clinical Notes: "Creatinine set to 4.0 mg/dL (dialysis twice, or 24 hours of CVVHD, within a week prior to the serum creatinine test)"
+- Clinical Notes: "Creatinine set to 4.0 mg/dL (dialysis criterion met)"
 - Should not show "Creatinine capped at 4.0 mg/dL" for this branch.
+
+## Dialysis and cohort regression checks
+
+Both models require a Yes or No answer. Count two or more dialysis treatments or 24 hours of CVVHD in the 7 days before the serum creatinine test. Omission must give no score or export. For a man registered at 45 with creatinine 1, bilirubin 1, INR 1, sodium 137 and albumin 3.5, No gives MELD 3.0 of 6 and Yes gives 18. The same inputs in legacy mode give MELD-Na of 6 and 20.
+
+The legacy report confirms that current age is at least 12. The helper text
+beside the legacy option also states the age requirement.
+
+For legacy creatinine 1, bilirubin 1, INR 1.65 and No, changing sodium from 137 to 125 leaves original MELD at 12 and moves MELD-Na from 12 to 23. Neither result should assign a percentage from the original MELD cohort.
 
 ## Reference Checks
 
@@ -326,3 +346,5 @@ The calculator references should include:
 4. Kim WR et al. Gastroenterology 2021 - MELD 3.0.
 5. Kim WR et al. New England Journal of Medicine 2008 - MELD-Na Development.
 6. Kamath PS et al. Hepatology 2001 - Original MELD Score.
+7. OPTN/UNOS 2015 Policy Notice, 9.1.D - Legacy MELD-Na formula.
+8. Wiesner R et al. Gastroenterology 2003 - Original MELD waitlist cohort.

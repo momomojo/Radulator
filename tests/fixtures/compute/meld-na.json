@@ -415,6 +415,7 @@
       "id": "legacy-meld-na-regression",
       "inputs": {
         "scoringModel": "legacy-meld-na",
+        "currentAge": "45",
         "creatinine": "0.8",
         "bilirubin": "0.9",
         "inr": "1.0",
@@ -426,7 +427,7 @@
         "fields": [
           { "key": "MELD Score", "equals": "6" },
           { "key": "MELD-Na Score", "equals": "6" },
-          { "key": "Risk Category", "equals": "Low risk" },
+          { "key": "Prognosis Context", "includes": "original MELD" },
           { "key": "_severity", "equals": "info" }
         ]
       }

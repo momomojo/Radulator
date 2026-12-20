@@ -30,7 +30,8 @@ Packet SHA-256: `cef58cc2577687e7f795e82c6fa9213c8cff35e47df70d1c64d51c14a6b1cc3
 ### Temporary Legacy Option
 
 - Preserves MELD-Na calculation behavior for comparison and education.
-- Uses the existing MELD-Na sodium correction and legacy 3-month mortality categories.
+- Candidates must currently be at least 12 years old. Use PELD for younger candidates.
+- Uses the legacy sodium correction. The original MELD waitlist cohort does not establish an individual MELD-Na mortality estimate.
 - Should be interpreted as a legacy pathway, not the current OPTN MELD 3.0 allocation model.
 
 ## MELD 3.0 Formula
@@ -73,6 +74,8 @@ MELD 3.0 =
 - Albumin is bounded to 1.5-3.5 g/dL.
 - Final score is rounded to the nearest integer and capped 6-40.
 
+Radulator accepts at most six decimal places for each active age or laboratory value in either model, accounting for decimal exponents and ignoring trailing zeros. This limit is local to the calculator. Overprecision produces an error and no score. Use the unrounded original laboratory measurement. When all adjusted logarithm arguments are one, the remaining MELD 3.0 equation uses integer millionths to avoid binary drift at a midpoint. Policy 9.1.D calls for nearest-whole rounding. This calculator rounds exact halves up. For a logarithmic score between 6 and 40 that is within 0.0000000001 of a half-integer, the result is withheld because floating-point error could affect the reported integer. This local safeguard also applies before rounding the initial legacy MELD.
+
 ## Legacy MELD-Na Formula
 
 ```text
@@ -92,7 +95,7 @@ Legacy MELD-Na bounds:
 ## Inputs
 
 - **Scoring model**: current MELD 3.0 or temporary legacy MELD-Na.
-- **Current age**: required for MELD 3.0; candidates currently under age 12 use PELD/PELD Cr.
+- Both models require current age. Use PELD for candidates under age 12.
 - **Age at registration**: required for MELD 3.0; must be non-negative, cannot exceed current age, and selects the registered-before-18 or adult equation. The cited OPTN guide uses date of birth and waiting-list registration date and does not define a maximum age, so Radulator does not invent one.
 - **Sex for adult MELD 3.0 calculation**: required only when age at registration is 18 or older. Follow current OPTN guidance and select Male or Female in consultation with the candidate; the field help includes the OPTN examples for candidates receiving feminizing or masculinizing gender-affirming hormone therapy.
 - **Creatinine**: mg/dL, OPTN calculator entry range 0.01-40; calculation bounds are applied afterward.
@@ -100,9 +103,11 @@ Legacy MELD-Na bounds:
 - **INR**: OPTN calculator entry range 0.5-99; calculation bounds are applied afterward.
 - **Sodium**: mEq/L, OPTN calculator entry range 100-200; calculation bounds are applied afterward.
 - **Serum albumin**: g/dL, required for MELD 3.0, OPTN calculator entry range 0.50-9.90; calculation bounds are applied afterward.
-- **Dialysis**: whether the candidate had dialysis twice, or 24 hours of CVVHD, within a week prior to the serum creatinine test.
+- **Dialysis** requires Yes or No in both models. Count two or more dialysis treatments or 24 hours of continuous veno-venous hemodialysis (CVVHD) in the 7 days before the serum creatinine test.
 
 ## Outputs
+
+Both models show the dialysis answer and the criterion alongside the scores. An unanswered dialysis question prevents scoring.
 
 ### MELD 3.0
 
@@ -116,8 +121,8 @@ Legacy MELD-Na bounds:
 
 - **MELD Score**
 - **MELD-Na Score**
-- **3-Month Mortality**
-- **Risk Category**
+- The eligibility line confirms the candidate is currently at least 12 years old.
+- **Prognosis Context** identifies the original MELD study of transplant candidates. Its group rates are not used as individual estimates for a sodium-adjusted score.
 - **Interpretation**
 - **Clinical Notes**
 
@@ -139,9 +144,11 @@ Verifier output: `/Users/agent/.hermes/profiles/radulator/task-notes/meld30_audi
 
 ## References
 
-1. OPTN/HRSA. *OPTN Policies, Policy 9.1.D: MELD Score.* https://www.hrsa.gov/sites/default/files/hrsa/optn/optn_policies.pdf#page=183
+1. OPTN/HRSA. *OPTN Policies, Policy 9.1.D: MELD Score.* https://www.hrsa.gov/sites/default/files/hrsa/optn/optn_policies.pdf#page=186
 2. OPTN/HRSA. *MELD and PELD Calculators User Guide.* https://www.hrsa.gov/sites/default/files/hrsa/optn/meld-peld-calculator-user-guide.pdf
 3. OPTN/HRSA. *Improving Liver Allocation: MELD, PELD, Status 1A, Status 1B.* Policy notice, Board approved June 27, 2022. https://www.hrsa.gov/sites/default/files/hrsa/optn/policy-guid-change_impr-liv-alloc-meld-peld-sta-1a-sta-1b_liv.pdf
 4. Kim WR et al. MELD 3.0: The Model for End-Stage Liver Disease Updated for the Modern Era. *Gastroenterology.* 2021. https://doi.org/10.1053/j.gastro.2021.08.050
 5. Kim WR et al. Hyponatremia and mortality among patients on the liver-transplant waiting list. *N Engl J Med.* 2008. https://doi.org/10.1056/NEJMoa0801209
 6. Kamath PS et al. A model to predict survival in patients with end-stage liver disease. *Hepatology.* 2001. https://doi.org/10.1053/jhep.2001.22172
+7. OPTN/UNOS. July 2015 policy notice, §9.1.D, PDF pp. 114–115. https://unos.org/wp-content/uploads/Policy_Notice_07-2015-1.pdf#page=114
+8. Wiesner R et al. Model for end-stage liver disease (MELD) and allocation of donor livers. *Gastroenterology.* 2003. https://pubmed.ncbi.nlm.nih.gov/12512033/
