@@ -22,8 +22,6 @@ test.beforeEach(async ({ page }) => {
 async function calculate(page, inputs) {
   for (const [field, value] of Object.entries(inputs)) {
     if (field === "radius") await page.locator("#radius").fill(value);
-    else if (field === "anterior")
-      await page.locator("#anterior").selectOption(value);
     else await page.locator(`input[name="${field}"][value="${value}"]`).check();
   }
   await page.getByRole("button", { name: "Calculate", exact: true }).click();
@@ -55,7 +53,7 @@ test("shows distinct intervals for extension and nearness, plus the correct hila
   ).toBeVisible();
   await expect(
     page.getByRole("radio", {
-      name: /entirely between the lines or crossing the axial renal midline/,
+      name: /entirely between the polar lines/,
     }),
   ).toBeVisible();
   await expect(
@@ -68,6 +66,56 @@ test("shows distinct intervals for extension and nearness, plus the correct hila
   await expect(
     page.locator('a[href="https://pubmed.ncbi.nlm.nih.gov/19616235/"]'),
   ).toBeVisible();
+});
+
+// Kutikov et al., Table 1 (PMC3124570), and Leng et al., Fig. 2.
+// Follow the visible imaging criteria, not the stored option values.
+test("a polar crossing at half, just over half and across the axial renal midline", async ({
+  page,
+}) => {
+  await expect(
+    page.getByRole("radiogroup", { name: /kidney.s coronal plane/ }),
+  ).toBeVisible();
+  await expect(page.getByText(/medial rim of renal parenchyma/)).toBeVisible();
+  await expect(page.getByText(/midline is halfway between/)).toBeVisible();
+  await page.locator("#radius").fill("5");
+  for (const name of [
+    "At least 50% exophytic",
+    "7 mm or more",
+    "No predominant anterior or posterior position (x)",
+    "No",
+  ]) {
+    await page.getByRole("radio", { name, exact: true }).check();
+  }
+
+  for (const [finding, criterion, score, l, complexity] of [
+    [
+      "51% inside",
+      /More than 50% between the polar lines/,
+      "7x", 3, "Moderate",
+    ],
+    [
+      "50% inside, no midline crossing",
+      /50% or less between the polar lines.*does not cross/,
+      "6x", 2, "Low",
+    ],
+    [
+      "50% inside with midline crossing",
+      /or crosses the axial renal midline/,
+      "7x", 3, "Moderate",
+    ],
+  ]) {
+    await test.step(finding, async () => {
+      await page.getByRole("radio", { name: criterion }).check();
+      await page.getByRole("button", { name: "Calculate", exact: true }).click();
+      await expect(results(page)).toContainText("Total Score: " + score);
+      await expect(results(page)).toContainText("R 2, E 1, N 1, L " + l);
+      await expect(results(page)).toContainText(complexity + " complexity");
+      await expect(results(page)).toContainText(
+        "No predominant anterior or posterior position (x)",
+      );
+    });
+  }
 });
 
 for (const { id, inputs, expected } of testCases) {
@@ -94,7 +142,7 @@ for (const [field, message] of Object.entries({
   radius: "positive maximum tumor diameter",
   exophytic: "Select the exophytic",
   nearness: "Select the distance",
-  anterior: "Select the anterior",
+  anterior: "coronal plane",
   polar: "Select the location",
   hilar: "Confirm whether",
 })) {
@@ -135,7 +183,6 @@ test("edits from valid to invalid clear the previous score and reset clears exam
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(result).toBeHidden();
   await expect(page.locator("input:checked")).toHaveCount(0);
-  await expect(page.locator("#anterior")).toHaveValue("");
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(375);

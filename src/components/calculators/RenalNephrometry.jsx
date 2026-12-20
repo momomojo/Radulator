@@ -25,22 +25,22 @@ const polarOptions = [
   {
     value: "crosses",
     label:
-      "Crosses a polar line with at most 50% across and does not cross the axial renal midline",
+      "Crosses one line with 50% or less between the polar lines and does not cross the axial renal midline",
     points: 2,
   },
   {
     value: "central",
     label:
-      "More than 50% across a polar line, entirely between the lines or crossing the axial renal midline",
+      "More than 50% between the polar lines, entirely between the polar lines, or crosses the axial renal midline",
     points: 3,
   },
 ];
 const orientation = [
-  { value: "Anterior", label: "Anterior (a)", suffix: "a" },
-  { value: "Posterior", label: "Posterior (p)", suffix: "p" },
+  { value: "Anterior", label: "Predominantly anterior (a)", suffix: "a" },
+  { value: "Posterior", label: "Predominantly posterior (p)", suffix: "p" },
   {
     value: "Neither/Indeterminate",
-    label: "Neither anterior nor posterior (x)",
+    label: "No predominant anterior or posterior position (x)",
     suffix: "x",
   },
 ];
@@ -111,15 +111,15 @@ R, E, N and L each contribute 1 to 3 points. Anatomical complexity is low at 4�
     },
     {
       id: "anterior",
-      label: "A — Location on axial imaging",
-      type: "select",
+      label: "A — Predominant tumor position relative to the kidney’s coronal plane",
+      type: "radio",
       opts: orientation,
     },
     {
       id: "polar",
       label: "L — Location relative to the polar lines",
       subLabel:
-        "Identify the upper and lower polar lines at the boundaries of the renal vascular pedicle.",
+        "On kidney-aligned axial images, move from each pole toward the hilum. Mark where sinus fat, vessels or the collecting system first interrupt the medial rim of renal parenchyma. The axial renal midline is halfway between these lines.",
       type: "radio",
       opts: polarOptions,
     },
@@ -153,7 +153,7 @@ R, E, N and L each contribute 1 to 3 points. Anatomical complexity is low at 4�
     if (!a)
       return {
         Error:
-          "Select the anterior or posterior location, or neither if applicable.",
+          "Assess orientation relative to the kidney’s coronal plane. Select x only if no anterior or posterior position predominates.",
       };
     if (!l)
       return { Error: "Select the location relative to the polar lines." };
@@ -182,6 +182,14 @@ R, E, N and L each contribute 1 to 3 points. Anatomical complexity is low at 4�
     {
       t: "RENAL nephrometry scoring system. The radiologist’s perspective. AJR. 2012. Table 1 and Figures 4–7.",
       u: radiologyGuide,
+    },
+    {
+      t: "Arora et al. 2023. Renal imaging planes, polar lines and axial renal midline. Figure 1 and adjacent text.",
+      u: "https://pmc.ncbi.nlm.nih.gov/articles/PMC10699184/#sec11",
+    },
+    {
+      t: "Leng et al. 2025. Tumor fraction between the polar lines. Definition of tumor location and Figure 2.",
+      u: "https://link.springer.com/article/10.1186/s12885-025-14164-2",
     },
     {
       t: "Canadian Urological Association guideline. Management of small renal masses. 2022. Table 3, complexity bands.",

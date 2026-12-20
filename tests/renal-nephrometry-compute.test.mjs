@@ -25,6 +25,15 @@ test("all cited fixtures retain their component scores, suffixes and complexity"
   }
 });
 
+test("orientation must be assessed even when there is no predominant side", () => {
+  const unassessed = compute({ ...baseline, anterior: "" });
+  assert.deepEqual(Object.keys(unassessed), ["Error"]);
+  assert.match(unassessed.Error, /coronal plane/);
+  const assessed = compute({ ...baseline, anterior: "Neither/Indeterminate" });
+  assert.equal(assessed["Total Score"], "4x");
+  assert.match(assessed.Descriptors, /no predominant anterior or posterior position \(x\)/i);
+});
+
 // Kutikov and Uzzo, plus AJR.11.8355 Table 1 and Figure 7. A and h are descriptors.
 test("the 81 component combinations cover all totals and six descriptor combinations", () => {
   const expectedClass = [
