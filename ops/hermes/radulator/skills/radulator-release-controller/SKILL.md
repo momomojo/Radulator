@@ -13,7 +13,7 @@ For each Radulator task/PR pair:
 2. Read the current ledger state and verify its hash chain before doing anything.
 3. Fetch the PR number, exact head/base SHA, labels, required check conclusions, signed judge verdicts, merge SHA, deploy run, and smoke artifact from their authoritative APIs. Correlate the release-tracking child through its explicit parent/PR evidence; never guess by title.
 4. Append only the next legal lifecycle event. Use a stable external id as the idempotency key. Never skip states or manufacture evidence.
-5. On a current signed `NEEDS_FIX`, append `needs_fix` with the verdict comment id/reason, then run `lifecycle_controller.py apply-actions`. This creates one exact-SHA rework child. When a corrected head SHA exists, append `implementing` with that prerequisite change id.
+5. Record a signed `NEEDS_FIX` with its comment ID, reason and stable acceptance category. Replay the full PR history before applying actions. A repeated category or unclassified repeat requires root cause and design review. Three rejected heads require an owner architecture decision. A stop records a tracker comment only. Never dispatch another repair or request readiness on a hold. Follow AGENTS.md for supervised recovery.
 6. On PASS, merges, deployment, and smoke, bind every event to the exact SHA and run/readback ids. A stale or conflicting fact blocks advancement.
 7. On `smoke_passed`, include only the six bounded learning fields required by `learning_context.py`, then apply the learning action. Do not complete the release tracker; the release-learning job does so only after Hindsight readback.
 

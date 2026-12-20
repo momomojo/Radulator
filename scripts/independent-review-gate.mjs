@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { appendFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -7,22 +10,22 @@ import {
   LABEL_URGENT,
   loadPromotionChain,
   PROMOTION_BATCH_REVIEW,
+  parseAttestationCarrier,
   promotionExactStateReview,
   summarizePromotionChain,
 } from "./promotion-chain.mjs";
 import {
   classifyRisk,
   digest,
-  evaluateAttestationQuorum,
-  requiredJudgeRoles,
-  verifyAttestation,
+  checkJudgeQuorum,
+  selectJudgeDecisions,
 } from "./release-policy.mjs";
 
 export const REQUIRED_CONTEXT = "Radulator Clinical Release Gate (exact head)";
 export const ENFORCEMENT_CONTEXT = "Radulator Clinical Release Authorization";
 export const MAX_PR_FILES = 3000;
 export const RECORD_SCHEMA = "radulator-clinical-gate-result/v1";
-export const ATTESTATION_MARKER = "<!-- radulator-clinical-attestation/v1 -->";
+export { ATTESTATION_MARKER } from "./promotion-chain.mjs";
 // Promotions to main carry the promotion chain proof (scripts/promotion-chain.mjs) in the gate
 // result and check output. "report" publishes it without changing any verdict (the live test plan
 // observes real promotions first). "enforce" refuses a promotion whose chain is not verified unless
@@ -229,39 +232,46 @@ export function deriveStateEpoch(timeline, prCreatedAt) {
   return relevant[0] || { eventId: 0, eventCreatedAt: prCreatedAt };
 }
 
-function runSort(left, right) {
-  const id = right.id - left.id;
-  if (id) return id;
-  const attempt = right.run_attempt - left.run_attempt;
-  if (attempt) return attempt;
-  return Date.parse(right.created_at) - Date.parse(left.created_at);
-}
-
-function selectRequiredCiRun({ pr, workflowRuns, expectedWorkflowId }) {
+export function selectRequiredCiRun({ pr, workflowRuns, expectedWorkflowId, deletedSource = null }) {
   if (!positiveInteger(expectedWorkflowId)) {
     return { ok: false, summary: "Expected E2E workflow identity is missing or malformed.", evidence: [] };
   }
-  const exactRuns = (workflowRuns || []).filter((run) =>
-    run.workflow_id === expectedWorkflowId &&
-    run.name === E2E_WORKFLOW_NAME &&
-    run.path === E2E_WORKFLOW_PATH &&
-    run.event === "pull_request" &&
-    run.head_sha === pr.headSha &&
-    (run.pull_requests || []).some((pull) =>
-      pull.number === pr.number &&
-      pull.head?.sha === pr.headSha &&
-      pull.base?.sha === pr.baseSha &&
-      pull.base?.ref === pr.baseRef));
+  // GitHub already scopes this inventory by workflow, event and head.
+  // Filtering malformed rows here could expose an older passing attempt.
+  if (!Array.isArray(workflowRuns) || workflowRuns.some(item =>
+    !positiveInteger(item?.id) || !positiveInteger(item.check_suite_id) ||
+    !positiveInteger(item.run_attempt) || !timestamp(item.created_at)) ||
+    ["id", "check_suite_id"].some(key => new Set(workflowRuns.map(item => item[key])).size !== workflowRuns.length)) {
+    return { ok: false, summary: "E2E run inventory has malformed or duplicate identities.", evidence: [] };
+  }
 
-  const malformedRun = exactRuns.find((run) =>
-    !positiveInteger(run.id) ||
-    !positiveInteger(run.check_suite_id) ||
-    !positiveInteger(run.run_attempt) ||
-    !timestamp(run.created_at));
-  if (malformedRun) return { ok: false, summary: "An exact E2E workflow run has malformed identity/timing metadata.", evidence: [] };
-
-  exactRuns.sort(runSort);
-  const run = exactRuns[0];
+  let run;
+  for (const item of [...workflowRuns].sort((a, b) => b.id - a.id)) {
+    const links = item.pull_requests;
+    // Only publication after an observed merge and source deletion can lose
+    // the PR link. Never skip an unassociated newer run. The selected tuple
+    // must also match the signed records before Pages can publish.
+    const detached = deletedSource && Array.isArray(links) && links.length === 0 &&
+      item.repository?.id === pr.repositoryId && item.head_repository?.id === pr.repositoryId &&
+      item.head_branch === deletedSource;
+    if (!Array.isArray(links) || (!links.length && !detached) ||
+        links.some(pull => !positiveInteger(pull?.number) || pull.head?.sha !== pr.headSha ||
+          !sha(pull.base?.sha) || !pull.base?.ref)) {
+      return { ok: false, pending: true, summary: "The latest E2E run lacks a complete PR association.", evidence: [] };
+    }
+    const matches = links.filter(pull => pull.number === pr.number);
+    if (!matches.length && !detached) continue;
+    if (item.workflow_id !== expectedWorkflowId || item.name !== E2E_WORKFLOW_NAME ||
+        item.path !== E2E_WORKFLOW_PATH || item.event !== "pull_request" || item.head_sha !== pr.headSha) {
+      return { ok: false, summary: "The latest E2E run has inconsistent workflow metadata.", evidence: [] };
+    }
+    if (!detached && (links.length !== 1 || matches[0].base.sha !== pr.baseSha ||
+        matches[0].base.ref !== pr.baseRef)) {
+      return { ok: false, pending: true, summary: "The latest E2E run lacks an unambiguous PR head/base binding.", evidence: [] };
+    }
+    run = item;
+    break;
+  }
   // No run yet, or one still queued or running, is pending; a finished run that did not succeed is not.
   if (!run) {
     return { ok: false, pending: true, summary: "No exact-head E2E workflow run matches the current PR head/base.", evidence: [] };
@@ -393,30 +403,11 @@ export function resolveRequiredCi({
   };
 }
 
-function parseCarrierBody(body) {
-  if (typeof body !== "string" || !body.includes(ATTESTATION_MARKER)) return { carrier: false };
-  const suffix = body.slice(body.indexOf(ATTESTATION_MARKER) + ATTESTATION_MARKER.length).trim();
-  const fenced = suffix.match(/^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/i);
-  const payload = fenced ? fenced[1] : suffix;
-  try {
-    return { carrier: true, record: JSON.parse(payload) };
-  } catch {
-    return { carrier: true, malformed: true };
-  }
+export function attestationRecords(reviews) {
+  return (reviews || []).map(review => parseAttestationCarrier(review?.body)).filter(Boolean);
 }
 
-function attestationRecords(reviews) {
-  const records = [];
-  for (const review of reviews || []) {
-    const parsed = parseCarrierBody(review.body);
-    if (!parsed.carrier) continue;
-    if (parsed.malformed) continue;
-    records.push(parsed.record);
-  }
-  return records;
-}
-
-function exactState(pr, ci, risk) {
+export function exactState({ pr, ci, promotionChain }, risk, { batchReview = PROMOTION_BATCH_REVIEW } = {}) {
   return {
     repositoryId: pr.repositoryId,
     pr: pr.number,
@@ -428,28 +419,8 @@ function exactState(pr, ci, risk) {
     risk,
     ci: ci.evidence,
     ciSha256: digest(ci.evidence),
+    ...promotionExactStateReview(pr, promotionChain, { batchReview }),
   };
-}
-
-function newestRequiredRecords(records, roles, state, publicKeys) {
-  const selected = new Map();
-  for (const record of records) {
-    if (
-      record.repository_id !== state.repositoryId ||
-      record.pr !== state.pr ||
-      record.head_sha !== state.headSha ||
-      record.base_sha !== state.baseSha ||
-      record.base_ref !== state.baseRef ||
-      !roles.includes(record.judge?.role)
-    ) continue;
-    const verified = verifyAttestation(record, publicKeys, state);
-    if (!verified.ok) continue;
-    const existing = selected.get(verified.record.judge.role);
-    if (!existing || Date.parse(verified.record.reviewed_at) > Date.parse(existing.reviewed_at)) {
-      selected.set(verified.record.judge.role, verified.record);
-    }
-  }
-  return selected;
 }
 
 export function gateStateFingerprint({ pr, ci, files, reviews, promotionChain }) {
@@ -527,7 +498,7 @@ export function evaluateGate(state, {
   return isPromotionPr(state?.pr) ? withPromotionChain(result, state.promotionChain, promotionChainEnforcement) : result;
 }
 
-function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain }, promotionChainEnforcement, promotionBatchReview) {
+export function reviewBlocker({ pr, files }) {
   if (!pr || !positiveInteger(pr.repositoryId) || !positiveInteger(pr.number) || !sha(pr.headSha) || !sha(pr.baseSha)) {
     return failure(pr?.headSha || "", pr?.baseSha || "", "Malformed PR/repository identity or head/base SHA; refusing PASS.", "MALFORMED_PR");
   }
@@ -551,6 +522,12 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
   }
 
   if (!labels.has("ready-for-gate")) return waiting(pr.headSha, pr.baseSha, "ready-for-gate is absent.", "READY_LABEL_MISSING");
+  return null;
+}
+
+function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, promotionChain }, promotionChainEnforcement, promotionBatchReview) {
+  const blocker = reviewBlocker({ pr, files });
+  if (blocker) return blocker;
 
   const ciPolicy = validateCiPolicy({ pr, files, requiredCi, ci });
   if (!ciPolicy.ok) {
@@ -560,7 +537,7 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
   const risk = ciPolicy.risk;
   if (
     promotionChainEnforced(promotionChainEnforcement) && isPromotionPr(pr) &&
-    promotionChain?.ok !== true && !labels.has(LABEL_FULL_REVIEW)
+    promotionChain?.ok !== true && !pr.labels.some(label => `${label}`.toLowerCase() === LABEL_FULL_REVIEW)
   ) {
     return failure(
       pr.headSha,
@@ -572,21 +549,19 @@ function evaluateGateCore({ pr, requiredCi, ci, files, reviews, publicKeys, prom
   }
   // A promotion's exact state carries the review binding of the chain loaded now, so a batch approval counts only
   // while that is still the verified chain it was signed against (in report mode too).
-  const state = { ...exactState(pr, ci, risk), ...promotionExactStateReview(pr, promotionChain, { batchReview: promotionBatchReview }) };
-  const carriers = attestationRecords(reviews);
-  const quorum = evaluateAttestationQuorum(carriers, publicKeys, state);
+  const state = exactState({ pr, ci, promotionChain }, risk, { batchReview: promotionBatchReview });
+  const selected = selectJudgeDecisions(attestationRecords(reviews), publicKeys, state);
+  const quorum = checkJudgeQuorum(selected, publicKeys, state);
   if (!quorum.ok) {
     const blocked = WAITING_ATTESTATION_CODES.has(quorum.reasonCode) ? waiting : failure;
     return blocked(pr.headSha, pr.baseSha, quorum.summary, quorum.reasonCode, { risk });
   }
 
-  const roles = requiredJudgeRoles(risk.tier);
-  const selected = newestRequiredRecords(carriers, roles, state, publicKeys);
   const newestEvidenceAt = Math.max(
     Date.parse(pr.stateEpoch.eventCreatedAt),
     ...ci.evidence.map((item) => Date.parse(item.completed_at)),
   );
-  for (const role of roles) {
+  for (const role of quorum.roles) {
     const record = selected.get(role);
     if (!record || Date.parse(record.reviewed_at) < newestEvidenceAt) {
       return waiting(pr.headSha, pr.baseSha, `${role} attestation predates current PR/CI evidence.`, "STALE_ATTESTATION", { risk });
@@ -635,6 +610,7 @@ export async function paged(token, path, key = null) {
 export async function countedPaged(token, path, key, request = githubRequest) {
   if (typeof key !== "string" || !key) throw new Error("Counted pagination key is malformed.");
   const result = [];
+  const ids = new Set();
   let expectedCount = null;
   for (let page = 1; ; page += 1) {
     const data = await request(token, `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
@@ -645,7 +621,11 @@ export async function countedPaged(token, path, key, request = githubRequest) {
     }
     if (expectedCount === null) expectedCount = data.total_count;
     if (data.total_count !== expectedCount) throw new Error(`Count changed during pagination at ${path}.`);
-    result.push(...data[key]);
+    for (const row of data[key]) {
+      if (!positiveInteger(row?.id) || ids.has(row.id)) throw new Error(`Duplicate or invalid ID in ${key} inventory.`);
+      ids.add(row.id);
+      result.push(row);
+    }
     if (result.length > expectedCount) throw new Error(`Counted pagination exceeded total_count at ${path}.`);
     if (data[key].length < 100) {
       if (result.length !== expectedCount) throw new Error(`Counted pagination did not match total_count at ${path}.`);
@@ -657,6 +637,20 @@ export async function countedPaged(token, path, key, request = githubRequest) {
 export function checkRunsPath(owner, repo, headSha) {
   if (!owner || !repo || !sha(headSha)) throw new Error("Check-run query identity is malformed.");
   return `/repos/${owner}/${repo}/commits/${headSha}/check-runs?filter=all`;
+}
+
+// GitHub limits commit check runs to the most recent 1,000 suites. Even
+// matching page counts cannot vouch for an older history beyond that limit.
+export async function readCommitChecks(token, owner, repo, head, name = null, request = githubRequest) {
+  const path = checkRunsPath(owner, repo, head) + (name ? "&check_name=" + encodeURIComponent(name) : "");
+  const checks = await countedPaged(token, path, "check_runs", request);
+  const suites = await request(token, `/repos/${owner}/${repo}/commits/${head}/check-suites?per_page=1`);
+  if (!Number.isSafeInteger(suites?.total_count) || suites.total_count < 1 || suites.total_count > 1000 ||
+      suites.check_suites?.[0]?.head_sha !== head ||
+      checks.some(check => (name && check.name !== name) || check.head_sha !== head)) {
+    throw new Error("Check inventory is incomplete or inconsistent.");
+  }
+  return checks;
 }
 
 export function attemptJobsPath(owner, repo, runId, runAttempt) {
@@ -679,6 +673,7 @@ function normalizePr(data, stateEpoch = null) {
     state: data.state,
     draft: data.draft,
     createdAt: data.created_at,
+    updatedAt: data.updated_at,
     headSha: data.head.sha,
     baseSha: data.base.sha,
     baseRef: data.base.ref,
@@ -696,6 +691,7 @@ function normalizePr(data, stateEpoch = null) {
 function normalizeComment(comment) {
   return {
     id: comment.id,
+    nodeId: comment.node_id,
     author: comment.user?.login,
     authorId: comment.user?.id,
     authorType: comment.user?.type,
@@ -724,12 +720,15 @@ export async function loadGateState(token, owner, repo, prNumber, config) {
   const [comments, timeline, workflowRuns, checkRuns, files] = await Promise.all([
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/comments`),
     paged(token, `/repos/${owner}/${repo}/issues/${prNumber}/timeline`),
-    paged(token, `/repos/${owner}/${repo}/actions/workflows/${E2E_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${basePr.headSha}`, "workflow_runs"),
-    paged(token, checkRunsPath(owner, repo, basePr.headSha), "check_runs"),
+    countedPaged(token, `/repos/${owner}/${repo}/actions/workflows/${E2E_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${basePr.headSha}`, "workflow_runs"),
+    readCommitChecks(token, owner, repo, basePr.headSha),
     paged(token, `/repos/${owner}/${repo}/pulls/${prNumber}/files`),
   ]);
   const stateEpoch = deriveStateEpoch(timeline, basePr.createdAt);
-  const pr = { ...basePr, stateEpoch };
+  // GraphQL exposes opaque event IDs. Bind the selected REST event to its
+  // node without altering the numeric ID and timestamp signed by the judges.
+  const epoch = timeline.filter(event => event?.id === stateEpoch.eventId && event.created_at === stateEpoch.eventCreatedAt);
+  const pr = { ...basePr, stateEpoch, epochNodeId: epoch.length === 1 ? epoch[0].node_id : null };
   const normalizedFiles = files.map(normalizeFile);
   const requiredCi = requiredCiForPullRequest(pr, normalizedFiles);
   const selected = selectRequiredCiRun({
@@ -787,20 +786,15 @@ export function configuredPublicKeys(env = process.env) {
   return parsed;
 }
 
-async function createPendingCheck(token, owner, repo, headSha, prNumber) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs`, {
-    method: "POST",
-    body: JSON.stringify({
-      name: REQUIRED_CONTEXT,
-      head_sha: headSha,
-      status: "in_progress",
-      external_id: `radulator-clinical-gate/v1/pending/${process.env.GITHUB_RUN_ID || "manual"}/${prNumber}`,
-      output: {
-        title: "Clinical release evaluation in progress",
-        summary: "A fresh exact-state risk and judge evaluation is running.",
-      },
-    }),
-  });
+// Retry an absent record only. A conflicting identity or result must never
+// become a PASS by waiting for a different answer, or by repeating a write.
+async function readPublished(read, wait = sleep) {
+  for (const delay of [0, 400, 1200]) {
+    if (delay) await wait(delay);
+    const receipt = await read();
+    if (receipt !== null) return receipt;
+  }
+  throw new Error("Published evidence did not become visible during bounded readback.");
 }
 
 export function checkCompletionPayload(result) {
@@ -871,18 +865,54 @@ export async function publishAuthorizationStatus(token, owner, repo, headSha, pa
     body: JSON.stringify(payload),
   });
   if (!positiveInteger(created?.id)) throw new Error("Authorization status creation returned a malformed identity.");
-  const statuses = await client.list(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`);
-  const readback = statuses.find((status) => status.id === created.id);
-  if (
-    !readback ||
-    readback.state !== payload.state ||
-    readback.context !== payload.context ||
-    readback.description !== payload.description ||
-    readback.target_url !== payload.target_url ||
-    readback.creator?.id !== PUBLISHER_USER_ID ||
-    readback.creator?.login !== "github-actions[bot]"
-  ) throw new Error(`Published authorization status ${created.id} failed exact readback verification.`);
-  return readback;
+  const path = `/repos/${owner}/${repo}/commits/${headSha}/statuses`;
+  const verified = row => row?.state === payload.state && row.context === payload.context &&
+    row.description === payload.description && row.target_url === payload.target_url &&
+    row.creator?.id === PUBLISHER_USER_ID && row.creator.login === "github-actions[bot]";
+  const invalid = () => new Error(`Published authorization status ${created.id} failed exact readback verification.`);
+  if (!verified(created)) throw invalid();
+  return readPublished(async () => {
+    const statuses = await client.list(token, path);
+    const latest = statuses.find(row => row.context === payload.context);
+    // A newer writer has already superseded our receipt, even if our own
+    // record is still absent from this replica.
+    if (latest?.id > created.id) throw invalid();
+    const matches = statuses.filter(row => row.id === created.id);
+    if (!matches.length) return null;
+    // The statuses API returns newest first. A superseded PASS is not active.
+    if (matches.length !== 1 || !verified(matches[0]) || latest?.id !== created.id) throw invalid();
+    return matches[0];
+  }, client.sleep);
+}
+
+// GitHub's required commit status holds the branch pending. Publish the
+// informational check already complete. A crash cannot leave an orphan in
+// progress and revocation never edits any earlier publisher's check.
+export async function publishTerminalCheck(token, owner, repo, result, request = githubRequest, wait = sleep) {
+  const path = `/repos/${owner}/${repo}/check-runs`;
+  const body = { ...checkCompletionPayload(result), head_sha: result.headSha };
+  const created = await request(token, path, { method: "POST", body: JSON.stringify(body) });
+  const id = created?.id;
+  function verify(check) {
+    if (!positiveInteger(id) || check?.id !== id || check.name !== REQUIRED_CONTEXT ||
+        check.app?.id !== PUBLISHER_APP_ID || check.app.slug !== "github-actions" ||
+        check.url !== `https://api.github.com${path}/${id}` ||
+        check.html_url !== `https://github.com/${owner}/${repo}/runs/${id}` ||
+        check.head_sha !== body.head_sha || check.status !== "completed" ||
+        check.conclusion !== body.conclusion || check.external_id !== body.external_id) {
+      throw new Error("Published clinical check failed exact readback verification.");
+    }
+    return check;
+  }
+  verify(created);
+  return readPublished(async () => {
+    try {
+      return verify(await request(token, `${path}/${id}`));
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+  }, wait);
 }
 
 export async function runGateForPullRequest({
@@ -898,33 +928,31 @@ export async function runGateForPullRequest({
   if (!positiveInteger(prNumber) || !sha(initial?.headSha || "") || !sha(initial?.baseSha || "")) {
     throw new Error("Gate lifecycle initial PR state is malformed.");
   }
-  if (!api?.loadState || !api?.publishStatus || !api?.createCheck || !api?.completeAndVerify) {
+  if (!api?.loadState || !api?.publishStatus || !api?.publishCheck) {
     throw new Error("Gate lifecycle API is incomplete.");
   }
-  const active = {
-    headSha: initial.headSha,
-    baseSha: initial.baseSha,
-    check: null,
-  };
+  let active = initial;
+  let mayHavePublishedPass = false;
 
   async function beginPublication(headSha, baseSha) {
-    active.headSha = headSha;
-    active.baseSha = baseSha;
-    active.check = null;
+    active = { headSha, baseSha };
     await api.publishStatus(headSha, pendingAuthorizationStatusPayload(runUrl, prNumber, runId));
-    active.check = await api.createCheck(headSha);
-    if (!active.check || active.check.head_sha !== headSha || !positiveInteger(active.check.id)) {
-      throw new Error("Pending gate check creation returned the wrong head or identity.");
-    }
+    mayHavePublishedPass = false;
   }
 
   async function completePublication(result) {
-    if (!active.check || result.headSha !== active.headSha || result.baseSha !== active.baseSha) {
+    if (result.headSha !== active.headSha || result.baseSha !== active.baseSha) {
       throw new Error("Terminal gate publication does not match the active head/base.");
     }
-    const verifiedCheck = await api.completeAndVerify(active.check, result);
-    await api.publishStatus(result.headSha, authorizationStatusPayload(result, verifiedCheck));
-    return verifiedCheck;
+    // Invalidate an ambiguous or subsequently revoked PASS before any
+    // further check I/O, even if the next check publication itself fails.
+    if (mayHavePublishedPass) await beginPublication(active.headSha, active.baseSha);
+    const check = await api.publishCheck(result);
+    if (check?.head_sha !== active.headSha || !positiveInteger(check.id)) {
+      throw new Error("Published gate check returned the wrong head or identity.");
+    }
+    mayHavePublishedPass = result.conclusion === "success";
+    await api.publishStatus(result.headSha, authorizationStatusPayload(result, check));
   }
 
   try {
@@ -982,7 +1010,7 @@ export async function runGateForPullRequest({
       "EVALUATION_ERROR",
     );
     let publicationError = null;
-    if (!dryRun && active.check) {
+    if (!dryRun) {
       try {
         await completePublication(result);
       } catch (publishError) {
@@ -993,24 +1021,17 @@ export async function runGateForPullRequest({
   }
 }
 
-async function completeCheck(token, owner, repo, checkId, result) {
-  return githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`, {
-    method: "PATCH",
-    body: JSON.stringify(checkCompletionPayload(result)),
-  });
-}
-
-async function verifyCheck(token, owner, repo, checkId, result) {
-  const check = await githubRequest(token, `/repos/${owner}/${repo}/check-runs/${checkId}`);
-  if (
-    check.name !== REQUIRED_CONTEXT ||
-    check.head_sha !== result.headSha ||
-    check.app?.id !== PUBLISHER_APP_ID ||
-    check.status !== "completed" ||
-    check.conclusion !== result.conclusion ||
-    check.external_id !== `radulator-clinical-gate/v1/${result.fingerprint}`
-  ) throw new Error(`Published check ${checkId} failed exact readback verification.`);
-  return check;
+// Also reject an old workflow that checks out a newer script by branch name.
+export async function requireCurrentController(env, read, checkout = () =>
+  execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim()) {
+  const revision = env.GITHUB_WORKFLOW_SHA;
+  if (!sha(revision) || checkout() !== revision || env.GITHUB_REPOSITORY !== "momomojo/Radulator") {
+    throw new Error("Release controller checkout does not match the caller.");
+  }
+  const main = await read("/repos/momomojo/Radulator/git/ref/heads/main");
+  if (main?.ref !== "refs/heads/main" || main.object?.type !== "commit" || main.object.sha !== revision) {
+    throw new Error("Release controller revision is no longer current on main.");
+  }
 }
 
 export async function findPullNumbers(token, owner, repo, env = process.env) {
@@ -1042,7 +1063,9 @@ async function run() {
   const runId = process.env.GITHUB_RUN_ID || "manual";
   const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
 
+  let authorized = false;
   for (const prNumber of prNumbers) {
+    if (!dryRun) await requireCurrentController(process.env, path => githubRequest(token, path));
     const initial = normalizePr(await githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}`));
     const outcome = await runGateForPullRequest({
       prNumber,
@@ -1053,11 +1076,7 @@ async function run() {
       api: {
         loadState: () => loadGateState(token, owner, repo, prNumber, config),
         publishStatus: (headSha, payload) => publishAuthorizationStatus(token, owner, repo, headSha, payload),
-        createCheck: (headSha) => createPendingCheck(token, owner, repo, headSha, prNumber),
-        completeAndVerify: async (check, result) => {
-          await completeCheck(token, owner, repo, check.id, result);
-          return verifyCheck(token, owner, repo, check.id, result);
-        },
+        publishCheck: (result) => publishTerminalCheck(token, owner, repo, result),
       },
     });
     const { result } = outcome;
@@ -1080,7 +1099,13 @@ async function run() {
       process.exitCode = 1;
     } else {
       console.log(JSON.stringify(output));
+      if (!dryRun && result.eligible && result.reasonCode === "PASS") authorized = true;
     }
+  }
+  // The flag saves a second runner on neutral or rejected evaluations. The
+  // merger always reloads the PR, evidence, signed quorum and protections.
+  if (authorized && !process.exitCode && process.env.GITHUB_OUTPUT) {
+    await appendFile(process.env.GITHUB_OUTPUT, "authorized=true\n");
   }
 }
 

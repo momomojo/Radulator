@@ -163,7 +163,7 @@ function changedPatchLines(patch) {
     .join("\n");
 }
 
-function normalizedEvidence(evidence) {
+export function normalizedEvidence(evidence) {
   return {
     title: typeof evidence?.title === "string" ? evidence.title : "",
     body: typeof evidence?.body === "string" ? evidence.body : "",
@@ -408,37 +408,57 @@ function recordTargetsExactHead(record, exactState) {
     record?.base_ref === exactState.baseRef;
 }
 
-export function evaluateAttestationQuorum(records, publicKeys, exactState) {
+// One selection rule for the candidate monitor and the release gate.
+// Missing = no decision, null = ambiguous. A signed veto always wins.
+export function selectJudgeDecisions(records, publicKeys, exactState) {
   const requiredRoles = requiredJudgeRoles(exactState?.risk?.tier);
-  const verifiedPasses = new Map();
-
+  const byRole = new Map();
   for (const record of records || []) {
     if (!recordTargetsPr(record, exactState) || !recordTargetsExactHead(record, exactState)) continue;
     const verified = verifyAttestation(record, publicKeys, exactState);
     if (!verified.ok) continue;
     const role = verified.record.judge.role;
-    if (requiredRoles.includes(role) && verified.record.verdict === "NEEDS_FIX") {
-      return attestationFailure("NEEDS_FIX", `${role} judge returned NEEDS_FIX for this exact state.`);
-    }
-    if (!requiredRoles.includes(role) || verified.record.verdict !== "PASS") continue;
-    if (!verifiedPasses.has(role)) verifiedPasses.set(role, []);
-    verifiedPasses.get(role).push(verified.record);
+    if (!requiredRoles.includes(role)) continue;
+    if (!byRole.has(role)) byRole.set(role, []);
+    byRole.get(role).push(verified.record);
   }
 
-  const byRole = new Map();
-  for (const role of requiredRoles) {
-    const passes = verifiedPasses.get(role) || [];
-    if (!passes.length) return attestationFailure("MISSING_JUDGE_ROLE", `A current ${role} judge attestation is required.`);
-    const newestTime = Math.max(...passes.map((record) => Date.parse(record.reviewed_at)));
-    const newestDistinct = new Map(
-      passes
-        .filter((record) => Date.parse(record.reviewed_at) === newestTime)
-        .map((record) => [canonicalJson(record), record]),
-    );
-    if (newestDistinct.size > 1) {
-      return attestationFailure("AMBIGUOUS_ATTESTATION", `Newest ${role} attestations have the same review time.`);
+  const selected = new Map();
+  for (const [role, decisions] of byRole) {
+    const veto = decisions.find(record => record.verdict === "NEEDS_FIX");
+    if (veto) {
+      selected.set(role, veto);
+      continue;
     }
-    byRole.set(role, newestDistinct.values().next().value);
+    const passes = decisions.filter(record => record.verdict === "PASS");
+    if (!passes.length) continue;
+    // Production cannot fall back to another PASS after a withdrawal.
+    if (exactState.baseRef === "main" && passes.length > 1) {
+      selected.set(role, null);
+      continue;
+    }
+    const newestTime = Math.max(...passes.map(record => Date.parse(record.reviewed_at)));
+    const newest = new Map(passes.filter(record => Date.parse(record.reviewed_at) === newestTime)
+      .map(record => [canonicalJson(record), record]));
+    selected.set(role, newest.size === 1 ? newest.values().next().value : null);
+  }
+  return selected;
+}
+
+export function evaluateAttestationQuorum(records, publicKeys, exactState) {
+  return checkJudgeQuorum(selectJudgeDecisions(records, publicKeys, exactState), publicKeys, exactState);
+}
+
+export function checkJudgeQuorum(byRole, publicKeys, exactState) {
+  const requiredRoles = requiredJudgeRoles(exactState?.risk?.tier);
+  for (const [role, record] of byRole) {
+    if (record?.verdict === "NEEDS_FIX") {
+      return attestationFailure("NEEDS_FIX", `${role} judge returned NEEDS_FIX for this exact state.`);
+    }
+  }
+  for (const role of requiredRoles) {
+    if (!byRole.has(role)) return attestationFailure("MISSING_JUDGE_ROLE", `A current ${role} judge attestation is required.`);
+    if (!byRole.get(role)) return attestationFailure("AMBIGUOUS_ATTESTATION", `Multiple current ${role} attestations.`);
   }
 
   if (requiredRoles.length > 1) {

@@ -178,6 +178,35 @@ class LifecycleLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerError, "transition"):
             ledger.append(idempotency_key="c", source_id="f", task_id="t", state="complete")
 
+    def test_rework_limits_survive_new_tasks_heads_and_processes(self):
+        def reject(task, head, category, pr=42):
+            for state in ("feedback", "implementing", "testing", "review", "needs_fix"):
+                event = self.ledger.append(
+                    idempotency_key=f"{task}-{state}", source_id=task, task_id=task,
+                    state=state, pr=pr, head_sha=head,
+                    evidence={"verdict_id": task, "reason": "failed", "category": category},
+                )
+            history = LifecycleLedger(self.ledger_path).replay().events
+            return actions_for_event(event, history)
+
+        self.assertEqual(reject("a", HEAD, "publication")[0]["kind"], "create_prerequisite")
+        self.assertEqual(reject("b", NEXT_HEAD, "publication", 44)[0]["kind"], "create_prerequisite")
+        repeat = reject("c", NEXT_HEAD, "publication")
+        self.assertEqual([item["kind"] for item in repeat], ["comment"])
+        self.assertIn("Root cause", repeat[0]["body"])
+        third = reject("d", "c" * 40, "approval")
+        self.assertEqual([item["kind"] for item in third], ["comment"])
+        self.assertIn("architecture", third[0]["body"])
+        reject("e", HEAD, "approval", 45)
+        self.assertEqual(reject("f", NEXT_HEAD, "publication", 45)[0]["kind"], "create_prerequisite")
+        history = self.ledger.replay().events
+        old = next(item for item in history if item.state == "needs_fix" and item.task_id == "e")
+        self.assertEqual(actions_for_event(old, history)[0]["kind"], "comment")
+        self.assertEqual(actions_for_event(old)[0]["kind"], "comment")
+        self.assertEqual(reject("duplicate", NEXT_HEAD, "publication", 45)[0]["kind"], "comment")
+        reject("g", HEAD, "", 46)
+        self.assertEqual(reject("h", NEXT_HEAD, "approval", 46)[0]["kind"], "comment")
+
     def test_needs_fix_requires_a_new_exact_head_before_requeue(self):
         self.append("feedback", 0)
         self.append("implementing", 1)
@@ -188,7 +217,7 @@ class LifecycleLedgerTests(unittest.TestCase):
             4,
             {"verdict_id": "comment-991", "reason": "Threshold citation does not match."},
         )
-        actions = actions_for_event(needs_fix)
+        actions = actions_for_event(needs_fix, self.ledger.replay().events)
         self.assertEqual([item["kind"] for item in actions], ["create_prerequisite", "comment"])
         child = actions[0]
         self.assertEqual(child["tracker_task_id"], "t_parent")
@@ -199,7 +228,7 @@ class LifecycleLedgerTests(unittest.TestCase):
         self.assertEqual(child["max_runtime"], "45m")
         self.assertEqual(child["created_by"], "radulator-lifecycle")
         self.assertNotIn("attachment", json.dumps(child).lower())
-        self.assertEqual(actions, actions_for_event(needs_fix))
+        self.assertEqual(actions, actions_for_event(needs_fix, self.ledger.replay().events))
 
         with self.assertRaisesRegex(LedgerError, "new exact head"):
             self.ledger.append(
@@ -234,7 +263,7 @@ class LifecycleLedgerTests(unittest.TestCase):
             {"verdict_id": "comment-991", "reason": "Fix citation."},
         )
 
-        action = actions_for_event(event)[0]
+        action = actions_for_event(event, self.ledger.replay().events)[0]
 
         self.assertEqual(action["kind"], "create_prerequisite")
         self.assertEqual(action["tracker_task_id"], "t_parent")
@@ -250,7 +279,7 @@ class LifecycleLedgerTests(unittest.TestCase):
             4,
             {"verdict_id": "comment-991", "reason": "Fix citation."},
         )
-        action = actions_for_event(event)[0]
+        action = actions_for_event(event, self.ledger.replay().events)[0]
         tasks = {
             "t_parent": {
                 "task": {"id": "t_parent", "status": "todo"},
@@ -323,7 +352,7 @@ class LifecycleLedgerTests(unittest.TestCase):
             4,
             {"verdict_id": "hostile-idempotency-collision", "reason": "Fix it."},
         )
-        action = actions_for_event(event)[0]
+        action = actions_for_event(event, self.ledger.replay().events)[0]
         tasks = {
             "t_parent": {
                 "task": {"id": "t_parent", "status": "archived", "body": "tracker"},
@@ -368,7 +397,7 @@ class LifecycleLedgerTests(unittest.TestCase):
             4,
             {"verdict_id": "duplicate-idempotency-collision", "reason": "Fix it."},
         )
-        action = actions_for_event(event)[0]
+        action = actions_for_event(event, self.ledger.replay().events)[0]
         collision = trusted_prerequisite_readback(
             action,
             "t_collision",
@@ -403,7 +432,7 @@ class LifecycleLedgerTests(unittest.TestCase):
             4,
             {"verdict_id": "comment-terminal", "reason": "Fix exact citation."},
         )
-        action = actions_for_event(event)[0]
+        action = actions_for_event(event, self.ledger.replay().events)[0]
         repair_key = action["idempotency_key"] + ":repair:t_terminal"
         repair_body = action["body"] + (
             "\n\nRecovery: this open corrective prerequisite preserves and "
@@ -693,7 +722,7 @@ class LifecycleLedgerTests(unittest.TestCase):
         self.append("testing", 2)
         self.append("review", 3)
         event = self.append("needs_fix", 4, {"verdict_id": "comment-991", "reason": "Fix citation."})
-        create_action = actions_for_event(event)[0]
+        create_action = actions_for_event(event, self.ledger.replay().events)[0]
         tasks = {
             "t_parent": {
                 "task": {"id": "t_parent", "status": "todo"},
@@ -728,10 +757,10 @@ class LifecycleLedgerTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, "ok", "")
             return subprocess.CompletedProcess(command, 1, "", "unexpected")
 
-        receipts = execute_actions(actions_for_event(event), HermesKanbanCLI(runner=runner))
+        receipts = execute_actions(actions_for_event(event, self.ledger.replay().events), HermesKanbanCLI(runner=runner))
         self.assertEqual([receipt["kind"] for receipt in receipts], ["create_prerequisite", "comment"])
         create_command = next(command for command in commands if command[2] == "create")
-        self.assertEqual(create_command[create_command.index("--body") + 1], actions_for_event(event)[0]["body"])
+        self.assertEqual(create_command[create_command.index("--body") + 1], actions_for_event(event, self.ledger.replay().events)[0]["body"])
         self.assertEqual(create_command[create_command.index("--assignee") + 1], "codex-coding")
         self.assertEqual(create_command[create_command.index("--priority") + 1], "90")
         self.assertEqual(create_command[create_command.index("--max-runtime") + 1], "45m")
@@ -739,7 +768,7 @@ class LifecycleLedgerTests(unittest.TestCase):
         comment_commands = [command for command in commands if command[2] == "comment"]
         self.assertEqual(len(comment_commands), 1)
 
-        execute_actions(actions_for_event(event), HermesKanbanCLI(runner=runner))
+        execute_actions(actions_for_event(event, self.ledger.replay().events), HermesKanbanCLI(runner=runner))
         comment_commands = [command for command in commands if command[2] == "comment"]
         self.assertEqual(len(comment_commands), 1, "authoritative readback prevents duplicate comments")
 
@@ -932,7 +961,7 @@ class LifecycleLedgerTests(unittest.TestCase):
         for index, state in enumerate(states):
             event = self.append(state, index)
 
-        action = actions_for_event(event)[0]
+        action = actions_for_event(event, self.ledger.replay().events)[0]
 
         self.assertEqual(action["kind"], "create_prerequisite")
         self.assertEqual(action["tracker_task_id"], "t_parent")
@@ -947,7 +976,7 @@ class LifecycleLedgerTests(unittest.TestCase):
         ]
         for index, state in enumerate(states):
             event = self.append(state, index)
-        action = actions_for_event(event)[0]
+        action = actions_for_event(event, self.ledger.replay().events)[0]
         commands = []
 
         def runner(command):
@@ -973,7 +1002,7 @@ class LifecycleLedgerTests(unittest.TestCase):
         ]
         for index, state in enumerate(states):
             event = self.append(state, index)
-        action = actions_for_event(event)[0]
+        action = actions_for_event(event, self.ledger.replay().events)[0]
         commands = []
 
         def runner(command):
@@ -1034,7 +1063,7 @@ class LifecycleLedgerTests(unittest.TestCase):
         self.append("testing", 2)
         self.append("review", 3)
         event = self.append("needs_fix", 4, {"verdict_id": "comment-991", "reason": "Fix citation."})
-        action = actions_for_event(event)[0]
+        action = actions_for_event(event, self.ledger.replay().events)[0]
         tasks = {
             "t_parent": {
                 "task": {"id": "t_parent", "status": "todo"},
@@ -3152,7 +3181,7 @@ class LifecycleLedgerTests(unittest.TestCase):
         self.append(
             "needs_fix",
             4,
-            {"verdict_id": "old-verdict", "reason": "Old correction."},
+            {"verdict_id": "old-verdict", "reason": "Old correction.", "category": "source"},
         )
         self.ledger.append(
             idempotency_key="corrected-head",
@@ -3182,7 +3211,7 @@ class LifecycleLedgerTests(unittest.TestCase):
             state="needs_fix",
             pr=42,
             head_sha=NEXT_HEAD,
-            evidence={"verdict_id": "latest-verdict", "reason": "Latest correction."},
+            evidence={"verdict_id": "latest-verdict", "reason": "Latest correction.", "category": "publication"},
             timestamp="2026-08-23T20:08:00Z",
         )
         self.ledger.append(
@@ -3195,7 +3224,7 @@ class LifecycleLedgerTests(unittest.TestCase):
             evidence={"reason": "Legacy dependency inversion."},
             timestamp="2026-08-23T20:09:00Z",
         )
-        latest_action = actions_for_event(latest)[0]
+        latest_action = actions_for_event(latest, self.ledger.replay().events)[0]
         tasks = {
             "t_parent": {
                 "task": {"id": "t_parent", "status": "todo", "body": "tracker"},

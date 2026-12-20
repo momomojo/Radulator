@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 import { parse } from "yaml";
+import { findPullNumbers, requireCurrentController } from "./independent-review-gate.mjs";
 
 const clinicalJudgeSkill = await readFile(
   new URL("../ops/hermes/radulator/skills/radulator-clinical-judge/SKILL.md", import.meta.url),
@@ -48,6 +49,58 @@ assert.equal(
 );
 assert.equal(e2e.permissions.contents, "read", "PR-controlled full-suite code keeps a read-only token");
 
+// All automatic events go through the evaluator first. Missed events can be
+// recovered for one PR on protected main, through the exact same gate.
+assert.deepEqual(Object.keys(merge.on), ["workflow_call"]);
+// GitHub permits 100 pending runs with queue: max. Model admission using
+// the actual workflow groups. An open PR can produce many comment events.
+{
+  const pending = new Map();
+  const enqueue = workflow => {
+    const policy = workflow.concurrency;
+    assert.equal(policy["cancel-in-progress"], false);
+    assert.equal(policy.queue, "max");
+    const key = policy.group.toLowerCase();
+    const count = pending.get(key) || 0;
+    if (count >= 100) return false;
+    pending.set(key, count + 1);
+    return true;
+  };
+  for (let n = 0; n < 100; n++) assert.equal(enqueue(gate), true);
+  assert.equal(enqueue(gate), false, "review queue saturated");
+  assert.equal(enqueue(deploy), true, "approved deployment can still queue");
+  assert.equal(enqueue(rollback), true, "rollback selection can still queue");
+  assert.equal(enqueue(deploy), true, "selected rollback can still deploy");
+  assert.equal(enqueue(merge), true, "the already evaluated PR can finish");
+}
+assert.equal(gate.concurrency.group, "radulator-clinical-gate");
+assert.equal(gate.jobs.evaluate.concurrency, undefined, "ordinary evaluation must never acquire Pages");
+assert.equal(deploy.concurrency.group, "pages");
+assert.deepEqual(merge.concurrency, deploy.concurrency, "fresh preflight and the protected write share the Pages lock");
+assert.deepEqual(Object.keys(gate.on.workflow_dispatch.inputs), ["pr_number"]);
+assert.deepEqual(Object.keys(gate.jobs), ["evaluate", "reconcile-merge"]);
+assert.notEqual(gate.concurrency.group, merge.concurrency.group);
+assert.deepEqual(gate.on.workflow_dispatch.inputs.pr_number, {
+  description: "Re-evaluate one pull request after a missed event",
+  required: true, type: "number",
+});
+assert.match(gate.jobs.evaluate.if, /github.ref == 'refs\/heads\/main'/);
+assert.match(gate.jobs.evaluate.env.PR_NUMBER, /inputs.pr_number/);
+const reconcile = gate.jobs["reconcile-merge"];
+assert.equal(reconcile.needs, "evaluate");
+assert.equal(reconcile.uses, "./.github/workflows/auto-merge.yml");
+// Dispatch can deliver a numeric PR as text. The reusable workflow receives
+// the original event and lets findPullNumbers parse it for both jobs.
+assert.equal(reconcile.with, undefined);
+assert.equal(merge.on.workflow_call?.inputs, undefined);
+assert.match(gate.jobs.evaluate.env.PR_NUMBER, /github\.event\.inputs\.pr_number/);
+for (const key of ["PR_NUMBER", "BASE_REF", "CHECK_SUITE_HEAD_SHA"]) {
+  assert.equal(merge.jobs.merge.env[key], gate.jobs.evaluate.env[key]);
+}
+assert.equal(reconcile.if, "needs.evaluate.result == 'success' && needs.evaluate.outputs.authorized == 'true'");
+assert.equal(gate.jobs.evaluate.steps.find(step => step.id === "gate").run, "node scripts/independent-review-gate.mjs");
+assert.equal(gate.jobs.evaluate.outputs.authorized, "${{ steps.gate.outputs.authorized }}");
+assert.equal(merge.jobs.merge.steps[0].with.ref, gate.jobs.evaluate.steps[0].with.ref);
 assert.equal(gate.jobs.evaluate.permissions.statuses, "write");
 assert.equal(
   gate.jobs["reconcile-merge"].permissions.statuses,
@@ -59,11 +112,28 @@ assert.equal(
   "read",
   "the reusable merge workflow must request commit-status read permission",
 );
-assert.equal(
-  gate.jobs.evaluate.steps[0].with.ref,
-  "${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}",
-  "trusted gate checkout must follow the current protected base branch instead of a stale event SHA",
-);
+// A pull_request_target run comes from main even while the PR base still
+// has the old controller (which cannot emit the authorized handoff).
+{
+  const revisions = { main: "a".repeat(40), develop: "b".repeat(40) };
+  const event = { workflow_sha: revisions.main, pull_request: { number: 42, base: { ref: "develop" } } };
+  const env = { GITHUB_REPOSITORY: "momomojo/Radulator", GITHUB_WORKFLOW_SHA: event.workflow_sha,
+    PR_NUMBER: String(event.pull_request.number) };
+  const main = async () => ({ ref: "refs/heads/main", object: { type: "commit", sha: revisions.main } });
+  assert.ok(gate.on.pull_request_target.branches.includes("develop"));
+  assert.deepEqual(await findPullNumbers(null, "momomojo", "Radulator", env), [42]);
+  for (const job of [gate.jobs.evaluate, merge.jobs.merge]) {
+    assert.equal(job.steps[0].with.ref, "${{ github.workflow_sha }}");
+    await requireCurrentController(env, main, () => event.workflow_sha);
+    await assert.rejects(requireCurrentController(env, main, () => revisions[event.pull_request.base.ref]), /checkout/);
+  }
+  const old = { ...env, GITHUB_WORKFLOW_SHA: revisions.develop };
+  await assert.rejects(requireCurrentController(old, main, () => revisions.main), /checkout/);
+  await assert.rejects(requireCurrentController(old, main, () => revisions.develop), /no longer current/);
+  assert.deepEqual(gate.on.push.branches, ["main"]);
+  assert.ok(e2e.on.push.branches.includes("develop") && gate.on.workflow_run.workflows.includes(e2e.name));
+  assert.match(gate.jobs.evaluate.env.BASE_REF, /workflow_run\.event == 'push'.*head_branch == 'develop'/);
+}
 
 assert.deepEqual(
   rollback.on.repository_dispatch?.types,
@@ -83,7 +153,7 @@ assert.equal(
 assert.equal(
   rollback.jobs.rollback.steps.find((step) => step.id === "select").run,
   "node scripts/select-rollback-deployment.mjs --failed-run-id \"$FAILED_RUN_ID\" --output rollback-selection.json --dispatch",
-  "the rollback handler must treat the request payload only as a run ID and re-read all evidence",
+  "the rollback handler must re-read the exact run and attempt evidence",
 );
 assert.equal(deploy.permissions.contents, "read", "the deploy workflow remains read-only by default");
 assert.equal(
@@ -91,11 +161,41 @@ assert.equal(
   "${{ steps.authorize.outputs.mode }}",
   "the trusted deployment authorizer exposes its verified source mode",
 );
+const publication = deploy.jobs.deploy;
+const publishIndex = publication.steps.findIndex(step => step.uses === "actions/deploy-pages@v4");
+const approval = publication.steps[publishIndex - 1];
+assert.equal(approval?.run, "node scripts/authorize-deployment.mjs --before-publish");
+const upload = deploy.jobs.build.steps.find(step => step.uses === "actions/upload-pages-artifact@v3");
+assert.equal(upload.with.name, "${{ steps.marker.outputs.artifact }}");
+assert.equal(deploy.jobs.build.outputs.artifact, upload.with.name);
+assert.equal(deploy.jobs.build.outputs.artifact_id, "${{ steps.upload.outputs.artifact_id }}");
+assert.equal(approval.env.BUILT_ARTIFACT_ID, "${{ needs.build.outputs.artifact_id }}");
+assert.equal(approval.env.BUILT_ARTIFACT, "${{ needs.build.outputs.artifact }}");
+assert.equal(publication.steps[publishIndex].with.artifact_name, approval.env.BUILT_ARTIFACT);
+assert.equal(approval.if, undefined);
+assert.equal(approval["continue-on-error"], undefined);
+assert.equal(approval.env.BUILT_REF, "${{ needs.build.outputs.ref }}");
+assert.equal(approval.env.BUILT_MODE, "${{ needs.authorize.outputs.mode }}");
+assert.equal(approval.env.RADULATOR_E2E_WORKFLOW_ID, "${{ vars.RADULATOR_E2E_WORKFLOW_ID }}");
+assert.equal(approval.env.RADULATOR_JUDGE_PUBLIC_KEYS_JSON, "${{ vars.RADULATOR_JUDGE_PUBLIC_KEYS_JSON }}");
+assert.equal(publication.permissions.statuses, "read");
+assert.equal(publication.permissions.issues, "read");
+assert.equal(publication.steps[publishIndex].if, undefined);
 const rollbackClassification = deploy.jobs.deploy.steps.find((step) => step.id === "rollback-classification");
 assert.equal(rollbackClassification.if, "always()");
 assert.equal(rollbackClassification.run, "node scripts/rollback-request.mjs");
 assert.equal(rollbackClassification.env.DEPLOYMENT_MODE, "${{ needs.authorize.outputs.mode }}");
+const smoke = deploy.jobs.deploy.steps.find(step => step.id === "smoke");
+assert.ok(smoke.run.includes("--expected-sha ${{ needs.build.outputs.ref }} --run-id ${{ github.run_id }} --run-attempt ${{ github.run_attempt }}"));
+const receipt = deploy.jobs.deploy.steps.find(step => step.with?.path === "production-smoke.json");
+assert.equal(receipt.name, "Record production smoke ${{ steps.smoke.outputs.receipt || 'failure' }}");
+assert.equal(receipt.with.name, "production-smoke-${{ github.run_id }}-${{ github.run_attempt }}");
+assert.equal(receipt.with["if-no-files-found"], "error");
 const requestRollback = deploy.jobs["request-rollback"];
+assert.equal(deploy.jobs.deploy.outputs.publication_attempt, "${{ github.run_attempt }}");
+assert.equal(requestRollback.steps.at(-1).env.FAILED_ATTEMPT, "${{ needs.deploy.outputs.publication_attempt }}");
+assert.equal(rollback.jobs.rollback.steps.find(step => step.id === "select").env.FAILED_ATTEMPT,
+  "${{ github.event.client_payload.failedAttempt }}");
 assert.equal(requestRollback.permissions.contents, "write", "only the rollback-request job can emit repository_dispatch");
 assert.deepEqual(requestRollback.needs, ["authorize", "deploy"]);
 assert.match(requestRollback.if, /needs\.deploy\.outputs\.rollback_required == 'true'/);

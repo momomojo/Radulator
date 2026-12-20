@@ -2,13 +2,10 @@
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { githubRequest, paged } from "./independent-review-gate.mjs";
-import { deploymentSourceRef } from "./deployment-run-identity.mjs";
-import {
-  deploymentAuthorizationSucceeded,
-  liveSmokeFailed,
-  liveSmokePassed,
-} from "./select-rollback-deployment.mjs";
+import { countedPaged, githubRequest, paged } from "./independent-review-gate.mjs";
+import { deploymentSourceRef, isRollbackDeploymentRun } from "./deployment-run-identity.mjs";
+import { readReleaseMarker } from "./auto-merge-production-lane.mjs";
+import { loadRunJobs, readPublicationHistory } from "./select-rollback-deployment.mjs";
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -34,34 +31,33 @@ export async function reconcileCurrentMainDeployment({ api, now = Date.now() }) 
   const runs = await api.listDeployRunsForHead(mainSha);
   // listDeployRunsForHead is already scoped to deploy.yml. Do not require optional
   // workflow-run display metadata that can be omitted for repository_dispatch runs.
-  const relevant = (runs || []).filter((run) => deploymentSourceRef(run) === mainSha);
-  const satisfied = relevant.find((run) =>
-    run.status !== "completed" || run.conclusion === "success");
-  if (satisfied) return { status: "already-satisfied", mainSha, pr: pr.number, runId: satisfied.id };
-
-  const failures = relevant.filter((run) => run.status === "completed" && run.conclusion !== "success");
-  if (failures.length) {
-    const jobsByFailure = await Promise.all(failures.map((run) => api.getRunJobs(run.id)));
-    const liveSuccessIndex = jobsByFailure.findIndex((jobs) => liveSmokePassed(jobs));
-    if (liveSuccessIndex >= 0) {
-      return {
-        status: "already-satisfied", mainSha, pr: pr.number,
-        runId: failures[liveSuccessIndex].id, ancillaryFailure: true,
-      };
-    }
-    const liveFailureIndex = jobsByFailure.findIndex((jobs) => liveSmokeFailed(jobs));
-    if (liveFailureIndex >= 0) {
-      return {
-        status: "rollback-required", mainSha, pr: pr.number,
-        failedRunId: failures[liveFailureIndex].id,
-      };
-    }
-    const authorizedFailures = failures.filter((_run, index) => deploymentAuthorizationSucceeded(jobsByFailure[index]));
-    if (authorizedFailures.length >= 3) {
-      const latest = Math.max(...authorizedFailures.map((run) => Date.parse(run.created_at || "")));
-      if (!Number.isFinite(latest) || now - latest < RETRY_COOLDOWN_MS) {
-        return { status: "retry-cooldown", mainSha, pr: pr.number, attempts: authorizedFailures.length };
-      }
+  const relevant = (runs || []).filter((run) =>
+    deploymentSourceRef(run) === mainSha ||
+    (isRollbackDeploymentRun(run) && run.head_sha === mainSha));
+  // A green workflow is not evidence about a later publication. Compare the
+  // same attempt-specific Pages timestamps used by rollback, across all runs.
+  const context = { mainSha, pr: pr.number };
+  const uncertain = { ...context, status: "publication-uncertain" };
+  const history = await readPublicationHistory(relevant, api, now);
+  if (!history) return uncertain;
+  const { live, failed, pending, authorizedFailures } = history;
+  if (failed) {
+    return { ...context, status: "rollback-required", failedRunId: failed.run.id, failedAttempt: failed.attempt };
+  }
+  if (pending) return { ...context, status: "deployment-pending" };
+  if (live) {
+    const restored = isRollbackDeploymentRun(live.run);
+    return {
+      ...context, status: restored ? "restored" : "already-satisfied",
+      runId: live.run.id, attempt: live.attempt, ref: live.ref,
+      ancillaryFailure: live.run.conclusion !== "success",
+    };
+  }
+  if (relevant.some(run => run.conclusion === "success")) return uncertain;
+  if (authorizedFailures.length >= 3) {
+    const last = Math.max(...authorizedFailures.map(run => Date.parse(run.updated_at || run.created_at || "")));
+    if (!Number.isFinite(last) || now - last < RETRY_COOLDOWN_MS) {
+      return { ...context, status: "retry-cooldown", attempts: authorizedFailures.length };
     }
   }
 
@@ -79,12 +75,14 @@ function defaultApi(env) {
     getMainRef: () => githubRequest(token, `/repos/${repository}/git/ref/heads/main`),
     listPullsForCommit: (sha) => paged(token, `/repos/${repository}/commits/${sha}/pulls`),
     getPr: (number) => githubRequest(token, `/repos/${repository}/pulls/${number}`),
-    listDeployRunsForHead: (sha) => paged(
+    listDeployRunsForHead: (sha) => countedPaged(
       token,
       `/repos/${repository}/actions/workflows/deploy.yml/runs?head_sha=${sha}`,
       "workflow_runs",
     ),
-    getRunJobs: (runId) => paged(token, `/repos/${repository}/actions/runs/${runId}/jobs`, "jobs"),
+    getRun: (id, attempt) => githubRequest(token, `/repos/${repository}/actions/runs/${id}/attempts/${attempt}`),
+    getRunJobs: (id, attempt) => loadRunJobs(token, repository, id, attempt),
+    getReleaseMarker: readReleaseMarker,
     dispatchDeployment: async (payload) => {
       await githubRequest(token, `/repos/${repository}/dispatches`, {
         method: "POST",
