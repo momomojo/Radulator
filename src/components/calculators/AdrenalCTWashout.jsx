@@ -48,7 +48,9 @@ export const AdrenalCTWashout = {
   metaDesc:
     "Calculate adrenal CT washout from precontrast, enhanced and delayed attenuation with protocol checks and limited ESE 2023 reference context.",
   info: {
-    text: `Use matched regions of interest (ROIs) on unenhanced, 60-second and 15-minute images. A comparison requires a homogeneous adult adrenal incidentaloma, ROIs covering at least 75% of the lesion without adjacent tissue, no known extra-adrenal cancer and exclusion of pheochromocytoma.
+    text: `Use matched regions of interest (ROIs) on unenhanced, 60-second and 15-minute images. A comparison requires a homogeneous adult adrenal incidentaloma, ROIs covering at least 75% of the lesion without adjacent tissue, no current or prior extra-adrenal malignancy and exclusion of pheochromocytoma.
+
+ESE 2023 addresses a history of extra-adrenal malignancy separately (R.6.3.1–4). This calculator withholds the comparison even in remission.
 
 This calculator supports the conventional 12-bit scale (−1024 to 3071 HU). Check units and scanner scaling for values outside this range.
 
@@ -65,9 +67,12 @@ ESE 2023 Table 4 cites relative washout above 58% with limited evidence. The old
       opts: [
         {
           value: "confirmed",
-          label: "All listed clinical and CT conditions confirmed",
+          label: "All listed conditions confirmed, including no current or prior extra-adrenal malignancy",
         },
-        { value: "other", label: "Other or uncertain — measurements only" },
+        {
+          value: "other",
+          label: "Current or prior extra-adrenal malignancy (including remission), other exclusion or uncertainty — measurements only",
+        },
         {
           value: "heterogeneous",
           label: "Heterogeneous lesion — washout unsuitable",
@@ -174,7 +179,7 @@ ESE 2023 Table 4 cites relative washout above 58% with limited evidence. The old
       u: "https://gravitas.acr.org/ACPortal/TopicNarrativePdf?topicId=30#page=3",
     },
     {
-      t: "ESE / ENSAT adrenal incidentaloma guideline. 2023. Adrenal imaging methods, R.2.3, Table 4 and notes a, e, f.",
+      t: "ESE / ENSAT adrenal incidentaloma guideline. 2023. Adrenal imaging methods, R.2.3, Table 4 and notes a, e, f, and R.6.3.1–4.",
       u: "https://academic.oup.com/ejendo/article/189/1/G1/7198474",
     },
     {

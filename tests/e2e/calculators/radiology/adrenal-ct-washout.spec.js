@@ -82,6 +82,28 @@ for (const [delayed, expected] of [
   });
 }
 
+test("cancer history or uncertainty removes the comparison at 59% relative washout", async ({
+  page,
+}) => {
+  await page
+    .getByRole("radio", { name: /no current or prior extra-adrenal malignancy/i })
+    .check();
+  const result = await calculate(page, { unenh: 20, portal: 100, delayed: 41 });
+  await expect(result).toContainText("favoring benignity");
+
+  await page
+    .getByRole("radio", {
+      name: /^Current or prior extra-adrenal malignancy.*remission.*uncertainty.*measurements only/i,
+    })
+    .check();
+  await expect(result).toBeHidden();
+  await calculate(page, {});
+  await expect(result).toContainText("59.0");
+  await expect(result).toContainText("Measurements only");
+  await expect(result).toContainText("No washout criterion applied");
+  await expect(result).not.toContainText(/favoring benignity|above 58%/);
+});
+
 test("removes inference and report actions on inapplicable or invalid input", async ({
   page,
 }) => {
