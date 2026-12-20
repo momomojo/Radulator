@@ -1,68 +1,94 @@
-/**
- * Milan Criteria Calculator for HCC Liver Transplant Eligibility
- * Category: Hepatology/Liver
- *
- * Evaluates both Milan and UCSF (University of California San Francisco) criteria
- * for hepatocellular carcinoma patients considering liver transplantation.
- *
- * Milan Criteria (Mazzaferro et al., 1996):
- * - Single tumor ≤5 cm, OR
- * - 2-3 tumors each ≤3 cm
- * - NO macrovascular invasion
- * - NO extrahepatic disease
- *
- * UCSF Criteria (Yao et al., 2001):
- * - Single tumor ≤6.5 cm, OR
- * - 2-3 tumors with largest ≤4.5 cm AND total diameter ≤8 cm
- * - NO macrovascular invasion
- * - NO extrahepatic disease
- *
- * @references
- * - Mazzaferro V et al. N Engl J Med 1996;334:693-9 (PMID: 8594428)
- * - Yao FY et al. Hepatology 2001;33:1394-403 (PMID: 11391528)
- * - Mazzaferro V et al. Lancet Oncol 2009;10:35-43 (PMID: 19058754)
- * - Duffy JP et al. Ann Surg 2007;246(3):502-9 (PMID: 17717454)
- */
+// Mazzaferro 1996, Yao 2001/2002 and AASLD 2023 Table 3. Compare the two
+// historical criteria independently. Neither determines transplant candidacy.
+const counts = ["1", "2", "3", "4 or more"];
+const statuses = ["no", "yes", "unknown"];
+const sizeIds = ["tumor1Size", "tumor2Size", "tumor3Size"];
+const treatmentScope = "Use pretreatment HCC measurements. Assess treated lesions and downstaging separately.";
+const historicalScope = `${treatmentScope} The historical criteria set upper limits on tumor size and number. A subcentimeter tumor can meet these limits here. AASLD (2023) describes a minimum of 1 cm per lesion for Milan transplant selection.`;
+
+function visibleSizeCount(count) {
+  return ["1", "2", "3"].includes(count) ? Number(count) : 0;
+}
+
+// Compare unrounded decimal diameters. A binary sum such as 4.48 + 2.97
+// + 0.55 can incorrectly exceed the inclusive 8 cm UCSF boundary.
+function measurements(values, count) {
+  const entries = [];
+  for (const id of sizeIds.slice(0, count)) {
+    const value = values[id];
+    const text = typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
+    if (text.length > 128 || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text) || !Number.isFinite(Number(text)) || Number(text) <= 0) {
+      return { error: `Enter a positive diameter for the ${["first", "second", "third"][entries.length]} tumor in cm. Use a period for decimals.` };
+    }
+    const [whole, fraction = ""] = text.split(".");
+    entries.push({ whole, fraction: fraction.replace(/0+$/, "") });
+  }
+
+  const digits = Math.max(1, ...entries.map(entry => entry.fraction.length));
+  const scale = 10n ** BigInt(digits);
+  const sizes = entries.map(({ whole, fraction }) => BigInt(whole + fraction.padEnd(digits, "0")));
+  const largest = sizes.reduce((max, value) => value > max ? value : max, 0n);
+  const total = sizes.reduce((sum, value) => sum + value, 0n);
+  const display = value => {
+    const fraction = String(value % scale).padStart(digits, "0").replace(/0+$/, "") || "0";
+    return `${value / scale}.${fraction} cm`;
+  };
+  return { scale, largest, total, display };
+}
+
+function comparison(fits, exclusion, unresolved) {
+  if (!fits || exclusion) return "BEYOND CRITERIA";
+  return unresolved ? "INDETERMINATE" : "WITHIN CRITERIA";
+}
 
 export const MilanCriteria = {
   id: "milan-criteria",
   category: "Hepatology/Liver",
   name: "Milan Criteria (HCC)",
-  desc: "Liver transplant eligibility criteria for hepatocellular carcinoma patients",
+  desc: "Compare HCC burden with the Milan and UCSF liver transplant criteria.",
   guidelineVersion: "Milan Criteria (Mazzaferro 1996)",
   keywords: ["liver transplant", "HCC", "transplant eligibility", "UCSF"],
   tags: ["Hepatology", "Oncology", "Transplant"],
   metaDesc:
-    "Free Milan and UCSF Criteria Calculator for HCC. Assess liver transplant eligibility for hepatocellular carcinoma based on tumor size, number, and vascular invasion.",
+    "Compare hepatocellular carcinoma measurements, macrovascular invasion and extrahepatic spread with the historical Milan and UCSF criteria.",
   info: {
-    text: "The Milan Criteria, established in 1996, define the standard for liver transplant eligibility in HCC patients. Meeting these criteria is associated with excellent post-transplant outcomes (>70% 4-year survival).\n\nThe expanded UCSF criteria offer a less restrictive alternative while maintaining good outcomes, with 5-year survival rates of approximately 75%.\n\nNote: Patients with 'unknown' vascular invasion or extrahepatic disease status should undergo further diagnostic workup before transplant candidacy determination.",
+    text: `Compare up to three HCC diameters in any order. Four or more tumors exceed both count limits. Changing the number removes hidden measurements. Recheck the remaining diameters.
+
+Both comparisons require absent macrovascular invasion and extrahepatic spread. Unknown status leaves an otherwise qualifying result indeterminate. ${historicalScope} The transplant team determines eligibility for listing.`,
   },
   fields: [
     {
       id: "tumorCount",
-      label: "Number of Tumors",
+      label: "Number of Tumors (pretreatment)",
       type: "select",
-      opts: ["1", "2", "3", "4 or more"],
+      opts: counts,
+      clearOnChange: (_values, count) => sizeIds.slice(visibleSizeCount(count)),
     },
     {
       id: "tumor1Size",
-      label: "Largest Tumor Diameter (cm)",
-      type: "number",
-      subLabel: "Required",
+      label: "First Tumor Diameter (cm)",
+      // Keep the raw edit so Chromium cannot silently turn `1,7` into `17`.
+      // The calculator accepts only an explicit period as the decimal mark.
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
+      showIf: values => visibleSizeCount(values.tumorCount) >= 1,
     },
     {
       id: "tumor2Size",
       label: "Second Tumor Diameter (cm)",
-      type: "number",
-      subLabel: "Required when 2+ tumors",
-      showIf: (vals) => vals.tumorCount === "2" || vals.tumorCount === "3",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
+      showIf: values => visibleSizeCount(values.tumorCount) >= 2,
     },
     {
       id: "tumor3Size",
       label: "Third Tumor Diameter (cm)",
-      type: "number",
-      subLabel: "Required when 3 tumors",
-      showIf: (vals) => vals.tumorCount === "3",
+      type: "text",
+      inputMode: "decimal",
+      singleMeasurement: true,
+      showIf: values => visibleSizeCount(values.tumorCount) === 3,
     },
     {
       id: "macrovascularInvasion",
@@ -85,224 +111,61 @@ export const MilanCriteria = {
       ],
     },
   ],
-  compute: (v) => {
-    const {
-      tumorCount = "",
-      tumor1Size = "",
-      tumor2Size = "",
-      tumor3Size = "",
-      macrovascularInvasion = "",
-      extrahepaticDisease = "",
-    } = v;
+  compute: values => {
+    const { tumorCount, macrovascularInvasion, extrahepaticDisease } = values ?? {};
+    if (!counts.includes(tumorCount)) return { Error: "Select the number of tumors." };
+    const count = visibleSizeCount(tumorCount);
+    const { error, scale, largest, total, display } = measurements(values, count);
+    if (error) return { Error: error };
+    if (!statuses.includes(macrovascularInvasion)) return { Error: "Specify macrovascular invasion status." };
+    if (!statuses.includes(extrahepaticDisease)) return { Error: "Specify extrahepatic disease status." };
 
-    // Parse tumor count
-    const count = tumorCount === "4 or more" ? 4 : parseInt(tumorCount) || 0;
+    const single = count === 1;
+    // All clinical limits are whole tenths of a centimeter.
+    const cm = limit => BigInt(limit * 10) * (scale / 10n);
+    const milanFits = count > 0 && largest <= cm(single ? 5 : 3);
+    const ucsfFits = count > 0 && (single
+      ? largest <= cm(6.5)
+      : largest <= cm(4.5) && total <= cm(8));
+    const exclusion = macrovascularInvasion === "yes" || extrahepaticDisease === "yes";
+    const unresolved = macrovascularInvasion === "unknown" || extrahepaticDisease === "unknown";
+    const milan = comparison(milanFits, exclusion, unresolved);
+    const ucsf = comparison(ucsfFits, exclusion, unresolved);
+    const report = { "Number of Tumors": tumorCount };
+    if (count) report["Largest Tumor Diameter"] = display(largest);
+    if (count > 1) report["Total Tumor Diameter"] = display(total);
 
-    // Parse tumor sizes
-    const t1 = parseFloat(tumor1Size) || 0;
-    const t2 = parseFloat(tumor2Size) || 0;
-    const t3 = parseFloat(tumor3Size) || 0;
-
-    // Validation
-    if (!tumorCount || count === 0) {
-      return { Error: "Please select the number of tumors" };
-    }
-    if (t1 <= 0) {
-      return { Error: "Please enter the largest tumor diameter" };
-    }
-    // Validate tumor2Size is required when count is 2 or 3
-    if ((count === 2 || count === 3) && t2 <= 0) {
-      return { Error: "Please enter the second tumor diameter" };
-    }
-    // Validate tumor3Size is required when count is 3
-    if (count === 3 && t3 <= 0) {
-      return { Error: "Please enter the third tumor diameter" };
-    }
-    if (!macrovascularInvasion) {
-      return { Error: "Please specify macrovascular invasion status" };
-    }
-    if (!extrahepaticDisease) {
-      return { Error: "Please specify extrahepatic disease status" };
-    }
-
-    // Calculate total tumor diameter for multiple tumors
-    // At this point, validation ensures all required tumor sizes are present
-    const totalDiameter =
-      count === 1 ? t1 : count === 2 ? t1 + t2 : t1 + t2 + t3;
-
-    // Get largest tumor (should be t1, but verify)
-    const largestTumor = Math.max(t1, t2, t3);
-
-    // MILAN CRITERIA EVALUATION
-    let milanMet = false;
-    let milanReason = "";
-
-    // Check for absolute contraindications first
-    if (macrovascularInvasion === "yes") {
-      milanMet = false;
-      milanReason =
-        "Macrovascular invasion present (absolute contraindication)";
-    } else if (extrahepaticDisease === "yes") {
-      milanMet = false;
-      milanReason = "Extrahepatic disease present (absolute contraindication)";
-    } else if (macrovascularInvasion === "unknown") {
-      milanMet = false;
-      milanReason =
-        "Macrovascular invasion status unknown - further workup required";
-    } else if (extrahepaticDisease === "unknown") {
-      milanMet = false;
-      milanReason =
-        "Extrahepatic disease status unknown - further workup required";
-    } else if (count === 1) {
-      // Single tumor: must be ≤5 cm
-      if (t1 <= 5) {
-        milanMet = true;
-        milanReason = `Single tumor ${t1.toFixed(1)} cm (≤5 cm required)`;
-      } else {
-        milanMet = false;
-        milanReason = `Single tumor ${t1.toFixed(1)} cm exceeds 5 cm limit`;
-      }
-    } else if (count >= 2 && count <= 3) {
-      // 2-3 tumors: each must be ≤3 cm
-      const tumors = [t1, t2, t3].filter((t) => t > 0).slice(0, count);
-      const maxTumor = Math.max(...tumors);
-
-      if (maxTumor <= 3) {
-        milanMet = true;
-        milanReason = `${count} tumors, largest ${maxTumor.toFixed(1)} cm (each ≤3 cm required)`;
-      } else {
-        milanMet = false;
-        milanReason = `${count} tumors, largest ${maxTumor.toFixed(1)} cm exceeds 3 cm limit`;
-      }
-    } else {
-      // 4 or more tumors
-      milanMet = false;
-      milanReason = "4 or more tumors present (Milan limit: 1-3 tumors)";
-    }
-
-    // UCSF CRITERIA EVALUATION
-    let ucsfMet = false;
-    let ucsfReason = "";
-
-    // Check absolute contraindications
-    if (macrovascularInvasion === "yes") {
-      ucsfMet = false;
-      ucsfReason = "Macrovascular invasion present (absolute contraindication)";
-    } else if (extrahepaticDisease === "yes") {
-      ucsfMet = false;
-      ucsfReason = "Extrahepatic disease present (absolute contraindication)";
-    } else if (macrovascularInvasion === "unknown") {
-      ucsfMet = false;
-      ucsfReason =
-        "Macrovascular invasion status unknown - further workup required";
-    } else if (extrahepaticDisease === "unknown") {
-      ucsfMet = false;
-      ucsfReason =
-        "Extrahepatic disease status unknown - further workup required";
-    } else if (count === 1) {
-      // Single tumor: must be ≤6.5 cm
-      if (t1 <= 6.5) {
-        ucsfMet = true;
-        ucsfReason = `Single tumor ${t1.toFixed(1)} cm (≤6.5 cm required)`;
-      } else {
-        ucsfMet = false;
-        ucsfReason = `Single tumor ${t1.toFixed(1)} cm exceeds 6.5 cm limit`;
-      }
-    } else if (count >= 2 && count <= 3) {
-      // 2-3 tumors: largest ≤4.5 cm AND total ≤8 cm
-      const tumors = [t1, t2, t3].filter((t) => t > 0).slice(0, count);
-      const maxTumor = Math.max(...tumors);
-      const total = tumors.reduce((sum, t) => sum + t, 0);
-
-      if (maxTumor <= 4.5 && total <= 8) {
-        ucsfMet = true;
-        ucsfReason = `${count} tumors, largest ${maxTumor.toFixed(1)} cm, total ${total.toFixed(1)} cm (largest ≤4.5 cm and total ≤8 cm required)`;
-      } else if (maxTumor > 4.5) {
-        ucsfMet = false;
-        ucsfReason = `${count} tumors, largest ${maxTumor.toFixed(1)} cm exceeds 4.5 cm limit`;
-      } else {
-        ucsfMet = false;
-        ucsfReason = `${count} tumors, total diameter ${total.toFixed(1)} cm exceeds 8 cm limit`;
-      }
-    } else {
-      // 4 or more tumors
-      ucsfMet = false;
-      ucsfReason = "4 or more tumors present (UCSF limit: 1-3 tumors)";
-    }
-
-    // Determine transplant eligibility and expected outcomes
-    let eligibility = "";
-    let expectedOutcome = "";
-
-    if (milanMet) {
-      eligibility = "ELIGIBLE - Meets Milan Criteria (standard)";
-      expectedOutcome =
-        "Expected 4-year survival >70% (Mazzaferro 1996), 5-year recurrence-free survival 83% (Mazzaferro 2009 validation)";
-    } else if (ucsfMet) {
-      eligibility = "ELIGIBLE - Meets UCSF Criteria (expanded)";
-      expectedOutcome =
-        "Expected 5-year survival ~75% (Yao 2001), though not meeting standard Milan criteria";
-    } else if (
-      macrovascularInvasion === "unknown" ||
-      extrahepaticDisease === "unknown"
-    ) {
-      eligibility = "INDETERMINATE - Further diagnostic workup required";
-      expectedOutcome =
-        "Cannot determine eligibility until vascular invasion and extrahepatic disease status are clarified";
-    } else {
-      eligibility = "NOT ELIGIBLE - Beyond both Milan and UCSF criteria";
-      expectedOutcome =
-        "Consider alternative treatments (ablation, TACE, systemic therapy). Down-staging protocols may be available at some centers.";
-    }
-
-    // Build results object
-    const results = {
-      "Number of Tumors": count === 4 ? "4 or more" : count.toString(),
-      "Largest Tumor Diameter": `${largestTumor.toFixed(1)} cm`,
+    const statusLabel = { yes: "Yes", no: "No", unknown: "Unknown" };
+    return {
+      "Milan Criteria": milan,
+      "UCSF Criteria": ucsf,
+      ...report,
+      "Macrovascular Invasion": statusLabel[macrovascularInvasion],
+      "Extrahepatic Disease": statusLabel[extrahepaticDisease],
+      "Milan Limits": single ? "One tumor ≤5 cm" : "Up to three tumors, each ≤3 cm",
+      "UCSF Limits": single ? "One tumor ≤6.5 cm" : "Up to three tumors, largest ≤4.5 cm and total diameter ≤8 cm",
+      ...(exclusion ? { "Disease Extent": "Macrovascular invasion or extrahepatic spread excludes both sets of criteria." } : {}),
+      ...(unresolved ? { "Staging Needed": "Clarify unknown invasion or spread with the treating team. Known exclusions still apply." } : {}),
+      Scope: `${historicalScope} The transplant team determines candidacy and applies listing policies.`,
+      _severity: milan === "WITHIN CRITERIA" ? "neutral" : "warning",
     };
-
-    if (count >= 2) {
-      results["Total Tumor Diameter"] = `${totalDiameter.toFixed(1)} cm`;
-    }
-
-    results["Macrovascular Invasion"] =
-      macrovascularInvasion.charAt(0).toUpperCase() +
-      macrovascularInvasion.slice(1);
-    results["Extrahepatic Disease"] =
-      extrahepaticDisease.charAt(0).toUpperCase() +
-      extrahepaticDisease.slice(1);
-    results[""] = ""; // Spacer
-    results["Milan Criteria"] = milanMet
-      ? "WITHIN CRITERIA"
-      : "BEYOND CRITERIA";
-    results["Milan Details"] = milanReason;
-    results[" "] = ""; // Spacer
-    results["UCSF Criteria"] = ucsfMet ? "WITHIN CRITERIA" : "BEYOND CRITERIA";
-    results["UCSF Details"] = ucsfReason;
-    results["  "] = ""; // Spacer
-    results["Transplant Eligibility"] = eligibility;
-    results["Expected Outcomes"] = expectedOutcome;
-
-    results._severity = milanMet ? "success" : ucsfMet ? "warning" : "danger";
-
-    return results;
   },
   refs: [
     {
-      t: "Mazzaferro V et al. N Engl J Med 1996;334:693-9 - Original Milan Criteria",
+      t: "Mazzaferro V et al. N Engl J Med 1996;334:693-9. Original Milan criteria.",
       u: "https://pubmed.ncbi.nlm.nih.gov/8594428/",
     },
     {
-      t: "Yao FY et al. Hepatology 2001;33:1394-403 - UCSF Expanded Criteria",
+      t: "Yao FY et al. Hepatology 2001;33:1394-403. UCSF tumor thresholds.",
       u: "https://pubmed.ncbi.nlm.nih.gov/11391528/",
     },
     {
-      t: "Mazzaferro V et al. Lancet Oncol 2009;10:35-43 - Milan Criteria Validation",
-      u: "https://pubmed.ncbi.nlm.nih.gov/19058754/",
+      t: "Yao FY et al. Liver Transpl. 2002. Milan and UCSF criteria, including gross vascular invasion.",
+      u: "https://pubmed.ncbi.nlm.nih.gov/12200775/",
     },
     {
-      t: "Duffy JP et al. Ann Surg 2007;246(3):502-9 - UCSF vs Milan Outcomes",
-      u: "https://pubmed.ncbi.nlm.nih.gov/17717454/",
+      t: "Singal AG et al. AASLD Practice Guidance on hepatocellular carcinoma. 2023. Liver transplantation and Tables 3 and 4.",
+      u: "https://pmc.ncbi.nlm.nih.gov/articles/PMC10663390/",
     },
   ],
 };
