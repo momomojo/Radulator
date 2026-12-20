@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { Buffer } from 'node:buffer';
-
-const source = await readFile(new URL('../src/components/calculators/RadiationDoseConverter.jsx', import.meta.url), 'utf8');
-const { RadiationDoseConverter } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+import { RadiationDoseConverter } from '../src/components/calculators/RadiationDoseConverter.jsx';
 const compute = RadiationDoseConverter.compute;
 const absorbed = { conversion_mode: 'absorbed', absorbed_unit: 'Gy', input_value: '1' };
 const ct = { include_ct_dose: true, ctdi_vol: '10', scan_length: '10', body_region: 'head', patient_age: 'adult', ct_phantom: '16' };
@@ -74,8 +70,8 @@ test('AAPM96 region-age cells replace the universal age multiplier', () => {
   // DLP100, independently transcribed Table3 products in mSv, not runtime factors.
   const expected = {
     head: [1.1, .67, .4, .32, .21], neck: [1.7, 1.2, 1.1, .79, .59],
-    chest: [3.9, 2.6, 1.8, 1.3, 1.4], abdomen: [4.9, 3, 2, 1.5, 1.5],
-    pelvis: [4.9, 3, 2, 1.5, 1.5], trunk: [4.4, 2.8, 1.9, 1.4, 1.5],
+    chest: [3.9, 2.6, 1.8, 1.3, 1.4],
+    abdomen_pelvis: [4.9, 3, 2, 1.5, 1.5], trunk: [4.4, 2.8, 1.9, 1.4, 1.5],
   };
   for (const [body_region, doses] of Object.entries(expected)) {
     for (const [index, patient_age] of ['0yr', '1yr', '5yr', '10yr', 'adult'].entries()) {
@@ -89,6 +85,22 @@ test('AAPM96 region-age cells replace the universal age multiplier', () => {
   }
 });
 
+test('AAPM 96 Table 3 has no separate abdomen or pelvis coefficient at any reference age', () => {
+  for (const body_region of ['abdomen', 'pelvis']) {
+    for (const patient_age of ['0yr', '1yr', '5yr', '10yr', 'adult']) {
+      for (const ct_phantom of ['16', '32', 'unknown']) {
+        const result = compute({ ...ct, body_region, patient_age, ct_phantom });
+        assert.equal(result['DLP (Dose Length Product)'], '100.0 mGy·cm');
+        assert.match(result['CT reference scope'], new RegExp(body_region + ' alone', 'i'));
+        assert.match(result['CT estimate limitation'], /combined abdomen and pelvis/i);
+        for (const key of ['k-factor', 'CT Formula', 'Estimated Effective Dose']) {
+          assert.ok(!Object.hasOwn(result, key));
+        }
+      }
+    }
+  }
+});
+
 test('unknown or mismatched phantom preserves DLP but withholds unsupported effective dose', () => {
   for (const ct_phantom of ['unknown', '32']) {
     const result = compute({ ...ct, patient_age: '0yr', ct_phantom });
@@ -96,6 +108,8 @@ test('unknown or mismatched phantom preserves DLP but withholds unsupported effe
     assert.equal(result['DLP (Dose Length Product)'], '100.0 mGy·cm');
     assert.equal(result['Estimated Effective Dose'], undefined);
     assert.match(result['CT estimate limitation'] ?? '', /phantom/i);
+    const basis = ct_phantom === 'unknown' ? 'unknown' : '32 cm';
+    assert.ok(result['CT reference scope'].includes(`scanner phantom ${basis}.`));
   }
 });
 

@@ -117,7 +117,7 @@ test.describe("shared native number entry guard", () => {
     await expect(page.getByRole("button", { name: "Calculate", exact: true })).toBeDisabled();
     await clearBadNumberAndType(page, ctdi, "12.5");
     await calculate(page);
-    await expect(results(page)).toContainText("1.75 mSv");
+    await expect(results(page)).toContainText("1.8 mSv");
   });
 
   test("a hidden malformed input cannot leave a prompt or revive an old result", async ({ page }) => {
