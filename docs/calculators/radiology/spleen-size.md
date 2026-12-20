@@ -13,6 +13,9 @@ group is missing or the height is incomplete, invalid or out of range, the
 calculator asks for a correction and withholds both estimates. It never
 extrapolates beyond the group's study range.
 
+The height ranges follow Chow et al. (2016). Both equations for each group
+come from the December 2026 [SplenoCalc upper-limit calculator](https://splenocalc.de/upper-limit).
+
 | Study group | Height h (cm) | Length ULN (cm) | Volume ULN (cm³) |
 | --- | --- | --- | --- |
 | Female | 155–179 | `0.0282 × h + 7.5526` | `7.0996 × h − 939.5` |
@@ -32,12 +35,29 @@ These ultrasound references may not generalize to children, other populations
 or other imaging modalities. Weight was associated with spleen size in the
 study and is not an input here.
 
-The equations agree with [SplenoCalc](https://splenocalc.de/) as checked in
-December 2026. Radulator rounds volume to whole cm³. SplenoCalc reports
+### Equation record
+
+The [app sponsor, FFBT](https://fbt-frankfurt.de/de/projects/splenocalc),
+identifies study coauthor Prof. Bönig as an app co-developer.
+[SplenoCalc’s literature page](https://splenocalc.de/info/literature) links
+PMID 26509293. Both FFBT and the [version history](https://apps.apple.com/us/app/splenocalc/id1005559584)
+report later formula updates without specifying which percentiles changed.
+The 2016 abstract omits coefficients. Whether the original article used these
+exact equations remains unconfirmed.
+
+To reproduce the check, read the unformatted [SplenoCalc script](https://splenocalc.de/_expo/static/js/web/entry-9287ea65816389070adf727baf3336f3.js)
+retrieved 20 December 2026 UTC. Its SHA-256 was
+`101d77a9185221f9588868341f852516dc574d53f53d06470b01506879cc23ca`.
+On line 2068, both `case 95` branches of `calculatePercentileRange`
+give the coefficients above. On line 2078, `calculateSpleenMaxValues` gives
+the same values for `maximumLength` (cm) and `maximumVolume` (cm³).
+Each function uses the male group first and the female group second.
+The app's help text extends the upper heights by 1 cm. Radulator follows
+the study's narrower ranges.
+
+Radulator rounds volume to whole cm³. SplenoCalc reports
 tenths of a cm³. For example, a male reference height of 175 cm gives
 309.4025 cm³, displayed as 309 cm³ here and 309.4 cm³ there.
-The abstract omits the coefficients. Direct comparison with the equations
-in the full article remains outstanding.
 
 ## Regression cases
 
@@ -57,6 +77,10 @@ in the full article remains outstanding.
 | Male 164.9, 199.1, or 200 | Hold | Hold |
 | Male 180 changed to female | Hold | Hold |
 
-The [fixtures](../../../tests/fixtures/spleen-size-test-data.json) cover
+The [fixtures](../../../tests/fixtures/spleen-size-test-data.json) store the
+source coefficients as integers scaled by 10,000. A separate integer
+calculation checks both displayed values at every millimeter of height
+from each lower to upper endpoint, 582 group-height pairs in all.
+The cases above cover
 [calculation](../../../tests/spleen-size-compute.test.mjs) and
 [browser behavior](../../../tests/e2e/calculators/radiology/spleen-size.spec.js).

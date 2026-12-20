@@ -28,6 +28,8 @@ test.describe("Spleen size reference estimates", () => {
     const link = page.getByRole("link", { name: /Chow KU.*Radiology.*2016/ });
     await expect(link).toHaveAttribute("href", "https://doi.org/10.1148/radiol.2015150887");
     await expect(link).toHaveAttribute("target", "_blank");
+    await expect(page.getByRole("link", { name: /SplenoCalc.*upper limit/i })).toHaveAttribute("href", "https://splenocalc.de/upper-limit");
+    await expect(page.getByTestId("guideline-badge")).toHaveText("SplenoCalc · Chow 2016 ranges");
   });
 
   for (const [gender, height, length, volume] of estimates) {
@@ -39,6 +41,7 @@ test.describe("Spleen size reference estimates", () => {
       await expect(result(page)).toContainText("Length ULN: " + length + " cm");
       await expect(result(page)).toContainText("Volume ULN: " + volume + " cm³");
       await expect(result(page)).toContainText("95th percentile");
+      await expect(result(page)).toContainText(/SplenoCalc.*height ranges.*Chow/i);
       await expect(result(page)).not.toContainText(/should not exceed|within 95%/);
     });
   }

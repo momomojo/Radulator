@@ -3,7 +3,21 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { SpleenSizeULN } from "../src/components/calculators/SpleenSizeULN.jsx";
 
-const { estimates, outside } = JSON.parse(readFileSync(new URL("./fixtures/spleen-size-test-data.json", import.meta.url)));
+const { estimates, outside, splenoCalc } = JSON.parse(readFileSync(new URL("./fixtures/spleen-size-test-data.json", import.meta.url)));
+
+test("both published height intervals use the SplenoCalc 95th percentile equations", () => {
+  for (const [gender, [min, max, a, b, c, d]] of Object.entries(splenoCalc.groups)) {
+    // Work in tenths of a cm with integer coefficients to check rounding independently.
+    for (let mm = min * 10; mm <= max * 10; mm++) {
+      const height = mm / 10;
+      const result = SpleenSizeULN.compute({ gender, height });
+      const tenths = Math.floor((a * mm + b * 10 + 5000) / 10000);
+      const volume = Math.floor((c * mm + d * 10 + 50000) / 100000);
+      assert.equal(result["Length ULN"], (tenths / 10).toFixed(1) + " cm", gender + " " + height);
+      assert.equal(result["Volume ULN"], volume + " cm³", gender + " " + height);
+    }
+  }
+});
 
 test("preserve in-domain estimates at both limits and across both study groups", () => {
   for (const [gender, height, length, volume] of estimates) {
@@ -11,6 +25,7 @@ test("preserve in-domain estimates at both limits and across both study groups",
     assert.equal(result["Length ULN"], length + " cm");
     assert.equal(result["Volume ULN"], volume + " cm³");
     assert.match(result.Reference, /95th percentile/);
+    assert.match(result.Reference, /SplenoCalc.*height ranges.*Chow/i);
     assert.doesNotMatch(JSON.stringify(result), /should not exceed|within 95%/i);
   }
 });

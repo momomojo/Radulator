@@ -1,6 +1,16 @@
 {
   "source": "https://pubmed.ncbi.nlm.nih.gov/26509293/",
-  "limits": "Chow et al., Radiology 2016, Methods and Conclusion. The published height domains are inclusive in cm. Decimal calculations below check the existing estimates, not individual diagnoses.",
+  "limits": "Chow et al., Radiology 2016, Methods and Conclusion for the 95th percentile and supported heights. Radulator includes each endpoint.",
+  "splenoCalc": {
+    "script": "https://splenocalc.de/_expo/static/js/web/entry-9287ea65816389070adf727baf3336f3.js",
+    "sha256": "101d77a9185221f9588868341f852516dc574d53f53d06470b01506879cc23ca",
+    "record": "2026-12-20 UTC, lines 2068 (both case 95 branches) and 2078 (maximumLength and maximumVolume). Coefficients scaled by 10000, height in cm.",
+    "columns": ["min cm", "max cm", "length slope", "length intercept cm", "volume slope", "volume intercept cm³"],
+    "groups": {
+      "female": [155, 179, 282, 75526, 70996, -9395000],
+      "male": [165, 199, 544, 36693, 43803, -4571500]
+    }
+  },
   "columns": ["sex", "height in cm", "length in cm", "volume in cm³"],
   "estimates": [
     ["female", 155, "11.9", 161],

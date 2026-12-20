@@ -22,13 +22,13 @@ export const SpleenSizeULN = {
   category: "Radiology",
   name: "Spleen Size",
   desc: "Ultrasound estimates of the upper limits of normal spleen length and volume",
-  guidelineVersion: "Chow et al. 2016",
+  guidelineVersion: "SplenoCalc · Chow 2016 ranges",
   keywords: ["splenomegaly", "spleen enlargement", "splenic"],
   tags: ["Radiology", "Hematology"],
   metaDesc:
-    "Free Spleen Size Calculator. Estimate adult ultrasound upper reference limits by sex and height. Based on Chow et al. 2016 study.",
+    "Estimate adult spleen length and volume upper limits at ultrasound using SplenoCalc equations within the height ranges reported by Chow et al. (2016).",
   info: {
-    text: "Adults only. Study ranges were women 155–179 cm and men 165–199 cm. The upper limit of normal (ULN) estimates the 95th percentile in a healthy ultrasound cohort.",
+    text: "Adults only. Study ranges were women 155–179 cm and men 165–199 cm. The upper limit of normal (ULN) estimates the 95th percentile in a healthy ultrasound cohort. The equations were checked against SplenoCalc in December 2026. The original article’s coefficients were unavailable for comparison.",
   },
   fields: [
     {
@@ -68,13 +68,21 @@ export const SpleenSizeULN = {
       "Length ULN": `${length.toFixed(1)} cm`,
       "Volume ULN": `${Math.round(volume)} cm³`,
       "Reference Group": `${female ? "Female" : "Male"}, ${h} cm`,
-      Reference: "Estimated 95th percentile in healthy adults at ultrasound (Chow et al., 2016). Assess splenomegaly using the measured spleen and clinical context.",
+      Reference: "Estimated 95th percentile at ultrasound using SplenoCalc equations (Dec 2026) within the height ranges of Chow et al. (2016). Assess splenomegaly using the measured spleen and clinical context.",
     };
   },
   refs: [
     {
       t: "Chow KU, Luxembourg B, Seifried E, et al. Spleen Size Is Significantly Influenced by Body Height and Sex: Establishment of Normal Values for Spleen Size at US with a Cohort of 1200 Healthy Individuals. Radiology. 2016 Apr;279(1):306-13. DOI: 10.1148/radiol.2015150887",
       u: "https://doi.org/10.1148/radiol.2015150887",
+    },
+    {
+      t: "SplenoCalc. Upper limit of normal for spleen length and volume, 95th percentile. Equations checked December 2026.",
+      u: "https://splenocalc.de/upper-limit",
+    },
+    {
+      t: "FFBT. SplenoCalc development with study coauthor Prof. Bönig and subsequent formula updates (German).",
+      u: "https://fbt-frankfurt.de/de/projects/splenocalc",
     },
   ],
 };
