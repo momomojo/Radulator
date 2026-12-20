@@ -7,15 +7,17 @@ import {
   isTrustedDeploymentRun,
 } from "./deployment-run-identity.mjs";
 import {
-  checkRunsPath,
   configuredPublicKeys,
   ENFORCEMENT_CONTEXT,
   evaluateGate,
   findPullNumbers,
   gateStateFingerprint,
   githubRequest,
+  latestAuthorizationStatus,
+  listHeadChecks,
   loadGateState,
   paged,
+  publicationTime,
   REQUIRED_CONTEXT,
 } from "./independent-review-gate.mjs";
 import {
@@ -33,14 +35,31 @@ function blocked(reasonCode, summary) {
   return { ok: false, reasonCode, summary };
 }
 
-function checkSort(left, right) {
-  const time = Date.parse(right.completed_at || 0) - Date.parse(left.completed_at || 0);
-  return time || (right.id || 0) - (left.id || 0);
-}
+const CHECK_CONCLUSIONS = new Set([
+  "action_required", "cancelled", "failure", "neutral", "success", "skipped", "stale", "timed_out",
+]);
 
-function statusSort(left, right) {
-  const time = Date.parse(right.created_at || 0) - Date.parse(left.created_at || 0);
-  return time || (right.id || 0) - (left.id || 0);
+// A replacement blocker can finish in the same second as a PASS it
+// revokes. Check IDs and response order do not prove supersession.
+// Only the check's own terminal state can clear a pending publication.
+// A cancelled workflow, a rerun or a later PASS cannot prove completion.
+function latestCompletedCheck(checks) {
+  let latest;
+  let time = -Infinity;
+  const seen = new Set();
+  for (const check of checks) {
+    const completed = publicationTime(check.completed_at);
+    if (check.status !== "completed" || !CHECK_CONCLUSIONS.has(check.conclusion) || !Number.isFinite(completed) ||
+        !Number.isSafeInteger(check.id) || check.id <= 0 || seen.has(check.id)) return null;
+    seen.add(check.id);
+    if (completed > time) {
+      latest = check;
+      time = completed;
+    } else if (completed === time) {
+      latest = null;
+    }
+  }
+  return latest;
 }
 
 function deploymentRunSort(left, right) {
@@ -169,7 +188,7 @@ async function requestBaseRefresh(client, prNumber, headSha, extras = {}) {
   };
 }
 
-export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, branchRules, expectedGateAppId }) {
+function gateBlocker(pr, gateResult) {
   if (pr?.merged) return blocked("ALREADY_MERGED", "Pull request is already merged.");
   if (!pr || pr.state !== "open" || pr.draft) return blocked("PR_NOT_OPEN_READY", "Pull request is not open and ready.");
   if (!ALLOWED_BASE_REFS.has(pr.baseRef)) return blocked("UNSUPPORTED_BASE", "Pull request base is outside develop/main.");
@@ -179,6 +198,12 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
   if (gateResult.headSha !== pr.headSha || gateResult.baseSha !== pr.baseSha) {
     return blocked("GATE_STATE_MISMATCH", "Gate result does not bind the current pull request head/base.");
   }
+  return null;
+}
+
+export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, branchRules, expectedGateAppId }) {
+  const blocker = gateBlocker(pr, gateResult);
+  if (blocker) return blocker;
   const strictGateRule = (branchRules || []).find((rule) =>
     rule?.type === "required_status_checks" &&
     rule.parameters?.strict_required_status_checks_policy === true &&
@@ -192,11 +217,10 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
     );
   }
 
-  const exactChecks = (checkRuns || [])
-    .filter((check) => check.name === REQUIRED_CONTEXT && check.head_sha === pr.headSha)
-    .sort(checkSort);
-  const current = exactChecks[0];
-  if (!current) return blocked("MISSING_GATE_CHECK", "No published clinical gate check exists on the exact head.");
+  const exactChecks = (checkRuns || []).filter(check => check.name === REQUIRED_CONTEXT && check.head_sha === pr.headSha);
+  if (!exactChecks.length) return blocked("MISSING_GATE_CHECK", "No published clinical gate check exists on the exact head.");
+  const current = latestCompletedCheck(exactChecks);
+  if (!current) return blocked("GATE_CHECK_ORDER_UNRESOLVED", "Cannot establish one latest completed clinical gate check.");
   if (current.app?.id !== expectedGateAppId || current.app?.slug !== "github-actions") {
     return blocked("GATE_CHECK_IDENTITY_MISMATCH", "Current gate check has the wrong publisher identity.");
   }
@@ -206,14 +230,13 @@ export function evaluateAutoMerge({ pr, gateResult, checkRuns, commitStatuses, b
   if (current.external_id !== `radulator-clinical-gate/v1/${gateResult.fingerprint}`) {
     return blocked("GATE_CHECK_FINGERPRINT_MISMATCH", "Published check does not match the fresh gate evaluation fingerprint.");
   }
-  const authorization = (commitStatuses || [])
-    .filter((status) => status.context === ENFORCEMENT_CONTEXT)
-    .sort(statusSort)[0];
+  const authorization = latestAuthorizationStatus(commitStatuses || []);
   if (!authorization) {
-    return blocked("MISSING_GATE_AUTHORIZATION_STATUS", "No server-enforced clinical authorization status exists on the exact head.");
+    return blocked("MISSING_GATE_AUTHORIZATION_STATUS", "No unambiguous clinical authorization status exists on the exact head.");
   }
-  if (authorization.creator?.id !== ACTIONS_BOT_ID || authorization.creator?.login !== "github-actions[bot]") {
-    return blocked("GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH", "Clinical authorization status has the wrong publisher identity.");
+  if (authorization.context !== ENFORCEMENT_CONTEXT ||
+      authorization.creator?.id !== ACTIONS_BOT_ID || authorization.creator?.login !== "github-actions[bot]") {
+    return blocked("GATE_AUTHORIZATION_STATUS_IDENTITY_MISMATCH", "Clinical authorization status has the wrong context or publisher.");
   }
   if (authorization.state !== "success") {
     return blocked("GATE_AUTHORIZATION_STATUS_NOT_SUCCESS", "Current clinical authorization status is not successful.");
@@ -252,7 +275,7 @@ function defaultApi(env) {
   const api = {
     findPullNumbers: () => findPullNumbers(token, owner, repo, env),
     loadGateState: (prNumber) => loadGateState(token, owner, repo, prNumber, config),
-    listCheckRuns: (headSha) => paged(token, checkRunsPath(owner, repo, headSha), "check_runs"),
+    listCheckRuns: (headSha) => listHeadChecks(token, owner, repo, headSha),
     listCommitStatuses: (headSha) => paged(token, `/repos/${owner}/${repo}/commits/${headSha}/statuses`),
     getBranchRules: (baseRef) => paged(token, `/repos/${owner}/${repo}/rules/branches/${encodeURIComponent(baseRef)}`),
     merge: (prNumber, payload) => githubRequest(token, `/repos/${owner}/${repo}/pulls/${prNumber}/merge`, {
@@ -331,6 +354,11 @@ export async function runAutoMerge({
     }
 
     const gateResult = evaluateGateImpl(current);
+    const blocker = gateBlocker(current.pr, gateResult);
+    if (blocker) {
+      results.push(blocker);
+      continue;
+    }
     const [checks, statuses, branchRules] = await Promise.all([
       client.listCheckRuns(current.pr.headSha),
       client.listCommitStatuses(current.pr.headSha),
@@ -368,6 +396,22 @@ export async function runAutoMerge({
       continue;
     }
     const finalGate = evaluateGateImpl(finalState);
+    const mergeability = await client.getMergeability(prNumber);
+    if (mergeability?.head?.sha !== finalState.pr.headSha) {
+      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Pull request head changed during mergeability preflight."));
+      continue;
+    }
+    if (finalState.pr.baseRef === "develop" && mergeability.mergeable_state !== "behind") {
+      const lane = evaluateProductionSingleFlight(
+        await client.loadProductionSingleFlightEvidence(finalState.pr),
+      );
+      if (!lane.ok) {
+        results.push(lane);
+        continue;
+      }
+    }
+
+    // Read publication evidence after the remote mergeability and deployment probes.
     const [finalChecks, finalStatuses, finalBranchRules] = await Promise.all([
       client.listCheckRuns(finalState.pr.headSha),
       client.listCommitStatuses(finalState.pr.headSha),
@@ -385,25 +429,10 @@ export async function runAutoMerge({
       results.push(decision);
       continue;
     }
-    const mergeability = await client.getMergeability(prNumber);
-    if (mergeability?.head?.sha !== finalState.pr.headSha) {
-      results.push(blocked("CONCURRENT_GATE_STATE_CHANGE", "Pull request head changed during mergeability preflight."));
-      continue;
-    }
     if (mergeability.mergeable_state === "behind") {
       results.push(await requestBaseRefresh(client, prNumber, finalState.pr.headSha));
       continue;
     }
-    if (finalState.pr.baseRef === "develop") {
-      const lane = evaluateProductionSingleFlight(
-        await client.loadProductionSingleFlightEvidence(finalState.pr),
-      );
-      if (!lane.ok) {
-        results.push(lane);
-        continue;
-      }
-    }
-
     let merged;
     try {
       merged = await client.merge(prNumber, decision.payload);
