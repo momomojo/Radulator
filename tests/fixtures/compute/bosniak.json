@@ -812,10 +812,39 @@
         "noError": true,
         "fields": [
           { "key": "Bosniak Category", "equals": "Not assigned" },
-          { "key": "Management", "includes": "MRI" },
+          { "key": "Management", "includes": "Consider renal mass protocol MRI" },
           { "key": "Rationale", "includes": "fewer than four thin septa are confirmed enhancing" },
           { "key": "Recorded positive findings", "includes": "Enhancement is recorded" },
           { "key": "Text Module", "includes": "Septal enhancement is present" }
+        ]
+      }
+    },
+    {
+      "id": "uncertain-enhancing-count-with-thin-enhancing-wall-defer",
+      "description": "A thin enhancing wall does not resolve an uncertain enhancing septal count. Preserve both findings while deferring classification.",
+      "inputs": {
+        "scopeEligibility": "eligible",
+        "solidComponent": "under25",
+        "wellDefined": "yes",
+        "wall": "thin",
+        "wallEnhancement": "present",
+        "septaCount": "many",
+        "septaThickness": "thin",
+        "septaEnhancement": "present",
+        "enhancingSeptaCount": "uncertain",
+        "nodule": "none",
+        "calcifications": "absent",
+        "density": "otherCharacterized"
+      },
+      "expect": {
+        "noError": true,
+        "fields": [
+          { "key": "Bosniak Category", "equals": "Not assigned" },
+          { "key": "Management", "includes": "Consider renal mass protocol MRI" },
+          { "key": "Recorded positive findings", "includes": "wall enhancement" },
+          { "key": "Recorded positive findings", "includes": "number of enhancing thin septa is uncertain" },
+          { "key": "Text Module", "includes": "wall enhancement" },
+          { "key": "Text Module", "includes": "number of enhancing thin septa is uncertain" }
         ]
       }
     },
@@ -861,7 +890,7 @@
         "noError": true,
         "fields": [
           { "key": "Bosniak Category", "equals": "Not assigned" },
-          { "key": "Management", "includes": "MRI" },
+          { "key": "Management", "includes": "If unresolved, consider renal mass" },
           { "key": "Rationale", "includes": "noncontrast CT only" },
           { "key": "Rationale", "includes": "protrusion/nodule enhancement" },
           { "key": "Recorded positive findings", "includes": "protrusion/nodule enhancement" },

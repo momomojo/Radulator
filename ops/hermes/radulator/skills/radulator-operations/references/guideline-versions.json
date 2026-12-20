@@ -2715,6 +2715,36 @@
                 "section_id": "sec17",
                 "locator": "HTML section #sec17 (Bosniak IV)",
                 "required_text": "obtuse margins with the wall or septa"
+              },
+              {
+                "claim_id": "bosniak-v2019-ct-enhancement",
+                "section_id": "sec15",
+                "locator": "HTML section #sec15 (Bosniak IIF, count)",
+                "required_text": "\"many\" (four or more)"
+              },
+              {
+                "claim_id": "bosniak-v2019-ct-enhancement",
+                "section_id": "sec15",
+                "locator": "HTML section #sec15 (Bosniak IIF, enhancement)",
+                "required_text": "iif cystic mass must enhance"
+              },
+              {
+                "claim_id": "bosniak-v2019-ct-enhancement",
+                "section_id": "s4",
+                "locator": "HTML section #s4 (visual comparison)",
+                "required_text": "noncontrast and contrast material-enhanced images"
+              },
+              {
+                "claim_id": "bosniak-v2019-ct-enhancement",
+                "section_id": "s4",
+                "locator": "HTML section #s4 (measured enhancement)",
+                "required_text": "or can be quantitatively confirmed"
+              },
+              {
+                "claim_id": "bosniak-v2019-ct-enhancement",
+                "section_id": "tbl2",
+                "locator": "HTML section #tbl2 (Table 2, dagger footnote)",
+                "required_text": "might best be visualized at mri"
               }
             ],
             "cua": [
@@ -2759,7 +2789,11 @@
           "vector_ids": [
             "exactly-70-hu-homogeneous-noncontrast-mass-category-ii",
             "exactly-4-mm-obtuse-margin-enhancing-nodule-category-iv",
-            "minimally-thick-enhancing-wall-category-iif"
+            "minimally-thick-enhancing-wall-category-iif",
+            "many-thin-septa-with-four-enhancing-category-iif",
+            "mixed-many-thin-septa-fewer-than-four-enhancing-defer",
+            "uncertain-enhancing-count-with-thin-enhancing-wall-defer",
+            "noncontrast-only-with-recorded-nodule-enhancement-defer"
           ],
           "source_bytes_committed": false
         },
@@ -2820,6 +2854,25 @@
               "thick-enhancing-wall-category-iii",
               "exactly-4-mm-obtuse-margin-enhancing-nodule-category-iv",
               "acute-margin-enhancing-nodule-category-iv"
+            ]
+          },
+          {
+            "id": "bosniak-v2019-ct-enhancement",
+            "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6677285/",
+            "source_locator": "Silverman Table 2 CT column and dagger footnote (#tbl2), IIF definition (#sec15), visual and quantitative enhancement (#s4)",
+            "fact": "The thin septal route to CT IIF requires at least four enhancing septa. CT enhancement requires comparison across phases. For an unresolved count or conflicting acquisition, this calculator preserves observations and defers classification. MRI may clarify incomplete characterization before a class is assigned.",
+            "dimensions": [
+              "classification",
+              "threshold",
+              "boundary",
+              "interpretation",
+              "output"
+            ],
+            "vector_ids": [
+              "many-thin-septa-with-four-enhancing-category-iif",
+              "mixed-many-thin-septa-fewer-than-four-enhancing-defer",
+              "uncertain-enhancing-count-with-thin-enhancing-wall-defer",
+              "noncontrast-only-with-recorded-nodule-enhancement-defer"
             ]
           },
           {

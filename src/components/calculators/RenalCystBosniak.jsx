@@ -465,16 +465,22 @@ export const RenalCystBosniak = {
       noduleEnhancing ? "protrusion/nodule enhancement" : null,
     ].filter(Boolean);
 
-    // Earlier CT deferrals must also carry reported positives into the text module.
-    const defer = (rationale, extra) => {
+    // A branch explaining one finding must still report independent observations.
+    const defer = (rationale, extra, alreadyRecordedEnhancements = []) => {
       const held = buildUnassignedResult(rationale, extra);
-      if (!recordedEnhancements.length || held["Recorded positive findings"]) {
+      const missingEnhancements = recordedEnhancements.filter(
+        (enhancement) => !alreadyRecordedEnhancements.includes(enhancement),
+      );
+      if (!missingEnhancements.length) {
         return held;
       }
+      const existingFindings = held["Recorded positive findings"] || "";
       return {
         ...held,
-        "Recorded positive findings": recordedEnhancements.join("; "),
-        "Text Module": `${held["Text Module"]} Recorded CT findings include ${recordedEnhancements.join(", ")}.`,
+        "Recorded positive findings": existingFindings
+          ? `${existingFindings} Additional findings include ${missingEnhancements.join(", ")}.`
+          : missingEnhancements.join("; "),
+        "Text Module": `${held["Text Module"]} Recorded CT findings include ${missingEnhancements.join(", ")}.`,
       };
     };
 
@@ -490,6 +496,7 @@ export const RenalCystBosniak = {
             "Reconcile the recorded enhancement with the available phases. If unresolved, consider renal mass protocol MRI to assess enhancement before classification.",
           "Text Module": `Bosniak v2019 not assigned. Reported ${recordedEnhancements.join(", ")} conflicts with noncontrast-only CT. Verify the acquisition phases and enhancement before classification. Consider renal mass protocol MRI if unresolved.`,
         },
+        recordedEnhancements,
       );
     }
 
@@ -585,6 +592,7 @@ export const RenalCystBosniak = {
             "Review the septal count and enhancement. Consider renal mass protocol MRI for heterogeneous or incompletely characterized findings, including four or more nonenhancing septa.",
           "Text Module": `Bosniak v2019 not assigned. Septal enhancement is present, but ${countMessage}. Review the CT findings and consider renal mass protocol MRI if characterization remains incomplete.`,
         },
+        ["septal enhancement"],
       );
     }
 

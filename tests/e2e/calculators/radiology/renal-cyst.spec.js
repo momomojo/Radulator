@@ -566,6 +566,36 @@ test.describe("Renal Cyst (Bosniak Classification) Calculator", () => {
     await expect(results).not.toContainText("Bosniak Category: IIF");
   });
 
+  for (const [enhancingSeptaCount, countMessage] of [
+    ["underFour", "fewer than four thin septa are confirmed enhancing"],
+    ["uncertain", "the number of enhancing thin septa is uncertain"],
+  ]) {
+    test(`should preserve thin wall and septal enhancement when the enhancing count is ${enhancingSeptaCount}`, async ({
+      page,
+      browserName,
+    }) => {
+      await fillBaseBosniakV2019(page, {
+        wallEnhancement: "present",
+        septaCount: "many",
+        septaThickness: "thin",
+        septaEnhancement: "present",
+        enhancingSeptaCount,
+      });
+
+      await page.getByRole("button", { name: "Calculate" }).click();
+      await checkReportExports(page, browserName, {
+        include: [
+          /Bosniak Category: Not assigned/,
+          new RegExp(`at least one thin septum, but ${countMessage}\\. Additional findings include wall enhancement\\.`),
+          new RegExp(`Septal enhancement is present, but ${countMessage}\\.`),
+          /Recorded CT findings include wall enhancement\./,
+          /Consider renal mass protocol MRI for heterogeneous or incompletely characterized findings/,
+        ],
+        exclude: [/Bosniak Category: IIF/],
+      });
+    });
+  }
+
   test("should defer a noncontrast-only selection that retains recorded enhancement", async ({
     page,
     browserName,

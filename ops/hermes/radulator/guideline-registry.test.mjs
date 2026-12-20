@@ -998,6 +998,36 @@ async function assertExecutableImplementationEvidence(record, calculator) {
             locator: "HTML section #sec17 (Bosniak IV)",
             required_text: "obtuse margins with the wall or septa",
           },
+          {
+            claim_id: "bosniak-v2019-ct-enhancement",
+            section_id: "sec15",
+            locator: "HTML section #sec15 (Bosniak IIF, count)",
+            required_text: "\"many\" (four or more)",
+          },
+          {
+            claim_id: "bosniak-v2019-ct-enhancement",
+            section_id: "sec15",
+            locator: "HTML section #sec15 (Bosniak IIF, enhancement)",
+            required_text: "iif cystic mass must enhance",
+          },
+          {
+            claim_id: "bosniak-v2019-ct-enhancement",
+            section_id: "s4",
+            locator: "HTML section #s4 (visual comparison)",
+            required_text: "noncontrast and contrast material-enhanced images",
+          },
+          {
+            claim_id: "bosniak-v2019-ct-enhancement",
+            section_id: "s4",
+            locator: "HTML section #s4 (measured enhancement)",
+            required_text: "or can be quantitatively confirmed",
+          },
+          {
+            claim_id: "bosniak-v2019-ct-enhancement",
+            section_id: "tbl2",
+            locator: "HTML section #tbl2 (Table 2, dagger footnote)",
+            required_text: "might best be visualized at mri",
+          },
         ],
         cua: [
           {
@@ -1049,6 +1079,10 @@ async function assertExecutableImplementationEvidence(record, calculator) {
         "exactly-70-hu-homogeneous-noncontrast-mass-category-ii",
         "exactly-4-mm-obtuse-margin-enhancing-nodule-category-iv",
         "minimally-thick-enhancing-wall-category-iif",
+        "many-thin-septa-with-four-enhancing-category-iif",
+        "mixed-many-thin-septa-fewer-than-four-enhancing-defer",
+        "uncertain-enhancing-count-with-thin-enhancing-wall-defer",
+        "noncontrast-only-with-recorded-nodule-enhancement-defer",
       ],
       `${label}.source_audit.vector_ids`,
     );
