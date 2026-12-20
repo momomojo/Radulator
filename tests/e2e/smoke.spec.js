@@ -198,15 +198,15 @@ test.describe("Smoke Tests - Core Functionality", () => {
     await clickCalculator(page, "Prostate Volume & PSA Density");
 
     // Fill in dimensions using role selectors
-    await page.getByRole("spinbutton", { name: /Length/i }).fill("4");
-    await page.getByRole("spinbutton", { name: /Width/i }).fill("4");
-    await page.getByRole("spinbutton", { name: /Height/i }).fill("3.5");
+    await page.getByRole("textbox", { name: /Length/i }).fill("4");
+    await page.getByRole("textbox", { name: /Width/i }).fill("4");
+    await page.getByRole("textbox", { name: /Height/i }).fill("3.5");
 
     await page.getByRole('button', { name: 'Calculate' }).click();
 
-    // Verify volume result - check for specific result text
-    await expect(page.getByText("Prostate Volume (mL)")).toBeVisible();
-    await expect(page.getByText(/\d+\.?\d*\s*cm³/)).toBeVisible();
+    const results = page.getByRole("status", { name: "Calculator results" });
+    await expect(results).toContainText("Prostate Volume (mL): 29.1");
+    await expect(page.getByText(/Normal prostate volume/i)).toHaveCount(0);
   });
 
   test("should navigate to ACR TI-RADS calculator", async ({ page }) => {
