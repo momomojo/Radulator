@@ -17,7 +17,7 @@ test.describe("Guideline Version Badges", () => {
       { name: "ACR TI-RADS", expected: "ACR TI-RADS 2017" },
       { name: "PI-RADS v2.1", expected: "PI-RADS v2.1 (2019)" },
       { name: "LI-RADS v2018", expected: "LI-RADS v2018" },
-      { name: "Lung-RADS v2022", expected: "Lung-RADS v2022" },
+      { name: "Lung-RADS v2026", expected: "Lung-RADS v2026" },
       {
         name: "BI-RADS Assessment Calculator (Legacy 2013)",
         expected:

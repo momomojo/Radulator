@@ -1,551 +1,409 @@
-/**
- * Lung-RADS v2022 Calculator
- *
- * Lung Imaging Reporting and Data System for lung cancer screening CT.
- * Provides standardized reporting categories with management recommendations.
- *
- * Primary Sources:
- * - ACR Lung-RADS v2022 (Current version)
- * - Defined guidelines: Lung Cancer Screening Update. Radiology. 2022
- */
+import { scoreScreen } from "./lungRadsScreening.js";
+
+const table =
+  "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/Lung-RADS/Lung-RADS-v2026-Table-and-Notes.pdf";
+const comparison = (v) => v.prior_ct === "yes" || v.prior_ct === "after_zero";
+const baseline = (v) => v.prior_ct === "no_not_expected";
+const assessable = (v) => comparison(v) || baseline(v);
+const kind =
+  (...types) =>
+  (v) =>
+    assessable(v) && types.includes(v.nodule_type);
+const interval = (type) => (v) => comparison(v) && v.nodule_type === type;
+const growth =
+  "Growth means an increase of at least 2 mm in 12 months. Review serial growth across all screens before selecting a size threshold crossing. For eligible stable or smaller findings, select the stepped follow-up pathway under the exam finding.";
+const measurement =
+  "Enter the whole-mm mean. Round the long and short axes individually to the nearest mm, then average and round to the nearest mm. Measure in the plane showing the true size best.";
+
+const choose = (id, label, options, showIf, subLabel) => ({
+  id,
+  label,
+  type: "radio",
+  showIf,
+  subLabel,
+  opts: options.map(([value, label, showIf]) => ({ value, label, showIf })),
+});
+const diameter = (id, label, showIf) => ({
+  id,
+  label,
+  type: "number",
+  step: "1",
+  showIf,
+  subLabel: measurement,
+});
+const stable = ["stable", "Stable"];
+const crossed = [
+  "crossed",
+  "Crossed a higher size threshold without serial slow growth or a 2 mm increase in 12 months",
+];
+const slow = [
+  "slow",
+  "Slow growth over multiple screens, under 2 mm in each 12-month interval",
+];
+
+const details = [
+  diameter(
+    "solid_size",
+    "Solid nodule mean diameter (mm)",
+    kind("solid", "perifissural"),
+  ),
+  choose(
+    "solid_change",
+    "Solid nodule comparison",
+    [
+      ["new", "New since prior CT"],
+      ["growing", "Growing"],
+      stable,
+      slow,
+      crossed,
+      ["shrinking", "Decreased. Review stepped management."],
+    ],
+    interval("solid"),
+    growth,
+  ),
+  diameter(
+    "part_solid_total",
+    "Total part-solid mean diameter (mm)",
+    kind("part_solid"),
+  ),
+  diameter(
+    "part_solid_solid",
+    "Solid component mean diameter (mm)",
+    kind("part_solid"),
+  ),
+  choose(
+    "part_solid_change",
+    "Part-solid nodule comparison",
+    [
+      ["new", "Entire nodule is new, including its solid component"],
+      ["new_solid", "Existing nodule, newly visible solid component"],
+      ["growing_solid", "Growth of the solid component"],
+      [
+        "slow",
+        "Solid component grew over multiple screens, under 2 mm in each 12-month interval",
+      ],
+      [
+        "growing_total",
+        "Only the total grew or the changing component is uncertain",
+      ],
+      stable,
+      crossed,
+    ],
+    interval("part_solid"),
+    growth,
+  ),
+  diameter(
+    "ggn_size",
+    "Pure ground-glass mean diameter (mm)",
+    kind("ground_glass"),
+  ),
+  choose(
+    "ggn_change",
+    "Pure ground-glass comparison",
+    [
+      ["new", "New"],
+      stable,
+      ["decreased", "Decreased"],
+      ["growing", "Growing"],
+      slow,
+      crossed,
+    ],
+    interval("ground_glass"),
+    growth + " A new solid focus requires assessment as part-solid.",
+  ),
+  choose(
+    "airway",
+    "Airway finding",
+    [
+      [
+        "sub",
+        "Subsegmental, baseline or new without an underlying obstructing nodule",
+      ],
+      [
+        "stable_sub",
+        "Subsegmental, stable without an underlying obstructing nodule",
+        comparison,
+      ],
+      ["proximal", "Segmental or more proximal nodule at baseline or new"],
+      [
+        "persistent",
+        "Segmental or more proximal nodule persists on 3-month CT",
+        comparison,
+      ],
+      ["growing_sub", "Subsegmental nodule is growing", comparison],
+      ["secretions", "Air favors secretions with no soft-tissue nodule"],
+    ],
+    kind("airway"),
+    "Review obstruction and distinguish secretions from a true soft-tissue nodule. Do not use routine stepped downgrades for an airway nodule.",
+  ),
+  choose(
+    "stability_history",
+    "Review prior management for this finding",
+    [
+      [
+        "routine",
+        "Prior category 1 or 2, on routine screening with no outstanding follow-up or workup",
+        (v) => v.prior_ct === "yes",
+      ],
+      [
+        "infection",
+        "Infection category 0 reassessed, no outstanding surveillance or diagnostic workup",
+        (v) => v.prior_ct === "after_zero",
+      ],
+      ["unresolved", "Prior category 3 or 4, or follow-up or workup still due"],
+      ["uncertain", "Prior category, interval or workup uncertain"],
+    ],
+    (v) =>
+      comparison(v) &&
+      ((v.nodule_type === "airway" && v.airway === "stable_sub") ||
+        (v.nodule_type === "solid" && v.solid_change === "stable") ||
+        (v.nodule_type === "part_solid" && v.part_solid_change === "stable") ||
+        (v.nodule_type === "ground_glass" &&
+          ["stable", "decreased"].includes(v.ggn_change))),
+    "Stability alone does not clear a suspicious finding. For eligible non-airway findings use the stepped pathway under the exam finding. Review category 3 at 6 months and 4A at 3 months. Category 4B requires diagnostic evaluation. A 3-month CT is an alternative only in selected circumstances.",
+  ),
+  choose(
+    "cyst_features",
+    "Cyst morphology and interval change",
+    [
+      ["thin", "Simple unilocular cyst with uniformly thin wall under 2 mm"],
+      [
+        "thick_wall",
+        "Unilocular cyst with wall thickness at least 2 mm and no more concerning feature",
+      ],
+      [
+        "multi",
+        "Baseline multilocular cyst without a solid component",
+        baseline,
+      ],
+      [
+        "multi_solid",
+        "Multilocular cyst with any solid component at baseline or a new or enlarging solid component",
+      ],
+      [
+        "cyst_grows",
+        "Thick-walled cyst with only the cystic portion growing",
+        comparison,
+      ],
+      [
+        "becomes_multi",
+        "Previously unilocular cyst becomes multilocular without a solid component",
+        comparison,
+      ],
+      [
+        "multi_ggn",
+        "Multilocular cyst with new or growing ground-glass component, no solid component",
+        comparison,
+      ],
+      [
+        "multi_grows",
+        "Growing multilocular cyst without a solid component",
+        comparison,
+      ],
+      ["mural", "Thick-walled cyst with mural nodularity"],
+      [
+        "wall_grows",
+        "Thick-walled cyst with growing wall thickness",
+        comparison,
+      ],
+      [
+        "associated",
+        "Unilocular cyst with a separate associated nodule, or a wall-dominant cavity",
+      ],
+    ],
+    kind("atypical_cyst"),
+    "Growth includes a rise in mean diameter or wall thickness of at least 2 mm within 12 months. Select the most concerning applicable finding.",
+  ),
+  choose(
+    "step",
+    "Confirm prior category and interval",
+    [
+      ["three", "Category 3 stable or smaller at 6 months"],
+      [
+        "four_a",
+        "Category 4A stable or smaller at 3 months, excluding airway nodules",
+      ],
+      [
+        "four_b",
+        "Category 4B stable or smaller at 3 months without diagnostic evaluation, excluding airway nodules",
+      ],
+    ],
+    (v) => v.prior_ct === "yes" && v.nodule_type === "step",
+    "Use only after reviewing the prior exam and all other findings. For 4B, confirm that the patient declined or could not access diagnostic evaluation and the ordering provider or multidisciplinary team recommended 3-month follow-up.",
+  ),
+  choose(
+    "suspicious_features",
+    "Additional imaging features increasing suspicion",
+    [
+      ["none", "None identified"],
+      ["spiculation", "Spiculation"],
+      ["lymphadenopathy", "Suspicious lymph nodes"],
+      [
+        "other",
+        "Other high suspicion such as apparent metastases or a ground-glass nodule doubling in one year",
+      ],
+    ],
+    kind("solid", "part_solid", "ground_glass", "atypical_cyst", "airway"),
+    "Use 4X for a category 3 or 4 nodule when these findings justify escalation. Reassess a lower category if concerning features conflict.",
+  ),
+];
+const finding = choose(
+  "nodule_type",
+  "Most suspicious screening finding",
+  [
+    ["none", "No nodules"],
+    [
+      "benign",
+      "Solid with fat or complete, central, popcorn or concentric calcification",
+    ],
+    ["solid", "Solid nodule, including a cavity dominated by wall thickening"],
+    [
+      "perifissural",
+      "Typical juxtapleural solid nodule touching visceral pleura, smooth oval, lentiform or triangular, no tenting or tethering",
+    ],
+    ["part_solid", "Part-solid nodule"],
+    ["ground_glass", "Pure ground-glass nodule"],
+    ["airway", "Airway finding"],
+    ["atypical_cyst", "Cystic lesion"],
+    [
+      "infection",
+      "Choose short-interval infection assessment for segmental or lobar consolidation or a solid nodule ≥8 mm strongly favoring infection or inflammation with low cancer suspicion",
+      (v) => v.prior_ct !== "after_zero",
+    ],
+    [
+      "chronic",
+      "Suspected chronic nodular infection or inflammation after review of the largest nodule, appropriate for annual CT with clinical evaluation",
+    ],
+    [
+      "resolved",
+      "Prior finding resolved or proven benign after workup, no other nodule requiring classification",
+      comparison,
+    ],
+    [
+      "step",
+      "Eligible stable or smaller finding on scheduled follow-up, no new suspicious features",
+      (v) => v.prior_ct === "yes",
+    ],
+  ],
+  assessable,
+  "Check all findings first. For multiple inflammatory nodules assess the largest. Do not use the short-interval infection option for a pure ground-glass or part-solid nodule.",
+);
+const context = choose(
+  "prior_ct",
+  "Screening CT context",
+  [
+    ["no_not_expected", "Baseline screen"],
+    [
+      "yes",
+      "Comparison available, outside the short-interval infection follow-up",
+    ],
+    [
+      "after_zero",
+      "1–3 month follow-up after infection category 0. Compare current findings with that CT.",
+    ],
+    ["no_expected", "Locating a prior chest CT for comparison"],
+    ["incomplete", "Part or all of the lungs cannot be evaluated"],
+    ["cancer", "Lung cancer already diagnosed"],
+  ],
+  undefined,
+  "A change of exam context or finding type resets dependent answers. Recheck each choice against the images.",
+);
+const significant = {
+  id: "significant",
+  type: "checkbox",
+  label:
+    "Apply S for an unrelated significant finding needing evaluation or an unexpected concerning change. Omit S for a known finding already appropriately evaluated and unchanged.",
+  showIf: (v) => Boolean(v.prior_ct && v.prior_ct !== "cancer"),
+};
+// Confirm the history again after editing the measurements or comparison.
+for (const field of details) {
+  if (
+    field.type === "number" ||
+    field.id === "airway" ||
+    field.id.endsWith("_change")
+  ) {
+    field.clearOnChange = ["stability_history"];
+  }
+}
+context.clearOnChange = [
+  finding.id,
+  ...details.map((field) => field.id),
+  significant.id,
+];
+finding.clearOnChange = details.map((field) => field.id);
+const fields = [context, finding, ...details, significant];
+
+function compute(values = {}) {
+  // Pass only visible, valid answers. Ignore retained answers even if a caller
+  // bypasses the form's dependent-field reset.
+  const selected = {};
+  let label = "";
+  for (const f of fields) {
+    if (f.showIf && !f.showIf(selected)) continue;
+    const value = values[f.id];
+    if (f.type === "number") {
+      if (
+        !/^\d+(?:\.0+)?$/.test(String(value ?? "").trim()) ||
+        !Number.isSafeInteger(Number(value)) ||
+        Number(value) < 1 ||
+        !["number", "string"].includes(typeof value)
+      ) {
+        return {
+          Error:
+            "Enter a positive whole-mm measurement for " +
+            f.label +
+            ". Check the rounded axes and mean.",
+        };
+      }
+      selected[f.id] = Number(value);
+    } else if (f.type === "checkbox") {
+      selected[f.id] = value === true;
+    } else {
+      const option = f.opts.find(
+        (o) => o.value === value && (!o.showIf || o.showIf(selected)),
+      );
+      if (!option)
+        return {
+          Error:
+            f.id === "stability_history"
+              ? "Review prior management for this finding before assigning follow-up."
+              : "Please select an applicable answer for " + f.label + ".",
+        };
+      selected[f.id] = value;
+      if (f.id !== "suspicious_features") label = option.label;
+    }
+  }
+  return scoreScreen(selected, label);
+}
 
 export const LUNGRADS = {
   id: "lung-rads",
+  name: "Lung-RADS v2026",
   category: "Radiology",
-  name: "Lung-RADS v2022",
-  desc: "Lung cancer screening CT classification and management recommendations",
-  guidelineVersion: "Lung-RADS v2022",
+  guidelineVersion: "Lung-RADS v2026",
+  desc: "Lung cancer screening CT classification and follow-up guidance",
   keywords: ["lung cancer screening", "LDCT", "low-dose CT", "Lung-RADS"],
   tags: ["Radiology", "Pulmonary", "Oncology"],
   metaDesc:
-    "Free Lung-RADS v2022 Calculator. ACR standardized lung cancer screening CT classification with nodule measurement and management recommendations.",
-
+    "ACR Lung-RADS v2026 screening CT categories, nodule measurement and follow-up options.",
   info: {
-    text: `Lung-RADS (Lung Imaging Reporting and Data System) v2022 is the ACR standardized system for reporting lung cancer screening CT findings.
-
-Categories:
-• Category 0: Incomplete (prior CT needed for comparison)
-• Category 1: Negative (no nodules, definitely benign findings)
-• Category 2: Benign appearance (<1% malignancy)
-• Category 3: Probably benign (1-2% malignancy)
-• Category 4A: Suspicious (5-15% malignancy)
-• Category 4B: Suspicious (>15% malignancy)
-• Category 4X: Features suspicious for malignancy
-• Category S: Other findings requiring workup
-
-Key size thresholds (solid nodules):
-• <6mm: Category 2
-• 6-8mm (new): Category 3
-• 8-15mm (new) or ≥6mm (growing): Category 4A
-• ≥15mm (new): Category 4B
-
-Lung-RADS 2022 updates include:
-• Atypical pulmonary cyst category
-• Revised part-solid and ground-glass nodule criteria
-• Perifissural nodule classification`,
-    link: {
-      label: "View ACR Lung-RADS Resources",
-      url: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/Lung-RADS",
-    },
+    text: "Use for lung cancer screening CT. Evaluate each finding and assign the exam according to the most suspicious one. A negative screen cannot exclude cancer. For incidental nodules outside screening or known lung cancer, use the relevant diagnostic or surveillance pathway. Follow-up intervals start on the current examination date.",
+    link: { label: "ACR Lung-RADS v2026 table and notes", url: table },
   },
-
-  fields: [
-    // PRIOR CT AVAILABILITY
-    {
-      id: "prior_ct",
-      label: "Prior Lung Cancer Screening CT Available",
-      type: "radio",
-      opts: [
-        { value: "yes", label: "Yes - prior screening CT available" },
-        {
-          value: "no_not_expected",
-          label: "No - baseline scan (first screening)",
-        },
-        { value: "no_expected", label: "No - prior expected but unavailable" },
-      ],
-    },
-
-    // NODULE TYPE
-    {
-      id: "nodule_type",
-      label: "Dominant Finding Type",
-      type: "radio",
-      opts: [
-        { value: "none", label: "No nodules (negative exam)" },
-        {
-          value: "benign",
-          label: "Definitely benign (calcified granuloma, hamartoma)",
-        },
-        { value: "solid", label: "Solid nodule or mass" },
-        {
-          value: "part_solid",
-          label: "Part-solid nodule (ground-glass with solid component)",
-        },
-        { value: "ground_glass", label: "Pure ground-glass nodule (pGGN)" },
-        { value: "atypical_cyst", label: "Atypical pulmonary cyst" },
-        { value: "perifissural", label: "Perifissural nodule (PFN)" },
-      ],
-    },
-
-    // SOLID NODULE SIZE (for solid and PFN)
-    {
-      id: "solid_size",
-      label: "Solid Nodule Size (mm)",
-      subLabel: "Average of long and short axis diameters",
-      type: "number",
-      showIf: (vals) =>
-        vals.nodule_type === "solid" || vals.nodule_type === "perifissural",
-    },
-
-    // SOLID NODULE CHANGE
-    {
-      id: "solid_change",
-      label: "Nodule Change from Prior",
-      type: "radio",
-      showIf: (vals) =>
-        (vals.nodule_type === "solid" || vals.nodule_type === "perifissural") &&
-        vals.prior_ct === "yes",
-      opts: [
-        { value: "new", label: "New nodule" },
-        { value: "stable", label: "Stable (unchanged for ≥3 months)" },
-        { value: "growing", label: "Growing (≥1.5mm increase)" },
-        { value: "shrinking", label: "Shrinking" },
-      ],
-    },
-
-    // PART-SOLID: TOTAL SIZE
-    {
-      id: "part_solid_total",
-      label: "Part-Solid Nodule Total Size (mm)",
-      subLabel: "Including ground-glass component",
-      type: "number",
-      showIf: (vals) => vals.nodule_type === "part_solid",
-    },
-
-    // PART-SOLID: SOLID COMPONENT SIZE
-    {
-      id: "part_solid_solid",
-      label: "Solid Component Size (mm)",
-      subLabel: "Solid portion only",
-      type: "number",
-      showIf: (vals) => vals.nodule_type === "part_solid",
-    },
-
-    // PART-SOLID CHANGE
-    {
-      id: "part_solid_change",
-      label: "Part-Solid Nodule Change",
-      type: "radio",
-      showIf: (vals) =>
-        vals.nodule_type === "part_solid" && vals.prior_ct === "yes",
-      opts: [
-        { value: "new", label: "New nodule" },
-        { value: "stable", label: "Stable" },
-        { value: "growing_total", label: "Growing total size" },
-        { value: "growing_solid", label: "Growing solid component" },
-        {
-          value: "new_solid",
-          label: "New or enlarging solid component in previously pure GGN",
-        },
-      ],
-    },
-
-    // GROUND-GLASS SIZE
-    {
-      id: "ggn_size",
-      label: "Pure Ground-Glass Nodule Size (mm)",
-      type: "number",
-      showIf: (vals) => vals.nodule_type === "ground_glass",
-    },
-
-    // GGN CHANGE
-    {
-      id: "ggn_change",
-      label: "GGN Change from Prior",
-      type: "radio",
-      showIf: (vals) =>
-        vals.nodule_type === "ground_glass" && vals.prior_ct === "yes",
-      opts: [
-        { value: "new", label: "New GGN" },
-        { value: "stable", label: "Stable" },
-        { value: "growing", label: "Growing" },
-      ],
-    },
-
-    // ATYPICAL CYST FEATURES
-    {
-      id: "cyst_features",
-      label: "Atypical Cyst Features",
-      type: "radio",
-      showIf: (vals) => vals.nodule_type === "atypical_cyst",
-      opts: [
-        { value: "thick_wall", label: "Thick wall (>4mm)" },
-        { value: "mural_nodule", label: "Mural nodule present" },
-        { value: "growing", label: "Growing" },
-      ],
-    },
-
-    // SUSPICIOUS FEATURES (for Category 4X modifier)
-    {
-      id: "suspicious_features",
-      label: "Additional Suspicious Features",
-      type: "radio",
-      showIf: (vals) =>
-        vals.nodule_type === "solid" || vals.nodule_type === "part_solid",
-      opts: [
-        { value: "none", label: "None" },
-        { value: "spiculation", label: "Spiculation" },
-        { value: "lymphadenopathy", label: "Suspicious lymphadenopathy" },
-        { value: "other", label: "Other highly suspicious features" },
-      ],
-    },
-  ],
-
-  compute: (vals) => {
-    const {
-      prior_ct = "",
-      nodule_type = "",
-      solid_size = "",
-      solid_change = "",
-      part_solid_total = "",
-      part_solid_solid = "",
-      part_solid_change = "",
-      ggn_size = "",
-      ggn_change = "",
-      cyst_features = "",
-      suspicious_features = "",
-    } = vals;
-
-    // Category 0: Incomplete
-    if (prior_ct === "no_expected") {
-      return {
-        "Lung-RADS Category": "0 - Incomplete",
-        "Malignancy Probability": "N/A",
-        Management:
-          "Comparison with prior CT required. Retrieve prior images and reclassify.",
-        Note: "Prior lung cancer screening CT expected but not available for comparison.",
-        _severity: "info",
-      };
-    }
-
-    // Validate required fields
-    if (!nodule_type) {
-      return { Error: "Please select the dominant finding type." };
-    }
-
-    let category = "";
-    let categoryModifier = "";
-    let malignancyRisk = "";
-    let management = "";
-    let finding = "";
-
-    const isBaseline = prior_ct === "no_not_expected";
-
-    // Category 1: Negative
-    if (nodule_type === "none") {
-      category = "1";
-      malignancyRisk = "<1%";
-      management = "Continue annual screening with LDCT in 12 months";
-      finding = "No lung nodules";
-    }
-
-    // Category 2: Benign
-    else if (nodule_type === "benign") {
-      category = "2";
-      malignancyRisk = "<1%";
-      management = "Continue annual screening with LDCT in 12 months";
-      finding =
-        "Nodule with definitely benign features (e.g., calcified granuloma, hamartoma)";
-    }
-
-    // SOLID NODULE
-    else if (nodule_type === "solid") {
-      const size = parseFloat(solid_size) || 0;
-
-      if (size <= 0) {
-        return { Error: "Please enter the solid nodule size." };
-      }
-
-      finding = `Solid nodule ${size}mm`;
-
-      if (size < 6) {
-        category = "2";
-        malignancyRisk = "<1%";
-        management = "Continue annual screening with LDCT in 12 months";
-      } else if (size >= 6 && size < 8) {
-        if (isBaseline || solid_change === "new") {
-          category = "3";
-          malignancyRisk = "1-2%";
-          management = "6-month LDCT";
-        } else if (solid_change === "stable") {
-          category = "2";
-          malignancyRisk = "<1%";
-          management = "Continue annual screening";
-        } else if (solid_change === "growing") {
-          category = "4A";
-          malignancyRisk = "5-15%";
-          management = "3-month LDCT; PET/CT may be used for nodules ≥8mm";
-        }
-      } else if (size >= 8 && size < 15) {
-        if (isBaseline || solid_change === "new") {
-          category = "4A";
-          malignancyRisk = "5-15%";
-          management = "3-month LDCT; PET/CT may be used";
-        } else if (solid_change === "stable") {
-          category = "2";
-          malignancyRisk = "<1%";
-          management = "Continue annual screening";
-        } else if (solid_change === "growing") {
-          category = "4B";
-          malignancyRisk = ">15%";
-          management =
-            "Chest CT with or without contrast, PET/CT, and/or tissue sampling";
-        }
-      } else {
-        // ≥15mm
-        if (solid_change === "stable") {
-          category = "2";
-          malignancyRisk = "<1%";
-          management = "Continue annual screening";
-        } else {
-          category = "4B";
-          malignancyRisk = ">15%";
-          management =
-            "Chest CT with or without contrast, PET/CT, and/or tissue sampling";
-        }
-      }
-
-      // Check for suspicious features (4X modifier)
-      if (
-        suspicious_features &&
-        suspicious_features !== "none" &&
-        (category === "4A" || category === "4B")
-      ) {
-        categoryModifier = "X";
-        management =
-          "Tissue sampling and/or PET/CT recommended based on suspicious features";
-      }
-    }
-
-    // PERIFISSURAL NODULE
-    else if (nodule_type === "perifissural") {
-      const size = parseFloat(solid_size) || 0;
-
-      if (size <= 0) {
-        return { Error: "Please enter the perifissural nodule size." };
-      }
-
-      finding = `Perifissural nodule ${size}mm`;
-
-      if (size < 10) {
-        category = "2";
-        malignancyRisk = "<1%";
-        management = "Continue annual screening with LDCT in 12 months";
-        finding += " (typical intrapulmonary lymph node)";
-      } else {
-        // Large PFN should be classified as solid nodule
-        category = "3";
-        malignancyRisk = "1-2%";
-        management = "6-month LDCT for large perifissural nodule";
-      }
-    }
-
-    // PART-SOLID NODULE
-    else if (nodule_type === "part_solid") {
-      const totalSize = parseFloat(part_solid_total) || 0;
-      const solidSize = parseFloat(part_solid_solid) || 0;
-
-      if (totalSize <= 0) {
-        return { Error: "Please enter the total part-solid nodule size." };
-      }
-
-      finding = `Part-solid nodule: ${totalSize}mm total, ${solidSize}mm solid`;
-
-      if (totalSize < 6) {
-        category = "2";
-        malignancyRisk = "<1%";
-        management = "Continue annual screening with LDCT in 12 months";
-      } else if (solidSize < 6) {
-        if (isBaseline || part_solid_change === "new") {
-          category = "3";
-          malignancyRisk = "1-2%";
-          management = "6-month LDCT";
-        } else if (part_solid_change === "stable") {
-          category = "2";
-          malignancyRisk = "<1%";
-          management = "Continue annual screening";
-        } else if (
-          part_solid_change === "growing_solid" ||
-          part_solid_change === "new_solid"
-        ) {
-          category = "4A";
-          malignancyRisk = "5-15%";
-          management = "3-month LDCT; consider PET/CT or tissue sampling";
-        }
-      } else if (solidSize >= 6 && solidSize < 8) {
-        if (isBaseline || part_solid_change === "new") {
-          category = "4A";
-          malignancyRisk = "5-15%";
-          management = "3-month LDCT";
-        } else if (part_solid_change === "growing_solid") {
-          category = "4B";
-          malignancyRisk = ">15%";
-          management = "Tissue sampling and/or PET/CT";
-        }
-      } else {
-        // solid ≥8mm
-        category = "4B";
-        malignancyRisk = ">15%";
-        management = "Tissue sampling and/or PET/CT";
-      }
-
-      // 4X modifier for suspicious features
-      if (
-        suspicious_features &&
-        suspicious_features !== "none" &&
-        (category === "4A" || category === "4B")
-      ) {
-        categoryModifier = "X";
-      }
-    }
-
-    // PURE GROUND-GLASS NODULE
-    else if (nodule_type === "ground_glass") {
-      const size = parseFloat(ggn_size) || 0;
-
-      if (size <= 0) {
-        return { Error: "Please enter the ground-glass nodule size." };
-      }
-
-      finding = `Pure ground-glass nodule ${size}mm`;
-
-      if (size < 30) {
-        if (isBaseline || ggn_change === "new") {
-          category = "2";
-          malignancyRisk = "<1%";
-          management = "Continue annual screening with LDCT in 12 months";
-        } else if (ggn_change === "stable") {
-          category = "2";
-          malignancyRisk = "<1%";
-          management = "Continue annual screening";
-        } else if (ggn_change === "growing") {
-          category = "3";
-          malignancyRisk = "1-2%";
-          management = "6-month LDCT";
-        }
-      } else {
-        // ≥30mm
-        category = "3";
-        malignancyRisk = "1-2%";
-        management = "6-month LDCT";
-      }
-    }
-
-    // ATYPICAL CYST
-    else if (nodule_type === "atypical_cyst") {
-      finding = "Atypical pulmonary cyst";
-
-      if (cyst_features === "thick_wall" || cyst_features === "mural_nodule") {
-        category = "4A";
-        malignancyRisk = "5-15%";
-        management = "3-month LDCT; consider PET/CT or further workup";
-      } else if (cyst_features === "growing") {
-        category = "3";
-        malignancyRisk = "1-2%";
-        management = "6-month LDCT";
-      } else {
-        category = "3";
-        malignancyRisk = "1-2%";
-        management = "6-month LDCT";
-      }
-    }
-
-    // Build final category string
-    const fullCategory = categoryModifier
-      ? `${category}${categoryModifier}`
-      : category;
-
-    // Build result
-    const result = {
-      "Lung-RADS Category": `${fullCategory} - ${getCategoryDescription(category, categoryModifier)}`,
-      "Malignancy Probability": malignancyRisk,
-      Management: management,
-      Finding: finding,
-    };
-
-    if (categoryModifier === "X") {
-      result["4X Modifier"] =
-        "Additional features suspicious for malignancy warrant more aggressive management";
-    }
-
-    // Add notes
-    const notes = [];
-
-    if (category === "3" || category === "4A" || category === "4B") {
-      notes.push(
-        "Short-term follow-up recommended to assess for interval change",
-      );
-    }
-
-    if (nodule_type === "part_solid") {
-      notes.push(
-        "Part-solid nodules have higher malignancy risk than pure solid or ground-glass nodules at the same size",
-      );
-    }
-
-    if (isBaseline) {
-      notes.push("Baseline scan - prior comparison not available");
-    }
-
-    if (notes.length > 0) {
-      result["Clinical Notes"] = notes.join("; ");
-    }
-
-    if (category === "0") result._severity = "info";
-    else if (category === "1" || category === "2") result._severity = "success";
-    else if (category === "3") result._severity = "warning";
-    else result._severity = "danger";
-
-    return result;
-  },
-
+  fields: fields,
+  compute: compute,
   refs: [
     {
-      t: "ACR Lung-RADS v2022. American College of Radiology Lung Imaging Reporting and Data System.",
-      u: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/Lung-RADS",
+      t: "American College of Radiology. Lung-RADS v2026, November 2026. Table, pp. 1–2. Companion notes 1–15, pp. 3–5.",
+      u: table,
     },
     {
-      t: "Defined guidelines: Pinsky PF, et al. Performance of Lung-RADS in the National Lung Screening Trial. Ann Intern Med. 2015;162(7):485-491.",
-      u: "https://doi.org/10.7326/M14-2086",
+      t: "ACR Lung-RADS Committee. November 2026 change summary, pp. 2–4. Growth, referral and diagnostic pathways.",
+      u: "https://edge.sitecorecloud.io/americancoldf5f-acrorgf92a-productioncb02-3650/media/ACR/Files/RADS/Lung-RADS/LungRADS-v2026-Change-Document.pdf",
     },
     {
-      t: "National Lung Screening Trial Research Team. Reduced Lung-Cancer Mortality with Low-Dose Computed Tomographic Screening. N Engl J Med. 2011;365(5):395-409.",
-      u: "https://doi.org/10.1056/NEJMoa1102873",
-    },
-    {
-      t: "de Koning HJ, van der Aalst CM, de Jong PA, et al. Reduced Lung-Cancer Mortality with Volume CT Screening in a Randomized Trial (NELSON). N Engl J Med. 2020;382(6):503-513.",
-      u: "https://doi.org/10.1056/NEJMoa1911793",
-    },
-    {
-      t: "Defined guidelines Management Guidelines for Lung-RADS Categories. ACR Lung-RADS v2022.",
-      u: "https://www.acr.org/Clinical-Resources/Reporting-and-Data-Systems/Lung-RADS",
+      t: "American College of Radiology. Lung-RADS resources and previous editions.",
+      u: "https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/Lung-RADS",
     },
   ],
 };
-
-function getCategoryDescription(category, modifier) {
-  const descriptions = {
-    0: "Incomplete",
-    1: "Negative",
-    2: "Benign Appearance",
-    3: "Probably Benign",
-    "4A": "Suspicious",
-    "4B": "Suspicious",
-  };
-
-  let desc = descriptions[category] || "Unknown";
-  if (modifier === "X") {
-    desc += " with Additional Suspicious Features";
-  }
-  return desc;
-}

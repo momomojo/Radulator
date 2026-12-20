@@ -13,7 +13,7 @@ Radulator is a modern web application providing evidence-based medical calculato
 ### 📊 **Medical Calculators**
 
 #### Radiology (12)
-ACR TI-RADS · Adrenal CT Washout · Adrenal MRI Chemical Shift · Bosniak Classification (Renal Cysts) · DLP to Effective Dose · Fleischner 2017 Pulmonary Nodules · Hip Dysplasia · IV Contrast Dosing · Lung-RADS v2022 · Prostate Volume & PSA Density · Radiation Dose Converter · Spleen Size
+ACR TI-RADS · Adrenal CT Washout · Adrenal MRI Chemical Shift · Bosniak Classification (Renal Cysts) · DLP to Effective Dose · Fleischner 2017 Pulmonary Nodules · Hip Dysplasia · IV Contrast Dosing · Lung-RADS v2026 · Prostate Volume & PSA Density · Radiation Dose Converter · Spleen Size
 
 #### Hepatology/Liver (9)
 ALBI Score · BCLC Staging (HCC) · Child-Pugh Score · CT Severity Index (CTSI) · LI-RADS v2018 · MELD-Na Score · Milan Criteria (HCC) · MR Elastography (Liver) · Y-90 Radioembolization Dosimetry
