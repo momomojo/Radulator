@@ -51,6 +51,12 @@ function readExam(values) {
         error: `CSV line ${index + 1} uses a different delimiter. Use one format per paste.`,
       };
     }
+    // A single decimal-comma measurement must never supply its own area.
+    if (format === "," && /^\s*\d+\s*,\s*\d+\s*$/.test(line)) {
+      return {
+        error: `CSV line ${index + 1} may be one value with a decimal comma. Separate stiffness and area with a semicolon (5;9) or a tab.`,
+      };
+    }
     // Preserve empty spreadsheet cells, including at either end of a row.
     const cells = format === " " ? line.trim().split(/ +/) : line.split(format);
     if (cells.some((cell) => /^\s*,/.test(cell))) {
@@ -135,9 +141,9 @@ export const MRElastography = {
   metaDesc:
     "Free MR Elastography Calculator for liver fibrosis staging. Calculate area-weighted mean liver stiffness from multiple ROIs. Supports CSV input and fibrosis interpretation.",
   info: {
-    text: `Compute the area-weighted mean liver stiffness from one MR elastography exam. Enter each ROI once across the fields, CSV or dynamic rows. Use kPa and cm² throughout. Exclude vessels, artifacts and unreliable regions on confidence maps.
+    text: `Compute the area-weighted mean liver stiffness from one MR elastography exam. Enter each ROI once across the fields, CSV or dynamic rows. Use kPa and cm² throughout. Confirm a complete study, typically four sections. Sample as much reliable liver as possible where the waves are parallel and confidence maps are valid. Exclude large vessels, lesions, artifacts and the outer 1 cm beneath the capsule.
 
-Use a period or comma for decimals in the individual fields and no thousands separators. Use one format throughout the paste. Enter stiffness and area as 2.8,50 or 2,8;50. Tabs and spaces can also separate the two values. Blank lines are ignored. Use a leading zero for a decimal comma below one (0,10).
+Use a period or comma for decimals in the individual fields and no thousands separators. Use one format throughout the paste. Separate stiffness and area with a semicolon (5;9 or 2,8;50), tab or space. For comma-separated columns, include a decimal point in each row (5.0,9). Blank lines are ignored. Use a leading zero for a decimal comma below one (0,10).
 
 Select the measured driver frequency. Only standard 60 Hz acquisitions receive LI-RADS QI/SAR 2024 threshold guidance for most liver disease etiologies. The thresholds are 3.0 kPa for ≥F1, 3.5 for ≥F2, 4.0 for ≥F3 and 5.0 for F4. Review technical quality and confounders before interpreting stiffness.`,
     link: {
@@ -211,9 +217,9 @@ Select the measured driver frequency. Only standard 60 Hz acquisitions receive L
     },
     {
       id: "roi_csv",
-      label: "Paste ROI CSV (kPa,Area per line)",
+      label: "Paste ROI CSV (stiffness in kPa and area in cm² per line)",
       type: "textarea",
-      subLabel: "Use one format per paste, such as 2.8,50 or 2,8;50. For spreadsheets, use two columns. Include a leading zero in 0,10.",
+      subLabel: "Use two columns separated by a semicolon or tab, such as 5;9 or 2,8;50. For comma-separated columns use 5.0,9. Use one format throughout.",
     },
   ],
   compute: (values) => {
@@ -233,7 +239,7 @@ Select the measured driver frequency. Only standard 60 Hz acquisitions receive L
         Precision: `The unrounded mean is below the displayed cutoff of ${result.mean} kPa. Rounding does not change the threshold reached.`,
       } : {}),
       Notes: standard
-        ? "LI-RADS QI/SAR 2024 thresholds apply to most etiologies. Review exam quality and clinical context. Inflammation, cholestasis or venous congestion may raise stiffness independent of fibrosis."
+        ? "LI-RADS QI/SAR 2024 thresholds apply to most etiologies. Interpretation assumes a complete, technically adequate exam with representative sampling, typically four sections. Thresholds alone cannot establish histologic stage. Inflammation, obstructive cholestasis or venous congestion may increase stiffness independent of fibrosis."
         : "Stiffness depends on frequency. Verify technique and use protocol-specific guidance.",
       Formula: "Σ(Mi·Ai) / ΣAi",
     };

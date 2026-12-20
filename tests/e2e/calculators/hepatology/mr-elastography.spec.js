@@ -187,7 +187,7 @@ test.describe('MR Elastography Calculator', () => {
       await page.keyboard.insertText(',');
       await expect(roi1Kpa).toHaveValue('3,5');
       await roi1Area.fill('10');
-      await page.locator('#roi_csv').fill('4,20');
+      await page.locator('#roi_csv').fill('4;20');
       await calculateControl(page).click();
       await expectResult(page, 'Area-weighted Mean (kPa)', '3.83');
 
@@ -218,7 +218,7 @@ test.describe('MR Elastography Calculator', () => {
   test.describe('Input Methods - CSV Paste', () => {
 
     test('should accept CSV input', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       const csvData = '2.8, 50\n3.2, 45\n3.6, 40';
 
       await csvInput.fill(csvData);
@@ -226,7 +226,7 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('should handle various CSV formats', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
 
       // Test semicolon separated
       await csvInput.fill('2.8;50.0\n3.2;45.0');
@@ -239,7 +239,7 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('should handle European decimal notation', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
 
       await page.locator('#frequency').selectOption('60');
       await csvInput.fill('3,0;30,0\n5,0;10,0');
@@ -248,8 +248,30 @@ test.describe('MR Elastography Calculator', () => {
       await expectResult(page, 'Interpretation', '≥F2');
     });
 
+    test('a decimal comma alone cannot supply a missing area or leave a prior report', async ({ page }) => {
+      const csv = page.getByLabel('Paste ROI CSV');
+      const copy = page.getByRole('button', { name: 'Copy results' });
+      const print = page.getByRole('button', { name: 'Print Results' });
+      await page.locator('#frequency').selectOption('60');
+      for (const paste of ['5,9', '5,9\n4,9']) {
+        await csv.fill('5;9\n4;9');
+        await calculateControl(page).click();
+        await expectResult(page, 'Area-weighted Mean (kPa)', '4.50');
+        await expectResult(page, 'Total Area (cm²)', '18.00');
+        await expect(copy).toBeVisible();
+        await expect(print).toBeVisible();
+
+        await csv.fill(paste);
+        await expect(calculateControl(page)).toBeDisabled();
+        await expect(calculateControl(page)).toHaveAccessibleDescription(/CSV line 1.*decimal comma.*semicolon/i);
+        await expect(resultsSection(page)).toHaveCount(0);
+        await expect(copy).toHaveCount(0);
+        await expect(print).toHaveCount(0);
+      }
+    });
+
     test('withdraws the prior result and copy action for mixed-format paste until corrected', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
 
       await page.locator('#frequency').selectOption('60');
       await csvInput.fill('4.9,20\n5.9,9');
@@ -271,7 +293,7 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('requires an explicit leading zero for decimal commas in semicolon CSV', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
 
       await expect(calculatorInfo(page)).toContainText(/leading zero.*decimal comma.*0,10/i);
       await csvInput.fill('5;,10');
@@ -375,7 +397,7 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('should enable Calculate when valid CSV entered', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       await csvInput.fill('2.8, 50.0');
 
       const calculateButton = calculateControl(page);
@@ -465,7 +487,7 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('Area-weighted averaging via CSV input', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       const csvData = '2.8, 50\n3.2, 45\n3.6, 40';
       // Expected: (2.8*50 + 3.2*45 + 3.6*40) / 135 = 428 / 135 = 3.17 kPa
 
@@ -515,7 +537,7 @@ test.describe('MR Elastography Calculator', () => {
     for (const hz of ['', '40', '50', '90']) {
       test(`mean only with frequency ${hz || 'omitted'}`, async ({ page }) => {
         if (hz) await page.locator('#frequency').selectOption(hz);
-        await page.locator('#roi_csv').fill('4,50');
+        await page.locator('#roi_csv').fill('4;50');
         await calculateControl(page).click();
         await expectResult(page, 'Frequency', hz ? hz + ' Hz' : 'Not selected');
         await expectResult(page, 'Area-weighted Mean (kPa)', '4.00');
@@ -528,7 +550,7 @@ test.describe('MR Elastography Calculator', () => {
       const frequency = page.locator('#frequency');
       const custom = page.locator('#frequency_other');
       await frequency.selectOption('Other');
-      await page.locator('#roi_csv').fill('4,20');
+      await page.locator('#roi_csv').fill('4;20');
       await expect(calculateControl(page)).toBeDisabled();
       await custom.fill('75');
       await calculateControl(page).click();
@@ -546,7 +568,7 @@ test.describe('MR Elastography Calculator', () => {
 
     test('an incomplete dynamic row invalidates a valid CSV and recovers after correction', async ({ page }) => {
       await page.locator('#frequency').selectOption('60');
-      await page.locator('#roi_csv').fill('3,30');
+      await page.locator('#roi_csv').fill('3;30');
       await calculateControl(page).click();
       await expectResult(page, 'Interpretation', '≥F1');
       const stiffness = page.getByLabel('ROI 1 stiffness in kPa');
@@ -606,11 +628,11 @@ test.describe('MR Elastography Calculator', () => {
     });
 
     test('malformed CSV prevents partial calculation and gives the line number', async ({ page }) => {
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       // Mix of valid and invalid rows
       const csvData = '2.8, 50\ninvalid, text\n3.2, 45\n, \n3.6, 40';
 
-      for (const pasted of [csvData, '3,20\n2,8,50,0', '3,20\n4,', '3,20\n3,,30']) {
+      for (const pasted of [csvData, '3.0,20\n2,8,50,0', '3.0,20\n4,', '3.0,20\n3,,30']) {
         await csvInput.fill(pasted);
         await expect(calculateControl(page)).toBeDisabled();
         await expect(calculateControl(page)).toHaveAccessibleDescription(/CSV line 2/);
@@ -639,7 +661,7 @@ test.describe('MR Elastography Calculator', () => {
       await page.fill('input[id="roi1_area"]', '50.0');
 
       // Add CSV
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       await csvInput.fill('3.2, 45');
 
       // Add dynamic row
@@ -664,7 +686,7 @@ test.describe('MR Elastography Calculator', () => {
       await page.fill('input[id="roi2_kpa"]', '3.0'); // Valid
       await page.fill('input[id="roi2_area"]', '50.0');
 
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       await csvInput.fill('3.5, 45'); // Valid
 
       await calculateControl(page).click();
@@ -709,7 +731,10 @@ test.describe('MR Elastography Calculator', () => {
       await expectResult(page, 'Interpretation', '≥F2');
       await expectResult(page, 'Precision', /below the displayed cutoff/);
       await checkReportExports(page, browserName, {
-        include: [/4\.00/, /≥F2/, /below the displayed cutoff of 4\.00 kPa/],
+        include: [
+          /4\.00/, /≥F2/, /below the displayed cutoff of 4\.00 kPa/,
+          /representative sampling/, /obstructive cholestasis/,
+        ],
         exclude: [/≥F3/],
       });
     });
@@ -832,7 +857,7 @@ test.describe('MR Elastography Calculator', () => {
       // Total area: 30+35+40+25+20 = 150
       // Mean: 435 / 150 = 2.90 kPa
 
-      const csvInput = page.getByLabel('Paste ROI CSV (kPa,Area per line)');
+      const csvInput = page.getByLabel('Paste ROI CSV');
       await csvInput.fill('2.0, 30\n2.5, 35\n3.0, 40\n3.5, 25\n4.0, 20');
 
       await calculateControl(page).click();

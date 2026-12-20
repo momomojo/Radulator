@@ -3,8 +3,15 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { MRElastography as mre } from "../src/components/calculators/MRElastography.jsx";
 
-// Cunha et al. Radiology 2024, Figs 1, 3 and pitfalls table.
-// https://pmc.ncbi.nlm.nih.gov/articles/PMC10982829/
+// Cunha et al., Radiology 2024, doi:10.1148/radiol.231220. The text describes
+// a four-section exam. Entered pairs alone cannot establish technical adequacy.
+// https://pmc.ncbi.nlm.nih.gov/articles/PMC10982829/#sec6
+// Fig 1, representative sampling and area weighting per the caption.
+// https://cdn.ncbi.nlm.nih.gov/pmc/blobs/b377/10982829/2145a2cfd303/radiol.231220.fig1.jpg
+// Fig 3, dotted lines are inclusive cutoffs for most etiologies.
+// https://cdn.ncbi.nlm.nih.gov/pmc/blobs/b377/10982829/a92e77519715/radiol.231220.fig3.jpg
+// Table 1, hardware setup (standard 60 Hz), inflammation, cholestasis and congestion.
+// https://cdn.ncbi.nlm.nih.gov/pmc/blobs/b377/10982829/c627e0dfe99f/radiol.231220.tbl1.jpg
 const single = { frequency: "60", roi1_kpa: "4", roi1_area: "20" };
 
 function hold(input) {
@@ -31,7 +38,7 @@ test("consensus thresholds are inclusive and use the unrounded 60 Hz mean", () =
 test("classifies decimal area weights without floating-point boundary errors", () => {
   for (const [roi_csv, mean, category] of [
     ["2.8,0.1\n3.1,0.2", "3.00", /≥F1/],
-    ["3,30\n5,10", "3.50", /≥F2/],
+    ["3;30\n5;10", "3.50", /≥F2/],
     ["3.8,0.1\n4.1,0.2", "4.00", /≥F3/],
     ["3.8,0.1000001\n4.1,0.2", "4.00", /≥F2/],
     ["4.8,0.1\n5.1,0.2", "5.00", /F4/],
@@ -97,6 +104,30 @@ test("semicolon decimal commas require an explicit leading zero", () => {
   assert.match(mre.inputIssue(rejected), /explicit leading zero/i);
 });
 
+test("Figure 1 area weighting uses all four sections before applying Figure 3", () => {
+  const result = mre.compute({ frequency: "60", roi_csv: "3;30\n5;10\n3;15\n5;5" });
+  // Equal section weights would give 4.00. The measured areas give 210/60.
+  assert.equal(result["Area-weighted Mean (kPa)"], "3.50");
+  assert.match(result.Interpretation, /≥F2/);
+  assert.match(result.Notes, /complete.*sampling.*four sections/);
+  assert.match(result.Notes, /Inflammation.*obstructive cholestasis.*venous congestion/);
+});
+
+test("comma-only integer pairs need an unambiguous column separator", () => {
+  for (const roi_csv of ["5,9", "5,9\n4,9", " 5, 9 ", "3.5,20\r\n5,9"]) {
+    const input = { frequency: "60", roi_csv };
+    hold(input);
+    hold({ ...single, roi_csv });
+    assert.match(mre.inputIssue(input), /decimal comma.*semicolon/i);
+  }
+  for (const roi_csv of ["5;9\n4;9", "5\t9\n4\t9", "5.0,9\n4.0,9"]) {
+    const result = mre.compute({ frequency: "60", roi_csv });
+    assert.equal(result["Area-weighted Mean (kPa)"], "4.50");
+    assert.equal(result["Total Area (cm²)"], "18.00");
+    assert.match(result.Interpretation, /≥F3/);
+  }
+});
+
 test("pasted ROI rows keep one delimiter format and preserve TSV empty cells", () => {
   for (const [roi_csv, expectedMean] of [
     ["4.9,20\n5.9,9", "5.21"],
@@ -114,7 +145,7 @@ test("pasted ROI rows keep one delimiter format and preserve TSV empty cells", (
 
   for (const [roi_csv, line] of [
     ["4,9;20\n5,9", 2],
-    ["5,9\n4,9;20", 2],
+    ["5.9,9\n4,9;20", 2],
     ["4.5\t20\n6\t\t10", 2],
     ["4.5\t20\n\t6\t10", 2],
     ["4.5\t20\n6\t10\t", 2],
@@ -134,7 +165,7 @@ test("editable measurements preserve decimal commas for calculator validation", 
     frequency: "60",
     roi1_kpa: "3,5",
     roi1_area: "10",
-    roi_csv: "4,20",
+    roi_csv: "4;20",
   });
   assert.equal(result["Area-weighted Mean (kPa)"], "3.83");
   assert.match(result.Interpretation, /≥F2/);
