@@ -9,7 +9,7 @@
         "nearness": ">=7",
         "polar": "above/below",
         "anterior": "Anterior",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "4a",
@@ -21,8 +21,7 @@
           "A": "a",
           "L": 1
         }
-      },
-      "interpretation": "Low complexity tumors are amenable to nephron-sparing approaches"
+      }
     },
     {
       "id": "low-complexity-mid",
@@ -33,7 +32,7 @@
         "nearness": ">=7",
         "polar": "above/below",
         "anterior": "Posterior",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "5p",
@@ -45,8 +44,7 @@
           "A": "p",
           "L": 1
         }
-      },
-      "interpretation": "Low complexity tumors are amenable to nephron-sparing approaches"
+      }
     },
     {
       "id": "low-complexity-max",
@@ -57,7 +55,7 @@
         "nearness": ">=7",
         "polar": "above/below",
         "anterior": "Neither/Indeterminate",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "6x",
@@ -69,8 +67,7 @@
           "A": "x",
           "L": 1
         }
-      },
-      "interpretation": "Low complexity tumors are amenable to nephron-sparing approaches"
+      }
     },
     {
       "id": "moderate-complexity-min",
@@ -81,7 +78,7 @@
         "nearness": "4-7",
         "polar": "crosses",
         "anterior": "Anterior",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "7a",
@@ -93,8 +90,7 @@
           "A": "a",
           "L": 2
         }
-      },
-      "interpretation": "Moderate complexity tumors can usually be managed with partial nephrectomy"
+      }
     },
     {
       "id": "moderate-complexity-mid-1",
@@ -105,7 +101,7 @@
         "nearness": "4-7",
         "polar": "crosses",
         "anterior": "Posterior",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "8p",
@@ -117,8 +113,7 @@
           "A": "p",
           "L": 2
         }
-      },
-      "interpretation": "Moderate complexity tumors can usually be managed with partial nephrectomy"
+      }
     },
     {
       "id": "moderate-complexity-mid-2",
@@ -129,7 +124,7 @@
         "nearness": ">=7",
         "polar": "central",
         "anterior": "Neither/Indeterminate",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "8x",
@@ -141,8 +136,7 @@
           "A": "x",
           "L": 3
         }
-      },
-      "interpretation": "Moderate complexity tumors can usually be managed with partial nephrectomy"
+      }
     },
     {
       "id": "moderate-complexity-max",
@@ -153,7 +147,7 @@
         "nearness": "<=4",
         "polar": "crosses",
         "anterior": "Anterior",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "9a",
@@ -165,8 +159,7 @@
           "A": "a",
           "L": 2
         }
-      },
-      "interpretation": "Moderate complexity tumors can usually be managed with partial nephrectomy"
+      }
     },
     {
       "id": "high-complexity-min",
@@ -177,7 +170,7 @@
         "nearness": "4-7",
         "polar": "central",
         "anterior": "Posterior",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "10p",
@@ -189,8 +182,7 @@
           "A": "p",
           "L": 3
         }
-      },
-      "interpretation": "High complexity tumors are associated with longer operative times"
+      }
     },
     {
       "id": "high-complexity-mid",
@@ -201,7 +193,7 @@
         "nearness": "<=4",
         "polar": "crosses",
         "anterior": "Neither/Indeterminate",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "11x",
@@ -213,8 +205,7 @@
           "A": "x",
           "L": 2
         }
-      },
-      "interpretation": "High complexity tumors are associated with longer operative times"
+      }
     },
     {
       "id": "high-complexity-max",
@@ -225,7 +216,7 @@
         "nearness": "<=4",
         "polar": "central",
         "anterior": "Anterior",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "12a",
@@ -237,8 +228,7 @@
           "A": "a",
           "L": 3
         }
-      },
-      "interpretation": "High complexity tumors are associated with longer operative times"
+      }
     },
     {
       "id": "hilar-low-complexity",
@@ -249,7 +239,7 @@
         "nearness": ">=7",
         "polar": "crosses",
         "anterior": "Posterior",
-        "hilar": true
+        "hilar": "yes"
       },
       "expected": {
         "totalScore": "6ph",
@@ -262,8 +252,7 @@
           "L": 2,
           "suffix": "h"
         }
-      },
-      "interpretation": "Low complexity tumors are amenable to nephron-sparing approaches"
+      }
     },
     {
       "id": "hilar-moderate-complexity",
@@ -274,7 +263,7 @@
         "nearness": ">=7",
         "polar": "crosses",
         "anterior": "Neither/Indeterminate",
-        "hilar": true
+        "hilar": "yes"
       },
       "expected": {
         "totalScore": "8xh",
@@ -287,8 +276,7 @@
           "L": 2,
           "suffix": "h"
         }
-      },
-      "interpretation": "Moderate complexity tumors can usually be managed with partial nephrectomy"
+      }
     },
     {
       "id": "hilar-high-complexity",
@@ -299,7 +287,7 @@
         "nearness": "<=4",
         "polar": "central",
         "anterior": "Anterior",
-        "hilar": true
+        "hilar": "yes"
       },
       "expected": {
         "totalScore": "12ah",
@@ -312,8 +300,7 @@
           "L": 3,
           "suffix": "h"
         }
-      },
-      "interpretation": "High complexity tumors are associated with longer operative times"
+      }
     },
     {
       "id": "boundary-4cm",
@@ -324,7 +311,7 @@
         "nearness": ">=7",
         "polar": "above/below",
         "anterior": "Anterior",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "4a",
@@ -336,8 +323,7 @@
           "A": "a",
           "L": 1
         }
-      },
-      "interpretation": "Low complexity tumors are amenable to nephron-sparing approaches"
+      }
     },
     {
       "id": "boundary-7cm",
@@ -348,7 +334,7 @@
         "nearness": ">=7",
         "polar": "crosses",
         "anterior": "Posterior",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "7p",
@@ -360,8 +346,7 @@
           "A": "p",
           "L": 2
         }
-      },
-      "interpretation": "Moderate complexity tumors can usually be managed with partial nephrectomy"
+      }
     },
     {
       "id": "all-descriptors-test",
@@ -372,7 +357,7 @@
         "nearness": "4-7",
         "polar": "central",
         "anterior": "Neither/Indeterminate",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "10x",
@@ -384,8 +369,7 @@
           "A": "x",
           "L": 3
         }
-      },
-      "interpretation": "High complexity tumors are associated with longer operative times"
+      }
     },
     {
       "id": "small-central-endophytic",
@@ -396,7 +380,7 @@
         "nearness": "<=4",
         "polar": "central",
         "anterior": "Anterior",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "10a",
@@ -408,8 +392,7 @@
           "A": "a",
           "L": 3
         }
-      },
-      "interpretation": "High complexity tumors are associated with longer operative times"
+      }
     },
     {
       "id": "large-exophytic-simple",
@@ -420,7 +403,7 @@
         "nearness": ">=7",
         "polar": "above/below",
         "anterior": "Posterior",
-        "hilar": false
+        "hilar": "no"
       },
       "expected": {
         "totalScore": "6p",
@@ -432,55 +415,15 @@
           "A": "p",
           "L": 1
         }
-      },
-      "interpretation": "Low complexity tumors are amenable to nephron-sparing approaches"
+      }
     }
   ],
   "metadata": {
     "calculator": "RENAL Nephrometry Score",
-    "version": "1.0",
-    "totalTestCases": 18,
-    "complexityBreakdown": {
-      "low": 6,
-      "moderate": 5,
-      "high": 7
-    },
-    "hilarCases": 3,
-    "boundaryCases": 4,
-    "scoringRules": {
-      "R_Radius": {
-        "1": "\u2264 4.0 cm",
-        "2": "> 4.0 and < 7.0 cm",
-        "3": "\u2265 7.0 cm"
-      },
-      "E_Exophytic": {
-        "1": "\u2265 50% exophytic",
-        "2": "< 50% exophytic",
-        "3": "Entirely endophytic"
-      },
-      "N_Nearness": {
-        "1": "\u2265 7 mm from collecting system",
-        "2": "4-7 mm from collecting system",
-        "3": "\u2264 4 mm from collecting system"
-      },
-      "A_Anterior": {
-        "descriptor": "a/p/x (anterior/posterior/neither)",
-        "noPoints": true
-      },
-      "L_Location": {
-        "1": "Entirely above or below polar line",
-        "2": "Crosses polar line",
-        "3": "> 50% across polar line or between lines or crosses axial midline"
-      },
-      "hilarSuffix": {
-        "h": "Tumor touches main renal artery or vein",
-        "noPoints": true
-      }
-    },
-    "complexityCategories": {
-      "low": "4-6 points",
-      "moderate": "7-9 points",
-      "high": "10-12 points"
-    }
+    "references": [
+      "https://pubmed.ncbi.nlm.nih.gov/19616235/",
+      "https://doi.org/10.2214/AJR.11.8355",
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC8932428/#t3"
+    ]
   }
 }

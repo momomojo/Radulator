@@ -1,185 +1,203 @@
+const radiologyGuide = "https://doi.org/10.2214/AJR.11.8355";
+
+// Table 1 and Figure 7. Store the points beside the choices so display order
+// and descriptor changes cannot silently change the score.
+const exophyticOptions = [
+  { value: ">=50", label: "At least 50% exophytic", points: 1 },
+  {
+    value: "<50",
+    label: "More than 0% but less than 50% exophytic",
+    points: 2,
+  },
+  { value: "endophytic", label: "Entirely endophytic", points: 3 },
+];
+const nearnessOptions = [
+  { value: ">=7", label: "7 mm or more", points: 1 },
+  { value: "4-7", label: "More than 4 mm but less than 7 mm", points: 2 },
+  { value: "<=4", label: "4 mm or less", points: 3 },
+];
+const polarOptions = [
+  {
+    value: "above/below",
+    label: "Entirely above the upper or below the lower polar line",
+    points: 1,
+  },
+  {
+    value: "crosses",
+    label:
+      "Crosses one line with 50% or less between the polar lines and does not cross the axial renal midline",
+    points: 2,
+  },
+  {
+    value: "central",
+    label:
+      "More than 50% between the polar lines, entirely between the polar lines, or crosses the axial renal midline",
+    points: 3,
+  },
+];
+const orientation = [
+  { value: "Anterior", label: "Predominantly anterior (a)", suffix: "a" },
+  { value: "Posterior", label: "Predominantly posterior (p)", suffix: "p" },
+  {
+    value: "Neither/Indeterminate",
+    label: "No predominant anterior or posterior position (x)",
+    suffix: "x",
+  },
+];
+
+// Kutikov et al., Table 1. Compare raw decimal digits to the whole-cm
+// boundaries so e.g. 6.9999999999999999 cannot round up to 7 before scoring.
+function diameterPoints(value) {
+  const numeric = typeof value === "number";
+  if (!numeric && (typeof value !== "string" || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value)))
+    return null;
+  const cm = Number(value);
+  if (!Number.isFinite(cm) || cm <= 0) return null;
+  if (numeric) return cm <= 4 ? 1 : cm < 7 ? 2 : 3;
+
+  const [whole, fraction = ""] = value.split(".");
+  const integral = Number(whole);
+  if (integral >= 7) return 3;
+  return integral < 4 || (integral === 4 && !/[1-9]/.test(fraction)) ? 1 : 2;
+}
+
 export const RenalNephrometry = {
   id: "renal-nephrometry",
   category: "Urology",
   name: "RENAL Nephrometry Score",
-  desc: "Quantifies anatomical characteristics of renal tumours for surgical planning and risk assessment.",
+  desc: "Anatomical complexity of a solid renal mass on CT or MRI",
   guidelineVersion: "R.E.N.A.L. Score (Kutikov 2009)",
   keywords: [
     "kidney tumor",
     "renal mass",
     "partial nephrectomy",
     "RENAL score",
-    "PADUA",
   ],
   tags: ["Urology", "Oncology", "Surgical"],
+  showReset: true,
   metaDesc:
-    "Free R.E.N.A.L. Nephrometry Score Calculator. Assess renal tumor complexity for surgical planning. Calculate low, moderate, or high complexity based on size, location, and anatomy.",
+    "Calculate the R.E.N.A.L. nephrometry score and anatomical complexity from CT or MRI measurements, polar location, orientation and hilar contact.",
   info: {
-    text:
-      "The R.E.N.A.L. score standardizes assessment of renal tumor anatomy. " +
-      "It evaluates:\n" +
-      "• R - Radius (tumor size)\n" +
-      "• E - Exophytic/endophytic properties\n" +
-      "• N - Nearness to collecting system\n" +
-      "• A - Anterior/posterior location (descriptor only)\n" +
-      "• L - Location relative to polar lines\n\n" +
-      "Scores of 1-3 points are assigned to R, E, N, and L components. " +
-      "The A descriptor (a/p/x) and optional 'h' suffix (hilar) do not contribute points.\n\n" +
-      "Complexity categories: Low (4-6), Moderate (7-9), High (10-12)\n\n" +
-      "Can be calculated from CT or MRI. Coronal images are best for polar line assessment, axial for anterior/posterior location.",
-    link: {
-      label: "View RENAL Score Diagram",
-      url: "https://radiopaedia.org/articles/renal-nephrometry-scoring-system-2",
-    },
+    text: `Assess one solid renal mass on CT or MRI. Answer every question after reviewing the anatomy.
+
+R, E, N and L each contribute 1 to 3 points. Anatomical complexity is low at 4–6, moderate at 7–9 and high at 10–12. Orientation (a, p or x) and hilar contact (h) describe anatomy without adding points.`,
+    link: { label: "Scoring table and examples", url: radiologyGuide },
   },
   fields: [
     {
       id: "radius",
-      label: "Tumor diameter (cm)",
-      type: "number",
-      subLabel: "maximal diameter",
+      label: "R — Maximum tumor diameter (cm)",
+      // Keep the raw edit so Chromium cannot discard a comma and join digits.
+      type: "text",
+      required: true,
+      inputMode: "decimal",
+      singleMeasurement: true,
+      subLabel:
+        "Use a period for decimals. Measure the full diameter in the plane of greatest extent.",
     },
     {
       id: "exophytic",
-      label: "Exophytic/endophytic nature",
+      label: "E — Exophytic portion",
       type: "radio",
-      opts: [
-        { value: ">=50", label: "≥ 50% exophytic" },
-        { value: "<50", label: "< 50% exophytic" },
-        { value: "endophytic", label: "Entirely endophytic" },
-      ],
+      opts: exophyticOptions,
     },
     {
       id: "nearness",
-      label: "Nearness to collecting system (mm)",
+      label: "N — Nearness to the collecting system or renal sinus (mm)",
+      subLabel:
+        "Use the shortest distance from the deepest tumor margin to either structure.",
       type: "radio",
-      opts: [
-        { value: ">=7", label: "≥ 7 mm" },
-        { value: "4-7", label: "4-7 mm" },
-        { value: "<=4", label: "≤ 4 mm" },
-      ],
-    },
-    {
-      id: "polar",
-      label: "Location relative to polar line",
-      type: "radio",
-      opts: [
-        {
-          value: "above/below",
-          label: "Entirely above or below polar line",
-        },
-        { value: "crosses", label: "Crosses polar line" },
-        {
-          value: "central",
-          label: ">50% across polar line/between lines/crosses midline",
-        },
-      ],
+      opts: nearnessOptions,
     },
     {
       id: "anterior",
-      label: "Anterior/posterior location",
-      type: "select",
-      opts: ["Anterior", "Posterior", "Neither/Indeterminate"],
+      label: "A — Predominant tumor position relative to the kidney’s coronal plane",
+      type: "radio",
+      opts: orientation,
+    },
+    {
+      id: "polar",
+      label: "L — Location relative to the polar lines",
+      subLabel:
+        "On kidney-aligned axial images, move from each pole toward the hilum. Mark where sinus fat, vessels or the collecting system first interrupt the medial rim of renal parenchyma. The axial renal midline is halfway between these lines.",
+      type: "radio",
+      opts: polarOptions,
     },
     {
       id: "hilar",
-      label: "Hilar location (abuts renal artery/vein)",
-      type: "checkbox",
+      label: "Does the tumor abut the main renal artery or vein?",
+      type: "radio",
+      opts: [
+        { value: "yes", label: "Yes (hilar, h)" },
+        { value: "no", label: "No" },
+      ],
     },
   ],
-  compute: (v) => {
-    const { radius, exophytic, nearness, polar, anterior, hilar } = v;
+  compute: ({ radius, exophytic, nearness, anterior, polar, hilar }) => {
+    const r = diameterPoints(radius);
+    if (r === null)
+      return { Error: "Enter a positive maximum tumor diameter in cm." };
+    const e = exophyticOptions.find(
+      (option) => option.value === exophytic,
+    )?.points;
+    const n = nearnessOptions.find(
+      (option) => option.value === nearness,
+    )?.points;
+    const a = orientation.find((option) => option.value === anterior);
+    const l = polarOptions.find((option) => option.value === polar)?.points;
+    if (!e) return { Error: "Select the exophytic portion." };
+    if (!n)
+      return {
+        Error: "Select the distance to the collecting system or renal sinus.",
+      };
+    if (!a)
+      return {
+        Error:
+          "Assess orientation relative to the kidney’s coronal plane. Select x only if no anterior or posterior position predominates.",
+      };
+    if (!l)
+      return { Error: "Select the location relative to the polar lines." };
+    if (hilar !== "yes" && hilar !== "no")
+      return {
+        Error: "Confirm whether the tumor abuts the main renal artery or vein.",
+      };
 
-    // Determine points for radius
-    let rPts = 0;
-    const d = parseFloat(radius);
-    if (!isNaN(d)) {
-      if (d <= 4) rPts = 1;
-      else if (d < 7) rPts = 2;
-      else rPts = 3;
-    }
-
-    // Points for exophytic/endophytic nature
-    let ePts = 0;
-    if (exophytic === ">=50") ePts = 1;
-    else if (exophytic === "<50") ePts = 2;
-    else if (exophytic === "endophytic") ePts = 3;
-
-    // Points for nearness to collecting system
-    let nPts = 0;
-    if (nearness === ">=7") nPts = 1;
-    else if (nearness === "4-7") nPts = 2;
-    else if (nearness === "<=4") nPts = 3;
-
-    // Points for polar location
-    let lPts = 0;
-    if (polar === "above/below") lPts = 1;
-    else if (polar === "crosses") lPts = 2;
-    else if (polar === "central") lPts = 3;
-
-    const total = rPts + ePts + nPts + lPts;
-
-    // Determine complexity category
-    let complexity = "";
-    if (total >= 10) complexity = "High complexity";
-    else if (total >= 7) complexity = "Moderate complexity";
-    else complexity = "Low complexity";
-
-    // Build suffix for descriptor
-    let suffix = "";
-    if (anterior === "Anterior") suffix = "a";
-    else if (anterior === "Posterior") suffix = "p";
-    else suffix = "x";
-    if (hilar) suffix += "h";
-
-    // Interpretation based on complexity
-    let interpretation;
-    if (total >= 10) {
-      interpretation =
-        "High complexity tumors are associated with longer operative times and higher complication rates. " +
-        "In studies, 66% of high-complexity lesions underwent radical nephrectomy vs. partial nephrectomy. " +
-        "Risk of conversion from partial to radical nephrectomy is 4-fold higher. " +
-        "Consider radical nephrectomy when: oncologic potential is high, contralateral kidney is normal, " +
-        "and partial nephrectomy would be technically challenging.";
-    } else if (total >= 7) {
-      interpretation =
-        "Moderate complexity tumors can usually be managed with partial nephrectomy (77% success rate), " +
-        "though operative difficulty is increased. About 23% require radical nephrectomy. " +
-        "Surgical approach should consider surgeon experience and patient factors.";
-    } else {
-      interpretation =
-        "Low complexity tumors are amenable to nephron-sparing approaches. " +
-        "In studies, 94% were successfully treated with partial nephrectomy, with only 6% requiring radical nephrectomy. " +
-        "Minimally invasive techniques or thermal ablation are often feasible.";
-    }
-
-    const result = {
-      "Total Score": `${total}${suffix}`,
-      Complexity: complexity,
-      Interpretation: interpretation,
+    const total = r + e + n + l;
+    const category = total <= 6 ? "Low" : total <= 9 ? "Moderate" : "High";
+    return {
+      "Total Score": `${total}${a.suffix}${hilar === "yes" ? "h" : ""}`,
+      Complexity: `${category} complexity`,
+      Points: `R ${r}, E ${e}, N ${n}, L ${l}`,
+      Descriptors: `${a.label}. ${hilar === "yes" ? "Abuts" : "Does not abut"} the main renal artery or vein.`,
+      Interpretation:
+        "This score describes anatomy only. Treatment decisions also depend on oncologic features, kidney function, comorbidities and patient preferences.",
+      _severity: "info",
     };
-
-    result._severity =
-      total <= 6 ? "success" : total <= 9 ? "warning" : "danger";
-
-    return result;
   },
   refs: [
     {
-      t: "Kutikov & Uzzo 2009 - Original RENAL nephrometry score",
-      u: "https://doi.org/10.1016/j.juro.2009.05.035",
+      t: "Kutikov A, Uzzo RG. The R.E.N.A.L. nephrometry score. J Urol. 2009. Anatomical components and hilar suffix.",
+      u: "https://pubmed.ncbi.nlm.nih.gov/19616235/",
     },
     {
-      t: "Canter et al. 2011 - Utility of the R.E.N.A.L. score validation",
-      u: "https://doi.org/10.1016/j.urology.2011.04.035",
+      t: "RENAL nephrometry scoring system. The radiologist’s perspective. AJR. 2012. Table 1 and Figures 4–7.",
+      u: radiologyGuide,
     },
     {
-      t: "Rosevear et al. 2012 - RENAL score predicts surgical outcomes",
-      u: "https://doi.org/10.1089/end.2012.0166",
+      t: "Arora et al. 2023. Renal imaging planes, polar lines and axial renal midline. Figure 1 and adjacent text.",
+      u: "https://pmc.ncbi.nlm.nih.gov/articles/PMC10699184/#sec11",
     },
     {
-      t: "AUA Guidelines 2021 - Renal Mass and Localized Renal Cancer",
-      u: "https://www.auanet.org/guidelines-and-quality/guidelines/renal-mass-and-localized-renal-cancer-evaluation-management-and-follow-up",
+      t: "Leng et al. 2025. Tumor fraction between the polar lines. Definition of tumor location and Figure 2.",
+      u: "https://link.springer.com/article/10.1186/s12885-025-14164-2",
+    },
+    {
+      t: "Canadian Urological Association guideline. Management of small renal masses. 2022. Table 3, complexity bands.",
+      u: "https://pmc.ncbi.nlm.nih.gov/articles/PMC8932428/",
+    },
+    {
+      t: "AUA. Renal Mass and Localized Renal Cancer. 2021. Part I, counseling statements 4–7.",
+      u: "https://www.auanet.org/documents/Guidelines/PDF/Renal-Mass-JU-Pt1.pdf#page=4",
     },
   ],
 };
