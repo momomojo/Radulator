@@ -145,9 +145,9 @@ test.describe("Smoke Tests - Core Functionality", () => {
     await clickCalculator(page, "Adrenal CT Washout");
 
     // Fill in test values using accessible labels
-    await page.getByRole("spinbutton", { name: /Pre.*contrast/i }).fill("5");
-    await page.getByRole("spinbutton", { name: /Post.*contrast/i }).fill("80");
-    await page.getByRole("spinbutton", { name: /Delayed/i }).fill("35");
+    await page.getByRole("textbox", { name: /Pre.*contrast/i }).fill("5");
+    await page.getByRole("textbox", { name: /Post.*contrast/i }).fill("80");
+    await page.getByRole("textbox", { name: /Delayed/i }).fill("35");
 
     await page.getByRole('button', { name: 'Calculate' }).click();
 
@@ -218,7 +218,7 @@ test.describe("Smoke Tests - Core Functionality", () => {
 
   test("should display references section", async ({ page }) => {
     await clickCalculator(page, "Adrenal CT Washout");
-    await expect(page.locator("text=/References/i")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "References", exact: true })).toBeVisible();
   });
 
   test("generated calculator page exposes crawlable body HTML", async ({
